@@ -1,0 +1,248 @@
+package com.playx.player.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.playx.player.model.AppThemeMode
+import com.playx.player.model.DecoderMode
+import com.playx.player.model.GestureFlags
+import com.playx.player.model.LockTarget
+import com.playx.player.model.LoopMode
+import com.playx.player.model.PlayerSettings
+import com.playx.player.model.ReverbPreset
+import com.playx.player.model.LibraryDisplayMode
+import com.playx.player.model.LibraryViewMode
+import com.playx.player.model.SortOrder
+import com.playx.player.model.StereoMode
+import com.playx.player.model.SubtitleAlignment
+import com.playx.player.model.SubtitleStyle
+import com.playx.player.model.VideoBookmark
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Persists player tuner preferences, gesture flags, subtitle styling, favorites, and per-video resume state.
+ */
+class SettingsRepository(context: Context) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("playx_preferences", Context.MODE_PRIVATE)
+    private val resumePrefs: SharedPreferences =
+        context.getSharedPreferences("playx_resume_positions", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<PlayerSettings> = _settings.asStateFlow()
+
+    private fun loadSettings(): PlayerSettings {
+        val alignCode = prefs.getInt("subtitle_alignment", SubtitleAlignment.CENTER.code)
+        val alignment = SubtitleAlignment.entries.firstOrNull { it.code == alignCode }
+            ?: SubtitleAlignment.CENTER
+        val decoderName = prefs.getString("default_decoder", DecoderMode.HW.name) ?: DecoderMode.HW.name
+        val decoder = DecoderMode.entries.firstOrNull { it.name == decoderName } ?: DecoderMode.HW
+        val loopName = prefs.getString("loop_mode", LoopMode.OFF.name) ?: LoopMode.OFF.name
+        val loopMode = LoopMode.entries.firstOrNull { it.name == loopName } ?: LoopMode.OFF
+        val reverbName = prefs.getString("reverb_preset", ReverbPreset.NONE.name) ?: ReverbPreset.NONE.name
+        val reverbPreset = ReverbPreset.entries.firstOrNull { it.name == reverbName } ?: ReverbPreset.NONE
+        val stereoCode = prefs.getInt("stereo_mode", StereoMode.STEREO.code)
+        val stereoMode = StereoMode.entries.firstOrNull { it.code == stereoCode } ?: StereoMode.STEREO
+        val streams = prefs.getString("recent_streams", null)
+            ?.split("\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        val favorites = prefs.getStringSet("favorite_uris", null)?.toSet() ?: emptySet()
+        val eqBands = prefs.getString("eq_band_levels", null)
+            ?.split(',')
+            ?.mapNotNull { it.trim().toShortOrNull() }
+            ?.takeIf { it.size == 5 }
+            ?: listOf<Short>(0, 0, 0, 0, 0)
+
+        return PlayerSettings(
+            gestureFlags = prefs.getInt("gestures", GestureFlags.DEFAULT),
+            dragSeekSpeedSecPerCm = prefs.getFloat("drag_seek_speed", 10.0f),
+            doubleTapSeekSeconds = prefs.getInt("navi_move_interval", 10),
+            longPressFastSpeed = prefs.getFloat("player_fast_speed", 2.0f),
+            autoHideDelayMs = prefs.getInt("interface_auto_hide_delay", 2000),
+            showRemainingTime = prefs.getBoolean("show_left_time", false),
+            audioBoostEnabled = prefs.getBoolean("audio_boost_enabled", true),
+            nightModeEnabled = prefs.getBoolean("night_mode_enabled", false),
+            nightModeStrength = prefs.getFloat("night_mode_strength", 0.28f),
+            defaultDecoderMode = decoder,
+            subtitleStyle = SubtitleStyle(
+                textSizeSp = prefs.getFloat("subtitle_text_size", 20f).coerceIn(16f, 60f),
+                scale = prefs.getFloat("subtitle_scale", 1.0f).coerceIn(0.5f, 5.5f),
+                bottomPaddingDp = prefs.getFloat("subtitle_bottom_padding", 36f).coerceIn(0f, 400f),
+                textColorArgb = prefs.getLong("subtitle_text_color", 0xFFFFFFFF),
+                backgroundEnabled = prefs.getBoolean("subtitle_bkcolor_enabled", true),
+                backgroundColorArgb = prefs.getLong("subtitle_bkcolor", 0xAA0A0A0F),
+                borderEnabled = prefs.getBoolean("subtitle_border_enabled", true),
+                alignment = alignment,
+                fadeOut = prefs.getBoolean("subtitle_fadeout", true)
+            ),
+            loopMode = loopMode,
+            shuffleEnabled = prefs.getBoolean("shuffle", false),
+            lockTarget = prefs.getInt("lock_target", LockTarget.TOUCH),
+            eqEnabled = prefs.getBoolean("audio_effects_enabled", false),
+            eqPresetName = prefs.getString("eq_preset_name", "Flat") ?: "Flat",
+            eqBandLevelsMb = eqBands,
+            bassBoostStrength = prefs.getInt("bassboost_strength", 0).coerceIn(0, 1000),
+            virtualizerStrength = prefs.getInt("virtualizer_strength", 0).coerceIn(0, 1000),
+            reverbPreset = reverbPreset,
+            sleepFinishCurrentVideo = prefs.getBoolean("sleep_finish_last_media", false),
+            shortcutsEnabled = prefs.getBoolean("shortcuts_enabled", true),
+            stereoMode = stereoMode,
+            httpUserAgent = prefs.getString("http_user_agent", "PlayX/2.0 (Android)") ?: "PlayX/2.0 (Android)",
+            libraryViewMode = prefs.getString("library_view_mode", null)?.let { raw ->
+                LibraryViewMode.entries.firstOrNull { it.name == raw }
+            } ?: if (prefs.getBoolean("list_grid", false)) LibraryViewMode.GRID else LibraryViewMode.LIST,
+            displayMode = LibraryDisplayMode.entries.firstOrNull {
+                it.name == prefs.getString("display_mode", LibraryDisplayMode.STANDARD.name)
+            } ?: LibraryDisplayMode.STANDARD,
+            customFolders = prefs.getStringSet("custom_folders", emptySet())?.toSet() ?: emptySet(),
+            showHiddenFiles = prefs.getBoolean("show_hidden_files", false),
+            sortOrder = SortOrder.entries.firstOrNull {
+                it.name == prefs.getString("sort_order", SortOrder.DATE.name)
+            } ?: SortOrder.DATE,
+            sortReversed = prefs.getBoolean("sort_reversed", false),
+            foldersFirst = prefs.getBoolean("folders_first", true),
+            recentStreams = streams,
+            favoriteUris = favorites,
+            reduceMotion = prefs.getBoolean("reduce_motion", false),
+            ambientGlowEnabled = prefs.getBoolean("ambient_glow_enabled", true),
+            themeMode = AppThemeMode.entries.firstOrNull {
+                it.name == prefs.getString("theme_mode", AppThemeMode.SYSTEM.name)
+            } ?: AppThemeMode.SYSTEM
+        )
+    }
+
+    fun updateSettings(transform: (PlayerSettings) -> PlayerSettings) {
+        val updated = transform(_settings.value)
+        _settings.value = updated
+        prefs.edit().apply {
+            putInt("gestures", updated.gestureFlags)
+            putFloat("drag_seek_speed", updated.dragSeekSpeedSecPerCm)
+            putInt("navi_move_interval", updated.doubleTapSeekSeconds)
+            putFloat("player_fast_speed", updated.longPressFastSpeed)
+            putInt("interface_auto_hide_delay", updated.autoHideDelayMs)
+            putBoolean("show_left_time", updated.showRemainingTime)
+            putBoolean("audio_boost_enabled", updated.audioBoostEnabled)
+            putBoolean("night_mode_enabled", updated.nightModeEnabled)
+            putFloat("night_mode_strength", updated.nightModeStrength)
+            putString("default_decoder", updated.defaultDecoderMode.name)
+            putFloat("subtitle_text_size", updated.subtitleStyle.textSizeSp)
+            putFloat("subtitle_scale", updated.subtitleStyle.scale)
+            putFloat("subtitle_bottom_padding", updated.subtitleStyle.bottomPaddingDp)
+            putLong("subtitle_text_color", updated.subtitleStyle.textColorArgb)
+            putBoolean("subtitle_bkcolor_enabled", updated.subtitleStyle.backgroundEnabled)
+            putLong("subtitle_bkcolor", updated.subtitleStyle.backgroundColorArgb)
+            putBoolean("subtitle_border_enabled", updated.subtitleStyle.borderEnabled)
+            putInt("subtitle_alignment", updated.subtitleStyle.alignment.code)
+            putBoolean("subtitle_fadeout", updated.subtitleStyle.fadeOut)
+            putString("loop_mode", updated.loopMode.name)
+            putBoolean("shuffle", updated.shuffleEnabled)
+            putInt("lock_target", updated.lockTarget)
+            putBoolean("audio_effects_enabled", updated.eqEnabled)
+            putString("eq_preset_name", updated.eqPresetName)
+            putString("eq_band_levels", updated.eqBandLevelsMb.joinToString(","))
+            putInt("bassboost_strength", updated.bassBoostStrength)
+            putInt("virtualizer_strength", updated.virtualizerStrength)
+            putString("reverb_preset", updated.reverbPreset.name)
+            putBoolean("sleep_finish_last_media", updated.sleepFinishCurrentVideo)
+            putBoolean("shortcuts_enabled", updated.shortcutsEnabled)
+            putInt("stereo_mode", updated.stereoMode.code)
+            putString("http_user_agent", updated.httpUserAgent)
+            putString("library_view_mode", updated.libraryViewMode.name)
+            putString("display_mode", updated.displayMode.name)
+            putStringSet("custom_folders", updated.customFolders)
+            putBoolean("list_grid", updated.libraryViewMode == LibraryViewMode.GRID || updated.libraryViewMode == LibraryViewMode.FLEX)
+            putBoolean("show_hidden_files", updated.showHiddenFiles)
+            putString("sort_order", updated.sortOrder.name)
+            putBoolean("sort_reversed", updated.sortReversed)
+            putBoolean("folders_first", updated.foldersFirst)
+            putString("recent_streams", updated.recentStreams.take(12).joinToString("\n"))
+            putStringSet("favorite_uris", updated.favoriteUris)
+            putBoolean("reduce_motion", updated.reduceMotion)
+            putBoolean("ambient_glow_enabled", updated.ambientGlowEnabled)
+            putString("theme_mode", updated.themeMode.name)
+            apply()
+        }
+    }
+
+    fun toggleFavorite(uriKey: String) {
+        updateSettings { cur ->
+            val next = if (uriKey in cur.favoriteUris) cur.favoriteUris - uriKey else cur.favoriteUris + uriKey
+            cur.copy(favoriteUris = next)
+        }
+    }
+
+    fun addCustomFolder(path: String) {
+        val clean = path.trim()
+        if (clean.isEmpty()) return
+        updateSettings { cur ->
+            cur.copy(customFolders = cur.customFolders + clean)
+        }
+    }
+
+    fun addRecentStream(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        updateSettings { cur ->
+            cur.copy(recentStreams = (listOf(clean) + cur.recentStreams.filterNot { it == clean }).take(12))
+        }
+    }
+
+    fun clearRecentStreams() {
+        updateSettings { it.copy(recentStreams = emptyList()) }
+    }
+
+    fun getBookmarks(uriKey: String): List<VideoBookmark> {
+        val raw = resumePrefs.getString("bm_$uriKey", null) ?: return emptyList()
+        return raw.split("\n").mapNotNull { line ->
+            val sep = line.indexOf('|')
+            if (sep <= 0) return@mapNotNull null
+            val pos = line.substring(0, sep).toLongOrNull() ?: return@mapNotNull null
+            val label = line.substring(sep + 1)
+            VideoBookmark(pos, label)
+        }.sortedBy { it.positionMs }
+    }
+
+    fun saveBookmarks(uriKey: String, bookmarks: List<VideoBookmark>) {
+        val encoded = bookmarks.sortedBy { it.positionMs }.joinToString("\n") { "${it.positionMs}|${it.label.replace("\n", " ")}" }
+        resumePrefs.edit().putString("bm_$uriKey", encoded).apply()
+    }
+
+    fun toggleGestureFlag(flag: Int) {
+        updateSettings { current ->
+            val nextFlags = current.gestureFlags xor flag
+            current.copy(gestureFlags = nextFlags)
+        }
+    }
+
+    fun saveResumePosition(uriKey: String, positionMs: Long, durationMs: Long) {
+        val persisted = if (durationMs > 0L && positionMs >= durationMs - 2500L) 0L else positionMs.coerceAtLeast(0L)
+        resumePrefs.edit().putLong(uriKey, persisted).apply()
+    }
+
+    fun getResumePosition(uriKey: String): Long = resumePrefs.getLong(uriKey, 0L)
+
+    companion object {
+        /**
+         * Piecewise auto-hide delay mapping matching MX Player `uao.c(int)`.
+         */
+        fun autoHideMsForStep(step: Int): Int {
+            val s = step.coerceIn(0, 23)
+            return when {
+                s <= 8 -> s * 500 + 1000
+                s - 8 <= 5 -> (s - 8) * 1000 + 5000
+                else -> (s - 13) * 5000 + 10000
+            }
+        }
+
+        fun stepForAutoHideMs(ms: Int): Int {
+            return when {
+                ms <= 5000 -> ((ms - 1000) / 500).coerceIn(0, 8)
+                ms <= 10000 -> (((ms - 5000) / 1000) + 8).coerceIn(9, 13)
+                else -> (((ms - 10000) / 5000) + 13).coerceIn(14, 23)
+            }
+        }
+    }
+}

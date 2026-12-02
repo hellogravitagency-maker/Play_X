@@ -1,0 +1,285 @@
+package com.playx.player.model
+
+import android.net.Uri
+
+/**
+ * Exact gesture bitmask flags extracted from MX Player (`uao.a`, `lhh.p`, `SkinViewInflater`).
+ */
+object GestureFlags {
+    const val ZOOM = 1 shl 0                     // 1
+    const val PAN = 1 shl 1                      // 2
+    const val ZOOM_PAN = 1 shl 2                 // 4
+    const val SEEK = 1 shl 3                     // 8
+    const val VOLUME = 1 shl 4                   // 16
+    const val BRIGHTNESS = 1 shl 5               // 32
+    const val DOUBLE_TAP_PLAY_PAUSE = 1 shl 6    // 64
+    const val SUBTITLE_SCROLL = 1 shl 7          // 128
+    const val SUBTITLE_ZOOM = 1 shl 8            // 256
+    const val SUBTITLE_UP_DOWN = 1 shl 9         // 512
+    const val DOUBLE_TAP_ZOOM = 1 shl 10         // 1024
+    const val PLAYBACK_SPEED = 1 shl 11          // 2048
+    const val DOUBLE_TAP_FF_RW = 1 shl 12        // 4096
+    const val LONG_PRESS_FAST_SPEED = 1 shl 13   // 8192
+
+    const val DEFAULT = 13305                    // 1|8|16|32|128|256|512|4096|8192
+}
+
+enum class LibraryCategory(val label: String) {
+    ALL("All"),
+    RECENT("Recent"),
+    FAVORITES("Favorites"),
+    UHD_HD("4K"),
+    SUBTITLED("Subtitles"),
+    LONG_FORM("10m+")
+}
+
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    WHITE("White"),
+    DARK("Dark")
+}
+
+enum class DecoderMode(val label: String, val description: String) {
+    AUTO("AUTO", "Automatic HW with SW fallback"),
+    HW("HW", "Hardware MediaCodec decoder"),
+    HW_PLUS("HW+", "Hardware+ with enhanced audio boost"),
+    SW("SW", "Software decoder preference")
+}
+
+enum class AspectMode(val label: String) {
+    FIT("Fit"),
+    FILL("Crop"),
+    STRETCH("Stretch"),
+    ORIGINAL("100%"),
+    RATIO_16_9("16:9"),
+    RATIO_4_3("4:3"),
+    RATIO_21_9("21:9")
+}
+
+enum class StereoMode(val code: Int, val label: String) {
+    STEREO(0, "Stereo"),
+    MONO(1, "Mono"),
+    REVERSE_STEREO(2, "Reverse L/R")
+}
+
+data class VideoBookmark(
+    val positionMs: Long,
+    val label: String
+)
+
+enum class LibraryViewMode(val label: String) {
+    LIST("List"),
+    DETAILS("Details"),
+    GRID("Grid"),
+    FLEX("Flex")
+}
+
+enum class LibraryDisplayMode(val label: String) {
+    STANDARD("Standard"),
+    COMPACT("Compact"),
+    CLEAN("Clean")
+}
+
+enum class SortOrder(val label: String) {
+    TITLE("Name"),
+    DATE("Date Modified"),
+    SIZE("Size"),
+    DURATION("Duration"),
+    TYPE("File Type"),
+    RESOLUTION("Resolution"),
+    DRIVE_PATH("Drive / Path"),
+    COUNT("Folder Count");
+
+    fun directionLabels(): Pair<String, String> = when (this) {
+        TITLE, TYPE, DRIVE_PATH -> "A → Z" to "Z → A"
+        DATE -> "Newest" to "Oldest"
+        SIZE -> "Largest" to "Smallest"
+        DURATION -> "Longest" to "Shortest"
+        RESOLUTION -> "Highest" to "Lowest"
+        COUNT -> "Most Items" to "Fewest"
+    }
+}
+
+data class StorageVolumeSummary(
+    val rootPath: String,
+    val label: String,
+    val folderCount: Int,
+    val videoCount: Int,
+    val totalSizeBytes: Long,
+    val hasNew: Boolean
+)
+
+data class ExplorerSubfolder(
+    val path: String,
+    val name: String,
+    val nestedFolderCount: Int,
+    val videoCount: Int,
+    val totalSizeBytes: Long,
+    val latestModifiedSec: Long,
+    val hasNew: Boolean
+)
+
+enum class LoopMode(val label: String) {
+    OFF("Loop Off"),
+    ONE("Loop One"),
+    ALL("Loop All")
+}
+
+enum class ReverbPreset(val presetId: Short, val label: String) {
+    NONE(0, "None"),
+    SMALL_ROOM(1, "Small Room"),
+    MEDIUM_ROOM(2, "Medium Room"),
+    LARGE_ROOM(3, "Large Room"),
+    MEDIUM_HALL(4, "Medium Hall"),
+    LARGE_HALL(5, "Large Hall"),
+    PLATE(6, "Plate")
+}
+
+object LockTarget {
+    const val TOUCH = 1
+    const val ROTATION = 2
+    const val BOTH = TOUCH or ROTATION
+}
+
+data class TrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val selected: Boolean
+)
+
+enum class SubtitleAlignment(val code: Int, val label: String) {
+    LEFT(1, "Left"),
+    CENTER(3, "Center"),
+    RIGHT(5, "Right")
+}
+
+data class VideoItem(
+    val id: Long,
+    val title: String,
+    val displayName: String,
+    val uri: Uri,
+    val folderName: String,
+    val folderPath: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val width: Int,
+    val height: Int,
+    val dateModifiedSec: Long,
+    val mimeType: String,
+    val subtitleUri: Uri? = null,
+    val resumePositionMs: Long = 0L,
+    val isBuiltInSample: Boolean = false
+) {
+    val resolutionLabel: String
+        get() = when {
+            height >= 2160 || width >= 3840 -> "4K"
+            height >= 1440 -> "1440p"
+            height >= 1080 -> "1080p"
+            height >= 720 -> "720p"
+            height >= 480 -> "480p"
+            width > 0 && height > 0 -> "${height}p"
+            else -> "HD"
+        }
+}
+
+data class VideoFolder(
+    val name: String,
+    val path: String,
+    val videos: List<VideoItem>
+) {
+    val totalDurationMs: Long get() = videos.sumOf { it.durationMs }
+    val totalSizeBytes: Long get() = videos.sumOf { it.sizeBytes }
+    val latestModifiedSec: Long get() = videos.maxOfOrNull { it.dateModifiedSec } ?: 0L
+    val hasNew: Boolean
+        get() {
+            val nowSec = System.currentTimeMillis() / 1000L
+            return videos.any { it.resumePositionMs <= 1000L && (nowSec - it.dateModifiedSec) in 0L..(7L * 86_400L) }
+        }
+}
+
+data class SubtitleCue(
+    val index: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+data class SubtitleStyle(
+    val textSizeSp: Float = 20f,
+    val scale: Float = 1.0f,
+    val bottomPaddingDp: Float = 36f,
+    val textColorArgb: Long = 0xFFFFFFFF,
+    val backgroundEnabled: Boolean = true,
+    val backgroundColorArgb: Long = 0xAA0A0A0F,
+    val borderEnabled: Boolean = true,
+    val alignment: SubtitleAlignment = SubtitleAlignment.CENTER,
+    val fadeOut: Boolean = true
+)
+
+data class PlayerSettings(
+    val gestureFlags: Int = GestureFlags.DEFAULT,
+    val dragSeekSpeedSecPerCm: Float = 10.0f,
+    val doubleTapSeekSeconds: Int = 10,
+    val longPressFastSpeed: Float = 2.0f,
+    val autoHideDelayMs: Int = 2000,
+    val showRemainingTime: Boolean = false,
+    val audioBoostEnabled: Boolean = true,
+    val nightModeEnabled: Boolean = false,
+    val nightModeStrength: Float = 0.28f,
+    val defaultDecoderMode: DecoderMode = DecoderMode.HW,
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    val loopMode: LoopMode = LoopMode.OFF,
+    val shuffleEnabled: Boolean = false,
+    val lockTarget: Int = LockTarget.TOUCH,
+    val eqEnabled: Boolean = false,
+    val eqPresetName: String = "Flat",
+    val eqBandLevelsMb: List<Short> = listOf(0, 0, 0, 0, 0),
+    val bassBoostStrength: Int = 0,
+    val virtualizerStrength: Int = 0,
+    val reverbPreset: ReverbPreset = ReverbPreset.NONE,
+    val sleepFinishCurrentVideo: Boolean = false,
+    val shortcutsEnabled: Boolean = true,
+    val stereoMode: StereoMode = StereoMode.STEREO,
+    val httpUserAgent: String = "PlayX/2.0 (Android)",
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
+    val displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
+    val customFolders: Set<String> = emptySet(),
+    val showHiddenFiles: Boolean = false,
+    val sortOrder: SortOrder = SortOrder.DATE,
+    val sortReversed: Boolean = false,
+    val foldersFirst: Boolean = true,
+    val recentStreams: List<String> = emptyList(),
+    val favoriteUris: Set<String> = emptySet(),
+    val reduceMotion: Boolean = false,
+    val ambientGlowEnabled: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM
+)
+
+data class ABLoopState(
+    val pointAMs: Long? = null,
+    val pointBMs: Long? = null,
+    val enabled: Boolean = false
+) {
+    val isActive: Boolean get() = enabled && pointAMs != null && pointBMs != null && pointBMs > pointAMs
+}
+
+data class EqualizerPreset(
+    val name: String,
+    val bandLevelsMb: List<Short>
+)
+
+data class EqualizerState(
+    val available: Boolean = false,
+    val enabled: Boolean = false,
+    val bandCount: Int = 5,
+    val minBandLevelMb: Short = -1500,
+    val maxBandLevelMb: Short = 1500,
+    val centerFreqsHz: List<Int> = listOf(60, 230, 910, 3600, 14000),
+    val bandLevelsMb: List<Short> = listOf(0, 0, 0, 0, 0),
+    val bassBoostStrength: Int = 0,
+    val virtualizerStrength: Int = 0,
+    val reverbPreset: ReverbPreset = ReverbPreset.NONE,
+    val softwareBoostPercent: Int = 100,
+    val selectedPreset: String = "Flat"
+)

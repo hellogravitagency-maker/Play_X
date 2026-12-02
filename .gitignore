@@ -1,0 +1,39 @@
+# Build outputs & caches
+app/.gradle/
+app/.kotlin/
+app/target/
+app/*/build/
+app/build/
+**/build/
+*.iml
+.idea/
+local.properties
+__pycache__/
+*.pyc
+
+# Keystores & secrets
+*.jks
+*.keystore
+app/keystore/
+
+# Compiled binaries & distributions
+*.apk
+*.aab
+*.exe
+app/dist/
+
+# Screenshots & scratch/investigation artifacts
+app/shots/
+capture/
+checks/
+inbox/
+investigation.cany/
+orginal/
+pinned/
+reference/
+agent-session.jsonl
+build-activity.log
+craft.json
+feed.json
+transcript.json
+usage.json
