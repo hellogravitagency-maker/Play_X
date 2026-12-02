@@ -21,3 +21,13 @@ cd app
 cargo test
 cargo build --release
 ```
+
+### Auto-Sync Contributions to GitHub
+Every local commit on `main` pushes automatically via `.git/hooks/post-commit`, or run:
+```powershell
+# Commit and push current changes (add -PerFile to commit each changed file individually)
+powershell -ExecutionPolicy Bypass -File .\sync-github.ps1 -Once
+
+# Or watch continuously and auto-push every edit
+powershell -ExecutionPolicy Bypass -File .\sync-github.ps1 -Watch -PerFile
+```
