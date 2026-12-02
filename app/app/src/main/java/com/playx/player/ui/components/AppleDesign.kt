@@ -155,20 +155,37 @@ object GravitMotion {
 
 typealias AppleMotion = GravitMotion
 
-@Composable
-fun rememberReduceMotion(): Boolean {
-    val context = LocalContext.current
-    val override = LocalReduceMotionOverride.current
-    if (override) return true
-    return remember(context) {
-        runCatching {
+private object SystemReduceMotionCache {
+    @Volatile
+    private var cached: Boolean? = null
+
+    fun get(context: Context): Boolean {
+        cached?.let { return it }
+        val value = runCatching {
             val scale = Settings.Global.getFloat(
-                context.contentResolver,
+                context.applicationContext.contentResolver,
                 Settings.Global.ANIMATOR_DURATION_SCALE,
                 1f
             )
             scale <= 0.01f
         }.getOrDefault(false)
+        cached = value
+        return value
+    }
+
+    fun refresh(context: Context): Boolean {
+        cached = null
+        return get(context)
+    }
+}
+
+@Composable
+fun rememberReduceMotion(): Boolean {
+    val override = LocalReduceMotionOverride.current
+    if (override) return true
+    val context = LocalContext.current
+    return remember(context) {
+        SystemReduceMotionCache.get(context)
     }
 }
 
@@ -560,6 +577,8 @@ fun AppleAnimatedPlayPauseIcon(
 
 private object ThumbnailMemoryCache {
     private val cache = object : LruCache<String, ImageBitmap>(64) {}
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val thumbDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
     fun put(key: String, bmp: ImageBitmap) = synchronized(cache) { cache.put(key, bmp) }
@@ -567,7 +586,8 @@ private object ThumbnailMemoryCache {
     suspend fun load(context: Context, uri: Uri): ImageBitmap? {
         val key = uri.toString()
         get(key)?.let { return it }
-        return withContext(Dispatchers.IO) {
+        return withContext(thumbDispatcher) {
+            get(key)?.let { return@withContext it }
             val bitmap: Bitmap? = runCatching {
                 when (uri.scheme?.lowercase()) {
                     "content" -> {
