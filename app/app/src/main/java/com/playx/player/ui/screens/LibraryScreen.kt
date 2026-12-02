@@ -3,7 +3,6 @@ package com.playx.player.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
@@ -57,7 +56,6 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
@@ -72,7 +70,6 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Folder
@@ -131,7 +128,6 @@ import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
 import com.playx.player.ui.components.AppleVideoThumbnail
 import com.playx.player.ui.components.GravitBentoCard
-import com.playx.player.ui.components.GravitGlassSurface
 import com.playx.player.ui.components.GravitMotion
 import com.playx.player.ui.components.GravitPillButton
 import com.playx.player.ui.components.GravitSkeletonRow
