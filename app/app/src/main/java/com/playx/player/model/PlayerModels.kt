@@ -56,6 +56,12 @@ enum class AspectMode(val label: String) {
     RATIO_21_9("21:9")
 }
 
+enum class ScreenOrientationMode(val label: String) {
+    AUTO("Auto"),
+    LANDSCAPE("Landscape"),
+    PORTRAIT("Portrait")
+}
+
 enum class StereoMode(val code: Int, val label: String) {
     STEREO(0, "Stereo"),
     MONO(1, "Mono"),

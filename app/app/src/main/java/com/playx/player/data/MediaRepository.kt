@@ -12,6 +12,8 @@ import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -23,10 +25,109 @@ class MediaRepository(
     private val settingsRepository: SettingsRepository
 ) {
     private val subtitleExtensions = listOf("srt", "vtt", "ass", "ssa", "sub", "smi", "sami", "mpl", "txt")
+    private val subtitleExtensionSet = subtitleExtensions.toHashSet()
     private val videoExtensions = setOf(
         "mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp", "ts", "m2ts",
         "flv", "wmv", "mpg", "mpeg", "ogv", "rmvb", "divx", "f4v", "vob"
     )
+    private val snapshotFile: File
+        get() = File(context.cacheDir, "library_cache_v1.json")
+
+    suspend fun loadCachedSnapshot(
+        sortOrder: SortOrder = SortOrder.DATE,
+        sortReversed: Boolean = false
+    ): List<VideoItem> = withContext(Dispatchers.IO) {
+        val file = snapshotFile
+        if (!file.exists() || file.length() <= 2L) return@withContext emptyList()
+        val resumeMap = settingsRepository.getAllResumePositions()
+        val parsed = runCatching {
+            val arr = JSONArray(file.readText())
+            val out = ArrayList<VideoItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val uriStr = o.getString("u")
+                val subStr = o.optString("sub", "")
+                out.add(
+                    VideoItem(
+                        id = o.getLong("id"),
+                        title = o.getString("t"),
+                        displayName = o.getString("dn"),
+                        uri = Uri.parse(uriStr),
+                        folderName = o.getString("fn"),
+                        folderPath = o.getString("fp"),
+                        durationMs = o.optLong("dur", 0L),
+                        sizeBytes = o.optLong("sz", 0L),
+                        width = o.optInt("w", 0),
+                        height = o.optInt("h", 0),
+                        dateModifiedSec = o.optLong("dm", 0L),
+                        mimeType = o.optString("mt", "video/mp4"),
+                        subtitleUri = if (subStr.isNotEmpty()) Uri.parse(subStr) else null,
+                        resumePositionMs = resumeMap[uriStr] ?: 0L,
+                        isBuiltInSample = o.optBoolean("smp", false)
+                    )
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
+        if (parsed.isEmpty()) emptyList() else sortVideos(parsed, sortOrder, sortReversed)
+    }
+
+    suspend fun loadLibraryFast(
+        sortOrder: SortOrder = SortOrder.DATE,
+        showHiddenFiles: Boolean = false,
+        sortReversed: Boolean = false
+    ): List<VideoItem> = withContext(Dispatchers.IO) {
+        val items = ArrayList<VideoItem>(64)
+        val seenPaths = HashSet<String>(128)
+        val resumeMap = settingsRepository.getAllResumePositions()
+        val subtitleCache = HashMap<String, Map<String, Uri>>()
+
+        val demo = DemoVideoGenerator.getExistingDemoMedia(context)
+        if (demo != null) {
+            addDemoItem(demo, seenPaths, resumeMap, items)
+        }
+
+        queryMediaStore(showHiddenFiles, seenPaths, resumeMap, subtitleCache, items)
+        val sorted = sortVideos(items, sortOrder, sortReversed)
+        saveSnapshotAsyncSafe(sorted)
+        sorted
+    }
+
+    suspend fun loadLibrarySupplement(
+        existingItems: List<VideoItem>,
+        sortOrder: SortOrder = SortOrder.DATE,
+        showHiddenFiles: Boolean = false,
+        sortReversed: Boolean = false
+    ): List<VideoItem>? = withContext(Dispatchers.IO) {
+        val merged = ArrayList<VideoItem>(existingItems.size + 16)
+        merged.addAll(existingItems)
+        val seenPaths = HashSet<String>(existingItems.size * 2 + 16)
+        for (v in existingItems) {
+            if (v.folderPath.isNotEmpty() && v.displayName.isNotEmpty()) {
+                seenPaths.add("${v.folderPath.trimEnd('/')}/${v.displayName}")
+            }
+        }
+        val resumeMap = settingsRepository.getAllResumePositions()
+        var changed = false
+
+        if (existingItems.none { it.isBuiltInSample }) {
+            val demo = DemoVideoGenerator.ensureDemoMediaExists(context)
+            if (demo != null && addDemoItem(demo, seenPaths, resumeMap, merged)) {
+                changed = true
+            }
+        }
+
+        val beforeScan = merged.size
+        scanStorageRoots(showHiddenFiles, seenPaths, resumeMap, merged)
+        if (merged.size != beforeScan) {
+            changed = true
+        }
+
+        if (!changed) return@withContext null
+        val sorted = sortVideos(merged, sortOrder, sortReversed)
+        saveSnapshotAsyncSafe(sorted)
+        sorted
+    }
 
     suspend fun loadLibrary(
         sortOrder: SortOrder = SortOrder.DATE,
@@ -34,152 +135,219 @@ class MediaRepository(
         sortReversed: Boolean = false
     ): List<VideoItem> =
         withContext(Dispatchers.IO) {
-            val items = mutableListOf<VideoItem>()
-            val seenPaths = HashSet<String>()
+            val fast = loadLibraryFast(sortOrder, showHiddenFiles, sortReversed)
+            loadLibrarySupplement(fast, sortOrder, showHiddenFiles, sortReversed) ?: fast
+        }
 
-            // Include offline showcase video generated in app filesDir
-            val demo = DemoVideoGenerator.ensureDemoMediaExists(context)
-            if (demo != null) {
-                val (videoFile, srtFile) = demo
-                seenPaths.add(canonicalKey(videoFile))
-                val uri = Uri.fromFile(videoFile)
-                items.add(
-                    VideoItem(
-                        id = -1L,
-                        title = "PlayX Showcase (720p Demo)",
-                        displayName = videoFile.name,
-                        uri = uri,
-                        folderName = "PlayX Samples",
-                        folderPath = videoFile.parent ?: "",
-                        durationMs = 15_000L,
-                        sizeBytes = videoFile.length(),
-                        width = 1280,
-                        height = 720,
-                        dateModifiedSec = videoFile.lastModified() / 1000L,
-                        mimeType = "video/mp4",
-                        subtitleUri = Uri.fromFile(srtFile),
-                        resumePositionMs = settingsRepository.getResumePosition(uri.toString()),
-                        isBuiltInSample = true
+    private fun addDemoItem(
+        demo: Pair<File, File>,
+        seenPaths: MutableSet<String>,
+        resumeMap: Map<String, Long>,
+        out: MutableList<VideoItem>
+    ): Boolean {
+        val (videoFile, srtFile) = demo
+        val key = normalizePath(videoFile)
+        if (!seenPaths.add(key)) return false
+        val uri = Uri.fromFile(videoFile)
+        val uriStr = uri.toString()
+        out.add(
+            VideoItem(
+                id = -1L,
+                title = "PlayX Showcase (720p Demo)",
+                displayName = videoFile.name,
+                uri = uri,
+                folderName = "PlayX Samples",
+                folderPath = videoFile.parent ?: "",
+                durationMs = 15_000L,
+                sizeBytes = videoFile.length(),
+                width = 1280,
+                height = 720,
+                dateModifiedSec = videoFile.lastModified() / 1000L,
+                mimeType = "video/mp4",
+                subtitleUri = Uri.fromFile(srtFile),
+                resumePositionMs = resumeMap[uriStr] ?: 0L,
+                isBuiltInSample = true
+            )
+        )
+        return true
+    }
+
+    private fun queryMediaStore(
+        showHiddenFiles: Boolean,
+        seenPaths: MutableSet<String>,
+        resumeMap: Map<String, Long>,
+        subtitleCache: MutableMap<String, Map<String, Uri>>,
+        items: MutableList<VideoItem>
+    ) {
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.TITLE,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.DATA
+        )
+
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                val wCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
+                val hCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+                val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val contentUri = ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        id
                     )
+                    val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val displayName = cursor.getString(nameCol) ?: "video.mp4"
+                    if (!showHiddenFiles) {
+                        val isDotFile = displayName.startsWith(".") || hasDotSegment(dataPath)
+                        if (isDotFile) continue
+                    }
+                    val folderPath: String
+                    val sidecarSub: Uri?
+                    if (dataPath != null) {
+                        val lastSep = dataPath.lastIndexOf(File.separatorChar)
+                        folderPath = if (lastSep > 0) dataPath.substring(0, lastSep) else ""
+                        seenPaths.add(dataPath.trimEnd('/'))
+                        sidecarSub = findMatchingSubtitleCached(folderPath, displayName, subtitleCache)
+                    } else {
+                        folderPath = ""
+                        sidecarSub = null
+                    }
+                    val folderName = cursor.getString(bucketCol) ?: "Videos"
+                    val uriStr = contentUri.toString()
+
+                    items.add(
+                        VideoItem(
+                            id = id,
+                            title = cursor.getString(titleCol) ?: displayName,
+                            displayName = displayName,
+                            uri = contentUri,
+                            folderName = folderName,
+                            folderPath = folderPath,
+                            durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
+                            sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
+                            width = cursor.getInt(wCol),
+                            height = cursor.getInt(hCol),
+                            dateModifiedSec = cursor.getLong(dateCol),
+                            mimeType = cursor.getString(mimeCol) ?: "video/*",
+                            subtitleUri = sidecarSub,
+                            resumePositionMs = resumeMap[uriStr] ?: 0L
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun hasDotSegment(path: String?): Boolean {
+        if (path == null) return false
+        var start = 0
+        val len = path.length
+        while (start < len) {
+            val sep = path.indexOf(File.separatorChar, start)
+            val end = if (sep < 0) len else sep
+            if (end > start && path[start] == '.') return true
+            start = end + 1
+        }
+        return false
+    }
+
+    private fun sortVideos(
+        items: List<VideoItem>,
+        sortOrder: SortOrder,
+        sortReversed: Boolean
+    ): List<VideoItem> {
+        val folderCounts = if (sortOrder == SortOrder.COUNT) {
+            items.groupingBy { it.folderPath.ifBlank { it.folderName } }.eachCount()
+        } else {
+            emptyMap()
+        }
+        val comparator = when (sortOrder) {
+            SortOrder.TITLE -> Comparator<VideoItem> { a, b -> naturalCompare(a.title, b.title) }
+            SortOrder.DATE -> Comparator { a, b -> b.dateModifiedSec.compareTo(a.dateModifiedSec) }
+            SortOrder.DURATION -> Comparator { a, b -> b.durationMs.compareTo(a.durationMs) }
+            SortOrder.SIZE -> Comparator { a, b -> b.sizeBytes.compareTo(a.sizeBytes) }
+            SortOrder.TYPE -> Comparator { a, b ->
+                val extA = a.displayName.substringAfterLast('.', "").lowercase()
+                val extB = b.displayName.substringAfterLast('.', "").lowercase()
+                extA.compareTo(extB).takeIf { it != 0 } ?: naturalCompare(a.title, b.title)
+            }
+            SortOrder.RESOLUTION -> Comparator { a, b ->
+                val pxA = a.width.toLong() * a.height.toLong()
+                val pxB = b.width.toLong() * b.height.toLong()
+                pxB.compareTo(pxA).takeIf { it != 0 } ?: b.sizeBytes.compareTo(a.sizeBytes)
+            }
+            SortOrder.DRIVE_PATH -> Comparator { a, b ->
+                naturalCompare("${a.folderPath}/${a.displayName}", "${b.folderPath}/${b.displayName}")
+            }
+            SortOrder.COUNT -> Comparator { a, b ->
+                val ca = folderCounts[a.folderPath.ifBlank { a.folderName }] ?: 0
+                val cb = folderCounts[b.folderPath.ifBlank { b.folderName }] ?: 0
+                cb.compareTo(ca).takeIf { it != 0 } ?: naturalCompare(a.title, b.title)
+            }
+        }
+        val effective = if (sortReversed) comparator.reversed() else comparator
+        return items.sortedWith(effective)
+    }
+
+    private fun saveSnapshotAsyncSafe(items: List<VideoItem>) {
+        runCatching {
+            val arr = JSONArray()
+            val cap = items.size.coerceAtMost(800)
+            for (i in 0 until cap) {
+                val v = items[i]
+                arr.put(
+                    JSONObject().apply {
+                        put("id", v.id)
+                        put("t", v.title)
+                        put("dn", v.displayName)
+                        put("u", v.uri.toString())
+                        put("fn", v.folderName)
+                        put("fp", v.folderPath)
+                        put("dur", v.durationMs)
+                        put("sz", v.sizeBytes)
+                        put("w", v.width)
+                        put("h", v.height)
+                        put("dm", v.dateModifiedSec)
+                        put("mt", v.mimeType)
+                        if (v.subtitleUri != null) put("sub", v.subtitleUri.toString())
+                        if (v.isBuiltInSample) put("smp", true)
+                    }
                 )
             }
-
-            // Query device MediaStore videos
-            val projection = arrayOf(
-                MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.TITLE,
-                MediaStore.Video.Media.DISPLAY_NAME,
-                MediaStore.Video.Media.DURATION,
-                MediaStore.Video.Media.SIZE,
-                MediaStore.Video.Media.WIDTH,
-                MediaStore.Video.Media.HEIGHT,
-                MediaStore.Video.Media.DATE_MODIFIED,
-                MediaStore.Video.Media.MIME_TYPE,
-                MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
-                MediaStore.Video.Media.DATA
-            )
-
-            runCatching {
-                context.contentResolver.query(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    projection,
-                    null,
-                    null,
-                    "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
-                )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
-                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-                    val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-                    val wCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
-                    val hCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
-                    val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
-                    val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
-                    val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
-                    val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
-
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idCol)
-                        val contentUri = ContentUris.withAppendedId(
-                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                            id
-                        )
-                        val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
-                        val displayName = cursor.getString(nameCol) ?: "video.mp4"
-                        if (!showHiddenFiles) {
-                            val isDotFile = displayName.startsWith(".") ||
-                                (dataPath?.split(File.separatorChar)?.any { it.startsWith(".") } == true)
-                            if (isDotFile) continue
-                        }
-                        if (dataPath != null) {
-                            seenPaths.add(canonicalKey(File(dataPath)))
-                        }
-                        val folderPath = dataPath?.let { File(it).parent } ?: ""
-                        val folderName = cursor.getString(bucketCol) ?: "Videos"
-                        val sidecarSub = dataPath?.let { findMatchingSubtitle(it) }
-
-                        items.add(
-                            VideoItem(
-                                id = id,
-                                title = cursor.getString(titleCol) ?: displayName,
-                                displayName = displayName,
-                                uri = contentUri,
-                                folderName = folderName,
-                                folderPath = folderPath,
-                                durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
-                                sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
-                                width = cursor.getInt(wCol),
-                                height = cursor.getInt(hCol),
-                                dateModifiedSec = cursor.getLong(dateCol),
-                                mimeType = cursor.getString(mimeCol) ?: "video/*",
-                                subtitleUri = sidecarSub,
-                                resumePositionMs = settingsRepository.getResumePosition(contentUri.toString())
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Supplement MediaStore with direct filesystem traversal for unindexed folders & SD roots
-            scanStorageRoots(showHiddenFiles, seenPaths, items)
-
-            val folderCounts = if (sortOrder == SortOrder.COUNT) {
-                items.groupingBy { it.folderPath.ifBlank { it.folderName } }.eachCount()
-            } else {
-                emptyMap()
-            }
-            val comparator = when (sortOrder) {
-                SortOrder.TITLE -> Comparator<VideoItem> { a, b -> naturalCompare(a.title, b.title) }
-                SortOrder.DATE -> Comparator { a, b -> b.dateModifiedSec.compareTo(a.dateModifiedSec) }
-                SortOrder.DURATION -> Comparator { a, b -> b.durationMs.compareTo(a.durationMs) }
-                SortOrder.SIZE -> Comparator { a, b -> b.sizeBytes.compareTo(a.sizeBytes) }
-                SortOrder.TYPE -> Comparator { a, b ->
-                    val extA = a.displayName.substringAfterLast('.', "").lowercase()
-                    val extB = b.displayName.substringAfterLast('.', "").lowercase()
-                    extA.compareTo(extB).takeIf { it != 0 } ?: naturalCompare(a.title, b.title)
-                }
-                SortOrder.RESOLUTION -> Comparator { a, b ->
-                    val pxA = a.width.toLong() * a.height.toLong()
-                    val pxB = b.width.toLong() * b.height.toLong()
-                    pxB.compareTo(pxA).takeIf { it != 0 } ?: b.sizeBytes.compareTo(a.sizeBytes)
-                }
-                SortOrder.DRIVE_PATH -> Comparator { a, b ->
-                    naturalCompare("${a.folderPath}/${a.displayName}", "${b.folderPath}/${b.displayName}")
-                }
-                SortOrder.COUNT -> Comparator { a, b ->
-                    val ca = folderCounts[a.folderPath.ifBlank { a.folderName }] ?: 0
-                    val cb = folderCounts[b.folderPath.ifBlank { b.folderName }] ?: 0
-                    cb.compareTo(ca).takeIf { it != 0 } ?: naturalCompare(a.title, b.title)
-                }
-            }
-            val effective = if (sortReversed) comparator.reversed() else comparator
-            items.sortedWith(effective)
+            val tmp = File(context.cacheDir, "library_cache_v1.json.tmp")
+            tmp.writeText(arr.toString())
+            tmp.renameTo(snapshotFile)
         }
+    }
 
     private fun scanStorageRoots(
         showHiddenFiles: Boolean,
         seenPaths: MutableSet<String>,
+        resumeMap: Map<String, Long>,
         out: MutableList<VideoItem>
     ) {
         val roots = linkedSetOf<File>()
@@ -192,7 +360,7 @@ class MediaRepository(
         }
         for (root in roots) {
             if (root.exists() && root.isDirectory && root.canRead()) {
-                walkDirectory(root, depth = 6, showHiddenFiles = showHiddenFiles, seenPaths = seenPaths, out = out)
+                walkDirectory(root, depth = 6, showHiddenFiles = showHiddenFiles, seenPaths = seenPaths, resumeMap = resumeMap, out = out)
             }
         }
     }
@@ -202,11 +370,17 @@ class MediaRepository(
         depth: Int,
         showHiddenFiles: Boolean,
         seenPaths: MutableSet<String>,
+        resumeMap: Map<String, Long>,
         out: MutableList<VideoItem>
     ) {
         if (out.size >= 4000) return
         val children = dir.listFiles() ?: return
         if (!showHiddenFiles && children.any { it.name == ".nomedia" }) return
+
+        var subMap: Map<String, Uri>? = null
+        val dirPath = dir.absolutePath
+        val dirName = dir.name.ifBlank { "Storage" }
+
         for (child in children) {
             if (out.size >= 4000) return
             val name = child.name
@@ -215,29 +389,32 @@ class MediaRepository(
                 val lower = name.lowercase()
                 if (lower == "android" && dir.parentFile?.parentFile == null) continue
                 if (depth > 0 && lower != "cache" && lower != "thumbnails") {
-                    walkDirectory(child, depth - 1, showHiddenFiles, seenPaths, out)
+                    walkDirectory(child, depth - 1, showHiddenFiles, seenPaths, resumeMap, out)
                 }
             } else if (child.isFile && child.extension.lowercase() in videoExtensions) {
-                val key = canonicalKey(child)
+                val key = normalizePath(child)
                 if (seenPaths.add(key)) {
+                    if (subMap == null) {
+                        subMap = buildSubtitleMap(children)
+                    }
                     val uri = Uri.fromFile(child)
-                    val parent = child.parentFile
+                    val base = child.nameWithoutExtension
                     out.add(
                         VideoItem(
                             id = key.hashCode().toLong(),
-                            title = child.nameWithoutExtension.ifBlank { name },
+                            title = base.ifBlank { name },
                             displayName = name,
                             uri = uri,
-                            folderName = parent?.name?.ifBlank { "Storage" } ?: "Storage",
-                            folderPath = parent?.absolutePath ?: "",
+                            folderName = dirName,
+                            folderPath = dirPath,
                             durationMs = 0L,
                             sizeBytes = child.length().coerceAtLeast(0L),
                             width = 0,
                             height = 0,
                             dateModifiedSec = child.lastModified() / 1000L,
                             mimeType = "video/*",
-                            subtitleUri = findMatchingSubtitle(child.absolutePath),
-                            resumePositionMs = settingsRepository.getResumePosition(uri.toString())
+                            subtitleUri = subMap[base],
+                            resumePositionMs = resumeMap[uri.toString()] ?: 0L
                         )
                     )
                 }
@@ -245,14 +422,22 @@ class MediaRepository(
         }
     }
 
-    private fun canonicalKey(file: File): String =
-        runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+    private fun normalizePath(file: File): String = file.absolutePath.trimEnd('/')
+
+    suspend fun filterExistingCustomFolders(rawFolders: Set<String>): Set<String> = withContext(Dispatchers.IO) {
+        if (rawFolders.isEmpty()) return@withContext emptySet()
+        rawFolders.mapNotNull { raw ->
+            val dir = File(raw)
+            if (dir.exists() && dir.isDirectory) dir.absolutePath else null
+        }.toSet()
+    }
 
     fun groupIntoFolders(
         videos: List<VideoItem>,
         sortOrder: SortOrder = SortOrder.DATE,
         sortReversed: Boolean = false,
-        customFolders: Set<String> = emptySet()
+        customFolders: Set<String> = emptySet(),
+        verifyCustomFolders: Boolean = true
     ): List<VideoFolder> {
         val grouped = LinkedHashMap<String, MutableList<VideoItem>>()
         videos.forEach { v ->
@@ -260,9 +445,13 @@ class MediaRepository(
             grouped.getOrPut(key) { mutableListOf() }.add(v)
         }
         customFolders.forEach { raw ->
-            val dir = File(raw)
-            if (dir.exists() && dir.isDirectory) {
-                grouped.putIfAbsent(dir.absolutePath, mutableListOf())
+            if (!verifyCustomFolders) {
+                grouped.putIfAbsent(raw, mutableListOf())
+            } else {
+                val dir = File(raw)
+                if (dir.exists() && dir.isDirectory) {
+                    grouped.putIfAbsent(dir.absolutePath, mutableListOf())
+                }
             }
         }
         val folders = grouped.map { (key, list) ->
@@ -394,17 +583,46 @@ class MediaRepository(
         return clean.ifBlank { "/storage/emulated/0" }
     }
 
-    private fun findMatchingSubtitle(videoPath: String): Uri? {
-        val videoFile = File(videoPath)
-        val base = videoFile.nameWithoutExtension
-        val parent = videoFile.parentFile ?: return null
-        for (ext in subtitleExtensions) {
-            val candidate = File(parent, "$base.$ext")
-            if (candidate.exists() && candidate.canRead()) {
-                return Uri.fromFile(candidate)
+    private fun findMatchingSubtitleCached(
+        folderPath: String,
+        videoDisplayName: String,
+        cache: MutableMap<String, Map<String, Uri>>
+    ): Uri? {
+        if (folderPath.isEmpty()) return null
+        val subMap = cache.getOrPut(folderPath) {
+            val dir = File(folderPath)
+            val children = dir.listFiles() ?: return@getOrPut emptyMap()
+            buildSubtitleMap(children)
+        }
+        if (subMap.isEmpty()) return null
+        val dotIdx = videoDisplayName.lastIndexOf('.')
+        val base = if (dotIdx > 0) videoDisplayName.substring(0, dotIdx) else videoDisplayName
+        return subMap[base]
+    }
+
+    private fun buildSubtitleMap(children: Array<File>): Map<String, Uri> {
+        var bestByBase: HashMap<String, Pair<Int, File>>? = null
+        for (file in children) {
+            if (!file.isFile) continue
+            val name = file.name
+            val dotIdx = name.lastIndexOf('.')
+            if (dotIdx <= 0 || dotIdx == name.length - 1) continue
+            val ext = name.substring(dotIdx + 1).lowercase()
+            if (ext !in subtitleExtensionSet) continue
+            val priority = subtitleExtensions.indexOf(ext)
+            val base = name.substring(0, dotIdx)
+            val map = bestByBase ?: HashMap<String, Pair<Int, File>>().also { bestByBase = it }
+            val prev = map[base]
+            if (prev == null || priority < prev.first) {
+                map[base] = priority to file
             }
         }
-        return null
+        val map = bestByBase ?: return emptyMap()
+        val result = HashMap<String, Uri>(map.size)
+        for ((base, pair) in map) {
+            result[base] = Uri.fromFile(pair.second)
+        }
+        return result
     }
 
     companion object {

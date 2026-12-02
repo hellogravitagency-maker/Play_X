@@ -27,6 +27,20 @@ object DemoVideoGenerator {
     private const val VIDEO_FILE_NAME = "PlayX_Showcase_720p_v2.mp4"
     private const val SUB_FILE_NAME = "PlayX_Showcase_720p.srt"
 
+    fun getExistingDemoMedia(context: Context): Pair<File, File>? {
+        val dir = File(context.filesDir, "samples")
+        val videoFile = File(dir, VIDEO_FILE_NAME)
+        if (!videoFile.exists() || videoFile.length() <= 8_192L) return null
+        val srtFile = File(dir, SUB_FILE_NAME)
+        if (!srtFile.exists() || srtFile.length() == 0L) {
+            runCatching {
+                dir.mkdirs()
+                writeSampleSrt(srtFile)
+            }
+        }
+        return videoFile to srtFile
+    }
+
     suspend fun ensureDemoMediaExists(context: Context): Pair<File, File>? = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "samples").apply { mkdirs() }
         File(dir, OLD_VIDEO_FILE_NAME).delete()

@@ -24,10 +24,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * Persists player tuner preferences, gesture flags, subtitle styling, favorites, and per-video resume state.
  */
 class SettingsRepository(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("playx_preferences", Context.MODE_PRIVATE)
-    private val resumePrefs: SharedPreferences =
-        context.getSharedPreferences("playx_resume_positions", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("playx_preferences", Context.MODE_PRIVATE)
+    private val resumePrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("playx_resume_positions", Context.MODE_PRIVATE)
+    }
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<PlayerSettings> = _settings.asStateFlow()
@@ -223,6 +225,18 @@ class SettingsRepository(context: Context) {
     }
 
     fun getResumePosition(uriKey: String): Long = resumePrefs.getLong(uriKey, 0L)
+
+    fun getAllResumePositions(): Map<String, Long> {
+        val raw = resumePrefs.all
+        if (raw.isEmpty()) return emptyMap()
+        val out = HashMap<String, Long>(raw.size)
+        for ((k, v) in raw) {
+            if (v is Long && v > 0L) {
+                out[k] = v
+            }
+        }
+        return out
+    }
 
     companion object {
         /**
