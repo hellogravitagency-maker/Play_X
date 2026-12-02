@@ -60,6 +60,7 @@ import com.playx.player.model.AspectMode
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.LockTarget
 import com.playx.player.model.LoopMode
+import com.playx.player.model.ScreenOrientationMode
 import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
@@ -190,6 +191,7 @@ class PlayerActivity : ComponentActivity() {
                 var activeSleepMinutes by remember { mutableStateOf<Int?>(null) }
                 var sleepFinishPending by remember { mutableStateOf(false) }
                 var videoRotationDeg by remember { mutableIntStateOf(0) }
+                var screenOrientationMode by remember { mutableStateOf(ScreenOrientationMode.AUTO) }
                 var mirrorHorizontal by remember { mutableStateOf(false) }
                 var flipVertical by remember { mutableStateOf(false) }
                 var videoTrackOff by remember { mutableStateOf(false) }
@@ -425,10 +427,20 @@ class PlayerActivity : ComponentActivity() {
                 fun applyVolumePercent(pct: Int) {
                     val clamped = pct.coerceIn(0, 200)
                     volumePercent = clamped
+                    if (muted && clamped > 0) muted = false
                     val sysPct = clamped.coerceAtMost(100)
                     val targetStreamVol = ((sysPct / 100f) * maxSysVol).toInt().coerceIn(0, maxSysVol)
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStreamVol, 0)
                     audioDsp.setSoftwareBoostPercent(clamped)
+                }
+
+                fun applyScreenOrientation(mode: ScreenOrientationMode) {
+                    screenOrientationMode = mode
+                    requestedOrientation = when (mode) {
+                        ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    }
                 }
 
                 fun selectTrack(opt: TrackOption) {
@@ -481,6 +493,7 @@ class PlayerActivity : ComponentActivity() {
                     activeSubtitleText = activeCueText,
                     abLoop = abLoop,
                     sleepTimerRemainingSec = sleepTimerRemainingSec,
+                    screenOrientationMode = screenOrientationMode,
                     videoRotationDeg = videoRotationDeg,
                     mirrorHorizontal = mirrorHorizontal,
                     flipVertical = flipVertical,
@@ -552,10 +565,10 @@ class PlayerActivity : ComponentActivity() {
                     },
                     onLockChanged = { locked ->
                         if ((settings.lockTarget and LockTarget.ROTATION) != 0) {
-                            requestedOrientation = if (locked) {
-                                ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                            if (locked) {
+                                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
                             } else {
-                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                applyScreenOrientation(screenOrientationMode)
                             }
                         }
                     },
@@ -578,6 +591,27 @@ class PlayerActivity : ComponentActivity() {
                     onToggleFlipVertical = { flipVertical = !flipVertical },
                     onToggleVideoTrackOff = { videoTrackOff = !videoTrackOff },
                     onRotateVideo = { videoRotationDeg = (videoRotationDeg + 90) % 360 },
+                    onToggleScreenOrientation = {
+                        val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        val next = if (isLand) ScreenOrientationMode.PORTRAIT else ScreenOrientationMode.LANDSCAPE
+                        applyScreenOrientation(next)
+                        next
+                    },
+                    onCycleScreenOrientation = {
+                        val all = ScreenOrientationMode.entries
+                        val next = all[(all.indexOf(screenOrientationMode) + 1) % all.size]
+                        applyScreenOrientation(next)
+                        next
+                    },
+                    onCycleSleepTimer = {
+                        val steps = listOf(null, 15, 30, 45, 60)
+                        val curIdx = steps.indexOf(activeSleepMinutes)
+                        val nextMins = steps[(curIdx + 1) % steps.size]
+                        activeSleepMinutes = nextMins
+                        sleepFinishPending = false
+                        sleepTimerRemainingSec = nextMins?.times(60)
+                        nextMins
+                    },
                     onCycleLoop = {
                         val all = LoopMode.entries
                         val next = all[(all.indexOf(settings.loopMode) + 1) % all.size]

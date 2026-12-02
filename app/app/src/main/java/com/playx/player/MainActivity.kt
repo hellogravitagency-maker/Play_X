@@ -45,6 +45,7 @@ import com.playx.player.ui.screens.LibraryScreen
 import com.playx.player.ui.screens.SettingsScreen
 import com.playx.player.ui.theme.GravitIsDark
 import com.playx.player.ui.theme.PlayXTheme
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -58,8 +59,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
-        settingsRepository = SettingsRepository(this)
-        mediaRepository = MediaRepository(this, settingsRepository)
+        settingsRepository = SettingsRepository(applicationContext)
+        mediaRepository = MediaRepository(applicationContext, settingsRepository)
 
         val requiredPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_VIDEO
@@ -74,13 +75,17 @@ class MainActivity : ComponentActivity() {
                 reduceMotionOverride = settings.reduceMotion
             ) {
                 val isDark = GravitIsDark
+                var appliedBarDark by remember { mutableStateOf(true) }
                 LaunchedEffect(isDark) {
-                    val style = if (isDark) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    if (isDark != appliedBarDark) {
+                        appliedBarDark = isDark
+                        val style = if (isDark) {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        }
+                        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                     }
-                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 }
                 val scope = rememberCoroutineScope()
                 val reduceMotion = rememberReduceMotion()
@@ -92,6 +97,8 @@ class MainActivity : ComponentActivity() {
                 }
                 var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
                 var isLoading by remember { mutableStateOf(true) }
+                var verifiedCustomFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
+                var refreshJob by remember { mutableStateOf<Job?>(null) }
                 var showSettingsScreen by remember { mutableStateOf(false) }
                 var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
 
@@ -100,10 +107,27 @@ class MainActivity : ComponentActivity() {
                     showHidden: Boolean = settings.showHiddenFiles,
                     reversed: Boolean = settings.sortReversed
                 ) {
-                    scope.launch {
-                        isLoading = true
-                        videos = mediaRepository.loadLibrary(order, showHidden, reversed)
+                    refreshJob?.cancel()
+                    refreshJob = scope.launch {
+                        if (videos.isEmpty()) {
+                            val cached = mediaRepository.loadCachedSnapshot(order, reversed)
+                            if (cached.isNotEmpty()) {
+                                videos = cached
+                                isLoading = false
+                            } else {
+                                isLoading = true
+                            }
+                        }
+                        val fast = mediaRepository.loadLibraryFast(order, showHidden, reversed)
+                        if (fast != videos || isLoading) {
+                            videos = fast
+                        }
                         isLoading = false
+
+                        val supplemented = mediaRepository.loadLibrarySupplement(fast, order, showHidden, reversed)
+                        if (supplemented != null && supplemented != videos) {
+                            videos = supplemented
+                        }
                     }
                 }
 
@@ -136,12 +160,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(settings.customFolders) {
+                    verifiedCustomFolders = mediaRepository.filterExistingCustomFolders(settings.customFolders)
+                }
+
                 LaunchedEffect(settings.showHiddenFiles, settings.sortOrder, settings.sortReversed) {
                     refreshLibrary(settings.sortOrder, settings.showHiddenFiles, settings.sortReversed)
                 }
 
-                val folders = remember(videos, settings.sortOrder, settings.sortReversed, settings.customFolders) {
-                    mediaRepository.groupIntoFolders(videos, settings.sortOrder, settings.sortReversed, settings.customFolders)
+                val folders = remember(videos, settings.sortOrder, settings.sortReversed, verifiedCustomFolders) {
+                    mediaRepository.groupIntoFolders(
+                        videos = videos,
+                        sortOrder = settings.sortOrder,
+                        sortReversed = settings.sortReversed,
+                        customFolders = verifiedCustomFolders,
+                        verifyCustomFolders = false
+                    )
                 }
                 val volumes = remember(videos) {
                     mediaRepository.groupIntoVolumes(videos)
