@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,27 +42,40 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -113,6 +127,7 @@ import com.playx.player.model.DecoderMode
 import com.playx.player.model.GestureFlags
 import com.playx.player.model.LoopMode
 import com.playx.player.model.PlayerSettings
+import com.playx.player.model.ScreenOrientationMode
 import com.playx.player.model.SubtitleAlignment
 import com.playx.player.model.VideoBookmark
 import com.playx.player.player.GestureEngine
@@ -162,6 +177,7 @@ fun PlayerScreen(
     activeSubtitleText: String?,
     abLoop: ABLoopState,
     sleepTimerRemainingSec: Int?,
+    screenOrientationMode: ScreenOrientationMode = ScreenOrientationMode.AUTO,
     videoRotationDeg: Int,
     mirrorHorizontal: Boolean,
     flipVertical: Boolean = false,
@@ -197,6 +213,9 @@ fun PlayerScreen(
     onToggleFlipVertical: () -> Unit = {},
     onToggleVideoTrackOff: () -> Unit = {},
     onRotateVideo: () -> Unit = {},
+    onToggleScreenOrientation: () -> ScreenOrientationMode = { ScreenOrientationMode.AUTO },
+    onCycleScreenOrientation: () -> ScreenOrientationMode = { ScreenOrientationMode.AUTO },
+    onCycleSleepTimer: () -> Int? = { null },
     onCycleLoop: () -> Unit = {},
     onToggleShuffle: () -> Unit = {},
     onToggleAbRepeat: () -> Unit = {},
@@ -222,7 +241,19 @@ fun PlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
     var showQuickTools by remember { mutableStateOf(false) }
+    var showSpeedPicker by remember { mutableStateOf(false) }
+    var modeToastText by remember { mutableStateOf<String?>(null) }
+    var modeToastJob by remember { mutableStateOf<Job?>(null) }
     var containerSize by remember { mutableStateOf(IntSize(1920, 1080)) }
+
+    fun showModeToast(msg: String) {
+        modeToastText = msg
+        modeToastJob?.cancel()
+        modeToastJob = scope.launch {
+            delay(1200L)
+            modeToastText = null
+        }
+    }
 
     var targetZoomScale by remember { mutableFloatStateOf(1f) }
     val animatedZoomScale by animateFloatAsState(
@@ -250,14 +281,16 @@ fun PlayerScreen(
     var tapFeedbackCumulativeSec by remember { mutableIntStateOf(0) }
     var tapFeedbackJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(controlsVisible, isPlaying, activeMode, isScrubbingBar, showQuickTools, settings.autoHideDelayMs) {
+    LaunchedEffect(controlsVisible, isPlaying, activeMode, isScrubbingBar, showQuickTools, showSpeedPicker, settings.autoHideDelayMs) {
         if (!controlsVisible || isLocked) {
             showQuickTools = false
+            showSpeedPicker = false
         }
-        if (controlsVisible && isPlaying && activeMode == ActiveGestureMode.NONE && !isScrubbingBar && !showQuickTools) {
+        if (controlsVisible && isPlaying && activeMode == ActiveGestureMode.NONE && !isScrubbingBar && !showQuickTools && !showSpeedPicker) {
             delay(settings.autoHideDelayMs.toLong().coerceAtLeast(1000L))
             controlsVisible = false
             showQuickTools = false
+            showSpeedPicker = false
         }
     }
 
@@ -496,8 +529,9 @@ fun PlayerScreen(
                                             singleTapJob = scope.launch {
                                                 delay(GestureEngine.DOUBLE_TAP_WINDOW_MS)
                                                 if (!doubleTapTriggered) {
-                                                    if (showQuickTools) {
+                                                    if (showQuickTools || showSpeedPicker) {
                                                         showQuickTools = false
+                                                        showSpeedPicker = false
                                                     } else {
                                                         controlsVisible = !controlsVisible
                                                     }
@@ -801,6 +835,32 @@ fun PlayerScreen(
 
         // 5. GRAVIT Glass Gesture Feedback HUDs
         if (!isInPipMode) {
+            AnimatedVisibility(
+                visible = modeToastText != null && activeMode == ActiveGestureMode.NONE,
+                enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
+                exit = fadeOut(GravitMotion.adaptiveSpring(reduceMotion)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(top = if (controlsVisible && !isLocked) 76.dp else 18.dp)
+            ) {
+                GravitGlassSurface(
+                    shape = CircleShape,
+                    fillColor = CinemaGlass,
+                    borderColor = CinemaBorder
+                ) {
+                    Text(
+                        text = modeToastText.orEmpty(),
+                        style = GravitMotion.TabularStyle,
+                        color = CinemaInk,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
             subtitleSizeHudSp?.let { sp ->
                 GravitGlassSurface(
                     shape = CircleShape,
@@ -1011,7 +1071,7 @@ fun PlayerScreen(
             }
         }
 
-        // 7. GRAVIT × Apple Cinema Floating HUD (Top Toolbar + Centered Controls + Custom Timeline + Bottom Dock)
+        // 7. MX-Inspired Clean Monochrome Floating HUD (Top Toolbar + Center Transport + Contextual Pills + Bottom Dock)
         AnimatedVisibility(
             visible = controlsVisible && !isLocked && !isInPipMode,
             enter = if (reduceMotion) fadeIn(snap()) else fadeIn(GravitMotion.uiSpring()),
@@ -1026,7 +1086,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(148.dp)
+                        .height(140.dp)
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
@@ -1037,24 +1097,27 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(218.dp)
+                        .height(210.dp)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))
                             )
                         )
                 )
 
-                // Scrim behind Quick Controls Popover to prevent underlying video text bleed-through
-                if (showQuickTools) {
+                // Scrim behind Quick Controls Popover
+                if (showQuickTools || showSpeedPicker) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.48f))
+                            .background(Color.Black.copy(alpha = if (showQuickTools) 0.46f else 0.18f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
-                            ) { showQuickTools = false }
+                            ) {
+                                showQuickTools = false
+                                showSpeedPicker = false
+                            }
                     )
                 }
 
@@ -1103,11 +1166,24 @@ fun PlayerScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (abLoop.isActive || muted || backgroundPlayEnabled || sleepTimerRemainingSec != null || abs(targetZoomScale - 1f) > 0.02f) {
+                                val hasStatus = abLoop.isActive || muted || backgroundPlayEnabled ||
+                                    sleepTimerRemainingSec != null || videoRotationDeg != 0 ||
+                                    screenOrientationMode != ScreenOrientationMode.AUTO ||
+                                    abs(targetZoomScale - 1f) > 0.02f || abs(playbackSpeed - 1f) > 0.01f
+                                if (hasStatus) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (abs(playbackSpeed - 1f) > 0.01f) {
+                                            Text(String.format("%.2gx", playbackSpeed), style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInk)
+                                        }
+                                        if (screenOrientationMode != ScreenOrientationMode.AUTO) {
+                                            Text(screenOrientationMode.label.uppercase(), style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInkMuted)
+                                        }
+                                        if (videoRotationDeg != 0) {
+                                            Text("${videoRotationDeg}°", style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInkMuted)
+                                        }
                                         if (abLoop.isActive) Text("A-B", style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInk)
                                         if (muted) Text("MUTED", style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInk)
-                                        if (backgroundPlayEnabled) Text("BG AUDIO", style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInkMuted)
+                                        if (backgroundPlayEnabled) Text("BG", style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInkMuted)
                                         if (abs(targetZoomScale - 1f) > 0.02f) {
                                             Text("${(targetZoomScale * 100).roundToInt()}%", style = GravitMonoStyle, fontSize = 10.sp, color = CinemaInkMuted)
                                         }
@@ -1126,7 +1202,12 @@ fun PlayerScreen(
                             GravitHudPill(
                                 text = decoderMode.label,
                                 tint = CinemaInk,
-                                onClick = onCycleDecoder
+                                onClick = {
+                                    onCycleDecoder()
+                                    val all = DecoderMode.entries
+                                    val next = all[(all.indexOf(decoderMode) + 1) % all.size]
+                                    showModeToast("Decoder · ${next.label}")
+                                }
                             )
                             Spacer(Modifier.width(2.dp))
                             GravitHudIconButton(
@@ -1134,6 +1215,7 @@ fun PlayerScreen(
                                 contentDescription = "Equalizer",
                                 onClick = {
                                     showQuickTools = false
+                                    showSpeedPicker = false
                                     onOpenAudioSheet()
                                 },
                                 buttonSize = topBtnSize,
@@ -1144,6 +1226,7 @@ fun PlayerScreen(
                                 contentDescription = "Subtitles",
                                 onClick = {
                                     showQuickTools = false
+                                    showSpeedPicker = false
                                     onOpenSubtitleSheet()
                                 },
                                 buttonSize = topBtnSize,
@@ -1155,17 +1238,8 @@ fun PlayerScreen(
                                     contentDescription = "Queue & Bookmarks",
                                     onClick = {
                                         showQuickTools = false
+                                        showSpeedPicker = false
                                         onOpenQueueSheet()
-                                    },
-                                    buttonSize = topBtnSize,
-                                    iconSize = topIconSize
-                                )
-                                GravitHudIconButton(
-                                    icon = Icons.Default.PictureInPictureAlt,
-                                    contentDescription = "Picture-in-Picture",
-                                    onClick = {
-                                        showQuickTools = false
-                                        onEnterPip()
                                     },
                                     buttonSize = topBtnSize,
                                     iconSize = topIconSize
@@ -1175,6 +1249,7 @@ fun PlayerScreen(
                                     contentDescription = "Properties",
                                     onClick = {
                                         showQuickTools = false
+                                        showSpeedPicker = false
                                         onOpenMediaInfo()
                                     },
                                     buttonSize = topBtnSize,
@@ -1196,8 +1271,11 @@ fun PlayerScreen(
                             ) {
                                 GravitHudIconButton(
                                     icon = Icons.Default.Tune,
-                                    contentDescription = "Player Controls & Settings",
-                                    onClick = { showQuickTools = !showQuickTools },
+                                    contentDescription = "Controls & Menu",
+                                    onClick = {
+                                        showSpeedPicker = false
+                                        showQuickTools = !showQuickTools
+                                    },
                                     buttonSize = topBtnSize,
                                     iconSize = topIconSize
                                 )
@@ -1205,7 +1283,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Collapsible Organized Player Hub Popover (keeps video center & upper frame uncluttered)
+                    // Clean Categorized Quick Controls Popover
                     AnimatedVisibility(
                         visible = showQuickTools,
                         enter = if (reduceMotion) fadeIn(snap()) else scaleIn(
@@ -1221,13 +1299,13 @@ fun PlayerScreen(
                             shape = RoundedCornerShape(22.dp),
                             fillColor = Color(0xF5111116),
                             borderColor = CinemaBorder,
-                            modifier = Modifier.widthIn(max = 356.dp)
+                            modifier = Modifier.widthIn(max = 368.dp)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1235,7 +1313,7 @@ fun PlayerScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "PLAYER CONTROLS",
+                                        text = "CONTROLS",
                                         style = GravitMonoStyle,
                                         fontSize = 10.5.sp,
                                         color = CinemaInkMuted
@@ -1247,7 +1325,7 @@ fun PlayerScreen(
                                         GravitHudPill(text = "-1f", tint = CinemaInk, onClick = { onStepFrame(-1) })
                                         GravitHudPill(text = "+1f", tint = CinemaInk, onClick = { onStepFrame(1) })
                                         GravitHudPill(
-                                            text = "Settings",
+                                            text = "All Settings",
                                             tint = CinemaInk,
                                             onClick = {
                                                 showQuickTools = false
@@ -1257,85 +1335,148 @@ fun PlayerScreen(
                                     }
                                 }
 
-                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(CinemaBorder))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(CinemaBorderSubtle))
 
-                                Text("PLAYBACK", style = GravitMonoStyle, fontSize = 9.5.sp, color = CinemaInkMuted)
+                                Text("SCREEN & PICTURE", style = GravitMonoStyle, fontSize = 9.5.sp, color = CinemaInkMuted)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    QuickToolTile(if (muted) "Unmute" else "Mute", muted, Modifier.weight(1f), onToggleMute)
                                     QuickToolTile(
-                                        if (abLoop.isActive) "A-B ✓" else if (abLoop.pointAMs != null) "A → B" else "A-B",
-                                        abLoop.pointAMs != null,
-                                        Modifier.weight(1f),
-                                        onToggleAbRepeat
+                                        label = screenOrientationMode.label,
+                                        active = screenOrientationMode != ScreenOrientationMode.AUTO,
+                                        icon = Icons.Default.ScreenRotation,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        val next = onCycleScreenOrientation()
+                                        showModeToast("Screen · ${next.label}")
+                                    }
+                                    QuickToolTile(
+                                        label = if (videoRotationDeg != 0) "${videoRotationDeg}°" else "Rotate",
+                                        active = videoRotationDeg != 0,
+                                        icon = Icons.Default.RotateRight,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        val nextDeg = (videoRotationDeg + 90) % 360
+                                        onRotateVideo()
+                                        showModeToast("Video · ${nextDeg}°")
+                                    }
+                                    QuickToolTile(
+                                        label = "Mirror",
+                                        active = mirrorHorizontal,
+                                        icon = Icons.Default.Flip,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleMirror
                                     )
                                     QuickToolTile(
-                                        when (settings.loopMode) {
+                                        label = "Flip V",
+                                        active = flipVertical,
+                                        icon = Icons.Default.Flip,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleFlipVertical
+                                    )
+                                    QuickToolTile(
+                                        label = "Night",
+                                        active = settings.nightModeEnabled,
+                                        icon = Icons.Default.NightsStay,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleNightMode
+                                    )
+                                }
+
+                                Text("PLAYBACK & TIMING", style = GravitMonoStyle, fontSize = 9.5.sp, color = CinemaInkMuted)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    QuickToolTile(
+                                        label = if (abLoop.isActive) "A-B ✓" else if (abLoop.pointAMs != null) "A → B" else "A-B",
+                                        active = abLoop.pointAMs != null,
+                                        icon = Icons.Default.Repeat,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleAbRepeat
+                                    )
+                                    QuickToolTile(
+                                        label = when (settings.loopMode) {
                                             LoopMode.OFF -> "Loop"
                                             LoopMode.ONE -> "Loop 1"
                                             LoopMode.ALL -> "Loop All"
                                         },
-                                        settings.loopMode != LoopMode.OFF,
-                                        Modifier.weight(1f),
-                                        onCycleLoop
+                                        active = settings.loopMode != LoopMode.OFF,
+                                        icon = Icons.Default.Repeat,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onCycleLoop
                                     )
-                                    QuickToolTile("Shuffle", settings.shuffleEnabled, Modifier.weight(1f), onToggleShuffle)
-                                }
-
-                                Text("PICTURE & AUDIO", style = GravitMonoStyle, fontSize = 9.5.sp, color = CinemaInkMuted)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    QuickToolTile("Night", settings.nightModeEnabled, Modifier.weight(1f), onToggleNightMode)
                                     QuickToolTile(
-                                        if (videoRotationDeg != 0) "${videoRotationDeg}°" else "Rotate",
-                                        videoRotationDeg != 0,
-                                        Modifier.weight(1f),
-                                        onRotateVideo
+                                        label = "Shuffle",
+                                        active = settings.shuffleEnabled,
+                                        icon = Icons.Default.Shuffle,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleShuffle
                                     )
-                                    QuickToolTile("Mirror", mirrorHorizontal, Modifier.weight(1f), onToggleMirror)
-                                    QuickToolTile("Flip V", flipVertical, Modifier.weight(1f), onToggleFlipVertical)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    QuickToolTile("BG Audio", backgroundPlayEnabled, Modifier.weight(1f), onToggleBackgroundPlay)
                                     QuickToolTile(
-                                        if (videoTrackOff) "Video On" else "Audio Only",
-                                        videoTrackOff,
-                                        Modifier.weight(1f),
-                                        onToggleVideoTrackOff
-                                    )
-                                }
-
-                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(CinemaBorder))
-
-                                Text("VIEW & CAPTURE", style = GravitMonoStyle, fontSize = 9.5.sp, color = CinemaInkMuted)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    QuickToolTile("Queue", false, Modifier.weight(1f)) {
-                                        showQuickTools = false
-                                        onOpenQueueSheet()
+                                        label = if (sleepTimerRemainingSec != null) "${(sleepTimerRemainingSec + 59) / 60}m" else "Sleep",
+                                        active = sleepTimerRemainingSec != null,
+                                        icon = Icons.Default.Timer,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        val mins = onCycleSleepTimer()
+                                        showModeToast(if (mins != null) "Sleep · ${mins}m" else "Sleep · Off")
                                     }
-                                    QuickToolTile("PiP", false, Modifier.weight(1f)) {
-                                        showQuickTools = false
-                                        onEnterPip()
-                                    }
-                                    QuickToolTile("+Mark", false, Modifier.weight(1f)) {
-                                        showQuickTools = false
-                                        onAddBookmark()
-                                    }
-                                    QuickToolTile("Shot", false, Modifier.weight(1f)) {
+                                    QuickToolTile(
+                                        label = "Shot",
+                                        active = false,
+                                        icon = Icons.Default.CameraAlt,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
                                         showQuickTools = false
                                         onCaptureSnapshot()
                                     }
-                                    QuickToolTile("Info", false, Modifier.weight(1f)) {
+                                }
+
+                                Text("AUDIO & LIBRARY", style = GravitMonoStyle, fontSize = 9.5.sp, color = CinemaInkMuted)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    QuickToolTile(
+                                        label = "BG Play",
+                                        active = backgroundPlayEnabled,
+                                        icon = Icons.Default.MusicNote,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleBackgroundPlay
+                                    )
+                                    QuickToolTile(
+                                        label = if (videoTrackOff) "Video On" else "Audio Only",
+                                        active = videoTrackOff,
+                                        icon = Icons.Default.MusicNote,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleVideoTrackOff
+                                    )
+                                    QuickToolTile(
+                                        label = "+Mark",
+                                        active = false,
+                                        icon = Icons.Default.BookmarkAdd,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        showQuickTools = false
+                                        onAddBookmark()
+                                    }
+                                    QuickToolTile(
+                                        label = "Queue",
+                                        active = false,
+                                        icon = Icons.AutoMirrored.Filled.QueueMusic,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        showQuickTools = false
+                                        onOpenQueueSheet()
+                                    }
+                                    QuickToolTile(
+                                        label = "Info",
+                                        active = false,
+                                        icon = Icons.Default.Info,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
                                         showQuickTools = false
                                         onOpenMediaInfo()
                                     }
@@ -1345,7 +1486,91 @@ fun PlayerScreen(
                     }
                 }
 
-                // Bottom Timeline & Primary Transport Dock (center video stays completely clear)
+                // MX-Style Center Transport Controls (clean, floating over center video)
+                if (activeMode == ActiveGestureMode.NONE && !showQuickTools) {
+                    val centerSideSize = if (wideHud) 48.dp else 44.dp
+                    val centerSkipSize = if (wideHud) 44.dp else 40.dp
+                    val centerPlaySize = if (wideHud) 68.dp else 62.dp
+
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (wideHud) 20.dp else 14.dp)
+                    ) {
+                        if (hasPrev) {
+                            GravitGlassSurface(
+                                shape = CircleShape,
+                                fillColor = Color(0x9E121214),
+                                borderColor = CinemaBorder
+                            ) {
+                                GravitHudIconButton(
+                                    icon = Icons.Default.SkipPrevious,
+                                    contentDescription = "Previous Video",
+                                    onClick = onPrevVideo,
+                                    buttonSize = centerSkipSize,
+                                    iconSize = 22.dp
+                                )
+                            }
+                        }
+                        GravitGlassSurface(
+                            shape = CircleShape,
+                            fillColor = Color(0x9E121214),
+                            borderColor = CinemaBorder
+                        ) {
+                            GravitHudIconButton(
+                                icon = Icons.Default.FastRewind,
+                                contentDescription = "Rewind",
+                                onClick = { onSeekBy(-settings.doubleTapSeekSeconds * 1000L) },
+                                buttonSize = centerSideSize,
+                                iconSize = 24.dp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(centerPlaySize)
+                                .clip(CircleShape)
+                                .background(CinemaInk)
+                                .gravitPressScale(pressedScale = 0.90f, enableHaptic = true, onClick = onTogglePlayPause),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AppleAnimatedPlayPauseIcon(
+                                isPlaying = isPlaying,
+                                tint = Color.Black,
+                                modifier = Modifier.size(if (wideHud) 34.dp else 30.dp)
+                            )
+                        }
+                        GravitGlassSurface(
+                            shape = CircleShape,
+                            fillColor = Color(0x9E121214),
+                            borderColor = CinemaBorder
+                        ) {
+                            GravitHudIconButton(
+                                icon = Icons.Default.FastForward,
+                                contentDescription = "Forward",
+                                onClick = { onSeekBy(settings.doubleTapSeekSeconds * 1000L) },
+                                buttonSize = centerSideSize,
+                                iconSize = 24.dp
+                            )
+                        }
+                        if (hasNext) {
+                            GravitGlassSurface(
+                                shape = CircleShape,
+                                fillColor = Color(0x9E121214),
+                                borderColor = CinemaBorder
+                            ) {
+                                GravitHudIconButton(
+                                    icon = Icons.Default.SkipNext,
+                                    contentDescription = "Next Video",
+                                    onClick = onNextVideo,
+                                    buttonSize = centerSkipSize,
+                                    iconSize = 22.dp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Timeline & MX-Style Action Bar
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1355,8 +1580,92 @@ fun PlayerScreen(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // Inline Playback Speed Picker Pill
+                    AnimatedVisibility(
+                        visible = showSpeedPicker,
+                        enter = if (reduceMotion) fadeIn(snap()) else scaleIn(initialScale = 0.94f, animationSpec = GravitMotion.microSpring()) + fadeIn(),
+                        exit = fadeOut(GravitMotion.adaptiveSpring(reduceMotion)),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        GravitGlassSurface(
+                            shape = CircleShape,
+                            fillColor = Color(0xF2121214),
+                            borderColor = CinemaBorder
+                        ) {
+                            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
+                            Row(
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                GravitHudIconButton(
+                                    icon = Icons.Default.Remove,
+                                    contentDescription = "Slower",
+                                    onClick = { onChangeSpeed((playbackSpeed - 0.05f).coerceAtLeast(GestureEngine.MIN_SPEED)) },
+                                    buttonSize = 28.dp,
+                                    iconSize = 15.dp
+                                )
+                                speeds.forEach { spd ->
+                                    val selected = abs(playbackSpeed - spd) < 0.02f
+                                    GravitHudPill(
+                                        text = if (spd == 1.0f) "1x" else "${spd}x",
+                                        tint = if (selected) Color.Black else CinemaInk,
+                                        active = selected,
+                                        onClick = {
+                                            onChangeSpeed(spd)
+                                            showSpeedPicker = false
+                                        }
+                                    )
+                                }
+                                GravitHudIconButton(
+                                    icon = Icons.Default.Add,
+                                    contentDescription = "Faster",
+                                    onClick = { onChangeSpeed((playbackSpeed + 0.05f).coerceAtMost(GestureEngine.MAX_SPEED)) },
+                                    buttonSize = 28.dp,
+                                    iconSize = 15.dp
+                                )
+                            }
+                        }
+                    }
+
+                    // Contextual A-B Repeat Pill (visible only while A or A-B is active)
+                    AnimatedVisibility(
+                        visible = abLoop.pointAMs != null && !showSpeedPicker,
+                        enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
+                        exit = fadeOut(GravitMotion.adaptiveSpring(reduceMotion)),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        GravitGlassSurface(
+                            shape = CircleShape,
+                            fillColor = CinemaGlass,
+                            borderColor = CinemaBorder,
+                            modifier = Modifier.gravitPressScale(pressedScale = 0.95f, enableHaptic = true, onClick = onToggleAbRepeat)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val aText = formatTimeMs(abLoop.pointAMs ?: 0L)
+                                val bText = abLoop.pointBMs?.let { formatTimeMs(it) }
+                                Text(
+                                    text = if (bText != null) "A $aText — B $bText" else "A $aText · Tap to set B",
+                                    style = GravitMotion.TabularStyle,
+                                    color = CinemaInk,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (bText != null) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear A-B", tint = CinemaInkMuted, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                    }
+
                     GravitGlassSurface(
-                        shape = RoundedCornerShape(26.dp),
+                        shape = RoundedCornerShape(24.dp),
                         fillColor = CinemaGlass,
                         borderColor = CinemaBorder,
                         modifier = Modifier.fillMaxWidth()
@@ -1445,16 +1754,16 @@ fun PlayerScreen(
 
                             Spacer(Modifier.height(6.dp))
 
-                            val navBtnSize = if (wideHud) 38.dp else 32.dp
-                            val navIconSize = if (wideHud) 20.dp else 18.dp
-                            val playBtnSize = if (wideHud) 46.dp else 42.dp
+                            val navBtnSize = if (wideHud) 38.dp else 36.dp
+                            val navIconSize = if (wideHud) 20.dp else 19.dp
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                // Left: Lock, Screen Rotate (1-tap Landscape <-> Portrait, long-press Auto), Speed Picker
                                 Row(
-                                    modifier = Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -1463,6 +1772,7 @@ fun PlayerScreen(
                                         contentDescription = "Lock Controls",
                                         onClick = {
                                             showQuickTools = false
+                                            showSpeedPicker = false
                                             isLocked = true
                                             showUnlockButton = true
                                             onLockChanged(true)
@@ -1470,78 +1780,36 @@ fun PlayerScreen(
                                         buttonSize = navBtnSize,
                                         iconSize = navIconSize
                                     )
+                                    GravitHudLongPressIconButton(
+                                        icon = Icons.Default.ScreenRotation,
+                                        contentDescription = "Rotate Screen",
+                                        buttonSize = navBtnSize,
+                                        iconSize = navIconSize,
+                                        onClick = {
+                                            val next = onToggleScreenOrientation()
+                                            showModeToast(next.label)
+                                        },
+                                        onLongClick = {
+                                            val next = onCycleScreenOrientation()
+                                            showModeToast("Screen · ${next.label}")
+                                        }
+                                    )
+                                    val speedActive = showSpeedPicker || abs(playbackSpeed - 1f) > 0.01f
                                     GravitHudPill(
                                         text = String.format("%.2gx", playbackSpeed),
-                                        tint = CinemaInk,
+                                        tint = if (speedActive) Color.Black else CinemaInk,
+                                        active = speedActive,
                                         onClick = {
-                                            val next = when {
-                                                playbackSpeed < 1.0f -> 1.0f
-                                                playbackSpeed < 1.25f -> 1.25f
-                                                playbackSpeed < 1.5f -> 1.5f
-                                                playbackSpeed < 2.0f -> 2.0f
-                                                else -> 0.5f
-                                            }
-                                            onChangeSpeed(next)
+                                            showQuickTools = false
+                                            showSpeedPicker = !showSpeedPicker
                                         }
                                     )
                                 }
 
+                                // Right: Mute, PiP, Optional Zoom Reset, Aspect Mode
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(if (wideHud) 6.dp else 2.dp)
-                                ) {
-                                    if (hasPrev) {
-                                        GravitHudIconButton(
-                                            icon = Icons.Default.SkipPrevious,
-                                            contentDescription = "Previous Video",
-                                            onClick = onPrevVideo,
-                                            buttonSize = navBtnSize,
-                                            iconSize = navIconSize
-                                        )
-                                    }
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.FastRewind,
-                                        contentDescription = "Rewind",
-                                        onClick = { onSeekBy(-settings.doubleTapSeekSeconds * 1000L) },
-                                        buttonSize = navBtnSize,
-                                        iconSize = navIconSize
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(playBtnSize)
-                                            .clip(CircleShape)
-                                            .background(CinemaInk)
-                                            .gravitPressScale(pressedScale = 0.90f, enableHaptic = true, onClick = onTogglePlayPause),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AppleAnimatedPlayPauseIcon(
-                                            isPlaying = isPlaying,
-                                            tint = Color.Black,
-                                            modifier = Modifier.size(if (wideHud) 26.dp else 24.dp)
-                                        )
-                                    }
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.FastForward,
-                                        contentDescription = "Forward",
-                                        onClick = { onSeekBy(settings.doubleTapSeekSeconds * 1000L) },
-                                        buttonSize = navBtnSize,
-                                        iconSize = navIconSize
-                                    )
-                                    if (hasNext) {
-                                        GravitHudIconButton(
-                                            icon = Icons.Default.SkipNext,
-                                            contentDescription = "Next Video",
-                                            onClick = onNextVideo,
-                                            buttonSize = navBtnSize,
-                                            iconSize = navIconSize
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     if (abs(targetZoomScale - 1f) > 0.02f) {
                                         GravitHudPill(
@@ -1553,19 +1821,33 @@ fun PlayerScreen(
                                             }
                                         )
                                     }
-                                    if (wideHud) {
-                                        GravitHudIconButton(
-                                            icon = Icons.Default.CameraAlt,
-                                            contentDescription = "Snapshot",
-                                            onClick = onCaptureSnapshot,
-                                            buttonSize = navBtnSize,
-                                            iconSize = navIconSize
-                                        )
-                                    }
+                                    GravitHudIconButton(
+                                        icon = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = if (muted) "Unmute" else "Mute",
+                                        onClick = onToggleMute,
+                                        buttonSize = navBtnSize,
+                                        iconSize = navIconSize
+                                    )
+                                    GravitHudIconButton(
+                                        icon = Icons.Default.PictureInPictureAlt,
+                                        contentDescription = "Picture-in-Picture",
+                                        onClick = {
+                                            showQuickTools = false
+                                            showSpeedPicker = false
+                                            onEnterPip()
+                                        },
+                                        buttonSize = navBtnSize,
+                                        iconSize = navIconSize
+                                    )
                                     GravitHudPill(
                                         text = aspectMode.label,
                                         tint = CinemaInk,
-                                        onClick = onCycleAspect
+                                        onClick = {
+                                            onCycleAspect()
+                                            val all = AspectMode.entries
+                                            val next = all[(all.indexOf(aspectMode) + 1) % all.size]
+                                            showModeToast("Aspect · ${next.label}")
+                                        }
                                     )
                                 }
                             }
@@ -1719,29 +2001,72 @@ private fun GravitHudIconButton(
 }
 
 @Composable
+private fun GravitHudLongPressIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    buttonSize: Dp = 40.dp,
+    iconSize: Dp = 20.dp
+) {
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .pointerInput(onClick, onLongClick) {
+                detectTapGestures(
+                    onTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    },
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = CinemaInk, modifier = Modifier.size(iconSize))
+    }
+}
+
+@Composable
 private fun QuickToolTile(
     label: String,
     active: Boolean,
+    icon: ImageVector? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Box(
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (active) CinemaInk else CinemaChipFill)
             .border(
                 width = 0.6.dp,
                 color = if (active) CinemaInk else CinemaBorder,
-                shape = RoundedCornerShape(11.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .gravitPressScale(pressedScale = 0.94f, enableHaptic = true, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) Color.Black else CinemaInk,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+        }
         Text(
             text = label,
             color = if (active) Color.Black else CinemaInk,
-            fontSize = 10.8.sp,
+            fontSize = 10.2.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1750,11 +2075,16 @@ private fun QuickToolTile(
 }
 
 @Composable
-private fun GravitHudPill(text: String, tint: Color, onClick: () -> Unit) {
+private fun GravitHudPill(
+    text: String,
+    tint: Color,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(CinemaChipFill)
+            .background(if (active) CinemaInk else CinemaChipFill)
             .gravitPressScale(pressedScale = 0.93f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp)
     ) {
