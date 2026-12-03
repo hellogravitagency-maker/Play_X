@@ -1,0 +1,25 @@
+project_id = "vwbdjslmwifclvatlhce"
+
+[auth]
+enable_anonymous_sign_ins = true
+
+[functions.allocate-nameplate]
+verify_jwt = false
+
+[functions.join-nameplate]
+verify_jwt = false
+
+[functions.report-failure]
+verify_jwt = false
+
+[functions.turn-credentials]
+verify_jwt = false
+
+[functions.register-mailbox]
+verify_jwt = false
+
+[functions.send-invite]
+verify_jwt = false
+
+[functions.fetch-invite]
+verify_jwt = false

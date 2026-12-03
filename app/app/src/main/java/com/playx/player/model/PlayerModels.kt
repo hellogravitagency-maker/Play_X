@@ -26,6 +26,7 @@ object GestureFlags {
 
 enum class LibraryCategory(val label: String) {
     ALL("All"),
+    WATCHING("Watching"),
     RECENT("Recent"),
     FAVORITES("Favorites"),
     UHD_HD("4K"),
@@ -247,7 +248,7 @@ data class PlayerSettings(
     val sleepFinishCurrentVideo: Boolean = false,
     val shortcutsEnabled: Boolean = true,
     val stereoMode: StereoMode = StereoMode.STEREO,
-    val httpUserAgent: String = "PlayX/2.0 (Android)",
+    val httpUserAgent: String = "GXPlayer/2.0 (Android)",
     val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
     val displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
     val customFolders: Set<String> = emptySet(),
@@ -257,9 +258,13 @@ data class PlayerSettings(
     val foldersFirst: Boolean = true,
     val recentStreams: List<String> = emptyList(),
     val favoriteUris: Set<String> = emptySet(),
+    val lastPlayedUri: String? = null,
     val reduceMotion: Boolean = false,
     val ambientGlowEnabled: Boolean = true,
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM
+    val autoRotateToVideo: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val jamRelayOnly: Boolean = false,
+    val jamHostStreamEnabled: Boolean = false
 )
 
 data class ABLoopState(

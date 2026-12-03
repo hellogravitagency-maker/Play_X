@@ -41,6 +41,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -55,6 +56,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import com.playx.player.audio.AudioDspController
 import com.playx.player.data.SettingsRepository
+import com.playx.player.jam.crypto.JamCrypto
+import com.playx.player.jam.domain.JamSessionState
+import com.playx.player.jam.net.JamUiPhase
+import com.playx.player.jam.ui.JamErrorContent
+import com.playx.player.jam.ui.JamHostLobbySheetContent
+import com.playx.player.jam.ui.JamModalSheet
+import com.playx.player.jam.ui.JamProgressContent
+import com.playx.player.jam.ui.JamSecurityDetailsContent
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AspectMode
 import com.playx.player.model.DecoderMode
@@ -85,9 +94,10 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var audioManager: AudioManager
     private val audioDsp = AudioDspController()
-    private var playbackService: PlaybackService? = null
+    private var playbackService by mutableStateOf<PlaybackService?>(null)
     private var serviceBound = false
     private var activeExoPlayer by mutableStateOf<ExoPlayer?>(null)
+    private var activeSessionPlayer by mutableStateOf<Player?>(null)
 
     private var isInPip by mutableStateOf(false)
     private var backgroundPlayEnabled by mutableStateOf(false)
@@ -104,7 +114,13 @@ class PlayerActivity : ComponentActivity() {
             val s = settingsRepository.settings.value
             svc.setStereoMode(s.stereoMode)
             svc.setHttpUserAgent(s.httpUserAgent)
-            activeExoPlayer = svc.ensurePlayer(s.defaultDecoderMode)
+            val exo = svc.ensurePlayer(s.defaultDecoderMode)
+            activeExoPlayer = exo
+            activeSessionPlayer = if (svc.jamCoordinator.sessionState.value.active) {
+                svc.attachJamWrapper() ?: exo
+            } else {
+                svc.sessionPlayer ?: exo
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -157,6 +173,23 @@ class PlayerActivity : ComponentActivity() {
                     Box(modifier = Modifier.fillMaxSize().background(Color.Black))
                     return@PlayXTheme
                 }
+                val svc = playbackService
+                val jamAvailable = remember { JamCrypto.isAvailable }
+                val jamCoordinator = svc?.jamCoordinator
+                val jamPhase = jamCoordinator?.phase?.collectAsState()?.value ?: JamUiPhase.Idle
+                val jamSessionState = jamCoordinator?.sessionState?.collectAsState()?.value ?: JamSessionState()
+                val jamChatMessages = jamCoordinator?.chatMessages?.collectAsState()?.value ?: emptyList()
+                val jamFloatingReactions = jamCoordinator?.floatingReactions?.collectAsState()?.value ?: emptyList()
+                LaunchedEffect(jamSessionState.active, svc, player) {
+                    activeSessionPlayer = if (svc != null && jamSessionState.active) {
+                        svc.attachJamWrapper() ?: player
+                    } else {
+                        svc?.detachJamWrapper()
+                        player
+                    }
+                }
+                val controlPlayer: Player = activeSessionPlayer ?: player
+                var showJamSheet by remember { mutableStateOf(false) }
                 val settings by settingsRepository.settings.collectAsState()
                 val eqState by audioDsp.state.collectAsState()
 
@@ -192,6 +225,12 @@ class PlayerActivity : ComponentActivity() {
                 var sleepFinishPending by remember { mutableStateOf(false) }
                 var videoRotationDeg by remember { mutableIntStateOf(0) }
                 var screenOrientationMode by remember { mutableStateOf(ScreenOrientationMode.AUTO) }
+                var isTouchLocked by remember { mutableStateOf(false) }
+                var isBuffering by remember { mutableStateOf(false) }
+                var isEnded by remember { mutableStateOf(false) }
+                var videoNaturalWidth by remember { mutableIntStateOf(0) }
+                var videoNaturalHeight by remember { mutableIntStateOf(0) }
+                var videoUnappliedRotationDeg by remember { mutableIntStateOf(0) }
                 var mirrorHorizontal by remember { mutableStateOf(false) }
                 var flipVertical by remember { mutableStateOf(false) }
                 var videoTrackOff by remember { mutableStateOf(false) }
@@ -249,23 +288,50 @@ class PlayerActivity : ComponentActivity() {
 
                 // Load initial or switched video + optional external audio track
                 LaunchedEffect(player, currentUri, externalAudioUri, settings.httpUserAgent) {
+                    settingsRepository.setLastPlayedUri(currentUri.toString())
+                    videoRotationDeg = 0
+                    mirrorHorizontal = false
+                    flipVertical = false
+                    videoNaturalWidth = 0
+                    videoNaturalHeight = 0
+                    videoUnappliedRotationDeg = 0
+                    isEnded = false
                     val resumeMs = settingsRepository.getResumePosition(currentUri.toString())
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(currentUri)
+                        .setMediaMetadata(
+                            MediaMetadata.Builder()
+                                .setTitle(currentTitle)
+                                .setSubtitle("GX Player")
+                                .build()
+                        )
+                        .build()
                     val extAudio = externalAudioUri
                     if (extAudio != null) {
                         val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(settings.httpUserAgent)
                         val dsFactory = DefaultDataSource.Factory(this@PlayerActivity, httpFactory)
                         val msFactory = DefaultMediaSourceFactory(dsFactory)
-                        val videoSource = msFactory.createMediaSource(MediaItem.fromUri(currentUri))
+                        val videoSource = msFactory.createMediaSource(mediaItem)
                         val audioSource = msFactory.createMediaSource(MediaItem.fromUri(extAudio))
                         player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+                    } else if (currentUri.scheme == "gxstream") {
+                        val modeBFactory = jamCoordinator?.createModeBDataSourceFactory()
+                        if (modeBFactory != null) {
+                            val msFactory = DefaultMediaSourceFactory(modeBFactory)
+                            player.setMediaSource(msFactory.createMediaSource(mediaItem))
+                        } else {
+                            player.setMediaItem(mediaItem)
+                        }
                     } else {
-                        player.setMediaItem(MediaItem.fromUri(currentUri))
+                        player.setMediaItem(mediaItem)
                     }
                     player.prepare()
-                    if (resumeMs > 1000L) {
-                        player.seekTo(resumeMs)
+                    if (!jamSessionState.active) {
+                        if (resumeMs > 1000L) {
+                            player.seekTo(resumeMs)
+                        }
+                        player.playWhenReady = true
                     }
-                    player.playWhenReady = true
                 }
 
                 LaunchedEffect(player, muted) {
@@ -300,6 +366,11 @@ class PlayerActivity : ComponentActivity() {
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
+                            isBuffering = playbackState == Player.STATE_BUFFERING
+                            if (jamSessionState.active) {
+                                jamCoordinator?.buildSessionRequests()?.onBuffering(isBuffering)
+                            }
+                            isEnded = playbackState == Player.STATE_ENDED
                             if (playbackState == Player.STATE_READY) {
                                 durationMs = player.duration.coerceAtLeast(0L)
                             } else if (playbackState == Player.STATE_ENDED) {
@@ -354,6 +425,11 @@ class PlayerActivity : ComponentActivity() {
 
                         override fun onVideoSizeChanged(videoSize: VideoSize) {
                             if (videoSize.width > 0 && videoSize.height > 0) {
+                                val scaledW = (videoSize.width * videoSize.pixelWidthHeightRatio).toInt().coerceAtLeast(1)
+                                videoNaturalWidth = scaledW
+                                videoNaturalHeight = videoSize.height
+                                @Suppress("DEPRECATION")
+                                videoUnappliedRotationDeg = videoSize.unappliedRotationDegrees
                                 videoResolution = "${videoSize.width} × ${videoSize.height}"
                             }
                         }
@@ -443,10 +519,31 @@ class PlayerActivity : ComponentActivity() {
 
                 fun applyScreenOrientation(mode: ScreenOrientationMode) {
                     screenOrientationMode = mode
-                    requestedOrientation = when (mode) {
+                    val effective = GestureEngine.resolveScreenOrientation(
+                        mode = mode,
+                        autoRotateToVideo = settings.autoRotateToVideo,
+                        videoWidth = videoNaturalWidth,
+                        videoHeight = videoNaturalHeight,
+                        unappliedRotationDeg = videoUnappliedRotationDeg,
+                        manualRotationDeg = 0
+                    )
+                    requestedOrientation = when (effective) {
                         ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    }
+                }
+
+                LaunchedEffect(
+                    screenOrientationMode,
+                    settings.autoRotateToVideo,
+                    videoNaturalWidth,
+                    videoNaturalHeight,
+                    videoUnappliedRotationDeg,
+                    isTouchLocked
+                ) {
+                    if (!isTouchLocked || (settings.lockTarget and LockTarget.ROTATION) == 0) {
+                        applyScreenOrientation(screenOrientationMode)
                     }
                 }
 
@@ -486,7 +583,7 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 PlayerScreen(
-                    player = player,
+                    player = controlPlayer,
                     title = currentTitle,
                     isPlaying = isPlaying,
                     currentPositionMs = currentPosMs,
@@ -511,31 +608,36 @@ class PlayerActivity : ComponentActivity() {
                     isInPipMode = isInPip,
                     hasNext = currentIndex < playlistUris.lastIndex || settings.loopMode == LoopMode.ALL,
                     hasPrev = currentIndex > 0 || settings.loopMode == LoopMode.ALL,
+                    isBuffering = isBuffering,
+                    isEnded = isEnded,
+                    videoWidth = videoNaturalWidth,
+                    videoHeight = videoNaturalHeight,
+                    videoUnappliedRotationDeg = videoUnappliedRotationDeg,
                     onBack = { finish() },
                     onTogglePlayPause = {
-                        if (player.isPlaying) player.pause() else player.play()
+                        if (controlPlayer.isPlaying) controlPlayer.pause() else controlPlayer.play()
                     },
                     onSeekTo = { pos ->
                         val clamped = pos.coerceIn(0L, durationMs.coerceAtLeast(1L))
-                        player.seekTo(clamped)
+                        controlPlayer.seekTo(clamped)
                         currentPosMs = clamped
                     },
                     onSeekBy = { delta ->
-                        val clamped = (player.currentPosition + delta).coerceIn(0L, durationMs.coerceAtLeast(1L))
-                        player.seekTo(clamped)
+                        val clamped = (controlPlayer.currentPosition + delta).coerceIn(0L, durationMs.coerceAtLeast(1L))
+                        controlPlayer.seekTo(clamped)
                         currentPosMs = clamped
                     },
                     onStepFrame = { frameDelta ->
-                        player.pause()
+                        controlPlayer.pause()
                         val stepMs = 33L * frameDelta
-                        val clamped = (player.currentPosition + stepMs).coerceIn(0L, durationMs.coerceAtLeast(1L))
-                        player.seekTo(clamped)
+                        val clamped = (controlPlayer.currentPosition + stepMs).coerceIn(0L, durationMs.coerceAtLeast(1L))
+                        controlPlayer.seekTo(clamped)
                         currentPosMs = clamped
                     },
                     onChangeSpeed = { speed ->
                         val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
                         playbackSpeed = clamped
-                        player.playbackParameters = PlaybackParameters(clamped)
+                        controlPlayer.playbackParameters = PlaybackParameters(clamped)
                     },
                     onCycleDecoder = {
                         val all = DecoderMode.entries
@@ -553,7 +655,7 @@ class PlayerActivity : ComponentActivity() {
                     onJumpSubtitleCue = { delta ->
                         val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosMs, subSyncOffsetMs, delta, subSpeedFloat)
                         if (target != null) {
-                            player.seekTo(target)
+                            controlPlayer.seekTo(target)
                             currentPosMs = target
                         }
                     },
@@ -571,6 +673,7 @@ class PlayerActivity : ComponentActivity() {
                         settingsRepository.updateSettings { it.copy(showRemainingTime = !it.showRemainingTime) }
                     },
                     onLockChanged = { locked ->
+                        isTouchLocked = locked
                         if ((settings.lockTarget and LockTarget.ROTATION) != 0) {
                             if (locked) {
                                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
@@ -598,6 +701,13 @@ class PlayerActivity : ComponentActivity() {
                     onToggleFlipVertical = { flipVertical = !flipVertical },
                     onToggleVideoTrackOff = { videoTrackOff = !videoTrackOff },
                     onRotateVideo = { videoRotationDeg = (videoRotationDeg + 90) % 360 },
+                    onToggleAutoRotateToVideo = {
+                        val nextAuto = !settings.autoRotateToVideo
+                        settingsRepository.updateSettings { it.copy(autoRotateToVideo = nextAuto) }
+                        if (nextAuto) {
+                            screenOrientationMode = ScreenOrientationMode.AUTO
+                        }
+                    },
                     onToggleScreenOrientation = {
                         val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                         val next = if (isLand) ScreenOrientationMode.PORTRAIT else ScreenOrientationMode.LANDSCAPE
@@ -609,6 +719,11 @@ class PlayerActivity : ComponentActivity() {
                         val next = all[(all.indexOf(screenOrientationMode) + 1) % all.size]
                         applyScreenOrientation(next)
                         next
+                    },
+                    onReplay = {
+                        isEnded = false
+                        controlPlayer.seekTo(0L)
+                        controlPlayer.play()
                     },
                     onCycleSleepTimer = {
                         val steps = listOf(null, 15, 30, 45, 60)
@@ -644,8 +759,94 @@ class PlayerActivity : ComponentActivity() {
                     onOpenSubtitleSheet = { showSubtitleSheet = true },
                     onOpenToolsSheet = { showToolsSheet = true },
                     onPrevVideo = { advancePlaylist(-1, wrap = settings.loopMode == LoopMode.ALL) },
-                    onNextVideo = { advancePlaylist(1, wrap = settings.loopMode == LoopMode.ALL) }
+                    onNextVideo = { advancePlaylist(1, wrap = settings.loopMode == LoopMode.ALL) },
+                    jamAvailable = jamAvailable,
+                    jamSessionState = jamSessionState,
+                    jamChatMessages = jamChatMessages,
+                    jamFloatingReactions = jamFloatingReactions,
+                    onOpenJamSheet = {
+                        if (!jamSessionState.active && jamPhase == JamUiPhase.Idle) {
+                            jamCoordinator?.startHosting(
+                                "Host",
+                                currentUri,
+                                currentTitle,
+                                durationMs,
+                                relayOnly = settings.jamRelayOnly,
+                                hostStreamEnabled = settings.jamHostStreamEnabled
+                            )
+                        }
+                        showJamSheet = true
+                    },
+                    onSendJamChat = { text -> jamCoordinator?.sendChatMessage(text) },
+                    onSendJamReaction = { sym -> jamCoordinator?.sendReaction(sym) }
                 )
+
+                if (showJamSheet) {
+                    when (val jp = jamPhase) {
+                        is JamUiPhase.CreatingRoom -> {
+                            JamModalSheet(title = "Starting GX Jam", subtitle = "Allocating private room & hashing video", onDismiss = { showJamSheet = false }) {
+                                JamProgressContent("Setting up end-to-end encrypted room…") {
+                                    jamCoordinator?.leaveOrEndSession()
+                                    showJamSheet = false
+                                }
+                            }
+                        }
+                        is JamUiPhase.HostingLobby -> {
+                            JamModalSheet(title = "GX Jam Lobby", subtitle = "Share code with up to 7 friends", onDismiss = { showJamSheet = false }) {
+                                JamHostLobbySheetContent(
+                                    phase = jp,
+                                    sessionState = jamSessionState,
+                                    onStartWatching = {
+                                        jamCoordinator?.enterPlayerInSession()
+                                        showJamSheet = false
+                                    },
+                                    onEndJam = {
+                                        jamCoordinator?.leaveOrEndSession()
+                                        showJamSheet = false
+                                    }
+                                )
+                            }
+                        }
+                        is JamUiPhase.Error -> {
+                            JamModalSheet(title = "GX Jam", subtitle = "Session status", onDismiss = {
+                                jamCoordinator?.leaveOrEndSession()
+                                showJamSheet = false
+                            }) {
+                                JamErrorContent(
+                                    error = jp,
+                                    onRetry = {
+                                        jamCoordinator?.startHosting(
+                                            "Host",
+                                            currentUri,
+                                            currentTitle,
+                                            durationMs,
+                                            relayOnly = settings.jamRelayOnly,
+                                            hostStreamEnabled = settings.jamHostStreamEnabled
+                                        )
+                                    },
+                                    onDismiss = {
+                                        jamCoordinator?.leaveOrEndSession()
+                                        showJamSheet = false
+                                    }
+                                )
+                            }
+                        }
+                        else -> {
+                            JamModalSheet(title = "GX Jam Session", subtitle = "End-to-end encrypted playback", onDismiss = { showJamSheet = false }) {
+                                JamSecurityDetailsContent(
+                                    state = jamSessionState,
+                                    onToggleControlMode = { mode -> jamCoordinator?.setControlMode(mode) },
+                                    onInviteMore = { jamCoordinator?.inviteMore() },
+                                    onSaveFriend = { peerId -> jamCoordinator?.requestSaveFriend(peerId) },
+                                    onLeaveOrEnd = {
+                                        jamCoordinator?.leaveOrEndSession()
+                                        showJamSheet = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (showAudioSheet) {
                     AudioEqualizerSheet(
@@ -876,12 +1077,14 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!backgroundPlayEnabled && !isInPip) {
+        val jamActive = playbackService?.jamCoordinator?.sessionState?.value?.active == true
+        if (!backgroundPlayEnabled && !isInPip && !jamActive) {
             activeExoPlayer?.pause()
         }
     }
 
     override fun onDestroy() {
+        val jamActive = playbackService?.jamCoordinator?.sessionState?.value?.active == true
         activeExoPlayer?.let { p ->
             val pos = p.currentPosition.coerceAtLeast(0L)
             val dur = p.duration.coerceAtLeast(0L)
@@ -889,7 +1092,7 @@ class PlayerActivity : ComponentActivity() {
             if (uri != null && dur > 0L) {
                 settingsRepository.saveResumePosition(uri, pos, dur)
             }
-            if (!backgroundPlayEnabled) {
+            if (!backgroundPlayEnabled && !jamActive) {
                 p.pause()
             }
         }
@@ -897,7 +1100,7 @@ class PlayerActivity : ComponentActivity() {
             unbindService(serviceConnection)
             serviceBound = false
         }
-        if (!backgroundPlayEnabled) {
+        if (!backgroundPlayEnabled && !jamActive) {
             stopService(Intent(this, PlaybackService::class.java))
         }
         audioDsp.release()
@@ -905,7 +1108,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val player = activeExoPlayer
+        val player = activeSessionPlayer ?: activeExoPlayer
         if (player != null) {
             val stepMs = settingsRepository.settings.value.doubleTapSeekSeconds * 1000L
             when (keyCode) {

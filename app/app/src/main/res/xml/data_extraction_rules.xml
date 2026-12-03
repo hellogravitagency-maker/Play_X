@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="jam_identity.bin" />
+        <exclude domain="file" path="jam_friends_key.bin" />
+        <exclude domain="database" path="jam_friends.db" />
+        <exclude domain="database" path="jam_friends.db-wal" />
+        <exclude domain="database" path="jam_friends.db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="jam_identity.bin" />
+        <exclude domain="file" path="jam_friends_key.bin" />
+        <exclude domain="database" path="jam_friends.db" />
+        <exclude domain="database" path="jam_friends.db-wal" />
+        <exclude domain="database" path="jam_friends.db-shm" />
+    </device-transfer>
+</data-extraction-rules>

@@ -4,7 +4,7 @@ param(
     [switch]$NoServe,
     [string]$ConnectIP = "",
     [int]$Port = 8765,
-    [string]$Notes = "Updated PlayX build"
+    [string]$Notes = "Updated GX Player build"
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,7 +21,7 @@ if ($Build -or (-not (Test-Path $PlayxDistApk))) {
         $jdk = "C:\Program Files\Microsoft\jdk-21.0.13.21-hotspot"
         if (Test-Path $jdk) { $env:JAVA_HOME = $jdk }
     }
-    Write-Host "Building signed playx.apk..." -ForegroundColor Cyan
+    Write-Host "Building signed GX Player APK..." -ForegroundColor Cyan
     Push-Location $AppDir
     try {
         & .\gradlew.bat assembleRelease
@@ -44,7 +44,7 @@ if ($Build -or (-not (Test-Path $PlayxDistApk))) {
     $size = (Get-Item $PlayxDistApk).Length
 
     $manifest = @{
-        app = "PlayX"
+        app = "GX Player"
         packageId = "com.playx.player"
         versionCode = $verCode
         versionName = $verName
@@ -67,7 +67,7 @@ if ($ConnectIP) {
 $adbLines = (& adb devices) | Select-String "\tdevice$"
 foreach ($line in $adbLines) {
     $serial = ($line.Line -split "\s+")[0]
-    Write-Host "Configuring USB reverse & pushing playx.apk to $serial..." -ForegroundColor Cyan
+    Write-Host "Configuring USB reverse & pushing GX Player APK to $serial..." -ForegroundColor Cyan
     & adb -s $serial reverse "tcp:$Port" "tcp:$Port" | Out-Null
     & adb -s $serial install -r $PlayxDistApk
 }

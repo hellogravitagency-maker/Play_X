@@ -1,0 +1,411 @@
+package com.playx.player.jam.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.playx.player.jam.crypto.JamPublicIdentity
+import com.playx.player.jam.domain.PendingFriendInvite
+import com.playx.player.jam.friends.FriendEntity
+import com.playx.player.ui.components.GravitBentoCard
+import com.playx.player.ui.components.GravitPillButton
+import com.playx.player.ui.theme.GravitBorder
+import com.playx.player.ui.theme.GravitBorderSubtle
+import com.playx.player.ui.theme.GravitMonoStyle
+import com.playx.player.ui.theme.GravitPillFill
+import com.playx.player.ui.theme.GravitPillText
+import com.playx.player.ui.theme.GravitTextMuted
+import com.playx.player.ui.theme.GravitTextPrimary
+import com.playx.player.ui.theme.GravitTextSecondary
+import com.playx.player.ui.theme.GravitTitanium
+import kotlinx.coroutines.delay
+
+@Composable
+fun JamFriendsSheetContent(
+    myIdentity: JamPublicIdentity?,
+    myVerifyQrPayload: String,
+    friends: List<FriendEntity>,
+    safetyNumberProvider: (FriendEntity) -> String,
+    onInviteFriend: (FriendEntity) -> Unit,
+    onCheckPendingInvites: () -> Unit,
+    onVerifyFriendByQr: (friendId: String, scannedQr: String) -> Boolean,
+    onToggleVerified: (friendId: String, verified: Boolean) -> Unit,
+    onRenameFriend: (friendId: String, newName: String) -> Unit,
+    onToggleBlocked: (friendId: String, blocked: Boolean) -> Unit,
+    onRemoveFriend: (friendId: String) -> Unit,
+    onClose: () -> Unit
+) {
+    var selectedFriendId by remember { mutableStateOf<String?>(null) }
+    var showMyQr by remember { mutableStateOf(false) }
+
+    val selectedFriend = friends.firstOrNull { it.friendId == selectedFriendId }
+    if (selectedFriend != null) {
+        JamFriendDetailView(
+            friend = selectedFriend,
+            myVerifyQrPayload = myVerifyQrPayload,
+            safetyNumber = safetyNumberProvider(selectedFriend),
+            onBack = { selectedFriendId = null },
+            onVerifyQr = { scanned -> onVerifyFriendByQr(selectedFriend.friendId, scanned) },
+            onToggleVerified = { v -> onToggleVerified(selectedFriend.friendId, v) },
+            onRename = { name -> onRenameFriend(selectedFriend.friendId, name) },
+            onToggleBlocked = { b -> onToggleBlocked(selectedFriend.friendId, b) },
+            onRemove = {
+                onRemoveFriend(selectedFriend.friendId)
+                selectedFriendId = null
+            }
+        )
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (myIdentity != null) {
+            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("MY FRIEND ID", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                            Text(
+                                text = myIdentity.friendId,
+                                style = GravitMonoStyle,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = GravitTextPrimary
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(onClick = { showMyQr = !showMyQr }) {
+                                Icon(Icons.Default.QrCode2, contentDescription = "Show Verification QR", tint = GravitTextPrimary)
+                            }
+                            IconButton(onClick = onCheckPendingInvites) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Check Invites", tint = GravitTextPrimary)
+                            }
+                        }
+                    }
+                    if (showMyQr && myVerifyQrPayload.isNotBlank()) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            JamQrCodeCard(content = myVerifyQrPayload)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (friends.isEmpty()) {
+            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("No saved friends yet", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
+                    Text(
+                        "Join or host a Jam via 12-character code, open the security sheet, and both tap \"Save as friend\" to add each other.",
+                        fontSize = 13.sp,
+                        color = GravitTextSecondary
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(friends, key = { it.friendId }) { friend ->
+                    GravitBentoCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedFriendId = friend.friendId }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(34.dp).clip(CircleShape).background(GravitPillFill),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        friend.displayName.take(1).uppercase(),
+                                        color = GravitPillText,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            friend.displayName,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = GravitTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (friend.verified) {
+                                            Icon(Icons.Default.VerifiedUser, contentDescription = "Verified", tint = GravitTextPrimary, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = if (friend.blocked) "BLOCKED · ${friend.friendId}" else friend.friendId,
+                                        style = GravitMonoStyle,
+                                        fontSize = 10.5.sp,
+                                        color = GravitTextMuted
+                                    )
+                                }
+                            }
+                            if (!friend.blocked) {
+                                GravitPillButton(
+                                    text = "Jam",
+                                    icon = Icons.Default.PlayArrow,
+                                    onClick = { onInviteFriend(friend) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        GravitPillButton(text = "Close", primary = false, onClick = onClose, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun JamFriendDetailView(
+    friend: FriendEntity,
+    myVerifyQrPayload: String,
+    safetyNumber: String,
+    onBack: () -> Unit,
+    onVerifyQr: (String) -> Boolean,
+    onToggleVerified: (Boolean) -> Unit,
+    onRename: (String) -> Unit,
+    onToggleBlocked: (Boolean) -> Unit,
+    onRemove: () -> Unit
+) {
+    var nameDraft by remember(friend.friendId, friend.displayName) { mutableStateOf(friend.displayName) }
+    var showScanner by remember { mutableStateOf(false) }
+    var showMyQr by remember { mutableStateOf(false) }
+    var verifyStatus by remember { mutableStateOf<String?>(null) }
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = GravitTextPrimary)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(friend.displayName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
+                Text(
+                    if (friend.verified) "VERIFIED · ${friend.friendId}" else "UNVERIFIED · ${friend.friendId}",
+                    style = GravitMonoStyle,
+                    fontSize = 10.5.sp,
+                    color = GravitTextMuted
+                )
+            }
+        }
+
+        if (showScanner) {
+            JamQrScannerBox(
+                onCodeScanned = { scanned ->
+                    val ok = onVerifyQr(scanned)
+                    verifyStatus = if (ok) "Verified key fingerprint via QR." else "QR key did not match ${friend.displayName}."
+                    showScanner = false
+                },
+                onClose = { showScanner = false }
+            )
+            return
+        }
+
+        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("30-DIGIT SAFETY NUMBER", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text(
+                    text = safetyNumber,
+                    style = GravitMonoStyle,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = GravitTextPrimary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                verifyStatus?.let {
+                    Text(it, fontSize = 12.sp, color = GravitTextPrimary, fontWeight = FontWeight.Medium)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GravitPillButton(
+                        text = "Scan QR",
+                        icon = Icons.Default.QrCodeScanner,
+                        primary = false,
+                        onClick = { showScanner = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GravitPillButton(
+                        text = if (showMyQr) "Hide My QR" else "Show My QR",
+                        icon = Icons.Default.QrCode2,
+                        primary = false,
+                        onClick = { showMyQr = !showMyQr },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (showMyQr && myVerifyQrPayload.isNotBlank()) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        JamQrCodeCard(content = myVerifyQrPayload)
+                    }
+                }
+                GravitPillButton(
+                    text = if (friend.verified) "Verified ✓" else "Mark Verified",
+                    icon = Icons.Default.Check,
+                    primary = !friend.verified,
+                    onClick = { onToggleVerified(!friend.verified) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("LOCAL NICKNAME", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it.take(32) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GravitTextPrimary,
+                            unfocusedBorderColor = GravitBorder,
+                            focusedTextColor = GravitTextPrimary,
+                            unfocusedTextColor = GravitTextPrimary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    GravitPillButton(text = "Save", onClick = { onRename(nameDraft) })
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GravitPillButton(
+                text = if (friend.blocked) "Unblock" else "Block",
+                icon = Icons.Default.Block,
+                primary = false,
+                onClick = { onToggleBlocked(!friend.blocked) },
+                modifier = Modifier.weight(1f)
+            )
+            GravitPillButton(
+                text = "Remove",
+                icon = Icons.Default.DeleteOutline,
+                primary = false,
+                onClick = onRemove,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+fun JamIncomingInviteContent(
+    invite: PendingFriendInvite,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit
+) {
+    var remainingSec by remember(invite.inviteId) {
+        mutableIntStateOf(((invite.expiresAtMs - System.currentTimeMillis()) / 1000L).toInt().coerceIn(0, 60))
+    }
+
+    LaunchedEffect(invite.inviteId) {
+        while (remainingSec > 0) {
+            delay(1000L)
+            remainingSec--
+        }
+        onDecline()
+    }
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("ENCRYPTED NOISE KK INVITE · ${remainingSec}s", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text(
+                    text = "${invite.friendName} wants to watch together",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GravitTextPrimary
+                )
+                if (invite.videoTitle.isNotBlank()) {
+                    Text(
+                        text = invite.videoTitle,
+                        fontSize = 13.5.sp,
+                        color = GravitTextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GravitPillButton(
+                text = "Decline",
+                primary = false,
+                onClick = onDecline,
+                modifier = Modifier.weight(1f)
+            )
+            GravitPillButton(
+                text = "Accept",
+                onClick = onAccept,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}

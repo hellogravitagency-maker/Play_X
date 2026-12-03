@@ -1,6 +1,7 @@
 package com.playx.player.player
 
 import com.playx.player.model.GestureFlags
+import com.playx.player.model.ScreenOrientationMode
 import kotlin.math.atan2
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -20,6 +21,12 @@ enum class TapZone {
 enum class VerticalTarget {
     BRIGHTNESS,
     VOLUME
+}
+
+enum class VideoOrientation {
+    LANDSCAPE,
+    PORTRAIT,
+    SQUARE
 }
 
 data class ZoomPanState(
@@ -267,5 +274,73 @@ object GestureEngine {
         scale > SUBTITLE_SCALE_MAX -> SUBTITLE_SCALE_MAX
         scale in 0.995f..1.005f -> 1.0f
         else -> scale
+    }
+
+    /**
+     * Classifies a video's display orientation after accounting for intrinsic metadata
+     * rotation and any manual user rotation.
+     */
+    fun classifyVideoOrientation(
+        width: Int,
+        height: Int,
+        unappliedRotationDeg: Int = 0,
+        manualRotationDeg: Int = 0
+    ): VideoOrientation {
+        if (width <= 0 || height <= 0) return VideoOrientation.SQUARE
+        val totalDeg = ((unappliedRotationDeg + manualRotationDeg) % 360 + 360) % 360
+        val (dispW, dispH) = if (totalDeg % 180 == 90) height to width else width to height
+        return when {
+            dispW > dispH * 1.05f -> VideoOrientation.LANDSCAPE
+            dispH > dispW * 1.05f -> VideoOrientation.PORTRAIT
+            else -> VideoOrientation.SQUARE
+        }
+    }
+
+    /**
+     * Resolves the effective screen orientation when [ScreenOrientationMode.AUTO] is active
+     * and video-matched auto-rotation is enabled.
+     */
+    fun resolveScreenOrientation(
+        mode: ScreenOrientationMode,
+        autoRotateToVideo: Boolean,
+        videoWidth: Int,
+        videoHeight: Int,
+        unappliedRotationDeg: Int = 0,
+        manualRotationDeg: Int = 0
+    ): ScreenOrientationMode {
+        if (mode != ScreenOrientationMode.AUTO) return mode
+        if (!autoRotateToVideo || videoWidth <= 0 || videoHeight <= 0) return ScreenOrientationMode.AUTO
+        return when (classifyVideoOrientation(videoWidth, videoHeight, unappliedRotationDeg, manualRotationDeg)) {
+            VideoOrientation.LANDSCAPE -> ScreenOrientationMode.LANDSCAPE
+            VideoOrientation.PORTRAIT -> ScreenOrientationMode.PORTRAIT
+            VideoOrientation.SQUARE -> ScreenOrientationMode.AUTO
+        }
+    }
+
+    /**
+     * Computes pre-rotation `(width, height)` for the video surface box so that a 90° or 270°
+     * rotated frame fits cleanly inside `(containerW, containerH)` without clipping or overflow.
+     */
+    fun computeRotatedVideoBounds(
+        containerW: Float,
+        containerH: Float,
+        rotationDeg: Int,
+        targetAspectRatio: Float?
+    ): Pair<Float, Float> {
+        val safeW = containerW.coerceAtLeast(1f)
+        val safeH = containerH.coerceAtLeast(1f)
+        val normDeg = ((rotationDeg % 360) + 360) % 360
+        val quarterTurn = (normDeg % 180) != 0
+        val availW = if (quarterTurn) safeH else safeW
+        val availH = if (quarterTurn) safeW else safeH
+        if (targetAspectRatio == null || targetAspectRatio <= 0f) {
+            return availW to availH
+        }
+        val availRatio = availW / availH
+        return if (availRatio > targetAspectRatio) {
+            (availH * targetAspectRatio) to availH
+        } else {
+            availW to (availW / targetAspectRatio)
+        }
     }
 }

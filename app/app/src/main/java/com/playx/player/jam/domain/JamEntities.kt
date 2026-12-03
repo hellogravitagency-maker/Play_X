@@ -1,0 +1,114 @@
+package com.playx.player.jam.domain
+
+enum class JamConnectionKind {
+    DIRECT,
+    TURN,
+    RELAY
+}
+
+enum class JamFileMatchResult {
+    UNSET,
+    MATCH_EXACT,
+    MISMATCH_SIMILAR_DURATION,
+    MISMATCH_BLOCKED
+}
+
+enum class FriendSaveState {
+    NONE,
+    LOCAL_REQUESTED,
+    PEER_REQUESTED,
+    MUTUAL_SAVED
+}
+
+data class JamParticipant(
+    val id: String,
+    val displayName: String,
+    val avatarColor: Int,
+    val isHost: Boolean,
+    val fileMatched: Boolean = false,
+    val isBuffering: Boolean = false,
+    val rttMs: Long = 0L,
+    val driftMs: Long = 0L,
+    val edPubHex: String = "",
+    val xPubHex: String = "",
+    val friendSaveState: FriendSaveState = FriendSaveState.NONE
+)
+
+data class PendingFriendInvite(
+    val inviteId: String,
+    val friendId: String,
+    val friendName: String,
+    val nameplate: String,
+    val hostUid: String,
+    val hostEdPubHex: String,
+    val hostXPubHex: String,
+    val videoTitle: String,
+    val receivedAtMs: Long,
+    val expiresAtMs: Long
+)
+
+interface JamClock {
+    fun elapsedRealtimeMs(): Long
+}
+
+interface JamPlaybackPort {
+    val isPlaying: Boolean
+    val currentPositionMs: Long
+    val durationMs: Long
+    val playbackSpeed: Float
+
+    fun applyPlay()
+    fun applyPause()
+    fun applySeek(positionMs: Long)
+    fun applyPlaybackSpeed(speed: Float)
+}
+
+interface JamTransportPort {
+    fun sendToPeer(peerId: String, frame: JamFrame)
+    fun broadcast(frame: JamFrame)
+}
+
+data class JamChatMessage(
+    val id: String,
+    val senderId: String,
+    val senderName: String,
+    val text: String,
+    val sentAtMs: Long,
+    val isLocal: Boolean
+)
+
+data class JamFloatingReaction(
+    val id: Long,
+    val senderName: String,
+    val symbol: String,
+    val createdAtMs: Long
+)
+
+data class JamInviteCodeInfo(
+    val nameplate: String = "",
+    val formattedCode: String = "",
+    val deepLinkUri: String = "",
+    val remainingSec: Int = 600
+)
+
+data class JamSessionState(
+    val active: Boolean = false,
+    val isHost: Boolean = false,
+    val nameplate: String = "",
+    val fullCode: String = "",
+    val safetyWords: List<String> = emptyList(),
+    val connectionKind: JamConnectionKind = JamConnectionKind.DIRECT,
+    val relayOnly: Boolean = false,
+    val controlMode: JamControlMode = JamControlMode.EVERYONE,
+    val participants: List<JamParticipant> = emptyList(),
+    val fileMatch: JamFileMatchResult = JamFileMatchResult.UNSET,
+    val waitingForName: String? = null,
+    val driftMs: Long = 0L,
+    val rttMs: Long = 0L,
+    val roomRate: Float = 1.0f,
+    val roomPlaying: Boolean = false,
+    val activeInvite: JamInviteCodeInfo? = null,
+    val remoteStreamMeta: StreamMetaPayload? = null,
+    val streamProgressBytes: Long = 0L,
+    val modeBStreamActive: Boolean = false
+)

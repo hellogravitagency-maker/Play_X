@@ -92,7 +92,9 @@ class SettingsRepository(context: Context) {
             sleepFinishCurrentVideo = prefs.getBoolean("sleep_finish_last_media", false),
             shortcutsEnabled = prefs.getBoolean("shortcuts_enabled", true),
             stereoMode = stereoMode,
-            httpUserAgent = prefs.getString("http_user_agent", "PlayX/2.0 (Android)") ?: "PlayX/2.0 (Android)",
+            httpUserAgent = prefs.getString("http_user_agent", "GXPlayer/2.0 (Android)")
+                ?.takeUnless { it == "PlayX/2.0 (Android)" }
+                ?: "GXPlayer/2.0 (Android)",
             libraryViewMode = prefs.getString("library_view_mode", null)?.let { raw ->
                 LibraryViewMode.entries.firstOrNull { it.name == raw }
             } ?: if (prefs.getBoolean("list_grid", false)) LibraryViewMode.GRID else LibraryViewMode.LIST,
@@ -108,11 +110,15 @@ class SettingsRepository(context: Context) {
             foldersFirst = prefs.getBoolean("folders_first", true),
             recentStreams = streams,
             favoriteUris = favorites,
+            lastPlayedUri = prefs.getString("last_played_uri", null),
             reduceMotion = prefs.getBoolean("reduce_motion", false),
             ambientGlowEnabled = prefs.getBoolean("ambient_glow_enabled", true),
+            autoRotateToVideo = prefs.getBoolean("auto_rotate_to_video", true),
             themeMode = AppThemeMode.entries.firstOrNull {
                 it.name == prefs.getString("theme_mode", AppThemeMode.SYSTEM.name)
-            } ?: AppThemeMode.SYSTEM
+            } ?: AppThemeMode.SYSTEM,
+            jamRelayOnly = prefs.getBoolean("jam_relay_only", false),
+            jamHostStreamEnabled = prefs.getBoolean("jam_host_stream_enabled", false)
         )
     }
 
@@ -162,9 +168,13 @@ class SettingsRepository(context: Context) {
             putBoolean("folders_first", updated.foldersFirst)
             putString("recent_streams", updated.recentStreams.take(12).joinToString("\n"))
             putStringSet("favorite_uris", updated.favoriteUris)
+            putString("last_played_uri", updated.lastPlayedUri)
             putBoolean("reduce_motion", updated.reduceMotion)
             putBoolean("ambient_glow_enabled", updated.ambientGlowEnabled)
+            putBoolean("auto_rotate_to_video", updated.autoRotateToVideo)
             putString("theme_mode", updated.themeMode.name)
+            putBoolean("jam_relay_only", updated.jamRelayOnly)
+            putBoolean("jam_host_stream_enabled", updated.jamHostStreamEnabled)
             apply()
         }
     }
@@ -219,9 +229,18 @@ class SettingsRepository(context: Context) {
         }
     }
 
+    fun setLastPlayedUri(uriKey: String) {
+        if (uriKey.isBlank()) return
+        if (_settings.value.lastPlayedUri == uriKey) return
+        updateSettings { it.copy(lastPlayedUri = uriKey) }
+    }
+
     fun saveResumePosition(uriKey: String, positionMs: Long, durationMs: Long) {
         val persisted = if (durationMs > 0L && positionMs >= durationMs - 2500L) 0L else positionMs.coerceAtLeast(0L)
         resumePrefs.edit().putLong(uriKey, persisted).apply()
+        if (_settings.value.lastPlayedUri != uriKey) {
+            setLastPlayedUri(uriKey)
+        }
     }
 
     fun getResumePosition(uriKey: String): Long = resumePrefs.getLong(uriKey, 0L)

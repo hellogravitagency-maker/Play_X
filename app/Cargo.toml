@@ -1,16 +1,31 @@
+[workspace]
+members = [".", "crates/gx_crypto"]
+resolver = "2"
+
 [package]
 name = "playx"
 version = "1.0.0"
 edition = "2021"
-description = "PlayX Pro - desktop video player with the gesture, speed, subtitle and audio rules recovered from MX Player"
+description = "GX Player - desktop video player with the gesture, speed, subtitle and audio rules recovered from MX Player"
+
+[[bin]]
+name = "gx-player"
+path = "src/main.rs"
 
 [dependencies]
+gx_crypto = { path = "crates/gx_crypto" }
 eframe = "0.31"
 rodio = { version = "0.20", default-features = false }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ciborium = "0.2"
+sha2 = "0.10"
+base64 = "0.22"
+qrcode = { version = "0.14", default-features = false }
+ureq = { version = "2", features = ["json", "tls"] }
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"

@@ -1,12 +1,17 @@
 package com.playx.player.player
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -18,8 +23,13 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.playx.player.R
+import com.playx.player.jam.net.JamSessionCoordinator
+import com.playx.player.jam.player.JamForwardingPlayer
+import com.playx.player.jam.player.Media3JamPlaybackPort
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.StereoMode
 import java.nio.ByteBuffer
@@ -95,12 +105,69 @@ class PlaybackService : MediaSessionService() {
 
     private val binder = LocalBinder()
     private var mediaSession: MediaSession? = null
+    private var underlyingExoPlayer: ExoPlayer? = null
+    private var jamForwardingPlayer: JamForwardingPlayer? = null
+    @Volatile
+    private var jamWatchingCount: Int? = null
     private var currentDecoderMode: DecoderMode = DecoderMode.HW
     private val stereoProcessor = StereoModeAudioProcessor()
-    private var configuredUserAgent: String = "PlayX/2.0 (Android)"
+    private var configuredUserAgent: String = "GXPlayer/2.0 (Android)"
+
+    val jamCoordinator: JamSessionCoordinator by lazy {
+        JamSessionCoordinator(applicationContext).apply {
+            val reqs = buildSessionRequests()
+            attachPlaybackHooks(
+                port = Media3JamPlaybackPort { underlyingExoPlayer },
+                onNotificationCountChanged = { count -> updateJamNotificationCount(count) },
+                onSessionEnded = { detachJamWrapper() }
+            )
+            // Keep request lambdas wired via attachJamWrapper when session activates
+            val _unused = reqs
+        }
+    }
 
     val exoPlayer: ExoPlayer?
-        get() = mediaSession?.player as? ExoPlayer
+        get() = underlyingExoPlayer
+
+    val sessionPlayer: Player?
+        get() = jamForwardingPlayer ?: underlyingExoPlayer
+
+    fun attachJamWrapper(): Player? {
+        val exo = underlyingExoPlayer ?: return null
+        if (jamForwardingPlayer == null) {
+            val reqs = jamCoordinator.buildSessionRequests()
+            jamForwardingPlayer = JamForwardingPlayer(
+                wrappedPlayer = exo,
+                onPlayRequested = reqs.onPlay,
+                onPauseRequested = reqs.onPause,
+                onSeekRequested = reqs.onSeek,
+                onRateRequested = reqs.onRate
+            )
+        }
+        jamForwardingPlayer?.let { wrapper ->
+            if (mediaSession?.player !== wrapper) {
+                mediaSession?.setPlayer(wrapper)
+            }
+        }
+        return sessionPlayer
+    }
+
+    fun detachJamWrapper() {
+        jamWatchingCount = null
+        val exo = underlyingExoPlayer
+        jamForwardingPlayer = null
+        if (exo != null && mediaSession?.player !== exo) {
+            mediaSession?.setPlayer(exo)
+        }
+        mediaSession?.let { onUpdateNotification(it, false) }
+    }
+
+    fun updateJamNotificationCount(watchingCount: Int?) {
+        jamWatchingCount = watchingCount
+        mediaSession?.let { session ->
+            onUpdateNotification(session, session.player.playWhenReady)
+        }
+    }
 
     fun setStereoMode(mode: StereoMode) {
         stereoProcessor.mode = mode
@@ -114,7 +181,42 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        ensurePlaybackNotificationChannel()
+        val notificationProvider = object : DefaultMediaNotificationProvider(
+            this,
+            { DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID },
+            DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
+            R.string.playback_channel_name
+        ) {
+            override fun getNotificationContentTitle(metadata: MediaMetadata): CharSequence {
+                val base: CharSequence? = super.getNotificationContentTitle(metadata)
+                return base?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name)
+            }
+
+            override fun getNotificationContentText(metadata: MediaMetadata): CharSequence {
+                val jamCount = jamWatchingCount
+                if (jamCount != null) {
+                    return "GX Jam · $jamCount watching"
+                }
+                val base: CharSequence? = super.getNotificationContentText(metadata)
+                return base?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name)
+            }
+        }
+        setMediaNotificationProvider(notificationProvider)
         initSession(currentDecoderMode)
+    }
+
+    private fun ensurePlaybackNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
+            getString(R.string.playback_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = getString(R.string.playback_channel_description)
+        }
+        nm.createNotificationChannel(channel)
     }
 
     fun ensurePlayer(decoderMode: DecoderMode): ExoPlayer {
@@ -126,11 +228,15 @@ class PlaybackService : MediaSessionService() {
         val item = existing?.currentMediaItem
         val pos = existing?.currentPosition ?: 0L
         val speed = existing?.playbackParameters
+        val hadJamWrapper = jamForwardingPlayer != null
 
         mediaSession?.run {
-            player.release()
             release()
         }
+        underlyingExoPlayer?.release()
+        underlyingExoPlayer = null
+        jamForwardingPlayer = null
+
         currentDecoderMode = decoderMode
         val player = initSession(decoderMode)
         if (item != null) {
@@ -139,6 +245,9 @@ class PlaybackService : MediaSessionService() {
             if (pos > 0L) player.seekTo(pos)
             if (speed != null) player.playbackParameters = speed
             player.playWhenReady = wasPlaying
+        }
+        if (hadJamWrapper) {
+            attachJamWrapper()
         }
         return player
     }
@@ -179,6 +288,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .build()
+        underlyingExoPlayer = player
         mediaSession = MediaSession.Builder(this, player).build()
         return player
     }
@@ -200,11 +310,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        jamForwardingPlayer = null
         mediaSession?.run {
-            player.release()
             release()
             mediaSession = null
         }
+        underlyingExoPlayer?.release()
+        underlyingExoPlayer = null
         super.onDestroy()
     }
 }

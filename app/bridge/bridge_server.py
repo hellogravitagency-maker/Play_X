@@ -1,4 +1,4 @@
-"""PlayX Mobile Update Bridge: LAN/USB HTTP portal, OTA version manifest, QR code, and ADB pusher."""
+"""GX Player Mobile Update Bridge: LAN/USB HTTP portal, OTA version manifest, QR code, and ADB pusher."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def load_manifest(apk_path: Path) -> dict:
     if not sha or meta.get("sizeBytes") != stat.st_size:
         sha = file_sha256(apk_path)
     return {
-        "app": "PlayX",
+        "app": "GX Player",
         "packageId": "com.playx.player",
         "versionCode": int(meta.get("versionCode", 1)),
         "versionName": str(meta.get("versionName", "1.0.0")),
@@ -90,7 +90,7 @@ def load_manifest(apk_path: Path) -> dict:
             "builtAt",
             datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
         ),
-        "notes": meta.get("notes", "Signed PlayX Android release build"),
+        "notes": meta.get("notes", "Signed GX Player Android release build"),
     }
 
 
@@ -215,7 +215,7 @@ def make_handler(apk_path: Path, port: int, lan_ips: list[str]):
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>PlayX Mobile Update Bridge</title>
+<title>GX Player Mobile Update Bridge</title>
 <style>
   :root {{ color-scheme: dark; }}
   * {{ box-sizing: border-box; }}
@@ -258,10 +258,10 @@ def make_handler(apk_path: Path, port: int, lan_ips: list[str]):
 <body>
 <div class="wrap">
   <div class="card">
-    <div class="eyebrow">PlayX Update Bridge</div>
-    <h1>PlayX v{html.escape(manifest["versionName"])}</h1>
+    <div class="eyebrow">GX Player Update Bridge</div>
+    <h1>GX Player v{html.escape(manifest["versionName"])}</h1>
     <div class="muted">Build {manifest["versionCode"]} · {size_mb:.2f} MB · Signed APK</div>
-    <a class="btn" href="/playx.apk">Download &amp; Install playx.apk</a>
+    <a class="btn" href="/playx.apk">Download &amp; Install GX Player APK</a>
     <div class="row" style="margin-top:14px"><span class="muted">SHA-256</span><span class="mono">{html.escape(manifest["sha256"][:16])}…</span></div>
     <div class="row"><span class="muted">Built</span><span class="mono">{html.escape(manifest["builtAt"])}</span></div>
     <div class="row"><span class="muted">In-App Bridge URL</span><span class="mono">http://{html.escape(lan_ips[0])}:{port}</span></div>
@@ -284,7 +284,7 @@ def make_handler(apk_path: Path, port: int, lan_ips: list[str]):
 <script>
 async function pushAdb() {{
   const el = document.getElementById('adbStatus');
-  el.textContent = 'Pushing playx.apk to attached devices...';
+  el.textContent = 'Pushing GX Player APK to attached devices...';
   const r = await fetch('/adb-push', {{ method: 'POST' }});
   const data = await r.json();
   el.textContent = data.results.length
@@ -319,7 +319,7 @@ class ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="PlayX Mobile Update Bridge")
+    parser = argparse.ArgumentParser(description="GX Player Mobile Update Bridge")
     parser.add_argument("--apk", help="Path to playx.apk")
     parser.add_argument("--port", type=int, default=8765, help="HTTP listen port (default 8765)")
     parser.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
@@ -332,7 +332,7 @@ def main() -> int:
     lan_ips = get_lan_ips()
     primary_url = f"http://{lan_ips[0]}:{args.port}"
 
-    print(f"PlayX Update Bridge serving: {apk_path}")
+    print(f"GX Player Update Bridge serving: {apk_path}")
     print(f"Version: v{manifest['versionName']} (Build {manifest['versionCode']}) | {manifest['sizeBytes'] / (1024 * 1024):.2f} MB")
     for ip in lan_ips:
         print(f"  Mobile URL : http://{ip}:{args.port}")
@@ -344,7 +344,7 @@ def main() -> int:
 
     if not args.no_qr:
         try:
-            print("\nScan QR with mobile camera to download & install playx.apk:\n")
+            print("\nScan QR with mobile camera to download & install GX Player:\n")
             print(render_ascii(f"{primary_url}/playx.apk"))
         except Exception:
             pass

@@ -1,11 +1,15 @@
 package com.playx.player
 
 import android.Manifest
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -23,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,21 +36,52 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.playx.player.data.MediaRepository
 import com.playx.player.data.SettingsRepository
+import com.playx.player.jam.crypto.JamCrypto
+import com.playx.player.jam.friends.FriendEntity
+import com.playx.player.jam.friends.JamFirebaseMessagingService
+import com.playx.player.jam.friends.JamInviteBus
+import com.playx.player.jam.net.JamUiPhase
+import com.playx.player.jam.ui.JamErrorContent
+import com.playx.player.jam.ui.JamFileCheckContent
+import com.playx.player.jam.ui.JamFriendsSheetContent
+import com.playx.player.jam.ui.JamGuestVideoPickerContent
+import com.playx.player.jam.ui.JamHostLobbySheetContent
+import com.playx.player.jam.ui.JamIncomingInviteContent
+import com.playx.player.jam.ui.JamJoinSheetContent
+import com.playx.player.jam.ui.JamModalSheet
+import com.playx.player.jam.ui.JamProgressContent
+import com.playx.player.jam.ui.extractJamCodeFromDeepLinkOrText
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.LibraryDisplayMode
 import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.SortOrder
 import com.playx.player.model.VideoItem
+import com.playx.player.player.PlaybackService
+import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitMotion
+import com.playx.player.ui.components.GravitPillButton
 import com.playx.player.ui.components.MediaPropertiesSheet
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.screens.LibraryScreen
 import com.playx.player.ui.screens.SettingsScreen
 import com.playx.player.ui.theme.GravitIsDark
+import com.playx.player.ui.theme.GravitTextPrimary
+import com.playx.player.ui.theme.GravitTextSecondary
 import com.playx.player.ui.theme.PlayXTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +92,61 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var mediaRepository: MediaRepository
+    private var playbackService by mutableStateOf<PlaybackService?>(null)
+    private var serviceBound = false
+    private var pendingDeepLinkCode by mutableStateOf<String?>(null)
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as? PlaybackService.LocalBinder ?: return
+            playbackService = binder.getService()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            playbackService = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        extractDeepLinkJamCode(intent)?.let { pendingDeepLinkCode = it }
+        when (intent?.action) {
+            JamFirebaseMessagingService.ACTION_ACCEPT_INVITE -> {
+                val inviteId = intent.getStringExtra(JamFirebaseMessagingService.EXTRA_INVITE_ID)
+                JamFirebaseMessagingService.dismissInviteNotification(this)
+                if (!inviteId.isNullOrBlank() && JamInviteBus.pendingInvite.value == null) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        JamFirebaseMessagingService.fetchDecryptAndNotify(applicationContext, inviteId)
+                    }
+                }
+            }
+            JamFirebaseMessagingService.ACTION_DECLINE_INVITE -> {
+                val inviteId = intent.getStringExtra(JamFirebaseMessagingService.EXTRA_INVITE_ID)
+                JamFirebaseMessagingService.dismissInviteNotification(this)
+                JamInviteBus.clear(inviteId)
+            }
+        }
+    }
+
+    private fun extractDeepLinkJamCode(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        if (data.scheme != "gxplayer" || data.host != "jam") return null
+        val fragment = data.fragment?.takeIf { it.isNotBlank() } ?: return null
+        return extractJamCodeFromDeepLinkOrText(fragment).takeIf { it.length == 12 }
+    }
+
+    override fun onDestroy() {
+        if (serviceBound) {
+            unbindService(serviceConnection)
+            serviceBound = false
+        }
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -65,6 +156,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         settingsRepository = SettingsRepository(applicationContext)
         mediaRepository = MediaRepository(applicationContext, settingsRepository)
+        handleIncomingIntent(intent)
+        JamFirebaseMessagingService.syncCurrentFcmTokenAndRegisterMailbox(applicationContext)
+
+        val bindIntent = Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_LOCAL_BIND)
+        startService(Intent(this, PlaybackService::class.java))
+        serviceBound = bindService(bindIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
         val bootSettings = settingsRepository.settings.value
         val preloadCacheDeferred: Deferred<List<VideoItem>> = lifecycleScope.async(Dispatchers.IO) {
@@ -114,6 +211,51 @@ class MainActivity : ComponentActivity() {
                 var bootPreloadConsumed by remember { mutableStateOf(false) }
                 var showSettingsScreen by remember { mutableStateOf(false) }
                 var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
+                var showHostPickerSheet by remember { mutableStateOf(false) }
+                var showJoinSheet by remember { mutableStateOf(false) }
+                var showFriendsSheet by remember { mutableStateOf(false) }
+                var invitingFriend by remember { mutableStateOf<FriendEntity?>(null) }
+                val jamAvailable = remember { JamCrypto.isAvailable }
+                val jamCoordinator = playbackService?.jamCoordinator
+                val jamPhaseState = jamCoordinator?.phase?.collectAsState()
+                val jamSessionFlowState = jamCoordinator?.sessionState?.collectAsState()
+                val jamPhase = jamPhaseState?.value ?: JamUiPhase.Idle
+                val jamSession = jamSessionFlowState?.value
+                val pendingFriendInvite by JamInviteBus.pendingInvite.collectAsState()
+                val friendsListState = remember(jamCoordinator) {
+                    jamCoordinator?.friendRepository?.observeAllFriends()
+                }?.collectAsState(initial = emptyList())
+                val friendsList = friendsListState?.value ?: emptyList()
+
+                LaunchedEffect(pendingDeepLinkCode) {
+                    if (!pendingDeepLinkCode.isNullOrBlank() && jamAvailable) {
+                        showJoinSheet = true
+                    }
+                }
+
+                val jamSystemFilePicker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val rawName = uri.lastPathSegment ?: "Local Video"
+                        val title = rawName.substringAfterLast('/').substringAfterLast(':').ifBlank { "Local Video" }
+                        val coord = jamCoordinator ?: return@rememberLauncherForActivityResult
+                        if (jamPhase is JamUiPhase.NeedsVideoSelection || jamPhase is JamUiPhase.FileCheckReady) {
+                            coord.selectGuestVideoAndVerify(uri, title)
+                        } else {
+                            coord.startHosting(
+                                "Host",
+                                uri,
+                                title,
+                                relayOnly = settings.jamRelayOnly,
+                                hostStreamEnabled = settings.jamHostStreamEnabled
+                            )
+                        }
+                    }
+                }
 
                 fun refreshLibrary(
                     order: SortOrder = settings.sortOrder,
@@ -194,6 +336,22 @@ class MainActivity : ComponentActivity() {
                     refreshLibrary(settings.sortOrder, settings.showHiddenFiles, settings.sortReversed)
                 }
 
+                DisposableEffect(this@MainActivity) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME && videos.isNotEmpty()) {
+                            val resumeMap = settingsRepository.getAllResumePositions()
+                            videos = videos.map { v ->
+                                val nextResume = resumeMap[v.uri.toString()] ?: 0L
+                                if (v.resumePositionMs == nextResume) v else v.copy(resumePositionMs = nextResume)
+                            }
+                        }
+                    }
+                    this@MainActivity.lifecycle.addObserver(observer)
+                    onDispose {
+                        this@MainActivity.lifecycle.removeObserver(observer)
+                    }
+                }
+
                 val folders = remember(videos, settings.sortOrder, settings.sortReversed, verifiedCustomFolders) {
                     mediaRepository.groupIntoFolders(
                         videos = videos,
@@ -250,6 +408,7 @@ class MainActivity : ComponentActivity() {
                             viewMode = settings.libraryViewMode,
                             displayMode = settings.displayMode,
                             favoriteUris = settings.favoriteUris,
+                            lastPlayedUri = settings.lastPlayedUri,
                             recentStreams = settings.recentStreams,
                             httpUserAgent = settings.httpUserAgent,
                             isDarkTheme = isDark,
@@ -337,9 +496,262 @@ class MainActivity : ComponentActivity() {
                                 val title = uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "Network Stream"
                                 startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
                             },
-                            onOpenTunerSettings = { showSettingsScreen = true }
+                            onOpenTunerSettings = { showSettingsScreen = true },
+                            jamAvailable = jamAvailable,
+                            onStartJam = { showHostPickerSheet = true },
+                            onJoinJam = { showJoinSheet = true },
+                            onOpenJamFriends = {
+                                showFriendsSheet = true
+                                scope.launch(Dispatchers.IO) {
+                                    JamFirebaseMessagingService.fetchDecryptAndNotify(applicationContext)
+                                }
+                            }
                         )
                     }
+                }
+
+                if (showHostPickerSheet && jamPhase == JamUiPhase.Idle) {
+                    JamModalSheet(
+                        title = "Start a GX Jam",
+                        subtitle = "Pick the local video you want to watch together",
+                        onDismiss = { showHostPickerSheet = false }
+                    ) {
+                        JamGuestVideoPickerContent(
+                            videos = videos,
+                            onPickVideo = { video ->
+                                showHostPickerSheet = false
+                                jamCoordinator?.startHosting(
+                                    "Host",
+                                    video.uri,
+                                    video.title,
+                                    video.durationMs,
+                                    relayOnly = settings.jamRelayOnly,
+                                    hostStreamEnabled = settings.jamHostStreamEnabled
+                                )
+                            },
+                            onPickSystemFile = {
+                                showHostPickerSheet = false
+                                jamSystemFilePicker.launch(arrayOf("video/*"))
+                            },
+                            onCancel = { showHostPickerSheet = false }
+                        )
+                    }
+                }
+
+                if (showJoinSheet && jamPhase == JamUiPhase.Idle) {
+                    JamModalSheet(
+                        title = "Join GX Jam",
+                        subtitle = "Enter the 12-character code or scan the host's QR",
+                        onDismiss = {
+                            showJoinSheet = false
+                            pendingDeepLinkCode = null
+                        }
+                    ) {
+                        JamJoinSheetContent(
+                            initialCode = pendingDeepLinkCode.orEmpty(),
+                            initialRelayOnly = settings.jamRelayOnly,
+                            onJoin = { code, name, relayOnly ->
+                                showJoinSheet = false
+                                pendingDeepLinkCode = null
+                                settingsRepository.updateSettings { it.copy(jamRelayOnly = relayOnly) }
+                                jamCoordinator?.joinByCode(code, name, relayOnly = relayOnly)
+                            },
+                            onCancel = {
+                                showJoinSheet = false
+                                pendingDeepLinkCode = null
+                            }
+                        )
+                    }
+                }
+
+                if (showFriendsSheet && jamAvailable) {
+                    val repo = jamCoordinator?.friendRepository
+                    val myIdentity = remember(repo) { runCatching { repo?.getPublicIdentity() }.getOrNull() }
+                    val myVerifyQr = remember(repo) { runCatching { repo?.buildVerificationQrPayload().orEmpty() }.getOrDefault("") }
+                    JamModalSheet(
+                        title = "Friends",
+                        subtitle = "End-to-end encrypted Noise KK Jam invites",
+                        onDismiss = { showFriendsSheet = false }
+                    ) {
+                        JamFriendsSheetContent(
+                            myIdentity = myIdentity,
+                            myVerifyQrPayload = myVerifyQr,
+                            friends = friendsList,
+                            safetyNumberProvider = { friend ->
+                                runCatching { repo?.computeFormattedSafetyNumber(friend.edPubHex).orEmpty() }.getOrDefault("")
+                            },
+                            onInviteFriend = { friend ->
+                                showFriendsSheet = false
+                                invitingFriend = friend
+                            },
+                            onCheckPendingInvites = {
+                                scope.launch(Dispatchers.IO) {
+                                    JamFirebaseMessagingService.fetchDecryptAndNotify(applicationContext)
+                                }
+                            },
+                            onVerifyFriendByQr = { friendId, scanned ->
+                                val ok = kotlinx.coroutines.runBlocking {
+                                    repo?.verifyByQrPayload(friendId, scanned) ?: false
+                                }
+                                ok
+                            },
+                            onToggleVerified = { friendId, v ->
+                                scope.launch { repo?.setVerified(friendId, v) }
+                            },
+                            onRenameFriend = { friendId, name ->
+                                scope.launch { repo?.renameFriend(friendId, name) }
+                            },
+                            onToggleBlocked = { friendId, blocked ->
+                                scope.launch { repo?.setBlocked(friendId, blocked) }
+                            },
+                            onRemoveFriend = { friendId ->
+                                scope.launch { repo?.removeFriend(friendId) }
+                            },
+                            onClose = { showFriendsSheet = false }
+                        )
+                    }
+                }
+
+                val targetFriend = invitingFriend
+                if (targetFriend != null && jamPhase == JamUiPhase.Idle) {
+                    JamModalSheet(
+                        title = "Invite ${targetFriend.displayName}",
+                        subtitle = "Pick a video to start a Noise KK Jam",
+                        onDismiss = { invitingFriend = null }
+                    ) {
+                        JamGuestVideoPickerContent(
+                            videos = videos,
+                            onPickVideo = { video ->
+                                invitingFriend = null
+                                jamCoordinator?.inviteFriend(
+                                    friend = targetFriend,
+                                    displayName = "Host",
+                                    videoUri = video.uri,
+                                    videoTitle = video.title,
+                                    durationHintMs = video.durationMs,
+                                    relayOnly = settings.jamRelayOnly,
+                                    hostStreamEnabled = settings.jamHostStreamEnabled
+                                )
+                            },
+                            onPickSystemFile = {
+                                invitingFriend = null
+                                jamSystemFilePicker.launch(arrayOf("video/*"))
+                            },
+                            onCancel = { invitingFriend = null }
+                        )
+                    }
+                }
+
+                val incomingInvite = pendingFriendInvite
+                if (incomingInvite != null && jamPhase == JamUiPhase.Idle) {
+                    JamModalSheet(
+                        title = "Jam Invite",
+                        subtitle = "Verified friend invite",
+                        onDismiss = {
+                            JamFirebaseMessagingService.dismissInviteNotification(this@MainActivity)
+                            JamInviteBus.clear(incomingInvite.inviteId)
+                        }
+                    ) {
+                        JamIncomingInviteContent(
+                            invite = incomingInvite,
+                            onAccept = {
+                                JamFirebaseMessagingService.dismissInviteNotification(this@MainActivity)
+                                JamInviteBus.clear(incomingInvite.inviteId)
+                                jamCoordinator?.acceptFriendInvite(
+                                    invite = incomingInvite,
+                                    displayName = "Guest",
+                                    relayOnly = settings.jamRelayOnly
+                                )
+                            },
+                            onDecline = {
+                                JamFirebaseMessagingService.dismissInviteNotification(this@MainActivity)
+                                JamInviteBus.clear(incomingInvite.inviteId)
+                            }
+                        )
+                    }
+                }
+
+                when (val jp = jamPhase) {
+                    is JamUiPhase.CreatingRoom -> {
+                        JamModalSheet(title = "Creating Jam", subtitle = "Allocating private room & hashing video", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
+                            JamProgressContent("Setting up end-to-end encrypted room…") {
+                                jamCoordinator?.leaveOrEndSession()
+                            }
+                        }
+                    }
+                    is JamUiPhase.Connecting -> {
+                        JamModalSheet(title = "Joining Jam", subtitle = "Running SPAKE2 encrypted handshake", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
+                            JamProgressContent("Authenticating code & opening peer channel…") {
+                                jamCoordinator?.leaveOrEndSession()
+                            }
+                        }
+                    }
+                    is JamUiPhase.HostingLobby -> {
+                        JamModalSheet(title = "GX Jam Lobby", subtitle = "Share this code with up to 7 people", onDismiss = { }) {
+                            JamHostLobbySheetContent(
+                                phase = jp,
+                                sessionState = jamSession ?: com.playx.player.jam.domain.JamSessionState(),
+                                onStartWatching = {
+                                    val pair = jamCoordinator?.enterPlayerInSession()
+                                    if (pair != null) {
+                                        startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                    }
+                                },
+                                onEndJam = { jamCoordinator?.leaveOrEndSession() }
+                            )
+                        }
+                    }
+                    is JamUiPhase.NeedsVideoSelection -> {
+                        val streamMeta = if (settings.jamHostStreamEnabled) jamSession?.remoteStreamMeta else null
+                        JamModalSheet(title = "Pick your copy", subtitle = "Choose your local copy of the video to verify sync", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
+                            JamGuestVideoPickerContent(
+                                videos = videos,
+                                onPickVideo = { v ->
+                                    jamCoordinator?.selectGuestVideoAndVerify(v.uri, v.title, v.durationMs)
+                                },
+                                onPickSystemFile = { jamSystemFilePicker.launch(arrayOf("video/*")) },
+                                remoteStreamMeta = streamMeta,
+                                onStartHostStream = if (streamMeta != null) {
+                                    {
+                                        val pair = jamCoordinator?.startModeBStream()
+                                        if (pair != null) {
+                                            startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                        }
+                                    }
+                                } else null,
+                                onCancel = { jamCoordinator?.leaveOrEndSession() }
+                            )
+                        }
+                    }
+                    is JamUiPhase.FileCheckReady -> {
+                        JamModalSheet(title = "File Verification", subtitle = "Header/middle/tail SHA-256 fingerprint check", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
+                            JamFileCheckContent(
+                                phase = jp,
+                                onContinuePlayback = {
+                                    val pair = jamCoordinator?.enterPlayerInSession()
+                                    if (pair != null) {
+                                        startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                    }
+                                },
+                                onPickAnotherFile = {
+                                    jamSystemFilePicker.launch(arrayOf("video/*"))
+                                }
+                            )
+                        }
+                    }
+                    is JamUiPhase.Error -> {
+                        JamModalSheet(title = "GX Jam", subtitle = "Session status", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
+                            JamErrorContent(
+                                error = jp,
+                                onRetry = {
+                                    jamCoordinator?.leaveOrEndSession()
+                                    showJoinSheet = true
+                                },
+                                onDismiss = { jamCoordinator?.leaveOrEndSession() }
+                            )
+                        }
+                    }
+                    else -> {}
                 }
 
                 inspectedVideo?.let { item ->

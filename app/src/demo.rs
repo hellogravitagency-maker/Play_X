@@ -8,7 +8,7 @@ pub const DURATION: f64 = 60.0;
 pub const WIDTH: f32 = 1280.0;
 pub const HEIGHT: f32 = 720.0;
 pub const FPS: f64 = 30.0;
-pub const TITLE: &str = "PlayX Pro · Reference Reel";
+pub const TITLE: &str = "GX Player · Reference Reel";
 pub const SOURCE: &str = "playx://demo";
 
 const HINTS: [&str; 6] = [
@@ -59,7 +59,7 @@ pub fn paint(p: &Painter, r: Rect, t: f64) {
     p.text(
         pos2(r.center().x, r.top() + r.height() * 0.23),
         Align2::CENTER_CENTER,
-        "GRAVIT × PLAYX PRO",
+        "GRAVIT × GX PLAYER",
         FontId::monospace(12.5 * s),
         slate,
     );
@@ -110,7 +110,7 @@ pub fn paint(p: &Painter, r: Rect, t: f64) {
 
 pub fn cues() -> Vec<Cue> {
     let lines = [
-        "Welcome to PlayX Pro — GRAVIT × Apple × MX Player",
+        "Welcome to GX Player — GRAVIT × Apple × MX Player",
         "Drag sideways anywhere to scrub: 10 seconds per centimetre",
         "Drag up on the right for volume, up to 200% boost",
         "Double-click the left or right third to jump 10 seconds",

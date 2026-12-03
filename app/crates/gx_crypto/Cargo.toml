@@ -1,0 +1,32 @@
+[package]
+name = "gx_crypto"
+version = "0.1.0"
+edition = "2021"
+description = "End-to-end encryption primitives for GX Jam (SPAKE2, Noise KK, XChaCha20-Poly1305, Ed25519/X25519)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "gx_crypto"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.28"
+spake2 = "0.4"
+snow = "0.9"
+chacha20poly1305 = { version = "0.10", features = ["std"] }
+hkdf = "0.12"
+sha2 = "0.10"
+hmac = "0.12"
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = { version = "1.8", features = ["derive"] }
+thiserror = "2.0"

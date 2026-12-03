@@ -153,10 +153,10 @@ class MediaRepository(
         out.add(
             VideoItem(
                 id = -1L,
-                title = "PlayX Showcase (720p Demo)",
+                title = "GX Player Showcase (720p Demo)",
                 displayName = videoFile.name,
                 uri = uri,
-                folderName = "PlayX Samples",
+                folderName = "GX Player Samples",
                 folderPath = videoFile.parent ?: "",
                 durationMs = 15_000L,
                 sizeBytes = videoFile.length(),

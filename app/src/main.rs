@@ -4,6 +4,8 @@ mod app;
 mod demo;
 mod home_ui;
 mod inspector_ui;
+mod jam;
+mod jam_ui;
 mod mechanics;
 mod media;
 mod settings;
@@ -42,7 +44,7 @@ fn main() -> eframe::Result<()> {
     }
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("PlayX Pro")
+        .with_title("GX Player")
         .with_inner_size([1360.0, 820.0])
         .with_min_inner_size([560.0, 340.0])
         .with_drag_and_drop(true);
@@ -66,7 +68,7 @@ fn main() -> eframe::Result<()> {
         }));
     }
     eframe::run_native(
-        "PlayX Pro",
+        "GX Player",
         options,
         Box::new(move |cc| Ok(Box::new(app::PlayerApp::new(cc, screenshot, open, demo_mode, initial_sheet, initial_theme)))),
     )

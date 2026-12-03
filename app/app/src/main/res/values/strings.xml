@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PlayX Pro</string>
+    <string name="app_name">GX Player</string>
+    <string name="playback_channel_name">GX Player Playback</string>
+    <string name="playback_channel_description">Background video and audio playback controls for GX Player</string>
 </resources>

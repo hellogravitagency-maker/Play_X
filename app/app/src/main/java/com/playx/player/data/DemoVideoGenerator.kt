@@ -24,8 +24,10 @@ import kotlin.math.sin
  */
 object DemoVideoGenerator {
     private const val OLD_VIDEO_FILE_NAME = "PlayX_Showcase_720p.mp4"
-    private const val VIDEO_FILE_NAME = "PlayX_Showcase_720p_v2.mp4"
-    private const val SUB_FILE_NAME = "PlayX_Showcase_720p.srt"
+    private const val OLD_VIDEO_FILE_NAME_V2 = "PlayX_Showcase_720p_v2.mp4"
+    private const val OLD_SUB_FILE_NAME = "PlayX_Showcase_720p.srt"
+    private const val VIDEO_FILE_NAME = "GXPlayer_Showcase_720p_v3.mp4"
+    private const val SUB_FILE_NAME = "GXPlayer_Showcase_720p.srt"
 
     fun getExistingDemoMedia(context: Context): Pair<File, File>? {
         val dir = File(context.filesDir, "samples")
@@ -44,6 +46,8 @@ object DemoVideoGenerator {
     suspend fun ensureDemoMediaExists(context: Context): Pair<File, File>? = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "samples").apply { mkdirs() }
         File(dir, OLD_VIDEO_FILE_NAME).delete()
+        File(dir, OLD_VIDEO_FILE_NAME_V2).delete()
+        File(dir, OLD_SUB_FILE_NAME).delete()
         val videoFile = File(dir, VIDEO_FILE_NAME)
         val srtFile = File(dir, SUB_FILE_NAME)
 
@@ -214,7 +218,7 @@ object DemoVideoGenerator {
         val sec = frame / fps
         val ms = ((frame % fps) * 1000) / fps
         val timeText = String.format("00:%02d.%03d  ·  FRAME %03d  ·  1280×720", sec, ms, frame)
-        canvas.drawText("GRAVIT × PLAYX PRO", w / 2f, h * 0.24f, eyebrowPaint)
+        canvas.drawText("GRAVIT × GX PLAYER", w / 2f, h * 0.24f, eyebrowPaint)
         canvas.drawText("Reference Studio Reel", w / 2f, h * 0.32f, textPaint)
         canvas.drawText(timeText, w / 2f, h * 0.39f, subPaint)
 
@@ -269,7 +273,7 @@ object DemoVideoGenerator {
             """
             1
             00:00:00,200 --> 00:00:03,800
-            Welcome to PlayX Pro — Custom Android Video Player
+            Welcome to GX Player — Custom Android Video Player
             Swipe horizontally anywhere to precision-scrub (10s/cm)
 
             2

@@ -35,7 +35,7 @@ impl PlayerApp {
             let p = ui.painter();
             p.rect_filled(badge_rect, 6.0, k::pill_fill());
             k::paint_icon(p, Icon::Play, Rect::from_center_size(badge_rect.center() + vec2(0.8, 0.0), vec2(11.0, 11.0)), k::pill_text());
-            ui.label(RichText::new("PLAYX PRO").size(15.0).family(k::semibold()).color(k::text()));
+            ui.label(RichText::new("GX PLAYER").size(15.0).family(k::semibold()).color(k::text()));
             ui.label(RichText::new("STUDIO").size(11.0).monospace().color(k::text3()));
         });
         ui.label(
@@ -342,7 +342,7 @@ impl PlayerApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if !has_rail {
-                    ui.label(RichText::new("PLAYX").size(13.0).family(k::semibold()).color(k::text()));
+                    ui.label(RichText::new("GX PLAYER").size(13.0).family(k::semibold()).color(k::text()));
                 }
                 if self.s.home_view != HomeViewTab::Settings {
                     let right_reserved = if has_rail { 316.0 } else { 404.0 } + if self.search.is_empty() { 0.0 } else { 64.0 };
@@ -517,6 +517,10 @@ impl PlayerApp {
                     ui.label(RichText::new("FFmpeg video engine not detected — install FFmpeg (winget install Gyan.FFmpeg) to play local files. Reference Reel runs standalone.").color(k::text2()));
                 });
             }
+
+            ui.add_space(8.0);
+            self.home_jam_card(ui);
+            self.home_jam_modal_ui(ui.ctx());
 
             ui.add_space(10.0);
 
@@ -1341,7 +1345,7 @@ impl PlayerApp {
                 self.rescan();
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("PlayX Pro v2.0  ·  GRAVIT × Apple × MX Player").size(11.5).color(k::text3()));
+            ui.label(RichText::new("GX Player v2.0  ·  GRAVIT × Apple × MX Player").size(11.5).color(k::text3()));
         });
         save
     }

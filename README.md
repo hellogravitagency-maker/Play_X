@@ -1,6 +1,6 @@
-﻿# Play_X
+﻿# GX Player
 
-Cross-platform Android (Jetpack Compose + Media3) and Windows Desktop (Rust + egui) cinema media player.
+GX Player (formerly PlayX) — cross-platform Android (Jetpack Compose + Media3) and Windows Desktop (Rust + egui) cinema media player.
 
 ## Quick Build
 
@@ -19,7 +19,7 @@ powershell -ExecutionPolicy Bypass -File .\send-update.ps1 -Build
 ```powershell
 cd app
 cargo test
-cargo build --release
+cargo build --release --bin gx-player
 ```
 
 ### Auto-Sync Contributions to GitHub

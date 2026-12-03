@@ -284,6 +284,10 @@ fun SettingsScreen(
                             onUpdateSettings { it.copy(sleepFinishCurrentVideo = c) }
                         }
                         SettingsDivider()
+                        SettingsToggleRow("Smart Auto-Rotate (Match Video)", settings.autoRotateToVideo) { c ->
+                            onUpdateSettings { it.copy(autoRotateToVideo = c) }
+                        }
+                        SettingsDivider()
                         SettingsToggleRow(
                             "Lock Screen Rotation with Touch Lock",
                             (settings.lockTarget and LockTarget.ROTATION) != 0
@@ -322,7 +326,7 @@ fun SettingsScreen(
                             value = uaInput,
                             onValueChange = {
                                 uaInput = it
-                                onUpdateSettings { cur -> cur.copy(httpUserAgent = it.ifBlank { "PlayX/2.0 (Android)" }) }
+                                onUpdateSettings { cur -> cur.copy(httpUserAgent = it.ifBlank { "GXPlayer/2.0 (Android)" }) }
                             },
                             label = { Text("HTTP User-Agent", fontSize = 12.sp) },
                             singleLine = true,
@@ -334,6 +338,27 @@ fun SettingsScreen(
                                 unfocusedTextColor = GravitTextPrimary
                             ),
                             modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    SettingsSectionBlock("03 · GX JAM PRIVACY", "End-to-end encrypted Watch Together networking") {
+                        SettingsToggleRow("Hide my IP (relay only)", settings.jamRelayOnly) { checked ->
+                            onUpdateSettings { it.copy(jamRelayOnly = checked) }
+                        }
+                        Text(
+                            text = "Forces WebRTC ICE through TURN/relay servers so peers never see your direct IP address.",
+                            fontSize = 12.sp,
+                            color = GravitTextSecondary,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        SettingsToggleRow("Mode B: Host-Stream (Experimental)", settings.jamHostStreamEnabled) { checked ->
+                            onUpdateSettings { it.copy(jamHostStreamEnabled = checked) }
+                        }
+                        Text(
+                            text = "Allows encrypted peer-to-peer chunk streaming from the host when a guest does not have a local video copy.",
+                            fontSize = 12.sp,
+                            color = GravitTextSecondary,
+                            modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
                 }
@@ -656,7 +681,7 @@ fun SettingsScreen(
                     var bridgeStatus by remember { mutableStateOf<String?>(null) }
                     var availableUpdate by remember { mutableStateOf<BridgeUpdateInfo?>(null) }
 
-                    SettingsSectionBlock("01 · ABOUT PLAYX PRO", "GRAVIT × Apple × MX Player Edition") {
+                    SettingsSectionBlock("01 · ABOUT GX PLAYER", "GRAVIT × Apple × MX Player Edition") {
                         val rows = listOf(
                             "Version" to "v$installedName (Build $installedCode)",
                             "Visual System" to "GRAVIT Monochrome White & Dark",
@@ -693,7 +718,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    SettingsSectionBlock("02 · MOBILE UPDATE BRIDGE", "Pull signed playx.apk updates directly from your PC") {
+                    SettingsSectionBlock("02 · MOBILE UPDATE BRIDGE", "Pull signed GX Player APK updates directly from your PC") {
                         OutlinedTextField(
                             value = bridgeUrl,
                             onValueChange = {
@@ -800,7 +825,7 @@ fun SettingsScreen(
                                     .clickable(enabled = !bridgeBusy) {
                                         bridgeBusy = true
                                         downloadProgress = 0f
-                                        bridgeStatus = "Connecting & fetching playx.apk..."
+                                        bridgeStatus = "Connecting & fetching GX Player update..."
                                         UpdateBridge.saveBridgeUrl(context, bridgeUrl)
                                         scope.launch {
                                             runCatching {
@@ -817,7 +842,7 @@ fun SettingsScreen(
                                                 UpdateBridge.installApk(context, file)
                                             }.onSuccess { started ->
                                                 bridgeStatus = if (started) {
-                                                    "Installer opened for playx.apk"
+                                                    "Installer opened for GX Player update"
                                                 } else {
                                                     "Allow 'Install unknown apps', then tap Install again"
                                                 }

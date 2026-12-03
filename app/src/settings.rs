@@ -239,6 +239,10 @@ pub struct Settings {
     pub home_folders_first: bool,
     pub home_view: HomeViewTab,
     pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub jam_relay_only: bool,
+    #[serde(default)]
+    pub jam_host_stream: bool,
 }
 
 impl Default for Settings {
@@ -297,6 +301,8 @@ impl Default for Settings {
             home_folders_first: true,
             home_view: HomeViewTab::Explorer,
             theme_mode: ThemeMode::System,
+            jam_relay_only: false,
+            jam_host_stream: false,
         }
     }
 }

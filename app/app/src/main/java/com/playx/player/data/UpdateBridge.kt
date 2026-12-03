@@ -188,7 +188,7 @@ object UpdateBridge {
                 saveBridgeUrl(context, discovered)
                 discovered to checkForUpdate(discovered)
             } else if (isLocalhost) {
-                error("USB bridge not connected on 127.0.0.1:8765 and no PC bridge found on Wi-Fi. Start PlayX bridge on PC and enter http://<PC-IP>:8765.")
+                error("USB bridge not connected on 127.0.0.1:8765 and no PC bridge found on Wi-Fi. Start GX Player bridge on PC and enter http://<PC-IP>:8765.")
             } else {
                 throw primaryErr
             }

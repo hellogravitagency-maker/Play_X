@@ -2,6 +2,7 @@
 
 use crate::demo;
 use crate::home_ui::{folder_row, media_row};
+use crate::jam::{DesktopJamController, JamCmd, JamControlMode, JamEvent};
 use crate::mechanics::{self as m, bits, Direction, TapZone};
 use crate::media::{self, AudioOut, AudioParams, MediaInfo, ScanEntry, Tools, VideoDecoder, VideoFrame, VideoParams};
 use crate::settings::{Bookmark, HomeViewTab, LoopMode, Settings, SortMode, ThemeMode};
@@ -59,6 +60,7 @@ pub(crate) enum Sheet {
     Speed,
     Audio,
     Subtitles,
+    Jam,
     Settings,
     Info,
 }
@@ -311,6 +313,9 @@ pub struct PlayerApp {
     frame_count: u32,
     shot_sent: bool,
     snapshot_pending: bool,
+    // GX Jam (Phase 6 & 7)
+    pub(crate) jam: DesktopJamController,
+    pub(crate) show_home_jam_sheet: bool,
 }
 
 fn spawn_worker(tools: Tools, results: Sender<WorkResult>, ctx: egui::Context) -> Sender<PathBuf> {
@@ -481,6 +486,8 @@ impl PlayerApp {
             frame_count: 0,
             shot_sent: false,
             snapshot_pending: false,
+            jam: DesktopJamController::new(),
+            show_home_jam_sheet: false,
         };
         app.rescan();
         if let Some(p) = open {
@@ -495,6 +502,7 @@ impl PlayerApp {
                 "audio" => Some(Sheet::Audio),
                 "subtitles" | "subs" => Some(Sheet::Subtitles),
                 "info" => Some(Sheet::Info),
+                "jam" => Some(Sheet::Jam),
                 "settings" => Some(Sheet::Settings),
                 _ => None,
             };
@@ -647,6 +655,52 @@ impl PlayerApp {
                 Err(TryRecvError::Disconnected) => self.sub_rx = None,
                 Err(TryRecvError::Empty) => {}
             }
+        }
+        self.poll_jam(ctx);
+    }
+
+    fn poll_jam(&mut self, ctx: &egui::Context) {
+        let events = self.jam.poll_events();
+        for ev in events {
+            match ev {
+                JamEvent::ApplyPlay => self.set_playing(true),
+                JamEvent::ApplyPause => self.set_playing(false),
+                JamEvent::ApplySeek(ms) => self.seek_direct((ms as f64) / 1000.0),
+                JamEvent::ApplyRate(rate) => {
+                    let target = m::clamp_speed(rate as f64);
+                    if (self.speed - target).abs() > 0.002 {
+                        self.speed = target;
+                        self.apply_rate(false);
+                    }
+                }
+                JamEvent::ModeBStreamReady(path, title) => {
+                    self.open_path(&path);
+                    if let Some(cur) = &mut self.current {
+                        cur.title = title;
+                    }
+                    self.jam.send(JamCmd::EnterPlayer);
+                    self.show_home_jam_sheet = false;
+                    self.in_player = true;
+                    self.sheet = Some(Sheet::Jam);
+                    self.toast("Mode B E2EE stream ready".into());
+                }
+                JamEvent::Toast(msg) => self.toast(msg),
+                _ => {}
+            }
+        }
+        if self.jam.snap.active {
+            let pos_ms = (self.pos() * 1000.0) as i64;
+            if self.jam.snap.is_host {
+                self.jam.send(JamCmd::UpdateHostPlayback {
+                    playing: self.playing,
+                    pos_ms,
+                    rate: self.speed as f32,
+                });
+            } else {
+                self.jam.send(JamCmd::UpdateFollowerPos(pos_ms));
+                self.jam.send(JamCmd::LocalBuffering(self.waiting_since.is_some()));
+            }
+            ctx.request_repaint_after(Duration::from_millis(50));
         }
     }
 
@@ -1076,7 +1130,7 @@ impl PlayerApp {
         self.current.as_ref().and_then(|c| c.info.as_ref())
     }
 
-    fn duration(&self) -> f64 {
+    pub(crate) fn duration(&self) -> f64 {
         if self.is_demo() {
             demo::DURATION
         } else {
@@ -1271,12 +1325,37 @@ impl PlayerApp {
     }
 
     fn toggle_play(&mut self) {
+        if self.jam.snap.active {
+            if self.jam.snap.is_host || self.jam.snap.control_mode == JamControlMode::EVERYONE {
+                let pos_ms = (self.pos() * 1000.0) as i64;
+                if self.playing {
+                    self.jam.send(JamCmd::ReqPause(pos_ms));
+                } else {
+                    self.jam.send(JamCmd::ReqPlay(pos_ms));
+                }
+            } else {
+                self.toast("Host-only playback control".into());
+            }
+            return;
+        }
         self.set_playing(!self.playing);
         let (icon, text) = if self.playing { (Icon::Play, "Play") } else { (Icon::Pause, "Paused") };
         self.show_osd(icon, text, String::new(), None);
     }
 
     pub(crate) fn seek(&mut self, to: f64) {
+        if self.jam.snap.active {
+            if self.jam.snap.is_host || self.jam.snap.control_mode == JamControlMode::EVERYONE {
+                self.jam.send(JamCmd::ReqSeek((to.max(0.0) * 1000.0) as i64));
+            } else {
+                self.toast("Host-only playback control".into());
+            }
+            return;
+        }
+        self.seek_direct(to);
+    }
+
+    pub(crate) fn seek_direct(&mut self, to: f64) {
         let d = self.duration();
         let to = if d > 0.0 { to.clamp(0.0, (d - 0.05).max(0.0)) } else { to.max(0.0) };
         self.ended = false;
@@ -1303,6 +1382,12 @@ impl PlayerApp {
     }
 
     pub(crate) fn set_speed(&mut self, s: f64, restart_audio: bool) {
+        if self.jam.snap.active {
+            if self.jam.snap.is_host || self.jam.snap.control_mode == JamControlMode::EVERYONE {
+                self.jam.send(JamCmd::ReqRate(m::clamp_speed(s) as f32));
+            }
+            return;
+        }
         self.speed = m::clamp_speed(s);
         self.apply_rate(restart_audio);
         self.show_osd(Icon::Speed, "Speed", format!("{:.2}×", self.speed), None);
@@ -1606,7 +1691,7 @@ impl PlayerApp {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             return;
         }
-        let title = self.current.as_ref().map_or("PlayX".to_string(), |c| c.title.clone());
+        let title = self.current.as_ref().map_or("GX Player".to_string(), |c| c.title.clone());
         let safe: String = title.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
         let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let path = media::snapshot_dir().join(format!("{safe}_{}_{stamp}.png", k::fmt_time(self.pos()).replace(':', "-")));
@@ -2435,6 +2520,7 @@ impl PlayerApp {
         }
         (self.sub_rect, self.sub_area_top) = self.paint_subtitles(&painter, canvas, pos);
         self.paint_badges(&painter, canvas);
+        self.paint_player_jam_overlay(ui);
 
         if self.waiting_since.is_some_and(|t| t.elapsed() > ms(350)) {
             let r = Rect::from_center_size(canvas.center(), vec2(44.0, 44.0));
@@ -2928,6 +3014,13 @@ impl PlayerApp {
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if DesktopJamController::is_configured()
+                        && k::cinema_chip(ui, "Jam", self.sheet == Some(Sheet::Jam) || self.jam.snap.active)
+                            .on_hover_text("GX Jam · E2EE Watch Together")
+                            .clicked()
+                    {
+                        self.toggle_sheet(Sheet::Jam);
+                    }
                     if k::cinema_icon_button(ui, Icon::Tune, 36.0, self.sheet == Some(Sheet::Settings), "Inspector & settings").clicked() {
                         self.toggle_sheet(Sheet::Settings);
                     }
@@ -3335,7 +3428,7 @@ impl eframe::App for PlayerApp {
             p.text(
                 card.center() + vec2(0.0, 16.0),
                 Align2::CENTER_CENTER,
-                "PlayX Pro opens files and playlists immediately",
+                "GX Player opens files and playlists immediately",
                 FontId::proportional(13.0),
                 k::text2(),
             );

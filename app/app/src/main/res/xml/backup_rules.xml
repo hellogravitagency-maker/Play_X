@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="jam_identity.bin" />
+    <exclude domain="file" path="jam_friends_key.bin" />
+    <exclude domain="database" path="jam_friends.db" />
+    <exclude domain="database" path="jam_friends.db-wal" />
+    <exclude domain="database" path="jam_friends.db-shm" />
+</full-backup-content>

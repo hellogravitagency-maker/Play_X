@@ -36,6 +36,7 @@ impl PlayerApp {
                     (Sheet::Speed, "Speed"),
                     (Sheet::Audio, "Audio"),
                     (Sheet::Subtitles, "Subs"),
+                    (Sheet::Jam, "Jam"),
                     (Sheet::Info, "Info"),
                     (Sheet::Settings, "Settings"),
                 ],
@@ -59,6 +60,7 @@ impl PlayerApp {
                         Sheet::Speed => self.speed_sheet(ui),
                         Sheet::Audio => self.audio_sheet(ui),
                         Sheet::Subtitles => self.subtitle_sheet(ui),
+                        Sheet::Jam => self.jam_inspector_ui(ui),
                         Sheet::Settings => self.settings_sheet(ui),
                         Sheet::Info => self.info_sheet(ui),
                     }
@@ -656,7 +658,7 @@ impl PlayerApp {
         let Some(c) = &self.current else { return };
         let mut rows: Vec<(String, String)> = vec![
             ("Title".into(), c.title.clone()),
-            ("Edition".into(), "PlayX Pro Desktop (GRAVIT)".into()),
+            ("Edition".into(), "GX Player Desktop (GRAVIT)".into()),
         ];
         if c.demo {
             rows.push(("Source".into(), "Built-in Reference Reel".into()));

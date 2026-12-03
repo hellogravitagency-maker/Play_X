@@ -1,0 +1,373 @@
+package com.playx.player
+
+import com.playx.player.jam.domain.ClockPongPayload
+import com.playx.player.jam.domain.JamCborCodec
+import com.playx.player.jam.domain.JamChatMessage
+import com.playx.player.jam.domain.JamClock
+import com.playx.player.jam.domain.JamControlMode
+import com.playx.player.jam.domain.JamFloatingReaction
+import com.playx.player.jam.domain.JamFrame
+import com.playx.player.jam.domain.JamFrameType
+import com.playx.player.jam.domain.JamParticipant
+import com.playx.player.jam.domain.JamPlaybackPort
+import com.playx.player.jam.domain.JamTransportPort
+import com.playx.player.jam.domain.RoomStatePayload
+import com.playx.player.jam.sync.ClockSync
+import com.playx.player.jam.sync.DriftController
+import com.playx.player.jam.sync.SessionEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class JamSyncEngineTest {
+
+    private class FakeClock(var nowMs: Long = 10_000L) : JamClock {
+        override fun elapsedRealtimeMs(): Long = nowMs
+    }
+
+    private class FakePlayback(
+        private val clock: FakeClock,
+        var posMs: Long = 0L,
+        var playing: Boolean = false,
+        var speed: Float = 1.0f
+    ) : JamPlaybackPort {
+        private var lastUpdateMs = clock.nowMs
+
+        fun advanceToClock() {
+            val dt = (clock.nowMs - lastUpdateMs).coerceAtLeast(0L)
+            if (playing) {
+                posMs += (dt * speed).toLong()
+            }
+            lastUpdateMs = clock.nowMs
+        }
+
+        override val isPlaying: Boolean
+            get() {
+                advanceToClock()
+                return playing
+            }
+        override val currentPositionMs: Long
+            get() {
+                advanceToClock()
+                return posMs
+            }
+        override val durationMs: Long = 600_000L
+        override val playbackSpeed: Float get() = speed
+
+        override fun applyPlay() {
+            advanceToClock()
+            playing = true
+        }
+
+        override fun applyPause() {
+            advanceToClock()
+            playing = false
+        }
+
+        override fun applySeek(positionMs: Long) {
+            advanceToClock()
+            posMs = positionMs.coerceAtLeast(0L)
+        }
+
+        override fun applyPlaybackSpeed(speed: Float) {
+            advanceToClock()
+            this.speed = speed
+        }
+    }
+
+    @Test
+    fun cborFrameRoundTripPreservesFields() {
+        val original = JamFrame(
+            v = 1,
+            seq = 42L,
+            type = JamFrameType.STATE,
+            sentAt = 123456L,
+            payload = JamCborCodec.encodePayload(
+                RoomStatePayload(
+                    playing = true,
+                    positionMs = 55_000L,
+                    rate = 1.25f,
+                    hostTimeMs = 123_400L,
+                    controlMode = JamControlMode.HOST_ONLY,
+                    stateSeq = 7L
+                )
+            )
+        )
+        val encoded = JamCborCodec.encodeFrame(original)
+        val decoded = JamCborCodec.decodeFrame(encoded)
+        assertEquals(original, decoded)
+        val state = JamCborCodec.decodePayload<RoomStatePayload>(decoded.payload)
+        assertEquals(55_000L, state.positionMs)
+        assertEquals(1.25f, state.rate, 0.001f)
+        assertEquals(JamControlMode.HOST_ONLY, state.controlMode)
+    }
+
+    @Test
+    fun clockSyncPicksLowestRttAndSmoothsWithEwma() {
+        val sync = ClockSync()
+        // True offset = +5000 ms (host = local + 5000)
+        // Sample 1: noisy RTT 120 ms, bad offset 5100
+        sync.onPong(ClockPongPayload(1, t0Ms = 1000L, hostRecvMs = 6160L, hostSendMs = 6160L), localRecvMs = 1120L)
+        // Sample 2: tight RTT 10 ms, true offset 5000
+        sync.onPong(ClockPongPayload(2, t0Ms = 1100L, hostRecvMs = 6105L, hostSendMs = 6105L), localRecvMs = 1110L)
+        assertEquals(5000L, sync.offsetMs)
+        assertEquals(10L, sync.bestRttMs)
+
+        // Complete initial 8-sample burst
+        for (i in 3..8) {
+            val t0 = 1100L + i * 100L
+            sync.onPong(ClockPongPayload(i.toLong(), t0, t0 + 5005L, t0 + 5005L), t0 + 10L)
+        }
+        assertTrue(sync.isSynced)
+        assertEquals(5000L, sync.offsetMs)
+    }
+
+    @Test
+    fun driftControllerDeadbandNudgeAndHardSeek() {
+        val dc = DriftController()
+        val state = RoomStatePayload(playing = true, positionMs = 10_000L, rate = 1.5f, hostTimeMs = 1000L)
+
+        // Within 60 ms deadband -> None
+        val c1 = dc.evaluate(state, hostNowMs = 1000L, localPositionMs = 10_040L)
+        assertTrue(c1 is DriftController.Correction.None)
+
+        // 200 ms ahead -> RateNudge slows down relative to 1.5x
+        val c2 = dc.evaluate(state, hostNowMs = 1000L, localPositionMs = 10_200L)
+        assertTrue(c2 is DriftController.Correction.RateNudge)
+        val nudge = c2 as DriftController.Correction.RateNudge
+        assertTrue(nudge.targetRate < 1.5f)
+        assertEquals(1.5f * (1f - 0.05f), nudge.targetRate, 0.05f)
+
+        // Still nudging while drift is 40 ms (> 30 ms exit deadband)
+        val c3 = dc.evaluate(state, hostNowMs = 1000L, localPositionMs = 10_040L)
+        assertTrue(c3 is DriftController.Correction.RateNudge)
+
+        // Drops below 30 ms -> stops nudging
+        val c4 = dc.evaluate(state, hostNowMs = 1000L, localPositionMs = 10_020L)
+        assertTrue(c4 is DriftController.Correction.None)
+
+        // > 1000 ms drift -> HardSeek to expected + 150 ms
+        val c5 = dc.evaluate(state, hostNowMs = 1000L, localPositionMs = 11_500L)
+        assertTrue(c5 is DriftController.Correction.HardSeek)
+        assertEquals(10_150L, (c5 as DriftController.Correction.HardSeek).targetPositionMs)
+    }
+
+    @Test
+    fun twoDeviceSyncConvergesWithin80MsAndPausesOnBuffering() {
+        val hostClock = FakeClock(10_000L)
+        // Guest clock is skewed by -4000 ms relative to host
+        val guestClock = FakeClock(6_000L)
+
+        val hostPlayback = FakePlayback(hostClock, posMs = 5_000L)
+        val guestPlayback = FakePlayback(guestClock, posMs = 5_000L)
+
+        val hostInbox = ArrayDeque<Pair<String, JamFrame>>()
+        val guestInbox = ArrayDeque<Pair<String, JamFrame>>()
+
+        val hostEngine = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = hostClock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {
+                    guestInbox.addLast("host" to frame)
+                }
+
+                override fun broadcast(frame: JamFrame) {
+                    guestInbox.addLast("host" to frame)
+                }
+            }
+        )
+        val guestEngine = SessionEngine(
+            isHost = false,
+            localParticipantId = "guest",
+            localDisplayName = "Ravi",
+            clock = guestClock,
+            playback = guestPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {
+                    hostInbox.addLast("guest" to frame)
+                }
+
+                override fun broadcast(frame: JamFrame) {
+                    hostInbox.addLast("guest" to frame)
+                }
+            }
+        )
+        hostEngine.upsertParticipant(JamParticipant("guest", "Ravi", 1, isHost = false))
+
+        fun step(dtMs: Long) {
+            hostClock.nowMs += dtMs
+            guestClock.nowMs += dtMs
+            hostEngine.onTick()
+            guestEngine.onTick()
+            while (hostInbox.isNotEmpty()) {
+                val (from, f) = hostInbox.removeFirst()
+                hostEngine.onRemoteFrame(from, f)
+            }
+            while (guestInbox.isNotEmpty()) {
+                val (from, f) = guestInbox.removeFirst()
+                guestEngine.onRemoteFrame(from, f)
+            }
+        }
+
+        // Complete 8-ping clock sync burst (100 ms apart)
+        repeat(10) { step(100L) }
+        assertTrue(guestEngine.clockSync.isSynced)
+        assertEquals(4000L, guestEngine.clockSync.offsetMs)
+
+        // Guest requests PLAY -> scheduled +300 ms
+        guestEngine.onLocalPlayRequest()
+        step(10L)
+        assertFalse(hostPlayback.isPlaying)
+        assertFalse(guestPlayback.isPlaying)
+
+        // Advance past 300 ms scheduled start + 2s playback
+        repeat(25) { step(100L) }
+        assertTrue(hostPlayback.isPlaying)
+        assertTrue(guestPlayback.isPlaying)
+        assertTrue("Drift should stay <= 80ms (actual=${abs(hostPlayback.currentPositionMs - guestPlayback.currentPositionMs)})",
+            abs(hostPlayback.currentPositionMs - guestPlayback.currentPositionMs) <= 80L)
+
+        // Buffering > 500 ms pauses everyone, READY resumes
+        guestEngine.onLocalBufferingChanged(true)
+        repeat(7) { step(100L) }
+        assertFalse(hostPlayback.isPlaying)
+        assertFalse(guestPlayback.isPlaying)
+
+        guestEngine.onLocalBufferingChanged(false)
+        repeat(5) { step(100L) }
+        assertTrue(hostPlayback.isPlaying)
+        assertTrue(guestPlayback.isPlaying)
+    }
+
+    @Test
+    fun starTopologySupportsEightPeersAutoHostOnlyAtThreeAndRelaysChatReactions() {
+        val clock = FakeClock(20_000L)
+        val hostPlayback = FakePlayback(clock, posMs = 0L)
+        val g1Playback = FakePlayback(clock, posMs = 0L)
+        val g2Playback = FakePlayback(clock, posMs = 0L)
+
+        val hostChats = mutableListOf<JamChatMessage>()
+        val g1Chats = mutableListOf<JamChatMessage>()
+        val g2Chats = mutableListOf<JamChatMessage>()
+        val g2Reactions = mutableListOf<JamFloatingReaction>()
+
+        val peerInboxes = mapOf(
+            "g1" to ArrayDeque<Pair<String, JamFrame>>(),
+            "g2" to ArrayDeque<Pair<String, JamFrame>>()
+        )
+        val hostInbox = ArrayDeque<Pair<String, JamFrame>>()
+
+        var hostSnapshot: SessionEngine.Snapshot? = null
+        var g2Snapshot: SessionEngine.Snapshot? = null
+
+        val hostEngine = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = clock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {
+                    peerInboxes[peerId]?.addLast("host" to frame)
+                }
+
+                override fun broadcast(frame: JamFrame) {
+                    peerInboxes.values.forEach { it.addLast("host" to frame) }
+                }
+            },
+            onChatMessage = { hostChats.add(it) },
+            onStateSnapshot = { hostSnapshot = it }
+        )
+        val g1Engine = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Alice",
+            clock = clock,
+            playback = g1Playback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) { hostInbox.addLast("g1" to frame) }
+                override fun broadcast(frame: JamFrame) { hostInbox.addLast("g1" to frame) }
+            },
+            onChatMessage = { g1Chats.add(it) }
+        )
+        val g2Engine = SessionEngine(
+            isHost = false,
+            localParticipantId = "g2",
+            localDisplayName = "Bob",
+            clock = clock,
+            playback = g2Playback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) { hostInbox.addLast("g2" to frame) }
+                override fun broadcast(frame: JamFrame) { hostInbox.addLast("g2" to frame) }
+            },
+            onChatMessage = { g2Chats.add(it) },
+            onFloatingReaction = { g2Reactions.add(it) },
+            onStateSnapshot = { g2Snapshot = it }
+        )
+
+        fun pump() {
+            while (hostInbox.isNotEmpty()) {
+                val (from, f) = hostInbox.removeFirst()
+                hostEngine.onRemoteFrame(from, f)
+            }
+            peerInboxes["g1"]!!.let { q ->
+                while (q.isNotEmpty()) {
+                    val (from, f) = q.removeFirst()
+                    g1Engine.onRemoteFrame(from, f)
+                }
+            }
+            peerInboxes["g2"]!!.let { q ->
+                while (q.isNotEmpty()) {
+                    val (from, f) = q.removeFirst()
+                    g2Engine.onRemoteFrame(from, f)
+                }
+            }
+        }
+
+        // 2 participants -> EVERYONE
+        assertTrue(hostEngine.upsertParticipant(JamParticipant("g1", "Alice", 1, isHost = false)))
+        assertEquals(JamControlMode.EVERYONE, hostSnapshot?.controlMode)
+
+        // 3rd participant -> automatically switches to HOST_ONLY
+        assertTrue(hostEngine.upsertParticipant(JamParticipant("g2", "Bob", 2, isHost = false)))
+        assertEquals(JamControlMode.HOST_ONLY, hostSnapshot?.controlMode)
+        pump()
+
+        // Guest play request is ignored while HOST_ONLY
+        g1Engine.onLocalPlayRequest()
+        pump()
+        clock.nowMs += 400L
+        hostEngine.onTick()
+        assertFalse(hostPlayback.isPlaying)
+
+        // Up to 8 participants allowed; 9th rejected
+        for (i in 3..7) {
+            assertTrue(hostEngine.upsertParticipant(JamParticipant("g$i", "Guest$i", i, isHost = false)))
+        }
+        assertEquals(8, hostSnapshot?.participants?.size)
+        assertFalse(hostEngine.upsertParticipant(JamParticipant("g8", "Overflow", 8, isHost = false)))
+        pump()
+        assertEquals(8, g2Snapshot?.participants?.size)
+
+        // Chat from g1 reaches Host and g2 without duplicating back to g1
+        g1Engine.sendChat("Hello room!")
+        pump()
+        assertEquals(1, hostChats.size)
+        assertEquals("Hello room!", hostChats[0].text)
+        assertEquals(1, g1Chats.size)
+        assertEquals(1, g2Chats.size)
+        assertEquals("Alice", g2Chats[0].senderName)
+
+        // Reaction from Host reaches g2
+        hostEngine.sendReaction("★")
+        pump()
+        assertEquals(1, g2Reactions.size)
+        assertEquals("★", g2Reactions[0].symbol)
+    }
+}

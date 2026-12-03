@@ -104,7 +104,7 @@ private fun GravitModalSheet(
     onDismiss: () -> Unit,
     title: String,
     subtitle: String,
-    eyebrow: String = "PLAYX PRO · INSPECTOR",
+    eyebrow: String = "GX PLAYER · INSPECTOR",
     trailing: @Composable (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -936,6 +936,10 @@ fun AdvancedToolsSheet(
                                 onClick = onToggleFlipVertical,
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        GravitToggleRow("Smart Auto-Rotate (Match Video)", settings.autoRotateToVideo) { checked ->
+                            onUpdateSettings { it.copy(autoRotateToVideo = checked) }
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
                         GravitToggleRow("Audio-Only Mode (Video Track Off)", videoTrackOff, onToggleVideoTrackOff)

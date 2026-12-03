@@ -1,10 +1,12 @@
 package com.playx.player
 
 import com.playx.player.model.GestureFlags
+import com.playx.player.model.ScreenOrientationMode
 import com.playx.player.player.GestureEngine
 import com.playx.player.player.SwipeDirection
 import com.playx.player.player.TapZone
 import com.playx.player.player.VerticalTarget
+import com.playx.player.player.VideoOrientation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -131,5 +133,58 @@ class GestureEngineTest {
         // Landscape height (1080px = 360dp) -> 0.65 * 360dp = 234dp -> clamped to min 280dp
         val landscapeDelta = GestureEngine.computeVerticalFloatDelta(140f * density, density, 1080f)
         assertEquals(0.5f, landscapeDelta, 0.01f)
+    }
+
+    @Test
+    fun `video orientation classification accounts for intrinsic and manual rotation`() {
+        assertEquals(VideoOrientation.LANDSCAPE, GestureEngine.classifyVideoOrientation(1920, 1080))
+        assertEquals(VideoOrientation.PORTRAIT, GestureEngine.classifyVideoOrientation(1080, 1920))
+        assertEquals(VideoOrientation.SQUARE, GestureEngine.classifyVideoOrientation(1080, 1080))
+        // 1920x1080 with 90 deg unapplied rotation displays as portrait
+        assertEquals(
+            VideoOrientation.PORTRAIT,
+            GestureEngine.classifyVideoOrientation(1920, 1080, unappliedRotationDeg = 90)
+        )
+        // 1080x1920 rotated 90 deg manually becomes landscape
+        assertEquals(
+            VideoOrientation.LANDSCAPE,
+            GestureEngine.classifyVideoOrientation(1080, 1920, manualRotationDeg = 90)
+        )
+    }
+
+    @Test
+    fun `smart screen orientation resolves to match video when auto mode is enabled`() {
+        assertEquals(
+            ScreenOrientationMode.LANDSCAPE,
+            GestureEngine.resolveScreenOrientation(ScreenOrientationMode.AUTO, true, 1920, 1080)
+        )
+        assertEquals(
+            ScreenOrientationMode.PORTRAIT,
+            GestureEngine.resolveScreenOrientation(ScreenOrientationMode.AUTO, true, 1080, 1920)
+        )
+        assertEquals(
+            ScreenOrientationMode.AUTO,
+            GestureEngine.resolveScreenOrientation(ScreenOrientationMode.AUTO, false, 1920, 1080)
+        )
+        assertEquals(
+            ScreenOrientationMode.PORTRAIT,
+            GestureEngine.resolveScreenOrientation(ScreenOrientationMode.PORTRAIT, true, 1920, 1080)
+        )
+    }
+
+    @Test
+    fun `rotated video bounds swap dimensions cleanly on quarter turns`() {
+        val (w0, h0) = GestureEngine.computeRotatedVideoBounds(400f, 800f, 0, null)
+        assertEquals(400f, w0, 0.01f)
+        assertEquals(800f, h0, 0.01f)
+
+        val (w90, h90) = GestureEngine.computeRotatedVideoBounds(400f, 800f, 90, null)
+        assertEquals(800f, w90, 0.01f)
+        assertEquals(400f, h90, 0.01f)
+
+        // 16:9 inside rotated 800x400 available space -> fits 711.11 x 400
+        val (w169, h169) = GestureEngine.computeRotatedVideoBounds(400f, 800f, 270, 16f / 9f)
+        assertEquals(400f * (16f / 9f), w169, 0.1f)
+        assertEquals(400f, h169, 0.01f)
     }
 }

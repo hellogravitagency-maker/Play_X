@@ -5,9 +5,11 @@ app/target/
 app/*/build/
 app/build/
 **/build/
+app/app/src/main/jniLibs/
 *.iml
 .idea/
 local.properties
+app/backend/supabase/.temp/
 __pycache__/
 *.pyc
 
