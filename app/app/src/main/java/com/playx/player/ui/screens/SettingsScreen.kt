@@ -698,6 +698,7 @@ fun SettingsScreen(
                             value = bridgeUrl,
                             onValueChange = {
                                 bridgeUrl = it
+                                availableUpdate = null
                                 UpdateBridge.saveBridgeUrl(context, it)
                             },
                             label = { Text("Bridge URL (LAN or USB reverse)", fontSize = 12.sp) },
@@ -713,6 +714,43 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .padding(top = 6.dp)
                         )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SettingsOptionChip(
+                                label = "Find PC on Wi-Fi",
+                                selected = false,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (!bridgeBusy) {
+                                    bridgeBusy = true
+                                    bridgeStatus = "Scanning Wi-Fi for PC bridge..."
+                                    scope.launch {
+                                        val found = UpdateBridge.discoverBridgeOnLan(8765)
+                                        if (found != null) {
+                                            bridgeUrl = found
+                                            availableUpdate = null
+                                            UpdateBridge.saveBridgeUrl(context, found)
+                                            bridgeStatus = "Found PC bridge at $found"
+                                        } else {
+                                            bridgeStatus = "No PC bridge found on Wi-Fi. Run send-update.ps1 on PC."
+                                        }
+                                        bridgeBusy = false
+                                    }
+                                }
+                            }
+                            SettingsOptionChip(
+                                label = "USB (127.0.0.1)",
+                                selected = bridgeUrl.contains("127.0.0.1"),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                bridgeUrl = "http://127.0.0.1:8765"
+                                availableUpdate = null
+                                UpdateBridge.saveBridgeUrl(context, bridgeUrl)
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -729,14 +767,17 @@ fun SettingsScreen(
                                         bridgeStatus = "Checking bridge..."
                                         UpdateBridge.saveBridgeUrl(context, bridgeUrl)
                                         scope.launch {
-                                            runCatching { UpdateBridge.checkForUpdate(bridgeUrl) }
-                                                .onSuccess { info ->
+                                            runCatching { UpdateBridge.checkForUpdateWithAutoDiscovery(context, bridgeUrl) }
+                                                .onSuccess { (resolvedUrl, info) ->
+                                                    if (resolvedUrl != bridgeUrl) {
+                                                        bridgeUrl = resolvedUrl
+                                                    }
                                                     availableUpdate = info
                                                     val mb = info.sizeBytes / (1024f * 1024f)
                                                     bridgeStatus = if (info.versionCode > installedCode) {
                                                         "Update ready: v${info.versionName} (Build ${info.versionCode}, ${"%.1f".format(mb)} MB)"
                                                     } else {
-                                                        "Bridge online: v${info.versionName} (Build ${info.versionCode}, ${"%.1f".format(mb)} MB)"
+                                                        "Bridge online ($resolvedUrl): v${info.versionName} (Build ${info.versionCode}, ${"%.1f".format(mb)} MB)"
                                                     }
                                                 }
                                                 .onFailure { err ->
@@ -759,13 +800,17 @@ fun SettingsScreen(
                                     .clickable(enabled = !bridgeBusy) {
                                         bridgeBusy = true
                                         downloadProgress = 0f
-                                        bridgeStatus = "Fetching playx.apk..."
+                                        bridgeStatus = "Connecting & fetching playx.apk..."
                                         UpdateBridge.saveBridgeUrl(context, bridgeUrl)
                                         scope.launch {
                                             runCatching {
-                                                val info = availableUpdate ?: UpdateBridge.checkForUpdate(bridgeUrl).also {
-                                                    availableUpdate = it
+                                                val (resolvedUrl, info) = availableUpdate?.let {
+                                                    UpdateBridge.normalizeBaseUrl(bridgeUrl) to it
+                                                } ?: UpdateBridge.checkForUpdateWithAutoDiscovery(context, bridgeUrl)
+                                                if (resolvedUrl != bridgeUrl) {
+                                                    bridgeUrl = resolvedUrl
                                                 }
+                                                availableUpdate = info
                                                 val file = UpdateBridge.downloadAndPrepareApk(context, info) { p ->
                                                     downloadProgress = p
                                                 }

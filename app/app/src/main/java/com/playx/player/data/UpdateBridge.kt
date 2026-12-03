@@ -8,11 +8,20 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
 import java.net.URL
 import java.security.MessageDigest
 
@@ -72,8 +81,8 @@ object UpdateBridge {
     suspend fun checkForUpdate(rawBaseUrl: String): BridgeUpdateInfo = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(rawBaseUrl)
         val conn = (URL("$base/version.json").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 5000
-            readTimeout = 8000
+            connectTimeout = 3500
+            readTimeout = 6000
             requestMethod = "GET"
         }
         try {
@@ -99,6 +108,90 @@ object UpdateBridge {
             )
         } finally {
             conn.disconnect()
+        }
+    }
+
+    suspend fun discoverBridgeOnLan(port: Int = 8765): String? = withContext(Dispatchers.IO) {
+        val localIps = runCatching {
+            val list = mutableListOf<String>()
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching emptyList()
+            for (iface in ifaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                for (addr in iface.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        addr.hostAddress?.let { list.add(it) }
+                    }
+                }
+            }
+            list
+        }.getOrDefault(emptyList())
+
+        val ownSet = localIps.toHashSet()
+        val prefixes = localIps.mapNotNull { ip ->
+            val lastDot = ip.lastIndexOf('.')
+            if (lastDot > 0) ip.substring(0, lastDot) else null
+        }.distinct()
+
+        for (prefix in prefixes) {
+            val sem = Semaphore(32)
+            val found = coroutineScope {
+                (1..254).mapNotNull { host ->
+                    val candidate = "$prefix.$host"
+                    if (candidate in ownSet) null
+                    else async {
+                        sem.withPermit {
+                            val open = runCatching {
+                                Socket().use { sock ->
+                                    sock.connect(InetSocketAddress(candidate, port), 260)
+                                }
+                                true
+                            }.getOrDefault(false)
+                            if (!open) return@withPermit null
+                            val url = "http://$candidate:$port"
+                            val valid = runCatching {
+                                val conn = (URL("$url/version.json").openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 900
+                                    readTimeout = 1200
+                                    requestMethod = "GET"
+                                }
+                                try {
+                                    if (conn.responseCode !in 200..299) false
+                                    else {
+                                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                                        JSONObject(body).optString("packageId") == "com.playx.player"
+                                    }
+                                } finally {
+                                    conn.disconnect()
+                                }
+                            }.getOrDefault(false)
+                            if (valid) url else null
+                        }
+                    }
+                }.awaitAll().firstOrNull { it != null }
+            }
+            if (found != null) return@withContext found
+        }
+        null
+    }
+
+    suspend fun checkForUpdateWithAutoDiscovery(
+        context: Context,
+        rawBaseUrl: String
+    ): Pair<String, BridgeUpdateInfo> {
+        val cleanUrl = normalizeBaseUrl(rawBaseUrl)
+        return try {
+            cleanUrl to checkForUpdate(cleanUrl)
+        } catch (primaryErr: Throwable) {
+            val isLocalhost = cleanUrl.contains("127.0.0.1") || cleanUrl.contains("localhost")
+            val discovered = discoverBridgeOnLan(8765)
+            if (discovered != null) {
+                saveBridgeUrl(context, discovered)
+                discovered to checkForUpdate(discovered)
+            } else if (isLocalhost) {
+                error("USB bridge not connected on 127.0.0.1:8765 and no PC bridge found on Wi-Fi. Start PlayX bridge on PC and enter http://<PC-IP>:8765.")
+            } else {
+                throw primaryErr
+            }
         }
     }
 
