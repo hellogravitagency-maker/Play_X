@@ -37,7 +37,9 @@ object GestureEngine {
     const val MAX_SPEED = 4.0f
     const val SPEED_STEP = 0.05f
     const val BRIGHTNESS_GAMMA = 1.8
-    const val VERTICAL_RANGE_DP = 250.0f // 1 / 0.004f
+    const val VERTICAL_RANGE_DP = 360.0f
+    const val VERTICAL_MIN_RANGE_DP = 280.0f
+    const val VERTICAL_MAX_RANGE_DP = 460.0f
     const val DOUBLE_TAP_WINDOW_MS = 300L
     const val DOUBLE_TAP_WAIT_BITS = 0x1440 // 64 | 1024 | 4096 (ActivityScreen.P5 +0x0902)
     const val TAP_SEEK_RESET_MS = 1000L
@@ -88,12 +90,25 @@ object GestureEngine {
     }
 
     /**
-     * Vertical drag delta (`ActivityScreen.P5`, `b3 == 2`):
-     * `delta = (dyUp / density) * maxValue * 0.004f` -> full range across `250 dp`.
+     * Vertical drag delta (`0..1` per full range):
+     * Scales across ~65% of the player height (clamped to `[280dp, 460dp]`) so both
+     * portrait and landscape vertical drags feel calm, linear, and precise.
      */
-    fun computeVerticalFloatDelta(dyUpPx: Float, density: Float): Float {
+    fun computeVerticalFloatDelta(
+        dyUpPx: Float,
+        density: Float,
+        containerHeightPx: Float = 0f
+    ): Float {
         val safeDensity = if (density > 0.1f) density else 2.75f
-        return (dyUpPx / safeDensity) * 0.004f
+        val rangePx = if (containerHeightPx > 1f) {
+            (containerHeightPx * 0.65f).coerceIn(
+                VERTICAL_MIN_RANGE_DP * safeDensity,
+                VERTICAL_MAX_RANGE_DP * safeDensity
+            )
+        } else {
+            VERTICAL_RANGE_DP * safeDensity
+        }
+        return dyUpPx / rangePx
     }
 
     /**

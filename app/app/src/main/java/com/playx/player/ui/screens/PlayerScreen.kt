@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -70,13 +72,14 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -90,6 +93,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -428,17 +432,31 @@ fun PlayerScreen(
             )
         }
 
-        // 3. MX-Engine + GRAVIT Fluid Gesture Layer (exact formulas preserved)
+        // 3. MX-Engine + GRAVIT Fluid Gesture Layer
         if (!isInPipMode) {
             var firstTapTimeMs by remember { mutableLongStateOf(0L) }
             var lastTapX by remember { mutableFloatStateOf(0f) }
             var doubleTapTriggered by remember { mutableStateOf(false) }
             var singleTapJob by remember { mutableStateOf<Job?>(null) }
 
+            val latestIsLocked by rememberUpdatedState(isLocked)
+            val latestIsPlaying by rememberUpdatedState(isPlaying)
+            val latestSettings by rememberUpdatedState(settings)
+            val latestBrightness by rememberUpdatedState(brightnessNormalized)
+            val latestVolume by rememberUpdatedState(volumePercent)
+            val latestSpeed by rememberUpdatedState(playbackSpeed)
+            val latestDurationMs by rememberUpdatedState(durationMs)
+            val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+            val latestOnBrightnessChange by rememberUpdatedState(onBrightnessChange)
+            val latestOnVolumePercentChange by rememberUpdatedState(onVolumePercentChange)
+            val latestOnChangeSpeed by rememberUpdatedState(onChangeSpeed)
+            val latestOnShowToast by rememberUpdatedState(onShowToast)
+            val latestTriggerTapSeek by rememberUpdatedState(::triggerTapSeek)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(isLocked, isPlaying, settings, brightnessNormalized, volumePercent, playbackSpeed, durationMs) {
+                    .pointerInput(player) {
                         awaitEachGesture {
                             val firstDown = awaitFirstDown(requireUnconsumed = false)
                             val startPos = firstDown.position
@@ -447,258 +465,282 @@ fun PlayerScreen(
                             var longPressStepDx = 0f
                             var lastLiveSeekAtMs = 0L
                             var mode = ActiveGestureMode.NONE
-                            val startBrightness = brightnessNormalized
-                            val startVolume = volumePercent
-                            val startSpeed = playbackSpeed
-                            var activeLongPressSpeed = settings.longPressFastSpeed
+                            val startBrightness = latestBrightness
+                            val startVolume = latestVolume
+                            val startSpeed = latestSpeed
+                            var activeLongPressSpeed = latestSettings.longPressFastSpeed
                             val startPosMs = player.currentPosition
                             var movedBeyondSlop = false
                             var boostedCrossingTriggered = startVolume >= 100
 
-                            val longPressJob = if (!isLocked && isPlaying && (settings.gestureFlags and GestureFlags.LONG_PRESS_FAST_SPEED) != 0) {
+                            val longPressJob = if (!latestIsLocked && latestIsPlaying && (latestSettings.gestureFlags and GestureFlags.LONG_PRESS_FAST_SPEED) != 0) {
                                 scope.launch {
                                     delay(longPressTimeoutMs)
                                     if (!movedBeyondSlop && mode == ActiveGestureMode.NONE) {
                                         mode = ActiveGestureMode.LONG_PRESS_2X
                                         activeMode = mode
-                                        activeLongPressSpeed = settings.longPressFastSpeed
+                                        activeLongPressSpeed = latestSettings.longPressFastSpeed
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onChangeSpeed(activeLongPressSpeed)
+                                        latestOnChangeSpeed(activeLongPressSpeed)
                                     }
                                 }
                             } else null
 
                             var maxPointers = 1
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val changes = event.changes
-                                val pressedCount = changes.count { it.pressed }
-                                if (pressedCount > maxPointers) maxPointers = pressedCount
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val changes = event.changes
+                                    val pressedCount = changes.count { it.pressed }
+                                    if (pressedCount > maxPointers) maxPointers = pressedCount
 
-                                if (pressedCount == 0) {
-                                    longPressJob?.cancel()
-                                    if (mode == ActiveGestureMode.LONG_PRESS_2X) {
-                                        onChangeSpeed(startSpeed)
-                                    } else if (mode == ActiveGestureMode.SEEK) {
-                                        onSeekTo(seekPreviewMs)
-                                    } else if (mode == ActiveGestureMode.ZOOM_PAN) {
-                                        val maxPanX = (containerSize.width * (targetZoomScale - 1f) * 0.5f).coerceAtLeast(0f)
-                                        val maxPanY = (containerSize.height * (targetZoomScale - 1f) * 0.5f).coerceAtLeast(0f)
-                                        panOffset = Offset(
-                                            panOffset.x.coerceIn(-maxPanX, maxPanX),
-                                            panOffset.y.coerceIn(-maxPanY, maxPanY)
-                                        )
-                                    } else if (mode == ActiveGestureMode.NONE && !movedBeyondSlop) {
-                                        val now = System.currentTimeMillis()
-                                        if (isLocked) {
-                                            showUnlockButton = !showUnlockButton
-                                        } else if (!GestureEngine.shouldWaitForDoubleTap(settings.gestureFlags)) {
-                                            controlsVisible = !controlsVisible
-                                        } else if (now - firstTapTimeMs <= GestureEngine.DOUBLE_TAP_WINDOW_MS &&
-                                            abs(startPos.x - lastTapX) < containerSize.width * 0.35f
-                                        ) {
-                                            doubleTapTriggered = true
-                                            singleTapJob?.cancel()
-                                            if ((settings.gestureFlags and GestureFlags.DOUBLE_TAP_ZOOM) != 0) {
-                                                val next = GestureEngine.computeDoubleTapZoomPan(
-                                                    tapX = startPos.x,
-                                                    tapY = startPos.y,
-                                                    widthPx = containerSize.width.toFloat(),
-                                                    heightPx = containerSize.height.toFloat(),
-                                                    currentZoom = targetZoomScale,
-                                                    currentPanX = panOffset.x,
-                                                    currentPanY = panOffset.y
-                                                )
-                                                targetZoomScale = next.zoom
-                                                panOffset = Offset(next.panX, next.panY)
-                                            } else {
-                                                val zone = GestureEngine.classifyDoubleTapZone(
-                                                    settings.gestureFlags,
-                                                    containerSize.width.toFloat(),
-                                                    startPos.x
-                                                )
-                                                if (zone != TapZone.NONE) {
-                                                    triggerTapSeek(zone)
-                                                }
-                                            }
-                                        } else {
-                                            firstTapTimeMs = now
-                                            lastTapX = startPos.x
-                                            doubleTapTriggered = false
-                                            singleTapJob?.cancel()
-                                            singleTapJob = scope.launch {
-                                                delay(GestureEngine.DOUBLE_TAP_WINDOW_MS)
-                                                if (!doubleTapTriggered) {
-                                                    if (showQuickTools || showSpeedPicker) {
-                                                        showQuickTools = false
-                                                        showSpeedPicker = false
-                                                    } else {
-                                                        controlsVisible = !controlsVisible
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    activeMode = ActiveGestureMode.NONE
-                                    break
-                                }
-
-                                if (isLocked) {
-                                    changes.forEach { it.consume() }
-                                    continue
-                                }
-
-                                if (pressedCount >= 2) {
-                                    longPressJob?.cancel()
-                                    val zoomChange = event.calculateZoom()
-                                    val panChange = event.calculatePan()
-                                    val centroid = event.calculateCentroid(useCurrent = true)
-                                    val prevCentroid = event.calculateCentroid(useCurrent = false)
-                                    val cDy = prevCentroid.y - centroid.y
-
-                                    if (mode == ActiveGestureMode.NONE) {
-                                        movedBeyondSlop = true
-                                        totalDy += cDy
-                                        if (abs(zoomChange - 1f) > 0.04f &&
-                                            (settings.gestureFlags and (GestureFlags.ZOOM or GestureFlags.ZOOM_PAN)) != 0
-                                        ) {
-                                            mode = ActiveGestureMode.ZOOM_PAN
-                                            activeMode = mode
-                                        } else if (abs(totalDy) > touchSlopPx &&
-                                            (settings.gestureFlags and GestureFlags.PLAYBACK_SPEED) != 0
-                                        ) {
-                                            mode = ActiveGestureMode.SPEED_2F
-                                            activeMode = mode
-                                            totalDy = 0f
-                                        }
-                                    }
-
-                                    when (mode) {
-                                        ActiveGestureMode.ZOOM_PAN -> {
-                                            targetZoomScale = GestureEngine.clampZoom(targetZoomScale * zoomChange)
-                                            if (targetZoomScale <= 1.01f) {
-                                                panOffset = Offset.Zero
-                                            } else {
-                                                val maxPanX = (containerSize.width * (targetZoomScale - 1f) * 0.5f)
-                                                val maxPanY = (containerSize.height * (targetZoomScale - 1f) * 0.5f)
-                                                val rawX = panOffset.x + panChange.x
-                                                val rawY = panOffset.y + panChange.y
-                                                val rx = if (abs(rawX) > maxPanX) {
-                                                    val sign = if (rawX >= 0f) 1f else -1f
-                                                    sign * (maxPanX + GravitMotion.rubberband(abs(rawX) - maxPanX, containerSize.width.toFloat()))
-                                                } else rawX
-                                                val ry = if (abs(rawY) > maxPanY) {
-                                                    val sign = if (rawY >= 0f) 1f else -1f
-                                                    sign * (maxPanY + GravitMotion.rubberband(abs(rawY) - maxPanY, containerSize.height.toFloat()))
-                                                } else rawY
-                                                panOffset = Offset(rx, ry)
-                                            }
-                                            changes.forEach { it.consume() }
-                                        }
-                                        ActiveGestureMode.SPEED_2F -> {
-                                            totalDy += cDy
-                                            val newSpeed = GestureEngine.computeTwoFingerSpeed(startSpeed, totalDy, density)
-                                            onChangeSpeed(newSpeed)
-                                            changes.forEach { it.consume() }
-                                        }
-                                        else -> {}
-                                    }
-                                } else if (maxPointers == 1 && mode == ActiveGestureMode.LONG_PRESS_2X) {
-                                    val p = changes.first()
-                                    val stepDx = p.position.x - p.previousPosition.x
-                                    longPressStepDx += stepDx
-                                    if (abs(longPressStepDx) >= touchSlopPx) {
-                                        val dir = if (longPressStepDx > 0f) 1 else -1
-                                        longPressStepDx = 0f
-                                        val nextSpeed = GestureEngine.stepLongPressSpeed(activeLongPressSpeed, dir)
-                                        if (nextSpeed != activeLongPressSpeed) {
-                                            activeLongPressSpeed = nextSpeed
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onChangeSpeed(activeLongPressSpeed)
-                                        }
-                                    }
-                                    p.consume()
-                                } else if (maxPointers == 1) {
-                                    val p = changes.first()
-                                    val stepDx = p.position.x - p.previousPosition.x
-                                    val stepDy = p.position.y - p.previousPosition.y
-                                    totalDx += stepDx
-                                    totalDy += stepDy
-
-                                    if (mode == ActiveGestureMode.NONE) {
-                                        val dir = GestureEngine.classifyDirection(totalDx, totalDy, touchSlopPx)
-                                        if (dir != SwipeDirection.NONE) {
-                                            movedBeyondSlop = true
-                                            longPressJob?.cancel()
-                                            mode = when (dir) {
-                                                SwipeDirection.LEFT, SwipeDirection.RIGHT -> {
-                                                    if ((settings.gestureFlags and GestureFlags.SEEK) != 0) {
-                                                        seekPreviewMs = startPosMs
-                                                        seekDeltaMs = 0L
-                                                        ActiveGestureMode.SEEK
-                                                    } else ActiveGestureMode.NONE
-                                                }
-                                                SwipeDirection.UP, SwipeDirection.DOWN -> {
-                                                    when (GestureEngine.classifyVerticalTarget(
-                                                        startPos.x,
-                                                        containerSize.width.toFloat(),
-                                                        settings.gestureFlags
-                                                    )) {
-                                                        VerticalTarget.BRIGHTNESS -> ActiveGestureMode.BRIGHTNESS
-                                                        VerticalTarget.VOLUME -> ActiveGestureMode.VOLUME
-                                                        null -> ActiveGestureMode.NONE
-                                                    }
-                                                }
-                                                SwipeDirection.NONE -> ActiveGestureMode.NONE
-                                            }
-                                            activeMode = mode
-                                        }
-                                    }
-
-                                    when (mode) {
-                                        ActiveGestureMode.SEEK -> {
-                                            val delta = GestureEngine.computeHorizontalSeekDeltaMs(
-                                                totalDx,
-                                                xdpi,
-                                                settings.dragSeekSpeedSecPerCm
+                                    if (pressedCount == 0) {
+                                        longPressJob?.cancel()
+                                        if (mode == ActiveGestureMode.LONG_PRESS_2X) {
+                                            latestOnChangeSpeed(startSpeed)
+                                        } else if (mode == ActiveGestureMode.SEEK) {
+                                            latestOnSeekTo(seekPreviewMs)
+                                        } else if (mode == ActiveGestureMode.ZOOM_PAN) {
+                                            val maxPanX = (containerSize.width * (targetZoomScale - 1f) * 0.5f).coerceAtLeast(0f)
+                                            val maxPanY = (containerSize.height * (targetZoomScale - 1f) * 0.5f).coerceAtLeast(0f)
+                                            panOffset = Offset(
+                                                panOffset.x.coerceIn(-maxPanX, maxPanX),
+                                                panOffset.y.coerceIn(-maxPanY, maxPanY)
                                             )
-                                            val maxDur = durationMs.coerceAtLeast(1L)
-                                            val target = (startPosMs + delta).coerceIn(0L, maxDur)
-                                            seekPreviewMs = target
-                                            seekDeltaMs = target - startPosMs
-                                            val nowMs = System.currentTimeMillis()
-                                            if (nowMs - lastLiveSeekAtMs >= 150L) {
-                                                lastLiveSeekAtMs = nowMs
-                                                onSeekTo(target)
-                                            }
-                                            p.consume()
-                                        }
-                                        ActiveGestureMode.BRIGHTNESS -> {
-                                            val normDelta = GestureEngine.computeVerticalFloatDelta(-totalDy, density)
-                                            onBrightnessChange((startBrightness + normDelta).coerceIn(0f, 1f))
-                                            p.consume()
-                                        }
-                                        ActiveGestureMode.VOLUME -> {
-                                            val maxVol = if (settings.audioBoostEnabled) 200 else 100
-                                            val volDelta = (GestureEngine.computeVerticalFloatDelta(-totalDy, density) * maxVol).roundToInt()
-                                            var nextVol = (startVolume + volDelta).coerceIn(0, maxVol)
-                                            if (startVolume < 100 && nextVol > 100 && settings.audioBoostEnabled) {
-                                                nextVol = 100
-                                                if (!boostHintShown) {
-                                                    boostHintShown = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    onShowToast("Drag up again for software boost (up to 200%)")
+                                        } else if (mode == ActiveGestureMode.NONE && !movedBeyondSlop) {
+                                            val now = System.currentTimeMillis()
+                                            val curFlags = latestSettings.gestureFlags
+                                            if (latestIsLocked) {
+                                                showUnlockButton = !showUnlockButton
+                                            } else if (!GestureEngine.shouldWaitForDoubleTap(curFlags)) {
+                                                controlsVisible = !controlsVisible
+                                            } else if (now - firstTapTimeMs <= GestureEngine.DOUBLE_TAP_WINDOW_MS &&
+                                                abs(startPos.x - lastTapX) < containerSize.width * 0.35f
+                                            ) {
+                                                doubleTapTriggered = true
+                                                singleTapJob?.cancel()
+                                                if ((curFlags and GestureFlags.DOUBLE_TAP_ZOOM) != 0) {
+                                                    val next = GestureEngine.computeDoubleTapZoomPan(
+                                                        tapX = startPos.x,
+                                                        tapY = startPos.y,
+                                                        widthPx = containerSize.width.toFloat(),
+                                                        heightPx = containerSize.height.toFloat(),
+                                                        currentZoom = targetZoomScale,
+                                                        currentPanX = panOffset.x,
+                                                        currentPanY = panOffset.y
+                                                    )
+                                                    targetZoomScale = next.zoom
+                                                    panOffset = Offset(next.panX, next.panY)
+                                                } else {
+                                                    val zone = GestureEngine.classifyDoubleTapZone(
+                                                        curFlags,
+                                                        containerSize.width.toFloat(),
+                                                        startPos.x
+                                                    )
+                                                    if (zone != TapZone.NONE) {
+                                                        latestTriggerTapSeek(zone)
+                                                    }
                                                 }
-                                            } else if (nextVol > 100 && !boostedCrossingTriggered) {
-                                                boostedCrossingTriggered = true
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            } else {
+                                                firstTapTimeMs = now
+                                                lastTapX = startPos.x
+                                                doubleTapTriggered = false
+                                                singleTapJob?.cancel()
+                                                singleTapJob = scope.launch {
+                                                    delay(GestureEngine.DOUBLE_TAP_WINDOW_MS)
+                                                    if (!doubleTapTriggered) {
+                                                        if (showQuickTools || showSpeedPicker) {
+                                                            showQuickTools = false
+                                                            showSpeedPicker = false
+                                                        } else {
+                                                            controlsVisible = !controlsVisible
+                                                        }
+                                                    }
+                                                }
                                             }
-                                            onVolumePercentChange(nextVol)
-                                            p.consume()
                                         }
-                                        else -> {}
+                                        activeMode = ActiveGestureMode.NONE
+                                        break
+                                    }
+
+                                    if (latestIsLocked) {
+                                        changes.forEach { it.consume() }
+                                        continue
+                                    }
+
+                                    if (pressedCount >= 2) {
+                                        longPressJob?.cancel()
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val prevCentroid = event.calculateCentroid(useCurrent = false)
+                                        val cDy = prevCentroid.y - centroid.y
+
+                                        if (mode == ActiveGestureMode.NONE) {
+                                            movedBeyondSlop = true
+                                            totalDy += cDy
+                                            if (abs(zoomChange - 1f) > 0.04f &&
+                                                (latestSettings.gestureFlags and (GestureFlags.ZOOM or GestureFlags.ZOOM_PAN)) != 0
+                                            ) {
+                                                mode = ActiveGestureMode.ZOOM_PAN
+                                                activeMode = mode
+                                            } else if (abs(totalDy) > touchSlopPx &&
+                                                (latestSettings.gestureFlags and GestureFlags.PLAYBACK_SPEED) != 0
+                                            ) {
+                                                mode = ActiveGestureMode.SPEED_2F
+                                                activeMode = mode
+                                                totalDy = 0f
+                                            }
+                                        }
+
+                                        when (mode) {
+                                            ActiveGestureMode.ZOOM_PAN -> {
+                                                targetZoomScale = GestureEngine.clampZoom(targetZoomScale * zoomChange)
+                                                if (targetZoomScale <= 1.01f) {
+                                                    panOffset = Offset.Zero
+                                                } else {
+                                                    val maxPanX = (containerSize.width * (targetZoomScale - 1f) * 0.5f)
+                                                    val maxPanY = (containerSize.height * (targetZoomScale - 1f) * 0.5f)
+                                                    val rawX = panOffset.x + panChange.x
+                                                    val rawY = panOffset.y + panChange.y
+                                                    val rx = if (abs(rawX) > maxPanX) {
+                                                        val sign = if (rawX >= 0f) 1f else -1f
+                                                        sign * (maxPanX + GravitMotion.rubberband(abs(rawX) - maxPanX, containerSize.width.toFloat()))
+                                                    } else rawX
+                                                    val ry = if (abs(rawY) > maxPanY) {
+                                                        val sign = if (rawY >= 0f) 1f else -1f
+                                                        sign * (maxPanY + GravitMotion.rubberband(abs(rawY) - maxPanY, containerSize.height.toFloat()))
+                                                    } else rawY
+                                                    panOffset = Offset(rx, ry)
+                                                }
+                                                changes.forEach { it.consume() }
+                                            }
+                                            ActiveGestureMode.SPEED_2F -> {
+                                                totalDy += cDy
+                                                val newSpeed = GestureEngine.computeTwoFingerSpeed(startSpeed, totalDy, density)
+                                                latestOnChangeSpeed(newSpeed)
+                                                changes.forEach { it.consume() }
+                                            }
+                                            else -> {}
+                                        }
+                                    } else if (maxPointers == 1 && mode == ActiveGestureMode.LONG_PRESS_2X) {
+                                        val p = changes.first()
+                                        val stepDx = p.position.x - p.previousPosition.x
+                                        longPressStepDx += stepDx
+                                        if (abs(longPressStepDx) >= touchSlopPx) {
+                                            val dir = if (longPressStepDx > 0f) 1 else -1
+                                            longPressStepDx = 0f
+                                            val nextSpeed = GestureEngine.stepLongPressSpeed(activeLongPressSpeed, dir)
+                                            if (nextSpeed != activeLongPressSpeed) {
+                                                activeLongPressSpeed = nextSpeed
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                latestOnChangeSpeed(activeLongPressSpeed)
+                                            }
+                                        }
+                                        p.consume()
+                                    } else if (maxPointers == 1) {
+                                        val p = changes.first()
+                                        val stepDx = p.position.x - p.previousPosition.x
+                                        val stepDy = p.position.y - p.previousPosition.y
+                                        totalDx += stepDx
+                                        totalDy += stepDy
+
+                                        if (mode == ActiveGestureMode.NONE) {
+                                            val dir = GestureEngine.classifyDirection(totalDx, totalDy, touchSlopPx)
+                                            if (dir != SwipeDirection.NONE) {
+                                                movedBeyondSlop = true
+                                                longPressJob?.cancel()
+                                                mode = when (dir) {
+                                                    SwipeDirection.LEFT, SwipeDirection.RIGHT -> {
+                                                        if ((latestSettings.gestureFlags and GestureFlags.SEEK) != 0) {
+                                                            seekPreviewMs = startPosMs
+                                                            seekDeltaMs = 0L
+                                                            totalDx = 0f
+                                                            totalDy = 0f
+                                                            ActiveGestureMode.SEEK
+                                                        } else ActiveGestureMode.NONE
+                                                    }
+                                                    SwipeDirection.UP, SwipeDirection.DOWN -> {
+                                                        when (GestureEngine.classifyVerticalTarget(
+                                                            startPos.x,
+                                                            containerSize.width.toFloat(),
+                                                            latestSettings.gestureFlags
+                                                        )) {
+                                                            VerticalTarget.BRIGHTNESS -> {
+                                                                totalDx = 0f
+                                                                totalDy = 0f
+                                                                ActiveGestureMode.BRIGHTNESS
+                                                            }
+                                                            VerticalTarget.VOLUME -> {
+                                                                totalDx = 0f
+                                                                totalDy = 0f
+                                                                ActiveGestureMode.VOLUME
+                                                            }
+                                                            null -> ActiveGestureMode.NONE
+                                                        }
+                                                    }
+                                                    SwipeDirection.NONE -> ActiveGestureMode.NONE
+                                                }
+                                                activeMode = mode
+                                            }
+                                        }
+
+                                        when (mode) {
+                                            ActiveGestureMode.SEEK -> {
+                                                val delta = GestureEngine.computeHorizontalSeekDeltaMs(
+                                                    totalDx,
+                                                    xdpi,
+                                                    latestSettings.dragSeekSpeedSecPerCm
+                                                )
+                                                val maxDur = latestDurationMs.coerceAtLeast(1L)
+                                                val target = (startPosMs + delta).coerceIn(0L, maxDur)
+                                                seekPreviewMs = target
+                                                seekDeltaMs = target - startPosMs
+                                                val nowMs = System.currentTimeMillis()
+                                                if (nowMs - lastLiveSeekAtMs >= 150L) {
+                                                    lastLiveSeekAtMs = nowMs
+                                                    latestOnSeekTo(target)
+                                                }
+                                                p.consume()
+                                            }
+                                            ActiveGestureMode.BRIGHTNESS -> {
+                                                val normDelta = GestureEngine.computeVerticalFloatDelta(
+                                                    -totalDy,
+                                                    density,
+                                                    containerSize.height.toFloat()
+                                                )
+                                                latestOnBrightnessChange((startBrightness + normDelta).coerceIn(0f, 1f))
+                                                p.consume()
+                                            }
+                                            ActiveGestureMode.VOLUME -> {
+                                                val maxVol = if (latestSettings.audioBoostEnabled) 200 else 100
+                                                val volDelta = (GestureEngine.computeVerticalFloatDelta(
+                                                    -totalDy,
+                                                    density,
+                                                    containerSize.height.toFloat()
+                                                ) * 100f).roundToInt()
+                                                var nextVol = (startVolume + volDelta).coerceIn(0, maxVol)
+                                                if (startVolume < 100 && nextVol > 100 && latestSettings.audioBoostEnabled) {
+                                                    nextVol = 100
+                                                    if (!boostHintShown) {
+                                                        boostHintShown = true
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        latestOnShowToast("Drag up again for software boost (up to 200%)")
+                                                    }
+                                                } else if (nextVol > 100 && !boostedCrossingTriggered) {
+                                                    boostedCrossingTriggered = true
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                }
+                                                latestOnVolumePercentChange(nextVol)
+                                                p.consume()
+                                            }
+                                            else -> {}
+                                        }
                                     }
                                 }
+                            } finally {
+                                longPressJob?.cancel()
+                                activeMode = ActiveGestureMode.NONE
                             }
                         }
                     }
@@ -1354,7 +1396,7 @@ fun PlayerScreen(
                                     QuickToolTile(
                                         label = if (videoRotationDeg != 0) "${videoRotationDeg}°" else "Rotate",
                                         active = videoRotationDeg != 0,
-                                        icon = Icons.Default.RotateRight,
+                                        icon = Icons.AutoMirrored.Filled.RotateRight,
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         val nextDeg = (videoRotationDeg + 90) % 360
@@ -1372,6 +1414,7 @@ fun PlayerScreen(
                                         label = "Flip V",
                                         active = flipVertical,
                                         icon = Icons.Default.Flip,
+                                        iconRotationDeg = 90f,
                                         modifier = Modifier.weight(1f),
                                         onClick = onToggleFlipVertical
                                     )
@@ -1403,7 +1446,7 @@ fun PlayerScreen(
                                             LoopMode.ALL -> "Loop All"
                                         },
                                         active = settings.loopMode != LoopMode.OFF,
-                                        icon = Icons.Default.Repeat,
+                                        icon = if (settings.loopMode == LoopMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                                         modifier = Modifier.weight(1f),
                                         onClick = onCycleLoop
                                     )
@@ -1442,14 +1485,14 @@ fun PlayerScreen(
                                     QuickToolTile(
                                         label = "BG Play",
                                         active = backgroundPlayEnabled,
-                                        icon = Icons.Default.MusicNote,
+                                        icon = Icons.Default.Headphones,
                                         modifier = Modifier.weight(1f),
                                         onClick = onToggleBackgroundPlay
                                     )
                                     QuickToolTile(
                                         label = if (videoTrackOff) "Video On" else "Audio Only",
                                         active = videoTrackOff,
-                                        icon = Icons.Default.MusicNote,
+                                        icon = Icons.Default.VisibilityOff,
                                         modifier = Modifier.weight(1f),
                                         onClick = onToggleVideoTrackOff
                                     )
@@ -1596,23 +1639,30 @@ fun PlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 GravitHudIconButton(
                                     icon = Icons.Default.Remove,
                                     contentDescription = "Slower",
                                     onClick = { onChangeSpeed((playbackSpeed - 0.05f).coerceAtLeast(GestureEngine.MIN_SPEED)) },
-                                    buttonSize = 28.dp,
-                                    iconSize = 15.dp
+                                    buttonSize = 26.dp,
+                                    iconSize = 14.dp
                                 )
                                 speeds.forEach { spd ->
                                     val selected = abs(playbackSpeed - spd) < 0.02f
+                                    val label = when (spd) {
+                                        1.0f -> "1x"
+                                        2.0f -> "2x"
+                                        3.0f -> "3x"
+                                        else -> "${spd}x"
+                                    }
                                     GravitHudPill(
-                                        text = if (spd == 1.0f) "1x" else "${spd}x",
+                                        text = label,
                                         tint = if (selected) Color.Black else CinemaInk,
                                         active = selected,
+                                        horizontalPadding = 8.dp,
                                         onClick = {
                                             onChangeSpeed(spd)
                                             showSpeedPicker = false
@@ -1623,8 +1673,8 @@ fun PlayerScreen(
                                     icon = Icons.Default.Add,
                                     contentDescription = "Faster",
                                     onClick = { onChangeSpeed((playbackSpeed + 0.05f).coerceAtMost(GestureEngine.MAX_SPEED)) },
-                                    buttonSize = 28.dp,
-                                    iconSize = 15.dp
+                                    buttonSize = 26.dp,
+                                    iconSize = 14.dp
                                 )
                             }
                         }
@@ -2037,6 +2087,7 @@ private fun QuickToolTile(
     label: String,
     active: Boolean,
     icon: ImageVector? = null,
+    iconRotationDeg: Float = 0f,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -2059,7 +2110,9 @@ private fun QuickToolTile(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) Color.Black else CinemaInk,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = iconRotationDeg }
             )
             Spacer(Modifier.height(4.dp))
         }
@@ -2079,6 +2132,7 @@ private fun GravitHudPill(
     text: String,
     tint: Color,
     active: Boolean = false,
+    horizontalPadding: Dp = 11.dp,
     onClick: () -> Unit
 ) {
     Box(
@@ -2086,7 +2140,7 @@ private fun GravitHudPill(
             .clip(CircleShape)
             .background(if (active) CinemaInk else CinemaChipFill)
             .gravitPressScale(pressedScale = 0.93f, enableHaptic = true, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp)
+            .padding(horizontal = horizontalPadding, vertical = 6.dp)
     ) {
         Text(
             text = text,

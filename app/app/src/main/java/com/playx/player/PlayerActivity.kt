@@ -424,13 +424,20 @@ class PlayerActivity : ComponentActivity() {
                     window.attributes = lp
                 }
 
+                var lastAppliedStreamVol by remember {
+                    mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+                }
+
                 fun applyVolumePercent(pct: Int) {
                     val clamped = pct.coerceIn(0, 200)
                     volumePercent = clamped
                     if (muted && clamped > 0) muted = false
                     val sysPct = clamped.coerceAtMost(100)
-                    val targetStreamVol = ((sysPct / 100f) * maxSysVol).toInt().coerceIn(0, maxSysVol)
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStreamVol, 0)
+                    val targetStreamVol = Math.round((sysPct / 100f) * maxSysVol).coerceIn(0, maxSysVol)
+                    if (targetStreamVol != lastAppliedStreamVol) {
+                        lastAppliedStreamVol = targetStreamVol
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStreamVol, 0)
+                    }
                     audioDsp.setSoftwareBoostPercent(clamped)
                 }
 

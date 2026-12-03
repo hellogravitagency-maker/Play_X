@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.playx.player.data.MediaRepository
 import com.playx.player.data.SettingsRepository
 import com.playx.player.model.AppThemeMode
@@ -45,7 +46,10 @@ import com.playx.player.ui.screens.LibraryScreen
 import com.playx.player.ui.screens.SettingsScreen
 import com.playx.player.ui.theme.GravitIsDark
 import com.playx.player.ui.theme.PlayXTheme
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -61,6 +65,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         settingsRepository = SettingsRepository(applicationContext)
         mediaRepository = MediaRepository(applicationContext, settingsRepository)
+
+        val bootSettings = settingsRepository.settings.value
+        val preloadCacheDeferred: Deferred<List<VideoItem>> = lifecycleScope.async(Dispatchers.IO) {
+            mediaRepository.loadCachedSnapshot(bootSettings.sortOrder, bootSettings.sortReversed)
+        }
+        val preloadFastDeferred: Deferred<List<VideoItem>> = lifecycleScope.async(Dispatchers.IO) {
+            mediaRepository.loadLibraryFast(bootSettings.sortOrder, bootSettings.showHiddenFiles, bootSettings.sortReversed)
+        }
 
         val requiredPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_VIDEO
@@ -99,6 +111,7 @@ class MainActivity : ComponentActivity() {
                 var isLoading by remember { mutableStateOf(true) }
                 var verifiedCustomFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
                 var refreshJob by remember { mutableStateOf<Job?>(null) }
+                var bootPreloadConsumed by remember { mutableStateOf(false) }
                 var showSettingsScreen by remember { mutableStateOf(false) }
                 var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
 
@@ -108,9 +121,18 @@ class MainActivity : ComponentActivity() {
                     reversed: Boolean = settings.sortReversed
                 ) {
                     refreshJob?.cancel()
+                    val useBootPreload = !bootPreloadConsumed &&
+                        order == bootSettings.sortOrder &&
+                        showHidden == bootSettings.showHiddenFiles &&
+                        reversed == bootSettings.sortReversed
+                    bootPreloadConsumed = true
                     refreshJob = scope.launch {
                         if (videos.isEmpty()) {
-                            val cached = mediaRepository.loadCachedSnapshot(order, reversed)
+                            val cached = if (useBootPreload) {
+                                preloadCacheDeferred.await()
+                            } else {
+                                mediaRepository.loadCachedSnapshot(order, reversed)
+                            }
                             if (cached.isNotEmpty()) {
                                 videos = cached
                                 isLoading = false
@@ -118,7 +140,11 @@ class MainActivity : ComponentActivity() {
                                 isLoading = true
                             }
                         }
-                        val fast = mediaRepository.loadLibraryFast(order, showHidden, reversed)
+                        val fast = if (useBootPreload) {
+                            preloadFastDeferred.await()
+                        } else {
+                            mediaRepository.loadLibraryFast(order, showHidden, reversed)
+                        }
                         if (fast != videos || isLoading) {
                             videos = fast
                         }

@@ -120,4 +120,16 @@ class GestureEngineTest {
         assertEquals(16f, GestureEngine.clampSubtitleTextSizeSp(10f), 0.001f)
         assertEquals(60f, GestureEngine.clampSubtitleTextSizeSp(80f), 0.001f)
     }
+
+    @Test
+    fun `vertical drag delta scales calmly across portrait and landscape heights`() {
+        val density = 3.0f
+        // Portrait height (2400px = 800dp) -> 0.65 * 800dp = 520dp -> clamped to max 460dp
+        val portraitDelta = GestureEngine.computeVerticalFloatDelta(230f * density, density, 2400f)
+        assertEquals(0.5f, portraitDelta, 0.01f)
+
+        // Landscape height (1080px = 360dp) -> 0.65 * 360dp = 234dp -> clamped to min 280dp
+        val landscapeDelta = GestureEngine.computeVerticalFloatDelta(140f * density, density, 1080f)
+        assertEquals(0.5f, landscapeDelta, 0.01f)
+    }
 }

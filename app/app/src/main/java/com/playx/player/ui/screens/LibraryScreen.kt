@@ -91,6 +91,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -152,6 +153,7 @@ import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
 import com.playx.player.ui.theme.GravitTitanium
 import com.playx.player.ui.theme.GravitVoid
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -220,6 +222,15 @@ fun LibraryScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val nowSec = remember(videos) { System.currentTimeMillis() / 1000L }
+    var showSkeleton by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading, videos.isEmpty()) {
+        if (isLoading && videos.isEmpty()) {
+            delay(140L)
+            showSkeleton = true
+        } else {
+            showSkeleton = false
+        }
+    }
 
     BackHandler(
         enabled = showSearch || selectedFolder != null || (selectedTab == LibraryTab.EXPLORER && explorerPath != null) || selectedCategory != LibraryCategory.ALL
@@ -956,8 +967,8 @@ fun LibraryScreen(
                     }
                 }
 
-                // Loading Skeleton State
-                if (isLoading && videos.isEmpty()) {
+                // Loading Skeleton State (debounced so instant cached opens don't flicker)
+                if (showSkeleton && isLoading && videos.isEmpty()) {
                     item {
                         Column(
                             modifier = Modifier.padding(horizontal = 20.dp),
