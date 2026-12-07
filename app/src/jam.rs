@@ -7,6 +7,9 @@
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use crate::jam_stream::{
+    DesktopDirectTransport, DesktopStreamStore, DirectTransportMsg, LocalLoopbackStreamServer,
+};
 use gx_crypto::channel::{JamRole, JamSessionCrypto};
 use gx_crypto::code::{generate_code_secret, generate_nonce_hex, normalize_code};
 use gx_crypto::identity::{
@@ -19,7 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -30,6 +33,7 @@ use tungstenite::Message as WsMessage;
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+pub const FAST_STREAM_CHUNK_BYTES: usize = 128 * 1024;
 
 pub const MAX_STREAM_GUESTS: usize = 4;
 const MAX_INVITE_AGE_MS: i64 = 5 * 60 * 1000;
@@ -184,6 +188,9 @@ pub enum JamFrameType {
     SUBTITLE_SHARE,
     STREAM_REQ,
     STREAM_DATA,
+    DIRECT_OFFER,
+    UDP_OFFER,
+    REQ_CHANGE_VIDEO,
     BYE,
 }
 
@@ -265,6 +272,8 @@ pub struct ParticipantSummary {
     pub file_matched: bool,
     #[serde(default)]
     pub is_buffering: bool,
+    #[serde(default)]
+    pub can_control: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -284,6 +293,10 @@ pub struct RoomStatePayload {
     pub state_seq: i64,
     #[serde(default)]
     pub participants: Vec<ParticipantSummary>,
+    #[serde(default)]
+    pub active_source_peer_id: String,
+    #[serde(default)]
+    pub allow_viewer_video_change: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -363,6 +376,8 @@ pub struct StreamMetaPayload {
     pub poster_webp_b64: String,
     #[serde(default)]
     pub stream_limit_reached: bool,
+    #[serde(default)]
+    pub source_peer_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -398,6 +413,42 @@ pub struct StreamChunkReqPayload {
 pub struct StreamChunkDataPayload {
     pub stream_id: String,
     pub offset_bytes: i64,
+    #[serde(with = "cbor_bytes")]
+    pub data: Vec<u8>,
+    #[serde(default)]
+    pub eof: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectOfferPayload {
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    #[serde(default)]
+    pub auth_token_hex: String,
+    #[serde(default)]
+    pub stream_secret_b64: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UdpOfferPayload {
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    #[serde(default)]
+    pub auth_token_hex: String,
+    #[serde(default)]
+    pub stream_secret_b64: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UdpChunkFragmentPayload {
+    pub stream_id: String,
+    pub offset_bytes: i64,
+    pub total_len: i32,
+    pub frag_idx: i32,
+    pub frag_count: i32,
     #[serde(with = "cbor_bytes")]
     pub data: Vec<u8>,
     #[serde(default)]
@@ -557,7 +608,7 @@ impl ClockSync {
             }
             return None;
         }
-        if now_ms - self.last_resync_at_ms >= 30_000 && now_ms - self.last_ping_at_ms >= 100 {
+        if now_ms - self.last_resync_at_ms >= 8_000 && now_ms - self.last_ping_at_ms >= 100 {
             self.last_ping_at_ms = now_ms;
             self.last_resync_at_ms = now_ms;
             let id = self.next_ping_id;
@@ -644,7 +695,7 @@ impl DriftController {
 
         if abs_drift >= 60 || (self.nudging && abs_drift >= 30) {
             self.nudging = true;
-            let adj = (-(drift as f32) / 2000.0).clamp(-0.05, 0.05);
+            let adj = (-(drift as f32) / 1400.0).clamp(-0.06, 0.06);
             let target = (nominal * (1.0 + adj)).clamp(0.25, 4.0);
             return DriftCorrection::RateNudge {
                 drift_ms: drift,
@@ -792,6 +843,7 @@ pub struct JamParticipantView {
     pub ed_pub_hex: String,
     pub x_pub_hex: String,
     pub friend_save: FriendSaveStatus,
+    pub can_control: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -855,6 +907,11 @@ pub struct JamUiSnapshot {
     pub participants: Vec<JamParticipantView>,
     pub remote_stream_meta: Option<StreamMetaPayload>,
     pub stream_progress_bytes: u64,
+    pub can_control_playback: bool,
+    pub can_change_video: bool,
+    pub allow_viewer_video_change: bool,
+    #[allow(dead_code)]
+    pub active_source_peer_id: String,
 }
 
 impl Default for JamUiSnapshot {
@@ -876,6 +933,10 @@ impl Default for JamUiSnapshot {
             participants: Vec::new(),
             remote_stream_meta: None,
             stream_progress_bytes: 0,
+            can_control_playback: true,
+            can_change_video: false,
+            allow_viewer_video_change: false,
+            active_source_peer_id: String::new(),
         }
     }
 }
@@ -909,9 +970,18 @@ pub enum JamCmd {
         path: PathBuf,
         duration_ms: i64,
     },
+    ChangeVideo {
+        path: PathBuf,
+        duration_ms: i64,
+    },
     StartModeBStream,
     EnterPlayer,
     SetControlMode(JamControlMode),
+    SetPeerControl {
+        peer_id: String,
+        allowed: bool,
+    },
+    SetAllowViewerVideoChange(bool),
     ReqPlay(i64),
     ReqPause(i64),
     ReqSeek(i64),
@@ -941,7 +1011,7 @@ pub enum JamEvent {
     Reaction(JamFloatingReactionItem),
     FriendSaved(DesktopFriend),
     PendingInvite(PendingInviteView),
-    ModeBStreamReady(PathBuf, String),
+    ModeBStreamReady(String, String),
     Toast(String),
 }
 
@@ -1182,16 +1252,31 @@ struct WorkerState {
     relay_only: bool,
     host_stream_enabled: bool,
     remote_stream_meta: Option<StreamMetaPayload>,
-    stream_temp_path: Option<PathBuf>,
-    stream_file: Option<File>,
+    stream_store: Option<Arc<DesktopStreamStore>>,
+    stream_server: Option<LocalLoopbackStreamServer>,
+    stream_req_tx: Sender<(String, u64, usize)>,
+    stream_req_rx: Receiver<(String, u64, usize)>,
     stream_written_bytes: u64,
-    stream_next_offset: u64,
     stream_ready_emitted: bool,
+    auto_stream_started: bool,
+    host_stream_file: Option<(PathBuf, File, u64)>,
+    allow_viewer_video_change: bool,
+    active_source_peer_id: String,
+    active_stream_id: String,
+    stream_gen: u32,
+    local_stream_meta: Option<StreamMetaPayload>,
+    proxied_stream_waiters: HashMap<i64, HashSet<String>>,
 
     ws: Option<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>>,
     ws_ref: u64,
     last_ws_hb: Instant,
     joined_topics: Vec<String>,
+    confirmed_topics: HashSet<String>,
+    pending_sig_by_topic: HashMap<String, Vec<SignalingPacket>>,
+
+    direct_transport: Option<Arc<DesktopDirectTransport>>,
+    direct_rx: Option<Receiver<DirectTransportMsg>>,
+    direct_labels: HashMap<String, String>,
 
     pending_host_pakes: HashMap<String, (String, Spake2Session)>,
     channel_secrets: HashMap<String, String>,
@@ -1333,12 +1418,22 @@ impl WorkerState {
             "ref": self.ws_ref.to_string()
         });
         self.ws_send_json(&payload)?;
-        self.joined_topics.push(topic);
+        if !self.joined_topics.contains(&topic) {
+            self.joined_topics.push(topic);
+        }
         Ok(())
     }
 
     fn broadcast_sig(&mut self, nameplate: &str, pkt: &SignalingPacket) {
         let topic = format!("realtime:jam:{nameplate}");
+        if !self.confirmed_topics.contains(&topic) && matches!(pkt.kind.as_str(), "PAKE_HELLO" | "NOISE_KK_1") {
+            self.pending_sig_by_topic.entry(topic).or_default().push(pkt.clone());
+            return;
+        }
+        self.broadcast_sig_raw(&topic, pkt);
+    }
+
+    fn broadcast_sig_raw(&mut self, topic: &str, pkt: &SignalingPacket) {
         self.ws_ref += 1;
         let msg = serde_json::json!({
             "topic": topic,
@@ -1351,6 +1446,20 @@ impl WorkerState {
             "ref": self.ws_ref.to_string()
         });
         let _ = self.ws_send_json(&msg);
+    }
+
+    fn ensure_direct_transport(&mut self) {
+        if self.relay_only || self.local_uid.is_empty() || self.direct_transport.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let dt = Arc::new(DesktopDirectTransport::start(
+            self.local_uid.clone(),
+            self.relay_only,
+            tx,
+        ));
+        self.direct_transport = Some(dt);
+        self.direct_rx = Some(rx);
     }
 
     fn ws_send_json(&mut self, val: &serde_json::Value) -> Result<(), String> {
@@ -1427,14 +1536,29 @@ impl WorkerState {
         self.local_fp = None;
         self.remote_host_fp = None;
         self.remote_stream_meta = None;
-        self.stream_file = None;
-        if let Some(p) = self.stream_temp_path.take() {
-            let _ = std::fs::remove_file(p);
+        if let Some(srv) = self.stream_server.take() {
+            srv.shutdown();
         }
+        if let Some(store) = self.stream_store.take() {
+            store.close();
+        }
+        self.host_stream_file = None;
+        self.allow_viewer_video_change = false;
+        self.active_source_peer_id.clear();
+        self.active_stream_id.clear();
+        self.local_stream_meta = None;
+        self.proxied_stream_waiters.clear();
         self.streaming_guests.clear();
         self.stream_written_bytes = 0;
-        self.stream_next_offset = 0;
         self.stream_ready_emitted = false;
+        self.auto_stream_started = false;
+        self.confirmed_topics.clear();
+        self.pending_sig_by_topic.clear();
+        if let Some(dt) = self.direct_transport.take() {
+            dt.shutdown();
+        }
+        self.direct_rx = None;
+        self.direct_labels.clear();
         self.pending_host_pakes.clear();
         self.channel_secrets.clear();
         self.expected_noise_friends.clear();
@@ -1471,6 +1595,18 @@ impl WorkerState {
         } else {
             String::new()
         };
+        let conn_label = if let Some(lbl) = self.direct_labels.values().next() {
+            lbl.clone()
+        } else if self.relay_only {
+            "E2EE XChaCha20-Poly1305 · Relay Only".into()
+        } else {
+            "E2EE XChaCha20-Poly1305 · Realtime Relay".into()
+        };
+        let buffered = self
+            .stream_store
+            .as_ref()
+            .map(|s| s.buffered_bytes())
+            .unwrap_or(self.stream_written_bytes);
         let _ = tx.send(JamEvent::Snapshot(JamUiSnapshot {
             active: self.active,
             is_host: self.is_host,
@@ -1480,11 +1616,7 @@ impl WorkerState {
             deep_link,
             expires_at: self.expires_at,
             safety_words: self.safety_words.clone(),
-            connection_label: if self.relay_only {
-                "E2EE XChaCha20-Poly1305 · Relay Only".into()
-            } else {
-                "E2EE XChaCha20-Poly1305 · Realtime Relay".into()
-            },
+            connection_label: conn_label,
             control_mode: self.control_mode,
             waiting_for: self.waiting_for.clone(),
             drift_ms: if self.is_host { 0 } else { self.follower_drift_ms },
@@ -1495,8 +1627,77 @@ impl WorkerState {
             },
             participants: self.participants.clone(),
             remote_stream_meta: self.remote_stream_meta.clone(),
-            stream_progress_bytes: self.stream_written_bytes,
+            stream_progress_bytes: buffered,
+            can_control_playback: self.can_local_control(),
+            can_change_video: self.is_local_authorized_video_change(),
+            allow_viewer_video_change: self.allow_viewer_video_change,
+            active_source_peer_id: self.active_source_peer_id.clone(),
         }));
+    }
+
+    fn can_peer_control(&self, peer_id: &str) -> bool {
+        if self.is_host && peer_id == self.local_uid {
+            return true;
+        }
+        if self.participants.iter().any(|p| p.id == peer_id && p.is_host) {
+            return true;
+        }
+        self.control_mode == JamControlMode::EVERYONE
+            || self.participants.iter().any(|p| p.id == peer_id && p.can_control)
+    }
+
+    fn can_local_control(&self) -> bool {
+        self.can_peer_control(&self.local_uid)
+    }
+
+    fn is_peer_authorized_video_change(&self, peer_id: &str) -> bool {
+        if (self.is_host && peer_id == self.local_uid) || self.participants.iter().any(|p| p.id == peer_id && p.is_host) {
+            return true;
+        }
+        self.allow_viewer_video_change && self.can_peer_control(peer_id)
+    }
+
+    fn is_local_authorized_video_change(&self) -> bool {
+        self.is_host || (self.allow_viewer_video_change && self.can_local_control())
+    }
+
+    fn build_next_stream_meta(&mut self, path: &Path, fp: &FileFingerprintPayload, limit_reached: bool) -> StreamMetaPayload {
+        self.stream_gen += 1;
+        let prefix = if fp.sha256_hex.is_empty() {
+            "s".to_string()
+        } else {
+            fp.sha256_hex.chars().take(12).collect()
+        };
+        let sid = format!("{prefix}-g{}", self.stream_gen);
+        let title = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let ext_mime = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+            Some("mkv") => "video/x-matroska",
+            Some("webm") => "video/webm",
+            Some("mov") => "video/quicktime",
+            Some("avi") => "video/x-msvideo",
+            _ => "video/mp4",
+        };
+        let bitrate_bps = if fp.duration_ms > 0 && fp.size_bytes > 0 {
+            (fp.size_bytes * 8 * 1000) / fp.duration_ms
+        } else {
+            0
+        };
+        self.active_stream_id = sid.clone();
+        let meta = StreamMetaPayload {
+            stream_id: sid,
+            file_size_bytes: fp.size_bytes,
+            chunk_size_bytes: FAST_STREAM_CHUNK_BYTES as i32,
+            mime_type: ext_mime.into(),
+            duration_ms: fp.duration_ms,
+            title_hint: title,
+            resolution_label: "4K/HD".into(),
+            bitrate_bps,
+            poster_webp_b64: String::new(),
+            stream_limit_reached: limit_reached,
+            source_peer_id: self.local_uid.clone(),
+        };
+        self.local_stream_meta = Some(meta.clone());
+        meta
     }
 
     fn make_frame(&mut self, frame_type: JamFrameType, payload: Vec<u8>) -> JamFrame {
@@ -1511,6 +1712,13 @@ impl WorkerState {
     }
 
     fn send_encrypted_to(&mut self, peer_id: &str, frame: &JamFrame) {
+        if !matches!(frame.frame_type, JamFrameType::DIRECT_OFFER | JamFrameType::UDP_OFFER) {
+            if let Some(dt) = &self.direct_transport {
+                if dt.send_frame(peer_id, frame) {
+                    return;
+                }
+            }
+        }
         let Some(crypto) = self.peer_cryptos.get(peer_id) else { return };
         let Ok(cbor) = encode_cbor(frame) else { return };
         let Ok(enc) = crypto.encrypt_frame(cbor) else { return };
@@ -1547,6 +1755,7 @@ impl WorkerState {
                 is_host: p.is_host,
                 file_matched: p.file_matched,
                 is_buffering: p.is_buffering,
+                can_control: p.can_control,
             })
             .collect();
         let state = RoomStatePayload {
@@ -1559,6 +1768,8 @@ impl WorkerState {
             waiting_for_name: self.waiting_for.clone(),
             state_seq: self.state_seq,
             participants: summaries,
+            active_source_peer_id: self.active_source_peer_id.clone(),
+            allow_viewer_video_change: self.allow_viewer_video_change,
         };
         if let Ok(payload) = encode_cbor(&state) {
             let f = self.make_frame(JamFrameType::STATE, payload);
@@ -1568,6 +1779,21 @@ impl WorkerState {
     }
 
     fn send_hello_and_fp(&mut self, peer_id: &str) {
+        self.ensure_direct_transport();
+        let tcp_offer = self.direct_transport.as_ref().and_then(|d| d.build_tcp_offer());
+        let udp_offer = self.direct_transport.as_ref().and_then(|d| d.build_udp_offer());
+        if let Some(offer) = tcp_offer {
+            if let Ok(p) = encode_cbor(&offer) {
+                let f = self.make_frame(JamFrameType::DIRECT_OFFER, p);
+                self.send_encrypted_to(peer_id, &f);
+            }
+        }
+        if let Some(offer) = udp_offer {
+            if let Ok(p) = encode_cbor(&offer) {
+                let f = self.make_frame(JamFrameType::UDP_OFFER, p);
+                self.send_encrypted_to(peer_id, &f);
+            }
+        }
         let hello = HelloPayload {
             participant_id: self.local_uid.clone(),
             display_name: self.local_name.clone(),
@@ -1585,28 +1811,28 @@ impl WorkerState {
                 self.send_encrypted_to(peer_id, &f);
             }
         }
-        if self.is_host && self.host_stream_enabled {
-            if let (Some(path), Some(fp)) = (&self.local_video_path, &self.local_fp) {
-                let title = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let bitrate_bps = if fp.duration_ms > 0 && fp.size_bytes > 0 {
-                    (fp.size_bytes * 8 * 1000) / fp.duration_ms
-                } else {
-                    0
-                };
-                let limit_reached = self.streaming_guests.len() >= MAX_STREAM_GUESTS
-                    && !self.streaming_guests.contains(peer_id);
-                let meta = StreamMetaPayload {
-                    stream_id: self.nameplate.clone(),
-                    file_size_bytes: fp.size_bytes,
-                    chunk_size_bytes: STREAM_CHUNK_BYTES as i32,
-                    mime_type: "video/mp4".into(),
-                    duration_ms: fp.duration_ms,
-                    title_hint: title,
-                    resolution_label: "HD".into(),
-                    bitrate_bps,
-                    poster_webp_b64: String::new(),
-                    stream_limit_reached: limit_reached,
-                };
+        if self.active_source_peer_id.is_empty() || self.active_source_peer_id == self.local_uid {
+            if self.is_host && self.host_stream_enabled {
+                if let (Some(path), Some(fp)) = (self.local_video_path.clone(), self.local_fp.clone()) {
+                    let limit_reached = self.streaming_guests.len() >= MAX_STREAM_GUESTS
+                        && !self.streaming_guests.contains(peer_id);
+                    let meta = if let Some(cached) = self.local_stream_meta.clone() {
+                        StreamMetaPayload {
+                            stream_limit_reached: limit_reached,
+                            source_peer_id: self.local_uid.clone(),
+                            ..cached
+                        }
+                    } else {
+                        self.build_next_stream_meta(&path, &fp, limit_reached)
+                    };
+                    if let Ok(p) = encode_cbor(&meta) {
+                        let f = self.make_frame(JamFrameType::STREAM_META, p);
+                        self.send_encrypted_to(peer_id, &f);
+                    }
+                }
+            }
+        } else if self.is_host {
+            if let Some(meta) = self.remote_stream_meta.clone() {
                 if let Ok(p) = encode_cbor(&meta) {
                     let f = self.make_frame(JamFrameType::STREAM_META, p);
                     self.send_encrypted_to(peer_id, &f);
@@ -1645,6 +1871,7 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         .into_iter()
         .map(|f| (f.ed_pub_hex.to_ascii_lowercase(), f))
         .collect();
+    let (stream_req_tx, stream_req_rx) = mpsc::channel();
     let mut st = WorkerState {
         base_url: supabase_url(),
         anon_key: supabase_anon_key(),
@@ -1667,17 +1894,31 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         local_fp: None,
         remote_host_fp: None,
         relay_only: false,
-        host_stream_enabled: false,
+        host_stream_enabled: true,
         remote_stream_meta: None,
-        stream_temp_path: None,
-        stream_file: None,
+        stream_store: None,
+        stream_server: None,
+        stream_req_tx,
+        stream_req_rx,
         stream_written_bytes: 0,
-        stream_next_offset: 0,
         stream_ready_emitted: false,
+        auto_stream_started: false,
+        host_stream_file: None,
+        allow_viewer_video_change: false,
+        active_source_peer_id: String::new(),
+        active_stream_id: String::new(),
+        stream_gen: 0,
+        local_stream_meta: None,
+        proxied_stream_waiters: HashMap::new(),
         ws: None,
         ws_ref: 0,
         last_ws_hb: Instant::now(),
         joined_topics: Vec::new(),
+        confirmed_topics: HashSet::new(),
+        pending_sig_by_topic: HashMap::new(),
+        direct_transport: None,
+        direct_rx: None,
+        direct_labels: HashMap::new(),
         pending_host_pakes: HashMap::new(),
         channel_secrets: HashMap::new(),
         expected_noise_friends: HashMap::new(),
@@ -1734,8 +1975,9 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
             }
         }
         pump_ws(&mut st, &evt_tx);
+        pump_direct_and_stream_reqs(&mut st, &evt_tx);
         tick_engine(&mut st, &evt_tx);
-        thread::sleep(Duration::from_millis(25));
+        thread::sleep(Duration::from_millis(8));
     }
 }
 
@@ -1768,6 +2010,12 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.nameplate = alloc.nameplate.clone();
                 st.secret = generate_code_secret();
                 st.host_uid = st.local_uid.clone();
+                st.active_source_peer_id = st.local_uid.clone();
+                if host_stream_enabled {
+                    if let (Some(p), Some(fp)) = (st.local_video_path.clone(), st.local_fp.clone()) {
+                        st.build_next_stream_meta(&p, &fp, false);
+                    }
+                }
                 st.channel_secrets.insert(st.nameplate.clone(), st.secret.clone());
                 st.join_realtime_topic(&alloc.nameplate)?;
                 st.expires_at = Some(Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)));
@@ -1780,6 +2028,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     ed_pub_hex: st.identity.ed_pub_hex.clone(),
                     x_pub_hex: st.identity.x_pub_hex.clone(),
                     friend_save: FriendSaveStatus::None,
+                    can_control: true,
                 }];
                 st.phase = JamPhaseView::HostingLobby;
                 Ok(())
@@ -1846,6 +2095,12 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 )?;
 
                 st.join_realtime_topic(&alloc.nameplate)?;
+                st.active_source_peer_id = st.local_uid.clone();
+                if host_stream_enabled {
+                    if let (Some(p), Some(fp)) = (st.local_video_path.clone(), st.local_fp.clone()) {
+                        st.build_next_stream_meta(&p, &fp, false);
+                    }
+                }
                 st.expires_at = Some(Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)));
                 st.participants = vec![JamParticipantView {
                     id: st.local_uid.clone(),
@@ -1856,6 +2111,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     ed_pub_hex: st.identity.ed_pub_hex.clone(),
                     x_pub_hex: st.identity.x_pub_hex.clone(),
                     friend_save: FriendSaveStatus::None,
+                    can_control: true,
                 }];
                 st.phase = JamPhaseView::HostingLobby;
                 Ok(())
@@ -1969,6 +2225,13 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         }
         JamCmd::SelectGuestVideo { path, duration_ms } => {
             if let Ok(fp) = compute_file_fingerprint(&path, duration_ms) {
+                if let Some(srv) = st.stream_server.take() {
+                    srv.shutdown();
+                }
+                if let Some(store) = st.stream_store.take() {
+                    store.close();
+                }
+                st.auto_stream_started = false;
                 st.local_video_path = Some(path);
                 st.local_fp = Some(fp.clone());
                 st.last_applied_playing = None;
@@ -1987,37 +2250,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
         }
         JamCmd::StartModeBStream => {
-            let Some(meta) = st.remote_stream_meta.clone() else { return };
-            if meta.stream_limit_reached {
-                st.phase = JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
-                st.emit_snapshot(tx);
-                return;
-            }
-            st.stream_file = None;
-            if let Some(prev) = st.stream_temp_path.take() {
-                let _ = std::fs::remove_file(prev);
-            }
-            let ext = Path::new(&meta.title_hint)
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
-                .filter(|e| !e.is_empty())
-                .unwrap_or_else(|| "mp4".to_string());
-            let clean_id: String = meta
-                .stream_id
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                .collect();
-            let temp_path = std::env::temp_dir().join(format!("gx_jam_stream_{clean_id}.{ext}"));
-            if let Ok(f) = File::create(&temp_path) {
-                st.stream_temp_path = Some(temp_path);
-                st.stream_file = Some(f);
-                st.stream_written_bytes = 0;
-                st.stream_next_offset = 0;
-                st.stream_ready_emitted = false;
-                request_next_stream_chunk(st, &meta.stream_id);
-                st.emit_snapshot(tx);
-            }
+            start_progressive_stream(st, tx);
         }
         JamCmd::EnterPlayer => {
             st.phase = JamPhaseView::InSession;
@@ -2037,6 +2270,66 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
             st.emit_snapshot(tx);
         }
+        JamCmd::ChangeVideo { path, duration_ms } => {
+            if !st.active || !st.is_local_authorized_video_change() {
+                return;
+            }
+            let Ok(fp) = compute_file_fingerprint(&path, duration_ms) else {
+                let _ = tx.send(JamEvent::Toast("Could not read selected video.".into()));
+                return;
+            };
+            if let Some(srv) = st.stream_server.take() {
+                srv.shutdown();
+            }
+            if let Some(store) = st.stream_store.take() {
+                store.close();
+            }
+            st.streaming_guests.clear();
+            st.proxied_stream_waiters.clear();
+            st.host_stream_file = None;
+            st.remote_stream_meta = None;
+            st.stream_written_bytes = 0;
+            st.stream_ready_emitted = false;
+            st.auto_stream_started = false;
+            st.local_video_path = Some(path.clone());
+            st.local_fp = Some(fp.clone());
+            st.host_stream_enabled = true;
+            st.active_source_peer_id = st.local_uid.clone();
+            let meta = st.build_next_stream_meta(&path, &fp, false);
+            if st.is_host {
+                st.scheduled_play_at = None;
+                st.host_playing = false;
+                st.host_pos_ms = 0;
+                st.paused_by_buffering = false;
+                st.resume_after_buffer = false;
+                st.waiting_for = None;
+                st.buffering_peers.clear();
+                st.broadcast_host_state(None, 0, false);
+                if let Ok(fp_bytes) = encode_cbor(&fp) {
+                    let f = st.make_frame(JamFrameType::FILE_FP, fp_bytes);
+                    st.broadcast_encrypted(&f);
+                }
+                if let Ok(meta_bytes) = encode_cbor(&meta) {
+                    let f = st.make_frame(JamFrameType::STREAM_META, meta_bytes);
+                    st.broadcast_encrypted(&f);
+                }
+                let _ = tx.send(JamEvent::ApplySeek(0));
+                let _ = tx.send(JamEvent::ApplyPause);
+                let _ = tx.send(JamEvent::Toast(format!("Switched Jam video: {}", meta.title_hint)));
+            } else {
+                let host = st.host_uid.clone();
+                if let Ok(fp_bytes) = encode_cbor(&fp) {
+                    let f = st.make_frame(JamFrameType::FILE_FP, fp_bytes);
+                    st.send_encrypted_to(&host, &f);
+                }
+                if let Ok(meta_bytes) = encode_cbor(&meta) {
+                    let f = st.make_frame(JamFrameType::REQ_CHANGE_VIDEO, meta_bytes);
+                    st.send_encrypted_to(&host, &f);
+                }
+                let _ = tx.send(JamEvent::Toast(format!("Sharing video: {}", meta.title_hint)));
+            }
+            st.emit_snapshot(tx);
+        }
         JamCmd::SetControlMode(mode) => {
             if st.is_host {
                 st.control_manually_set = true;
@@ -2045,15 +2338,31 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.emit_snapshot(tx);
             }
         }
+        JamCmd::SetPeerControl { peer_id, allowed } => {
+            if st.is_host && peer_id != st.local_uid {
+                if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
+                    p.can_control = allowed;
+                }
+                st.broadcast_host_state(None, st.host_pos_ms, st.host_playing);
+                st.emit_snapshot(tx);
+            }
+        }
+        JamCmd::SetAllowViewerVideoChange(allowed) => {
+            if st.is_host && st.allow_viewer_video_change != allowed {
+                st.allow_viewer_video_change = allowed;
+                st.broadcast_host_state(None, st.host_pos_ms, st.host_playing);
+                st.emit_snapshot(tx);
+            }
+        }
         JamCmd::ReqPlay(pos_ms) => {
             if st.is_host {
-                let sched_ms = st.now_ms() + 300;
-                st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(300));
+                let sched_ms = st.now_ms() + 180;
+                st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(180));
                 st.scheduled_play_pos = pos_ms.max(0);
                 st.host_playing = true;
                 st.host_pos_ms = pos_ms.max(0);
                 st.broadcast_host_state(Some(sched_ms), st.host_pos_ms, true);
-            } else if st.control_mode == JamControlMode::EVERYONE {
+            } else if st.can_local_control() {
                 let f = st.make_frame(JamFrameType::REQ_PLAY, Vec::new());
                 let h = st.host_uid.clone();
                 st.send_encrypted_to(&h, &f);
@@ -2065,7 +2374,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.host_playing = false;
                 st.host_pos_ms = pos_ms.max(0);
                 st.broadcast_host_state(None, st.host_pos_ms, false);
-            } else if st.control_mode == JamControlMode::EVERYONE {
+            } else if st.can_local_control() {
                 let f = st.make_frame(JamFrameType::REQ_PAUSE, Vec::new());
                 let h = st.host_uid.clone();
                 st.send_encrypted_to(&h, &f);
@@ -2076,7 +2385,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             if st.is_host {
                 st.host_pos_ms = clamped;
                 st.broadcast_host_state(None, clamped, st.host_playing);
-            } else if st.control_mode == JamControlMode::EVERYONE {
+            } else if st.can_local_control() {
                 if let Ok(p) = encode_cbor(&ReqSeekPayload { position_ms: clamped }) {
                     let f = st.make_frame(JamFrameType::REQ_SEEK, p);
                     let h = st.host_uid.clone();
@@ -2089,7 +2398,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             if st.is_host {
                 st.host_rate = r;
                 st.broadcast_host_state(None, st.host_pos_ms, st.host_playing);
-            } else if st.control_mode == JamControlMode::EVERYONE {
+            } else if st.can_local_control() {
                 if let Ok(p) = encode_cbor(&ReqRatePayload { rate: r }) {
                     let f = st.make_frame(JamFrameType::REQ_RATE, p);
                     let h = st.host_uid.clone();
@@ -2285,15 +2594,133 @@ fn update_participant_friend_status(st: &mut WorkerState, peer_id: &str, status:
     }
 }
 
-fn request_next_stream_chunk(st: &mut WorkerState, stream_id: &str) {
-    let host = st.host_uid.clone();
+fn start_progressive_stream(st: &mut WorkerState, tx: &Sender<JamEvent>) {
+    let Some(meta) = st.remote_stream_meta.clone() else { return };
+    if meta.stream_limit_reached {
+        st.phase = JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
+        st.emit_snapshot(tx);
+        return;
+    }
+    if meta.stream_id.trim().is_empty() {
+        st.phase = JamPhaseView::NeedsVideo;
+        st.emit_snapshot(tx);
+        return;
+    }
+    if let Some(srv) = st.stream_server.take() {
+        srv.shutdown();
+    }
+    if let Some(prev) = st.stream_store.take() {
+        prev.close();
+    }
+    let ext = Path::new(&meta.title_hint)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| "mp4".to_string());
+    let chunk_sz = meta.chunk_size_bytes.clamp(16 * 1024, 256 * 1024) as usize;
+    let store = DesktopStreamStore::new(meta.stream_id.clone(), meta.file_size_bytes.max(0) as u64, chunk_sz);
+    let req_tx = st.stream_req_tx.clone();
+    let sid_req = meta.stream_id.clone();
+    let Ok(srv) = LocalLoopbackStreamServer::start(store.clone(), &ext, &meta.mime_type, move |off, len| {
+        let _ = req_tx.send((sid_req.clone(), off, len));
+    }) else {
+        st.phase = JamPhaseView::Error("Could not start local stream server.".into());
+        st.emit_snapshot(tx);
+        return;
+    };
+    let stream_url = srv.url.clone();
+    st.stream_store = Some(store);
+    st.stream_server = Some(srv);
+    st.stream_written_bytes = 0;
+    st.stream_ready_emitted = false;
+    st.auto_stream_started = true;
+    st.phase = JamPhaseView::InSession;
+
+    // Warm up the first 2 MB immediately so ffprobe/header parsing starts without stalling.
+    let total = meta.file_size_bytes.max(0) as u64;
+    for i in 0..16u64 {
+        let off = i * (chunk_sz as u64);
+        if total > 0 && off >= total {
+            break;
+        }
+        send_stream_chunk_request(st, &meta.stream_id, off, chunk_sz);
+    }
+
+    let title = if meta.title_hint.trim().is_empty() {
+        "Host Stream".to_string()
+    } else {
+        meta.title_hint
+    };
+    let _ = tx.send(JamEvent::ModeBStreamReady(stream_url, title));
+    st.emit_snapshot(tx);
+}
+
+fn send_stream_chunk_request(st: &mut WorkerState, stream_id: &str, offset_bytes: u64, length_bytes: usize) {
+    let target = if st.is_host && !st.active_source_peer_id.is_empty() && st.active_source_peer_id != st.local_uid {
+        st.active_source_peer_id.clone()
+    } else {
+        st.host_uid.clone()
+    };
     if let Ok(p) = encode_cbor(&StreamChunkReqPayload {
         stream_id: stream_id.to_string(),
-        offset_bytes: st.stream_next_offset as i64,
-        length_bytes: STREAM_CHUNK_BYTES as i32,
+        offset_bytes: offset_bytes as i64,
+        length_bytes: length_bytes as i32,
     }) {
         let f = st.make_frame(JamFrameType::STREAM_REQ, p);
-        st.send_encrypted_to(&host, &f);
+        st.send_encrypted_to(&target, &f);
+    }
+}
+
+fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
+    let mut direct_msgs = Vec::new();
+    if let Some(rx) = &st.direct_rx {
+        while let Ok(m) = rx.try_recv() {
+            direct_msgs.push(m);
+        }
+    }
+    let mut updated_tcp = false;
+    let mut updated_udp = false;
+    let mut need_snap = false;
+    for msg in direct_msgs {
+        match msg {
+            DirectTransportMsg::Connected { peer_id, label } => {
+                st.direct_labels.insert(peer_id, label);
+                need_snap = true;
+            }
+            DirectTransportMsg::Frame { peer_id, cbor } => {
+                handle_decrypted_frame(st, &peer_id, &cbor, tx);
+            }
+            DirectTransportMsg::UpdatedTcpOffer => updated_tcp = true,
+            DirectTransportMsg::UpdatedUdpOffer => updated_udp = true,
+        }
+    }
+    if updated_tcp {
+        if let Some(offer) = st.direct_transport.as_ref().and_then(|d| d.build_tcp_offer()) {
+            if let Ok(p) = encode_cbor(&offer) {
+                let f = st.make_frame(JamFrameType::DIRECT_OFFER, p);
+                st.broadcast_encrypted(&f);
+            }
+        }
+    }
+    if updated_udp {
+        if let Some(offer) = st.direct_transport.as_ref().and_then(|d| d.build_udp_offer()) {
+            if let Ok(p) = encode_cbor(&offer) {
+                let f = st.make_frame(JamFrameType::UDP_OFFER, p);
+                st.broadcast_encrypted(&f);
+            }
+        }
+    }
+    if need_snap {
+        st.emit_snapshot(tx);
+    }
+
+    let mut reqs = Vec::new();
+    while let Ok(r) = st.stream_req_rx.try_recv() {
+        reqs.push(r);
+    }
+    for (sid, off, len) in reqs {
+        send_stream_chunk_request(st, &sid, off, len);
     }
 }
 
@@ -2330,10 +2757,22 @@ fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
 
     for txt in incoming_texts {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) else { continue };
-        if val.get("event").and_then(|e| e.as_str()) != Some("broadcast") {
+        let event_name = val.get("event").and_then(|e| e.as_str()).unwrap_or("");
+        let topic = val.get("topic").and_then(|t| t.as_str()).unwrap_or("");
+        if event_name == "phx_reply" && topic.starts_with("realtime:jam:") {
+            if val.get("payload").and_then(|p| p.get("status")).and_then(|s| s.as_str()) == Some("ok") {
+                st.confirmed_topics.insert(topic.to_string());
+                if let Some(queued) = st.pending_sig_by_topic.remove(topic) {
+                    for pkt in queued {
+                        st.broadcast_sig_raw(topic, &pkt);
+                    }
+                }
+            }
             continue;
         }
-        let topic = val.get("topic").and_then(|t| t.as_str()).unwrap_or("");
+        if event_name != "broadcast" {
+            continue;
+        }
         let topic_np = topic.strip_prefix("realtime:jam:").unwrap_or(&st.nameplate).to_string();
         let Some(pkt_val) = val.get("payload").and_then(|p| p.get("payload")) else { continue };
         let Ok(pkt) = serde_json::from_value::<SignalingPacket>(pkt_val.clone()) else { continue };
@@ -2471,7 +2910,7 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                         st.peer_cryptos.insert(h.clone(), crypto);
                         st.peer_topics.insert(h.clone(), np.to_string());
                         st.refresh_safety_words();
-                        st.phase = JamPhaseView::NeedsVideo;
+                        st.phase = JamPhaseView::Connecting;
                         st.send_hello_and_fp(&h);
                         st.emit_snapshot(tx);
                     }
@@ -2497,7 +2936,7 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                     st.peer_cryptos.insert(h.clone(), crypto);
                     st.peer_topics.insert(h.clone(), np.to_string());
                     st.refresh_safety_words();
-                    st.phase = JamPhaseView::NeedsVideo;
+                    st.phase = JamPhaseView::Connecting;
                     st.send_hello_and_fp(&h);
                     st.emit_snapshot(tx);
                 }
@@ -2557,6 +2996,7 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                         ed_pub_hex: hello.ed_pub_hex,
                         x_pub_hex: hello.x_pub_hex,
                         friend_save: resolved_friend_save,
+                        can_control: false,
                     });
                     if st.is_host && !st.control_manually_set && st.participants.len() >= 3 {
                         st.control_mode = JamControlMode::HOST_ONLY;
@@ -2622,6 +3062,10 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                     }
                 }
                 st.control_mode = state.control_mode;
+                st.allow_viewer_video_change = state.allow_viewer_video_change;
+                if !state.active_source_peer_id.is_empty() {
+                    st.active_source_peer_id = state.active_source_peer_id.clone();
+                }
                 st.waiting_for = state.waiting_for_name.clone();
                 if !state.participants.is_empty() {
                     let prev_map: HashMap<String, JamParticipantView> =
@@ -2637,6 +3081,7 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                             ed_pub_hex: old.map(|o| o.ed_pub_hex.clone()).unwrap_or_default(),
                             x_pub_hex: old.map(|o| o.x_pub_hex.clone()).unwrap_or_default(),
                             friend_save: old.map(|o| o.friend_save).unwrap_or(FriendSaveStatus::None),
+                            can_control: s.can_control,
                         });
                     }
                 }
@@ -2670,20 +3115,20 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 st.emit_snapshot(tx);
             }
         }
-        JamFrameType::REQ_PLAY if st.is_host && st.control_mode == JamControlMode::EVERYONE => {
-            let sched_ms = st.now_ms() + 300;
-            st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(300));
+        JamFrameType::REQ_PLAY if st.is_host && st.can_peer_control(peer_id) => {
+            let sched_ms = st.now_ms() + 180;
+            st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(180));
             st.scheduled_play_pos = st.host_pos_ms;
             st.host_playing = true;
             st.broadcast_host_state(Some(sched_ms), st.host_pos_ms, true);
         }
-        JamFrameType::REQ_PAUSE if st.is_host && st.control_mode == JamControlMode::EVERYONE => {
+        JamFrameType::REQ_PAUSE if st.is_host && st.can_peer_control(peer_id) => {
             st.scheduled_play_at = None;
             st.host_playing = false;
             let _ = tx.send(JamEvent::ApplyPause);
             st.broadcast_host_state(None, st.host_pos_ms, false);
         }
-        JamFrameType::REQ_SEEK if st.is_host && st.control_mode == JamControlMode::EVERYONE => {
+        JamFrameType::REQ_SEEK if st.is_host && st.can_peer_control(peer_id) => {
             if let Ok(req) = decode_cbor::<ReqSeekPayload>(&frame.payload) {
                 let p = req.position_ms.max(0);
                 st.host_pos_ms = p;
@@ -2691,12 +3136,49 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 st.broadcast_host_state(None, p, st.host_playing);
             }
         }
-        JamFrameType::REQ_RATE if st.is_host && st.control_mode == JamControlMode::EVERYONE => {
+        JamFrameType::REQ_RATE if st.is_host && st.can_peer_control(peer_id) => {
             if let Ok(req) = decode_cbor::<ReqRatePayload>(&frame.payload) {
                 let r = req.rate.clamp(0.25, 4.0);
                 st.host_rate = r;
                 let _ = tx.send(JamEvent::ApplyRate(r));
                 st.broadcast_host_state(None, st.host_pos_ms, st.host_playing);
+            }
+        }
+        JamFrameType::REQ_CHANGE_VIDEO if st.is_host && st.is_peer_authorized_video_change(peer_id) => {
+            if let Ok(mut meta) = decode_cbor::<StreamMetaPayload>(&frame.payload) {
+                if meta.stream_id.trim().is_empty() {
+                    return;
+                }
+                meta.source_peer_id = peer_id.to_string();
+                st.host_stream_enabled = false;
+                st.host_stream_file = None;
+                st.local_stream_meta = None;
+                st.active_stream_id.clear();
+                st.streaming_guests.clear();
+                st.proxied_stream_waiters.clear();
+                st.active_source_peer_id = peer_id.to_string();
+                st.scheduled_play_at = None;
+                st.host_playing = false;
+                st.host_pos_ms = 0;
+                st.waiting_for = None;
+                st.paused_by_buffering = false;
+                st.resume_after_buffer = false;
+                st.buffering_peers.clear();
+                st.remote_stream_meta = Some(meta.clone());
+                st.broadcast_host_state(None, 0, false);
+                if let Ok(meta_bytes) = encode_cbor(&meta) {
+                    let others: Vec<String> = st
+                        .peer_cryptos
+                        .keys()
+                        .filter(|k| k.as_str() != peer_id)
+                        .cloned()
+                        .collect();
+                    let out = st.make_frame(JamFrameType::STREAM_META, meta_bytes);
+                    for o in others {
+                        st.send_encrypted_to(&o, &out);
+                    }
+                }
+                start_progressive_stream(st, tx);
             }
         }
         JamFrameType::BUFFERING if st.is_host => {
@@ -2781,15 +3263,100 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 st.emit_snapshot(tx);
             }
         }
-        JamFrameType::STREAM_META if !st.is_host => {
-            if let Ok(meta) = decode_cbor::<StreamMetaPayload>(&frame.payload) {
-                st.remote_stream_meta = Some(meta);
-                st.emit_snapshot(tx);
+        JamFrameType::DIRECT_OFFER => {
+            if let Ok(offer) = decode_cbor::<DirectOfferPayload>(&frame.payload) {
+                st.ensure_direct_transport();
+                if let Some(dt) = &st.direct_transport {
+                    dt.on_tcp_offer(peer_id, offer, st.is_host);
+                }
             }
         }
-        JamFrameType::STREAM_REQ if st.is_host && st.host_stream_enabled => {
+        JamFrameType::UDP_OFFER => {
+            if let Ok(offer) = decode_cbor::<UdpOfferPayload>(&frame.payload) {
+                st.ensure_direct_transport();
+                if let Some(dt) = &st.direct_transport {
+                    dt.on_udp_offer(peer_id, offer);
+                }
+            }
+        }
+        JamFrameType::STREAM_META => {
+            if let Ok(meta) = decode_cbor::<StreamMetaPayload>(&frame.payload) {
+                let src = if meta.source_peer_id.is_empty() {
+                    st.host_uid.clone()
+                } else {
+                    meta.source_peer_id.clone()
+                };
+                if st.is_host && (src.is_empty() || src == st.local_uid) {
+                    return;
+                }
+                if !st.local_uid.is_empty() && src == st.local_uid {
+                    return;
+                }
+                let prev_sid = st.remote_stream_meta.as_ref().map(|m| m.stream_id.clone());
+                let new_sid = meta.stream_id.clone();
+                let can_auto = !new_sid.trim().is_empty() && !meta.stream_limit_reached;
+                let already_watching = st.auto_stream_started
+                    || matches!(st.phase, JamPhaseView::InSession | JamPhaseView::FileCheckReady(..));
+                st.host_stream_enabled = false;
+                st.host_stream_file = None;
+                st.streaming_guests.clear();
+                st.proxied_stream_waiters.clear();
+                st.active_source_peer_id = src;
+                st.remote_stream_meta = Some(meta);
+                if already_watching && can_auto && prev_sid.as_deref() != Some(new_sid.as_str()) {
+                    st.drift_ctrl = DriftController::default();
+                    st.follower_scheduled_play_at = None;
+                    st.local_video_path = None;
+                    start_progressive_stream(st, tx);
+                } else if can_auto && !st.auto_stream_started && st.local_video_path.is_none() {
+                    start_progressive_stream(st, tx);
+                } else if !can_auto && st.local_video_path.is_none() && matches!(st.phase, JamPhaseView::Connecting) {
+                    st.phase = JamPhaseView::NeedsVideo;
+                    st.emit_snapshot(tx);
+                } else {
+                    st.emit_snapshot(tx);
+                }
+            }
+        }
+        JamFrameType::STREAM_REQ => {
             if let Ok(req) = decode_cbor::<StreamChunkReqPayload>(&frame.payload) {
-                if req.stream_id != st.nameplate || req.offset_bytes < 0 || req.length_bytes <= 0 {
+                if st.is_host && !st.active_source_peer_id.is_empty() && st.active_source_peer_id != st.local_uid {
+                    if let Some(meta) = &st.remote_stream_meta {
+                        if req.stream_id == meta.stream_id && req.offset_bytes >= 0 {
+                            if let Some(cached) = st.stream_store.as_ref().and_then(|s| s.get_cached_chunk(req.offset_bytes as u64)) {
+                                let end_off = req.offset_bytes + cached.len() as i64;
+                                let eof = meta.file_size_bytes > 0 && end_off >= meta.file_size_bytes;
+                                if let Ok(p) = encode_cbor(&StreamChunkDataPayload {
+                                    stream_id: req.stream_id,
+                                    offset_bytes: req.offset_bytes,
+                                    data: cached,
+                                    eof,
+                                }) {
+                                    let out = st.make_frame(JamFrameType::STREAM_DATA, p);
+                                    st.send_encrypted_to(peer_id, &out);
+                                }
+                            } else {
+                                st.proxied_stream_waiters
+                                    .entry(req.offset_bytes)
+                                    .or_default()
+                                    .insert(peer_id.to_string());
+                                let src = st.active_source_peer_id.clone();
+                                let out = st.make_frame(JamFrameType::STREAM_REQ, frame.payload.clone());
+                                st.send_encrypted_to(&src, &out);
+                            }
+                        }
+                    }
+                    return;
+                }
+                if !st.host_stream_enabled && st.active_source_peer_id != st.local_uid {
+                    return;
+                }
+                let expected_sid = if st.active_stream_id.is_empty() {
+                    st.nameplate.as_str()
+                } else {
+                    st.active_stream_id.as_str()
+                };
+                if req.stream_id != expected_sid || req.offset_bytes < 0 || req.length_bytes <= 0 {
                     return;
                 }
                 if !st.streaming_guests.contains(peer_id) {
@@ -2807,14 +3374,23 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                     }
                     st.streaming_guests.insert(peer_id.to_string());
                 }
-                if let Some(path) = &st.local_video_path {
-                    if let Ok(mut file) = File::open(path) {
-                        let total_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                if let Some(path) = st.local_video_path.clone() {
+                    let need_open = st
+                        .host_stream_file
+                        .as_ref()
+                        .is_none_or(|(p, _, _)| p != &path);
+                    if need_open {
+                        if let Ok(f) = File::open(&path) {
+                            let total_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+                            st.host_stream_file = Some((path, f, total_len));
+                        }
+                    }
+                    if let Some((_, ref mut file, total_len)) = st.host_stream_file {
                         let off = req.offset_bytes as u64;
                         if off >= total_len {
                             return;
                         }
-                        let req_len = (req.length_bytes as usize).min(STREAM_CHUNK_BYTES);
+                        let req_len = (req.length_bytes as usize).min(256 * 1024);
                         if file.seek(SeekFrom::Start(off)).is_ok() {
                             let mut buf = vec![0u8; req_len];
                             let n = file.read(&mut buf).unwrap_or(0);
@@ -2837,7 +3413,7 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
         JamFrameType::STREAM_READY => {
             if !st.is_host {
                 if let Ok(ready) = decode_cbor::<StreamReadyPayload>(&frame.payload) {
-                    if !ready.ready && st.stream_temp_path.is_some() {
+                    if !ready.ready && st.stream_store.is_some() {
                         st.reset_session(false);
                         st.phase = JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
                         st.emit_snapshot(tx);
@@ -2845,24 +3421,26 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 }
             }
         }
-        JamFrameType::STREAM_DATA if !st.is_host => {
+        JamFrameType::STREAM_DATA => {
             if let Ok(chunk) = decode_cbor::<StreamChunkDataPayload>(&frame.payload) {
-                if let Some(file) = st.stream_file.as_mut() {
-                    if file.seek(SeekFrom::Start(chunk.offset_bytes.max(0) as u64)).is_ok() {
-                        let _ = file.write_all(&chunk.data);
-                        let _ = file.flush();
-                        st.stream_written_bytes = st.stream_written_bytes.max(chunk.offset_bytes.max(0) as u64 + chunk.data.len() as u64);
-                        st.stream_next_offset = st.stream_written_bytes;
+                if st.is_host {
+                    if let Some(waiters) = st.proxied_stream_waiters.remove(&chunk.offset_bytes) {
+                        for waiter_id in waiters {
+                            let fwd = st.make_frame(JamFrameType::STREAM_DATA, frame.payload.clone());
+                            st.send_encrypted_to(&waiter_id, &fwd);
+                        }
                     }
                 }
-                if chunk.eof {
-                    // Close the temp file handle before notifying the player so ffprobe/ffmpeg sees the complete container.
-                    st.stream_file = None;
-                    if !st.stream_ready_emitted {
+                if let Some(store) = &st.stream_store {
+                    let off = chunk.offset_bytes.max(0) as u64;
+                    store.on_chunk_received(&chunk.stream_id, off, chunk.data, chunk.eof);
+                    let buffered = store.buffered_bytes();
+                    st.stream_written_bytes = buffered;
+                    if !st.is_host && !st.stream_ready_emitted && (buffered >= 512 * 1024 || chunk.eof) {
                         st.stream_ready_emitted = true;
                         if let Ok(p) = encode_cbor(&StreamReadyPayload {
-                            stream_id: chunk.stream_id.clone(),
-                            buffered_bytes: st.stream_written_bytes as i64,
+                            stream_id: chunk.stream_id,
+                            buffered_bytes: buffered as i64,
                             buffered_ms: 10_000,
                             ready: true,
                         }) {
@@ -2870,20 +3448,9 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                             let host = st.host_uid.clone();
                             st.send_encrypted_to(&host, &f);
                         }
-                        if let Some(p) = &st.stream_temp_path {
-                            let title = st
-                                .remote_stream_meta
-                                .as_ref()
-                                .map(|m| m.title_hint.clone())
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or_else(|| "Host Stream (Mode B)".into());
-                            let _ = tx.send(JamEvent::ModeBStreamReady(p.clone(), title));
-                        }
                     }
-                } else {
-                    request_next_stream_chunk(st, &chunk.stream_id);
+                    st.emit_snapshot(tx);
                 }
-                st.emit_snapshot(tx);
             }
         }
         JamFrameType::BYE => {
@@ -2892,6 +3459,10 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 st.phase = JamPhaseView::Error("Host ended the Jam.".into());
                 st.emit_snapshot(tx);
             } else {
+                if let Some(dt) = &st.direct_transport {
+                    dt.remove_peer(peer_id);
+                }
+                st.direct_labels.remove(peer_id);
                 st.peer_cryptos.remove(peer_id);
                 st.streaming_guests.remove(peer_id);
                 st.participants.retain(|p| p.id != peer_id);
@@ -2944,15 +3515,15 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
             st.waiting_for = None;
             if st.resume_after_buffer {
                 st.resume_after_buffer = false;
-                let sched_ms = st.now_ms() + 300;
-                st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(300));
+                let sched_ms = st.now_ms() + 180;
+                st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(180));
                 st.scheduled_play_pos = st.host_pos_ms;
                 st.broadcast_host_state(Some(sched_ms), st.host_pos_ms, true);
             }
             st.emit_snapshot(tx);
         }
 
-        if st.last_heartbeat.elapsed() >= Duration::from_millis(1000) && !st.peer_cryptos.is_empty() {
+        if st.last_heartbeat.elapsed() >= Duration::from_millis(500) && !st.peer_cryptos.is_empty() {
             st.broadcast_host_state(None, st.host_pos_ms, st.host_playing && !st.paused_by_buffering);
         }
     } else if !st.peer_cryptos.is_empty() {
@@ -3018,7 +3589,10 @@ mod tests {
                 is_host: true,
                 file_matched: true,
                 is_buffering: false,
+                can_control: true,
             }],
+            active_source_peer_id: "u1".into(),
+            allow_viewer_video_change: false,
         };
         let payload = encode_cbor(&state).unwrap();
         let frame = JamFrame {
@@ -3062,6 +3636,8 @@ mod tests {
             waiting_for_name: None,
             state_seq: 1,
             participants: Vec::new(),
+            active_source_peer_id: String::new(),
+            allow_viewer_video_change: false,
         };
         assert!(matches!(dc.evaluate(&state, 1000, 10_030), DriftCorrection::None { .. }));
         assert!(matches!(dc.evaluate(&state, 1000, 10_250), DriftCorrection::RateNudge { .. }));
@@ -3091,6 +3667,7 @@ mod tests {
     }
 
     fn make_test_worker(is_host: bool) -> WorkerState {
+        let (stream_req_tx, stream_req_rx) = mpsc::channel();
         WorkerState {
             base_url: String::new(),
             anon_key: String::new(),
@@ -3104,7 +3681,7 @@ mod tests {
             local_uid: if is_host { "host-1".into() } else { "guest-1".into() },
             active: true,
             is_host,
-            phase: if is_host { JamPhaseView::HostingLobby } else { JamPhaseView::NeedsVideo },
+            phase: if is_host { JamPhaseView::HostingLobby } else { JamPhaseView::Connecting },
             local_name: "Tester".into(),
             nameplate: "1234".into(),
             secret: "ABCD1234".into(),
@@ -3118,17 +3695,31 @@ mod tests {
             local_fp: None,
             remote_host_fp: None,
             relay_only: false,
-            host_stream_enabled: false,
+            host_stream_enabled: true,
             remote_stream_meta: None,
-            stream_temp_path: None,
-            stream_file: None,
+            stream_store: None,
+            stream_server: None,
+            stream_req_tx,
+            stream_req_rx,
             stream_written_bytes: 0,
-            stream_next_offset: 0,
             stream_ready_emitted: false,
+            auto_stream_started: false,
+            host_stream_file: None,
+            allow_viewer_video_change: false,
+            active_source_peer_id: String::new(),
+            active_stream_id: String::new(),
+            stream_gen: 0,
+            local_stream_meta: None,
+            proxied_stream_waiters: HashMap::new(),
             ws: None,
             ws_ref: 0,
             last_ws_hb: Instant::now(),
             joined_topics: Vec::new(),
+            confirmed_topics: HashSet::new(),
+            pending_sig_by_topic: HashMap::new(),
+            direct_transport: None,
+            direct_rx: None,
+            direct_labels: HashMap::new(),
             pending_host_pakes: HashMap::new(),
             channel_secrets: HashMap::new(),
             expected_noise_friends: HashMap::new(),
@@ -3286,6 +3877,8 @@ mod tests {
             waiting_for_name: None,
             state_seq: 1,
             participants: Vec::new(),
+            active_source_peer_id: String::new(),
+            allow_viewer_video_change: false,
         };
         for seq in 1..=3 {
             let mut s = state.clone();
@@ -3464,6 +4057,7 @@ mod tests {
             bitrate_bps: 2_500_000,
             poster_webp_b64: String::new(),
             stream_limit_reached: true,
+            source_peer_id: "host-1".into(),
         };
         let meta_dec: StreamMetaPayload = decode_cbor(&encode_cbor(&meta).unwrap()).unwrap();
         assert_eq!(meta_dec.resolution_label, "1080p");
@@ -3595,7 +4189,7 @@ mod tests {
         handle_decrypted_frame(&mut host, "g-5", &encode_cbor(&f5).unwrap(), &tx);
         assert!(!host.streaming_guests.contains("g-5"));
 
-        // Guest Mode B chunk assembly preserves extension, writes full file, and cleans up on Leave
+        // Guest progressive HTTP stream auto-starts on STREAM_META without waiting for EOF
         let mut guest = make_test_worker(false);
         guest.nameplate = "7744".into();
         let meta = StreamMetaPayload {
@@ -3605,10 +4199,11 @@ mod tests {
             mime_type: "video/x-matroska".into(),
             duration_ms: 5_000,
             title_hint: "Sample.mkv".into(),
-            resolution_label: "1080p".into(),
+            resolution_label: "4K".into(),
             bitrate_bps: 1_000_000,
             poster_webp_b64: String::new(),
             stream_limit_reached: false,
+            source_peer_id: "host-1".into(),
         };
         let meta_frame = JamFrame {
             v: 1,
@@ -3618,12 +4213,18 @@ mod tests {
             payload: encode_cbor(&meta).unwrap(),
         };
         handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&meta_frame).unwrap(), &tx);
-        handle_cmd(&mut guest, JamCmd::StartModeBStream, &tx);
 
-        let temp_path = guest.stream_temp_path.clone().expect("temp stream path created");
-        assert_eq!(temp_path.extension().and_then(|e| e.to_str()), Some("mkv"));
+        let evs_start: Vec<JamEvent> = rx.try_iter().collect();
+        let ready_ev = evs_start.iter().find_map(|e| match e {
+            JamEvent::ModeBStreamReady(u, t) => Some((u.clone(), t.clone())),
+            _ => None,
+        });
+        let (stream_url, title) = ready_ev.expect("ModeBStreamReady emitted immediately on STREAM_META");
+        assert!(stream_url.starts_with("http://127.0.0.1:"));
+        assert!(stream_url.ends_with(".mkv"));
+        assert_eq!(title, "Sample.mkv");
 
-        // Deliver chunk 1 (non-EOF) -> should NOT emit ModeBStreamReady yet
+        // Deliver chunk 1 + chunk 2 out of order into the store and fetch via HTTP Range
         let chunk1 = StreamChunkDataPayload {
             stream_id: "7744".into(),
             offset_bytes: 0,
@@ -3637,11 +4238,6 @@ mod tests {
             sent_at: 11,
             payload: encode_cbor(&chunk1).unwrap(),
         };
-        handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&cf1).unwrap(), &tx);
-        let evs_mid: Vec<JamEvent> = rx.try_iter().collect();
-        assert!(!evs_mid.iter().any(|e| matches!(e, JamEvent::ModeBStreamReady(_, _))));
-
-        // Deliver chunk 2 (EOF) -> closes file and emits ModeBStreamReady with complete bytes
         let chunk2 = StreamChunkDataPayload {
             stream_id: "7744".into(),
             offset_bytes: STREAM_CHUNK_BYTES as i64,
@@ -3655,19 +4251,17 @@ mod tests {
             sent_at: 12,
             payload: encode_cbor(&chunk2).unwrap(),
         };
+        handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&cf1).unwrap(), &tx);
         handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&cf2).unwrap(), &tx);
-        let evs_end: Vec<JamEvent> = rx.try_iter().collect();
-        let ready_ev = evs_end.iter().find_map(|e| match e {
-            JamEvent::ModeBStreamReady(p, t) => Some((p.clone(), t.clone())),
-            _ => None,
-        });
-        let (out_path, title) = ready_ev.expect("ModeBStreamReady emitted at EOF");
-        assert_eq!(title, "Sample.mkv");
-        assert_eq!(std::fs::read(&out_path).unwrap(), payload);
+
+        let resp = ureq::get(&stream_url).call().unwrap();
+        let mut fetched = Vec::new();
+        resp.into_reader().read_to_end(&mut fetched).unwrap();
+        assert_eq!(fetched, payload);
 
         guest.reset_session(false);
-        assert!(guest.stream_temp_path.is_none());
-        assert!(!temp_path.exists());
+        assert!(guest.stream_server.is_none());
+        assert!(guest.stream_store.is_none());
         let _ = std::fs::remove_file(&src);
     }
 
@@ -3702,11 +4296,63 @@ mod tests {
             waiting_for_name: None,
             state_seq: 4,
             participants: Vec::new(),
+            active_source_peer_id: String::new(),
+            allow_viewer_video_change: false,
         });
         handle_cmd(&mut guest, JamCmd::EnterPlayer, &tx);
         let evs: Vec<JamEvent> = rx.try_iter().collect();
         assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplySeek(125_000))));
         assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyPause)));
         assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyRate(r) if (*r - 1.5).abs() < 0.01)));
+    }
+
+    #[test]
+    fn per_viewer_access_and_change_video_authorization() {
+        let mut host = make_test_worker(true);
+        host.local_uid = "host-1".into();
+        host.nameplate = "5511".into();
+        host.control_mode = JamControlMode::HOST_ONLY;
+        host.participants = vec![
+            JamParticipantView {
+                id: "host-1".into(),
+                display_name: "Host".into(),
+                is_host: true,
+                file_matched: true,
+                is_buffering: false,
+                ed_pub_hex: String::new(),
+                x_pub_hex: String::new(),
+                friend_save: FriendSaveStatus::None,
+                can_control: true,
+            },
+            JamParticipantView {
+                id: "v-1".into(),
+                display_name: "Viewer 1".into(),
+                is_host: false,
+                file_matched: false,
+                is_buffering: false,
+                ed_pub_hex: String::new(),
+                x_pub_hex: String::new(),
+                friend_save: FriendSaveStatus::None,
+                can_control: false,
+            },
+        ];
+
+        let (tx, _rx) = mpsc::channel();
+        assert!(!host.can_peer_control("v-1"));
+        assert!(!host.is_peer_authorized_video_change("v-1"));
+
+        handle_cmd(
+            &mut host,
+            JamCmd::SetPeerControl {
+                peer_id: "v-1".into(),
+                allowed: true,
+            },
+            &tx,
+        );
+        assert!(host.can_peer_control("v-1"));
+        assert!(!host.is_peer_authorized_video_change("v-1"));
+
+        handle_cmd(&mut host, JamCmd::SetAllowViewerVideoChange(true), &tx);
+        assert!(host.is_peer_authorized_video_change("v-1"));
     }
 }

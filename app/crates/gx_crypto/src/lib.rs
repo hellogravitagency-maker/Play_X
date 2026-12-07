@@ -226,4 +226,26 @@ mod tests {
         tampered_ct[last] ^= 0xFF;
         assert!(matches!(g_c.decrypt_frame(tampered_ct), Err(CryptoError::DecryptionFailed)));
     }
+
+    #[test]
+    fn sliding_replay_window_allows_out_of_order_and_rejects_duplicates() {
+        use channel::create_stream_cipher;
+        let secret = vec![0x42u8; 32];
+        let host = create_stream_cipher(JamRole::Host, secret.clone()).unwrap();
+        let guest = create_stream_cipher(JamRole::Guest, secret).unwrap();
+
+        let f1 = host.encrypt_frame(b"one".to_vec()).unwrap();
+        let f2 = host.encrypt_frame(b"two".to_vec()).unwrap();
+        let f3 = host.encrypt_frame(b"three".to_vec()).unwrap();
+
+        // Deliver out of order: 3, 1, 2
+        assert_eq!(guest.decrypt_frame(f3.clone()).unwrap().plaintext, b"three");
+        assert_eq!(guest.decrypt_frame(f1.clone()).unwrap().plaintext, b"one");
+        assert_eq!(guest.decrypt_frame(f2.clone()).unwrap().plaintext, b"two");
+
+        // Replaying any of them must fail
+        assert!(matches!(guest.decrypt_frame(f1), Err(CryptoError::ReplayRejected)));
+        assert!(matches!(guest.decrypt_frame(f2), Err(CryptoError::ReplayRejected)));
+        assert!(matches!(guest.decrypt_frame(f3), Err(CryptoError::ReplayRejected)));
+    }
 }

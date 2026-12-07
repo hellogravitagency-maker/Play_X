@@ -294,6 +294,18 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
+                val jamChangeVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) {
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val rawName = uri.lastPathSegment ?: "Local Video"
+                        val title = rawName.substringAfterLast('/').substringAfterLast(':').ifBlank { "Local Video" }
+                        jamCoordinator?.changeVideo(uri, title)
+                        Toast.makeText(this, "Switching Jam video: $title", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
                 LaunchedEffect(jamCoordinator) {
                     val coord = jamCoordinator ?: return@LaunchedEffect
                     coord.incomingSubtitle.collect { sharedSub ->
@@ -302,6 +314,20 @@ class PlayerActivity : ComponentActivity() {
                         Toast.makeText(
                             this@PlayerActivity,
                             "Host shared subtitles (${externalCues.size} cues)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                LaunchedEffect(jamCoordinator) {
+                    val coord = jamCoordinator ?: return@LaunchedEffect
+                    coord.incomingStreamSwitch.collect { (newUri, newTitle) ->
+                        currentUri = newUri
+                        currentTitle = newTitle
+                        externalCues = emptyList()
+                        Toast.makeText(
+                            this@PlayerActivity,
+                            "Jam video changed: $newTitle",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -942,6 +968,9 @@ class PlayerActivity : ComponentActivity() {
                                     },
                                     onDismissCopyrightNotice = {
                                         jamCoordinator?.dismissHostCopyrightNotice()
+                                    },
+                                    onChangeVideo = {
+                                        jamChangeVideoPicker.launch(arrayOf("video/*"))
                                     }
                                 )
                             }
@@ -984,6 +1013,16 @@ class PlayerActivity : ComponentActivity() {
                                     onLeaveOrEnd = {
                                         jamCoordinator?.leaveOrEndSession()
                                         showJamSheet = false
+                                    },
+                                    onSetPeerControl = { peerId, allowed ->
+                                        jamCoordinator?.setPeerControl(peerId, allowed)
+                                    },
+                                    onToggleViewerVideoChange = { allowed ->
+                                        jamCoordinator?.setAllowViewerVideoChange(allowed)
+                                    },
+                                    onChangeVideo = {
+                                        showJamSheet = false
+                                        jamChangeVideoPicker.launch(arrayOf("video/*"))
                                     }
                                 )
                             }

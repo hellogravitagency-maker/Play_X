@@ -49,8 +49,8 @@ class SessionEngine(
     companion object {
         const val MAX_PARTICIPANTS = 8
         const val MAX_GUESTS = MAX_PARTICIPANTS - 1
-        const val PLAY_SCHEDULE_DELAY_MS = 300L
-        const val HEARTBEAT_INTERVAL_MS = 1000L
+        const val PLAY_SCHEDULE_DELAY_MS = 180L
+        const val HEARTBEAT_INTERVAL_MS = 500L
         const val BUFFER_PAUSE_THRESHOLD_MS = 500L
     }
 
@@ -61,13 +61,18 @@ class SessionEngine(
         val waitingForName: String?,
         val driftMs: Long,
         val rttMs: Long,
-        val participants: List<JamParticipant>
+        val participants: List<JamParticipant>,
+        val localCanControl: Boolean = true,
+        val allowViewerVideoChange: Boolean = false,
+        val activeSourcePeerId: String = ""
     )
 
     private var outgoingSeq = 0L
     private var roomStateSeq = 0L
     private var controlMode = JamControlMode.EVERYONE
     private var controlModeManuallySet = false
+    private var allowViewerVideoChange = false
+    private var activeSourcePeerId = if (isHost) localParticipantId else ""
 
     private val participants = LinkedHashMap<String, JamParticipant>()
     private val bufferingStartedAt = HashMap<String, Long>()
@@ -207,10 +212,75 @@ class SessionEngine(
         emitSnapshot()
     }
 
+    fun canPeerControl(peerId: String): Boolean {
+        val participant = participants[peerId]
+        if (participant?.isHost == true) return true
+        if (isHost && peerId == localParticipantId) return true
+        return controlMode == JamControlMode.EVERYONE || participant?.canControl == true
+    }
+
+    fun canLocalControl(): Boolean = canPeerControl(localParticipantId)
+
+    fun isPeerAuthorizedForVideoChange(peerId: String): Boolean {
+        if (participants[peerId]?.isHost == true || (isHost && peerId == localParticipantId)) return true
+        return allowViewerVideoChange && canPeerControl(peerId)
+    }
+
+    fun isLocalAuthorizedForVideoChange(): Boolean = isHost || isPeerAuthorizedForVideoChange(localParticipantId)
+
+    fun setPeerControl(peerId: String, allowed: Boolean) {
+        if (!isHost || peerId == localParticipantId) return
+        val existing = participants[peerId] ?: return
+        if (existing.canControl == allowed) return
+        participants[peerId] = existing.copy(canControl = allowed)
+        broadcastCurrentHostState(force = true)
+        emitSnapshot()
+    }
+
+    fun setAllowViewerVideoChange(allowed: Boolean) {
+        if (!isHost || allowViewerVideoChange == allowed) return
+        allowViewerVideoChange = allowed
+        broadcastCurrentHostState(force = true)
+        emitSnapshot()
+    }
+
+    fun resetForMediaSwitch(sourcePeerId: String = localParticipantId) {
+        if (!isHost) return
+        activeSourcePeerId = sourcePeerId
+        hostScheduledPlayAtMs = null
+        pausedByBuffering = false
+        resumeAfterBuffer = false
+        waitingForName = null
+        bufferingStartedAt.clear()
+        participants.replaceAll { _, p -> p.copy(isBuffering = false) }
+        playback.applyPause()
+        playback.applySeek(0L)
+        roomStateSeq++
+        authorState = authorState.copy(
+            playing = false,
+            positionMs = 0L,
+            hostTimeMs = clock.elapsedRealtimeMs(),
+            scheduledStartHostMs = null,
+            controlMode = controlMode,
+            waitingForName = null,
+            stateSeq = roomStateSeq,
+            activeSourcePeerId = activeSourcePeerId,
+            allowViewerVideoChange = allowViewerVideoChange
+        )
+        broadcastState(authorState)
+        emitSnapshot()
+    }
+
+    fun resetFollowerDriftForSwitch() {
+        followerScheduledPlayAtLocalMs = null
+        driftController.reset()
+        lastDriftMs = 0L
+    }
+
     fun onLocalPlayRequest() {
         if (isHost) {
             scheduleHostPlay(playback.currentPositionMs.coerceAtLeast(0L))
-        } else if (controlMode == JamControlMode.EVERYONE) {
+        } else if (canLocalControl()) {
             sendFrameToHost(JamFrameType.REQ_PLAY)
         }
     }
@@ -218,7 +288,7 @@ class SessionEngine(
     fun onLocalPauseRequest() {
         if (isHost) {
             applyHostPause(playback.currentPositionMs.coerceAtLeast(0L))
-        } else if (controlMode == JamControlMode.EVERYONE) {
+        } else if (canLocalControl()) {
             sendFrameToHost(JamFrameType.REQ_PAUSE)
         }
     }
@@ -227,7 +297,7 @@ class SessionEngine(
         val clamped = positionMs.coerceAtLeast(0L)
         if (isHost) {
             applyHostSeek(clamped)
-        } else if (controlMode == JamControlMode.EVERYONE) {
+        } else if (canLocalControl()) {
             sendFrameToHost(
                 JamFrameType.REQ_SEEK,
                 JamCborCodec.encodePayload(ReqSeekPayload(clamped))
@@ -239,7 +309,7 @@ class SessionEngine(
         val clamped = rate.coerceIn(0.25f, 4.0f)
         if (isHost) {
             applyHostRate(clamped)
-        } else if (controlMode == JamControlMode.EVERYONE) {
+        } else if (canLocalControl()) {
             sendFrameToHost(
                 JamFrameType.REQ_RATE,
                 JamCborCodec.encodePayload(ReqRatePayload(clamped))
@@ -355,17 +425,17 @@ class SessionEngine(
                         nextFrame(JamFrameType.CLOCK_PONG, JamCborCodec.encodePayload(pong))
                     )
                 }
-                JamFrameType.REQ_PLAY -> if (controlMode == JamControlMode.EVERYONE) {
+                JamFrameType.REQ_PLAY -> if (canPeerControl(peerId)) {
                     scheduleHostPlay(playback.currentPositionMs.coerceAtLeast(0L))
                 }
-                JamFrameType.REQ_PAUSE -> if (controlMode == JamControlMode.EVERYONE) {
+                JamFrameType.REQ_PAUSE -> if (canPeerControl(peerId)) {
                     applyHostPause(playback.currentPositionMs.coerceAtLeast(0L))
                 }
-                JamFrameType.REQ_SEEK -> if (controlMode == JamControlMode.EVERYONE) {
+                JamFrameType.REQ_SEEK -> if (canPeerControl(peerId)) {
                     val req = JamCborCodec.decodePayload<ReqSeekPayload>(frame.payload)
                     applyHostSeek(req.positionMs.coerceAtLeast(0L))
                 }
-                JamFrameType.REQ_RATE -> if (controlMode == JamControlMode.EVERYONE) {
+                JamFrameType.REQ_RATE -> if (canPeerControl(peerId)) {
                     val req = JamCborCodec.decodePayload<ReqRatePayload>(frame.payload)
                     applyHostRate(req.rate.coerceIn(0.25f, 4.0f))
                 }
@@ -438,6 +508,10 @@ class SessionEngine(
                     if (prev != null && state.stateSeq < prev.stateSeq) return
                     lastKnownHostState = state
                     controlMode = state.controlMode
+                    allowViewerVideoChange = state.allowViewerVideoChange
+                    if (state.activeSourcePeerId.isNotBlank()) {
+                        activeSourcePeerId = state.activeSourcePeerId
+                    }
                     waitingForName = state.waitingForName
                     if (state.participants.isNotEmpty()) {
                         mergeRemoteRoster(state.participants)
@@ -662,7 +736,11 @@ class SessionEngine(
 
     private fun broadcastState(state: RoomStatePayload) {
         lastHeartbeatAtMs = clock.elapsedRealtimeMs()
-        val withRoster = state.copy(participants = participantSummaries())
+        val withRoster = state.copy(
+            participants = participantSummaries(),
+            activeSourcePeerId = activeSourcePeerId,
+            allowViewerVideoChange = allowViewerVideoChange
+        )
         transport.broadcast(nextFrame(JamFrameType.STATE, JamCborCodec.encodePayload(withRoster)))
     }
 
@@ -674,7 +752,8 @@ class SessionEngine(
                 avatarColor = p.avatarColor,
                 isHost = p.isHost,
                 fileMatched = p.fileMatched,
-                isBuffering = p.isBuffering
+                isBuffering = p.isBuffering,
+                canControl = p.canControl
             )
         }
     }
@@ -694,7 +773,8 @@ class SessionEngine(
                 isBuffering = s.isBuffering,
                 edPubHex = prev?.edPubHex.orEmpty(),
                 xPubHex = prev?.xPubHex.orEmpty(),
-                friendSaveState = prev?.friendSaveState ?: com.playx.player.jam.domain.FriendSaveState.NONE
+                friendSaveState = prev?.friendSaveState ?: com.playx.player.jam.domain.FriendSaveState.NONE,
+                canControl = s.canControl
             )
         }
         if (!participants.containsKey(localParticipantId) && localEntry != null) {
@@ -739,7 +819,10 @@ class SessionEngine(
                 waitingForName = waitingForName,
                 driftMs = if (isHost) 0L else lastDriftMs,
                 rttMs = if (isHost) 0L else clockSync.bestRttMs,
-                participants = participants.values.toList()
+                participants = participants.values.toList(),
+                localCanControl = canLocalControl(),
+                allowViewerVideoChange = allowViewerVideoChange,
+                activeSourcePeerId = activeSourcePeerId
             )
         )
     }

@@ -1269,11 +1269,11 @@ private fun SettingsDetailPage(
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
                         )
                         SettingsDivider()
-                        SettingsToggleRow("Host Video Streaming (Beta)", settings.jamHostStreamEnabled) { checked ->
+                        SettingsToggleRow("Stream Video Directly to Guests (4K / Original)", settings.jamHostStreamEnabled) { checked ->
                             onUpdateSettings { it.copy(jamHostStreamEnabled = checked) }
                         }
                         Text(
-                            text = "Lets the host stream encrypted chunks directly when a guest doesn't have a local copy.",
+                            text = "Streams encrypted video chunks directly to invited devices so guests watch immediately without downloading.",
                             fontSize = 12.sp,
                             color = GravitTextSecondary,
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)

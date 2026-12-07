@@ -290,8 +290,10 @@ pub struct Settings {
     pub theme_mode: ThemeMode,
     #[serde(default)]
     pub jam_relay_only: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub jam_host_stream: bool,
+    #[serde(default)]
+    pub jam_stream_default_v2: bool,
     #[serde(default = "default_jam_display_name")]
     pub jam_display_name: String,
     #[serde(default)]
@@ -381,7 +383,8 @@ impl Default for Settings {
             home_view: HomeViewTab::Explorer,
             theme_mode: ThemeMode::Dark,
             jam_relay_only: false,
-            jam_host_stream: false,
+            jam_host_stream: true,
+            jam_stream_default_v2: true,
             jam_display_name: default_jam_display_name(),
             jam_default_host_only: false,
             jam_show_reactions: true,
@@ -432,6 +435,11 @@ impl Settings {
         if !s.sub_borderless_v1 {
             s.sub_background = false;
             s.sub_borderless_v1 = true;
+            s.save();
+        }
+        if !s.jam_stream_default_v2 {
+            s.jam_host_stream = true;
+            s.jam_stream_default_v2 = true;
             s.save();
         }
         s

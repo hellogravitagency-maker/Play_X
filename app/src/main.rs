@@ -5,6 +5,7 @@ mod demo;
 mod home_ui;
 mod inspector_ui;
 mod jam;
+mod jam_stream;
 mod jam_ui;
 mod mechanics;
 mod media;

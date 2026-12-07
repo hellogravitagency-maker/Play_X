@@ -29,12 +29,19 @@ class HostStreamChunkStore(
 ) {
     companion object {
         const val DEFAULT_CHUNK_BYTES: Int = 65_536
-        const val CHUNK_WAIT_TIMEOUT_MS: Long = 12_000L
+        const val FAST_STREAM_CHUNK_BYTES: Int = 131_072
+        const val MAX_CHUNK_BYTES: Int = 262_144
+        const val CHUNK_WAIT_TIMEOUT_MS: Long = 15_000L
+        const val PREFETCH_AHEAD_CHUNKS: Int = 32
+        const val MAX_CACHED_CHUNKS: Int = 512
+        const val PINNED_EDGE_CHUNKS: Long = 16L
+        const val CHUNK_RETRY_MS: Long = 900L
     }
 
     private val lock = ReentrantLock()
     private val dataArrived = lock.newCondition()
     private val chunks = HashMap<Long, ByteArray>()
+    private val lru = ArrayDeque<Long>()
     private val inFlightOffsets = HashMap<Long, Long>()
     private var totalBufferedBytes: Long = 0L
     private var eofEndOffset: Long = if (fileSizeBytes > 0L) fileSizeBytes else Long.MAX_VALUE
@@ -45,6 +52,23 @@ class HostStreamChunkStore(
 
     fun chunkCount(): Int = lock.withLock { chunks.size }
 
+    fun getCachedChunk(offsetBytes: Long): ByteArray? = lock.withLock {
+        val safeChunkSize = chunkSizeBytes.coerceAtLeast(1).toLong()
+        chunks[offsetBytes / safeChunkSize]
+    }
+
+    private fun isPinnedChunk(chunkIdx: Long): Boolean {
+        if (chunkIdx < PINNED_EDGE_CHUNKS) return true
+        if (fileSizeBytes > 0L) {
+            val safeSize = chunkSizeBytes.coerceAtLeast(1).toLong()
+            val totalChunks = (fileSizeBytes + safeSize - 1L) / safeSize
+            if (totalChunks > PINNED_EDGE_CHUNKS && chunkIdx >= totalChunks - PINNED_EDGE_CHUNKS) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun onChunkReceived(chunk: StreamChunkDataPayload) {
         if (chunk.streamId != streamId) return
         val safeChunkSize = chunkSizeBytes.coerceAtLeast(1).toLong()
@@ -54,6 +78,15 @@ class HostStreamChunkStore(
             if (!chunks.containsKey(chunkIdx)) {
                 chunks[chunkIdx] = chunk.data
                 totalBufferedBytes += chunk.data.size.toLong()
+                if (!isPinnedChunk(chunkIdx)) {
+                    lru.addLast(chunkIdx)
+                }
+                while (chunks.size > MAX_CACHED_CHUNKS) {
+                    val evict = lru.removeFirstOrNull() ?: break
+                    if (evict != chunkIdx && !isPinnedChunk(evict)) {
+                        chunks.remove(evict)
+                    }
+                }
             }
             inFlightOffsets.remove(chunk.offsetBytes)
             val chunkEnd = chunk.offsetBytes + chunk.data.size.toLong()
@@ -68,14 +101,16 @@ class HostStreamChunkStore(
     fun close() {
         lock.withLock {
             closed = true
+            chunks.clear()
+            lru.clear()
             dataArrived.signalAll()
         }
     }
 
     /**
      * Reads up to [length] bytes at [offset] into [target] starting at [dstOffset].
-     * Requests missing chunks on demand (with 1-chunk read-ahead) and blocks until available or EOF/timeout.
-     * Returns -1 on EOF or close.
+     * Requests missing chunks on demand with a pipelined sliding-window read-ahead and blocks until
+     * available or EOF/timeout. Returns -1 on EOF or close.
      */
     fun readAt(
         offset: Long,
@@ -104,31 +139,23 @@ class HostStreamChunkStore(
                 if (eofSeen && offset >= eofEndOffset) return -1
 
                 val existing = chunks[chunkIdx]
-                if (existing != null) {
-                    chunkBytes = existing
-                    break
-                }
-
                 val nowMs = System.currentTimeMillis()
-                val reqs = ArrayList<Long>(2)
-                val lastReq = inFlightOffsets[chunkStart]
-                if (lastReq == null || nowMs - lastReq > 2_000L) {
-                    inFlightOffsets[chunkStart] = nowMs
-                    reqs.add(chunkStart)
-                }
-                val nextStart = chunkStart + safeChunkSize.toLong()
-                val nextIdx = chunkIdx + 1L
-                val totalKnown = if (fileSizeBytes > 0L) fileSizeBytes else eofEndOffset
-                if (nextStart < totalKnown && !chunks.containsKey(nextIdx)) {
-                    val lastNext = inFlightOffsets[nextStart]
-                    if (lastNext == null || nowMs - lastNext > 2_000L) {
-                        inFlightOffsets[nextStart] = nowMs
-                        reqs.add(nextStart)
+                val reqs = ArrayList<Long>(PREFETCH_AHEAD_CHUNKS + 1)
+                val startAhead = if (existing != null) 1 else 0
+                for (ahead in startAhead..PREFETCH_AHEAD_CHUNKS) {
+                    val idx = chunkIdx + ahead.toLong()
+                    val reqOff = idx * safeChunkSize.toLong()
+                    if (reqOff >= limit) break
+                    if (chunks.containsKey(idx)) continue
+                    val lastReq = inFlightOffsets[reqOff]
+                    if (lastReq == null || nowMs - lastReq >= CHUNK_RETRY_MS) {
+                        inFlightOffsets[reqOff] = nowMs
+                        reqs.add(reqOff)
                     }
                 }
                 pendingRequests = reqs
 
-                // Release lock while emitting network requests, then wait cleanly.
+                // Release lock while emitting network requests
                 if (pendingRequests.isNotEmpty()) {
                     lock.unlock()
                     try {
@@ -138,12 +165,12 @@ class HostStreamChunkStore(
                     } finally {
                         lock.lock()
                     }
-                    // Re-check immediately in case synchronous callback delivered chunk.
-                    val afterReq = chunks[chunkIdx]
-                    if (afterReq != null) {
-                        chunkBytes = afterReq
-                        break
-                    }
+                }
+
+                val available = chunks[chunkIdx]
+                if (available != null) {
+                    chunkBytes = available
+                    break
                 }
 
                 val remainingNs = deadlineNs - System.nanoTime()
@@ -253,7 +280,7 @@ fun readHostVideoChunk(
 ): StreamChunkDataPayload? {
     if (expectedStreamId != null && streamId != expectedStreamId) return null
     if (offsetBytes < 0L || lengthBytes <= 0) return null
-    val safeLen = lengthBytes.coerceIn(1, HostStreamChunkStore.DEFAULT_CHUNK_BYTES)
+    val safeLen = lengthBytes.coerceIn(1, HostStreamChunkStore.MAX_CHUNK_BYTES)
     return runCatching {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
             FileInputStream(pfd.fileDescriptor).channel.use { channel ->

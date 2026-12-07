@@ -13,7 +13,7 @@ class ClockSync {
     companion object {
         const val BURST_SAMPLE_COUNT = 8
         const val PING_INTERVAL_MS = 100L
-        const val RESYNC_INTERVAL_MS = 30_000L
+        const val RESYNC_INTERVAL_MS = 8_000L
         const val EWMA_ALPHA = 0.2
     }
 

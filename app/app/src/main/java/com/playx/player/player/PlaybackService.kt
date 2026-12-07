@@ -291,7 +291,17 @@ class PlaybackService : MediaSessionService() {
         currentJamLoadControl = jamLoadControl
         val player = initSession(decoderMode, jamLoadControl)
         if (item != null) {
-            player.setMediaItem(item)
+            val uri = item.localConfiguration?.uri
+            if (uri?.scheme == "gxstream") {
+                val modeBFactory = jamCoordinator.createModeBDataSourceFactory()
+                if (modeBFactory != null) {
+                    player.setMediaSource(DefaultMediaSourceFactory(modeBFactory).createMediaSource(item))
+                } else {
+                    player.setMediaItem(item)
+                }
+            } else {
+                player.setMediaItem(item)
+            }
             player.prepare()
             if (pos > 0L) player.seekTo(pos)
             if (speed != null) player.playbackParameters = speed
@@ -330,12 +340,12 @@ class PlaybackService : MediaSessionService() {
         val loadControl: LoadControl = if (jamLoadControl) {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 30_000,
-                    /* maxBufferMs = */ 120_000,
-                    /* bufferForPlaybackMs = */ 5_000,
-                    /* bufferForPlaybackAfterRebufferMs = */ 8_000
+                    /* minBufferMs = */ 8_000,
+                    /* maxBufferMs = */ 60_000,
+                    /* bufferForPlaybackMs = */ 800,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1_500
                 )
-                .setBackBuffer(10_000, true)
+                .setBackBuffer(8_000, true)
                 .build()
         } else {
             DefaultLoadControl.Builder()

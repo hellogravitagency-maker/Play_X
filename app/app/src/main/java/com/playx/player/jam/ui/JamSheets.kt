@@ -218,7 +218,8 @@ fun JamHostLobbySheetContent(
     sessionState: JamSessionState,
     onStartWatching: () -> Unit,
     onEndJam: () -> Unit,
-    onDismissCopyrightNotice: () -> Unit = {}
+    onDismissCopyrightNotice: () -> Unit = {},
+    onChangeVideo: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val mins = phase.remainingSec / 60
@@ -404,7 +405,12 @@ fun JamHostLobbySheetContent(
                             )
                         }
                         Text(
-                            if (p.fileMatched) "Ready" else "Picking file",
+                            when {
+                                p.isHost -> "Host"
+                                p.isBuffering -> "Buffering"
+                                p.fileMatched -> "Synced"
+                                else -> "Streaming"
+                            },
                             style = GravitMonoStyle,
                             fontSize = 11.sp,
                             color = GravitTextSecondary
@@ -424,6 +430,15 @@ fun JamHostLobbySheetContent(
             onClick = onStartWatching,
             modifier = Modifier.fillMaxWidth()
         )
+        if (onChangeVideo != null) {
+            Spacer(Modifier.height(8.dp))
+            GravitPillButton(
+                text = "Change Video",
+                primary = false,
+                onClick = onChangeVideo,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         Spacer(Modifier.height(8.dp))
         GravitPillButton(
             text = "Cancel Jam",
@@ -785,7 +800,7 @@ fun JamGuestVideoPickerContent(
         if (onStartHostStream != null && remoteStreamMeta != null) {
             val mb = String.format(java.util.Locale.US, "%.1f MB", remoteStreamMeta.fileSizeBytes / (1024f * 1024f))
             GravitPillButton(
-                text = "Stream from Host (Mode B · $mb)",
+                text = "Watch Host Stream ($mb)",
                 icon = Icons.Default.PlayArrow,
                 onClick = onStartHostStream,
                 modifier = Modifier.fillMaxWidth()
@@ -898,7 +913,10 @@ fun JamSecurityDetailsContent(
     onInviteMore: () -> Unit = {},
     onSaveFriend: (peerId: String) -> Unit = {},
     onIgnoreFriend: (peerId: String) -> Unit = {},
-    onLeaveOrEnd: () -> Unit
+    onLeaveOrEnd: () -> Unit,
+    onSetPeerControl: (peerId: String, allowed: Boolean) -> Unit = { _, _ -> },
+    onToggleViewerVideoChange: (Boolean) -> Unit = {},
+    onChangeVideo: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var showInviteCard by remember { mutableStateOf(false) }
@@ -959,6 +977,23 @@ fun JamSecurityDetailsContent(
                             primary = state.controlMode == JamControlMode.HOST_ONLY,
                             onClick = { onToggleControlMode(JamControlMode.HOST_ONLY) },
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Allow viewers with control to change video",
+                            fontSize = 12.sp,
+                            color = GravitTextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GravitPillButton(
+                            text = if (state.allowViewerVideoChange) "Allowed ✓" else "Host Only",
+                            primary = state.allowViewerVideoChange,
+                            onClick = { onToggleViewerVideoChange(!state.allowViewerVideoChange) }
                         )
                     }
                 }
@@ -1044,49 +1079,67 @@ fun JamSecurityDetailsContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(if (p.isHost) "${p.displayName} (Host)" else p.displayName, fontSize = 14.sp, color = GravitTextPrimary)
                             Text(
-                                if (p.isBuffering) "Buffering..." else if (p.fileMatched) "Synced" else "Checking",
+                                when {
+                                    p.isHost -> "Host"
+                                    p.isBuffering -> "Buffering…"
+                                    p.canControl && state.controlMode == JamControlMode.HOST_ONLY -> "Controller"
+                                    p.fileMatched -> "Synced"
+                                    else -> "Streaming"
+                                },
                                 style = GravitMonoStyle,
                                 fontSize = 11.sp,
                                 color = GravitTextSecondary
                             )
                         }
-                        val isRemote = p.isHost != state.isHost
-                        if (isRemote && p.edPubHex.isNotBlank()) {
-                            when (p.friendSaveState) {
-                                FriendSaveState.NONE -> {
-                                    GravitPillButton(
-                                        text = "+ Add",
-                                        primary = false,
-                                        onClick = { onSaveFriend(p.id) }
-                                    )
-                                }
-                                FriendSaveState.LOCAL_REQUESTED -> {
-                                    GravitPillButton(
-                                        text = "Pending…",
-                                        primary = false,
-                                        onClick = {}
-                                    )
-                                }
-                                FriendSaveState.PEER_REQUESTED -> {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (state.isHost && !p.isHost && state.controlMode == JamControlMode.HOST_ONLY) {
+                                GravitPillButton(
+                                    text = if (p.canControl) "Control ✓" else "Allow Control",
+                                    primary = p.canControl,
+                                    onClick = { onSetPeerControl(p.id, !p.canControl) }
+                                )
+                            }
+                            val isRemote = p.isHost != state.isHost
+                            if (isRemote && p.edPubHex.isNotBlank()) {
+                                when (p.friendSaveState) {
+                                    FriendSaveState.NONE -> {
                                         GravitPillButton(
-                                            text = "Accept",
-                                            primary = true,
+                                            text = "+ Add",
+                                            primary = false,
                                             onClick = { onSaveFriend(p.id) }
                                         )
+                                    }
+                                    FriendSaveState.LOCAL_REQUESTED -> {
                                         GravitPillButton(
-                                            text = "Ignore",
+                                            text = "Pending…",
                                             primary = false,
-                                            onClick = { onIgnoreFriend(p.id) }
+                                            onClick = {}
                                         )
                                     }
-                                }
-                                FriendSaveState.MUTUAL_SAVED -> {
-                                    GravitPillButton(
-                                        text = "✓ Friend",
-                                        primary = false,
-                                        onClick = {}
-                                    )
+                                    FriendSaveState.PEER_REQUESTED -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            GravitPillButton(
+                                                text = "Accept",
+                                                primary = true,
+                                                onClick = { onSaveFriend(p.id) }
+                                            )
+                                            GravitPillButton(
+                                                text = "Ignore",
+                                                primary = false,
+                                                onClick = { onIgnoreFriend(p.id) }
+                                            )
+                                        }
+                                    }
+                                    FriendSaveState.MUTUAL_SAVED -> {
+                                        GravitPillButton(
+                                            text = "✓ Friend",
+                                            primary = false,
+                                            onClick = {}
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1095,6 +1148,14 @@ fun JamSecurityDetailsContent(
             }
         }
 
+        if (state.canChangeVideo && onChangeVideo != null) {
+            GravitPillButton(
+                text = "Change Video",
+                primary = false,
+                onClick = onChangeVideo,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         GravitPillButton(
             text = if (state.isHost) "End Jam" else "Leave Jam",
             onClick = onLeaveOrEnd,

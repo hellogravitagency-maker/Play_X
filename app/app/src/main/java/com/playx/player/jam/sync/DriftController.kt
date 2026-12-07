@@ -15,8 +15,8 @@ class DriftController {
         const val DEADBAND_EXIT_MS = 30L
         const val HARD_SEEK_THRESHOLD_MS = 1000L
         const val SEEK_LEAD_COMPENSATION_MS = 150L
-        const val MAX_RATE_NUDGE = 0.05f
-        const val DRIFT_DIVISOR = 2000f
+        const val MAX_RATE_NUDGE = 0.06f
+        const val DRIFT_DIVISOR = 1400f
     }
 
     sealed class Correction {

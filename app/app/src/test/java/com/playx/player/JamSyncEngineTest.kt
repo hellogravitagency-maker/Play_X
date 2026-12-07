@@ -383,6 +383,27 @@ class JamSyncEngineTest {
         pump()
         assertEquals(1, g2Reactions.size)
         assertEquals("★", g2Reactions[0].symbol)
+
+        // Grant individual control to g1 while HOST_ONLY is active
+        assertFalse(g1Engine.canLocalControl())
+        hostEngine.setPeerControl("g1", true)
+        pump()
+        assertTrue(g1Engine.canLocalControl())
+        assertFalse(g2Engine.canLocalControl())
+        assertFalse(g1Engine.isLocalAuthorizedForVideoChange())
+
+        // Enabling allowViewerVideoChange lets g1 (controller) change video, not g2
+        hostEngine.setAllowViewerVideoChange(true)
+        pump()
+        assertTrue(g1Engine.isLocalAuthorizedForVideoChange())
+        assertFalse(g2Engine.isLocalAuthorizedForVideoChange())
+
+        // Authorized g1 play request now starts playback for everyone
+        g1Engine.onLocalPlayRequest()
+        pump()
+        clock.nowMs += 200L
+        hostEngine.onTick()
+        assertTrue(hostPlayback.isPlaying)
     }
 
     @Test

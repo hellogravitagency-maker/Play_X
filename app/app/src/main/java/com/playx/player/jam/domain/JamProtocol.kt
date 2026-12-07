@@ -28,6 +28,9 @@ enum class JamFrameType {
     STREAM_DATA,
     STREAM_READY,
     SUBTITLE_SHARE,
+    DIRECT_OFFER,
+    UDP_OFFER,
+    REQ_CHANGE_VIDEO,
     BYE
 }
 
@@ -100,7 +103,8 @@ data class ParticipantSummary(
     val avatarColor: Int = 0,
     val isHost: Boolean = false,
     val fileMatched: Boolean = false,
-    val isBuffering: Boolean = false
+    val isBuffering: Boolean = false,
+    val canControl: Boolean = false
 )
 
 @Serializable
@@ -113,7 +117,9 @@ data class RoomStatePayload(
     val controlMode: JamControlMode = JamControlMode.EVERYONE,
     val waitingForName: String? = null,
     val stateSeq: Long = 0L,
-    val participants: List<ParticipantSummary> = emptyList()
+    val participants: List<ParticipantSummary> = emptyList(),
+    val activeSourcePeerId: String = "",
+    val allowViewerVideoChange: Boolean = false
 )
 
 @Serializable
@@ -177,7 +183,8 @@ data class StreamMetaPayload(
     val resolutionLabel: String = "",
     val bitrateBps: Long = 0L,
     val posterWebpB64: String = "",
-    val streamLimitReached: Boolean = false
+    val streamLimitReached: Boolean = false,
+    val sourcePeerId: String = ""
 )
 
 @Serializable
@@ -206,6 +213,32 @@ data class StreamChunkReqPayload(
 data class StreamChunkDataPayload(
     val streamId: String,
     val offsetBytes: Long,
+    @ByteString val data: ByteArray,
+    val eof: Boolean = false
+)
+
+@Serializable
+data class DirectOfferPayload(
+    val endpoints: List<String> = emptyList(),
+    val authTokenHex: String = "",
+    val streamSecretB64: String = ""
+)
+
+@Serializable
+data class UdpOfferPayload(
+    val endpoints: List<String> = emptyList(),
+    val authTokenHex: String = "",
+    val streamSecretB64: String = ""
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class UdpChunkFragmentPayload(
+    val streamId: String,
+    val offsetBytes: Long,
+    val totalLen: Int,
+    val fragIdx: Int,
+    val fragCount: Int,
     @ByteString val data: ByteArray,
     val eof: Boolean = false
 )

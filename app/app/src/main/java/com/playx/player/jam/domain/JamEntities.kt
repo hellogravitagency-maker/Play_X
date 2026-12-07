@@ -31,7 +31,8 @@ data class JamParticipant(
     val driftMs: Long = 0L,
     val edPubHex: String = "",
     val xPubHex: String = "",
-    val friendSaveState: FriendSaveState = FriendSaveState.NONE
+    val friendSaveState: FriendSaveState = FriendSaveState.NONE,
+    val canControl: Boolean = false
 )
 
 data class PendingFriendInvite(
@@ -121,5 +122,9 @@ data class JamSessionState(
     val bandwidthWarning: String? = null,
     val readinessLabel: String? = null,
     val showCopyrightNotice: Boolean = false,
-    val inviteStatusNotice: String? = null
+    val inviteStatusNotice: String? = null,
+    val canControlPlayback: Boolean = true,
+    val canChangeVideo: Boolean = false,
+    val allowViewerVideoChange: Boolean = false,
+    val activeSourcePeerId: String = ""
 )

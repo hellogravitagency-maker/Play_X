@@ -307,8 +307,11 @@ class MainActivity : ComponentActivity() {
                         val coord = jamCoordinator ?: return@rememberLauncherForActivityResult
                         val friendToInvite = pendingSystemFileInviteFriend
                         pendingSystemFileInviteFriend = null
+                        val curSession = jamSession
                         if (jamPhase is JamUiPhase.NeedsVideoSelection || jamPhase is JamUiPhase.FileCheckReady) {
                             coord.selectGuestVideoAndVerify(uri, title)
+                        } else if (curSession?.active == true && (jamPhase is JamUiPhase.HostingLobby || jamPhase is JamUiPhase.InSession)) {
+                            coord.changeVideo(uri, title)
                         } else if (friendToInvite != null) {
                             coord.inviteFriend(
                                 friend = friendToInvite,
@@ -975,21 +978,25 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onEndJam = { jamCoordinator?.leaveOrEndSession() },
-                                onDismissCopyrightNotice = { jamCoordinator?.dismissHostCopyrightNotice() }
+                                onDismissCopyrightNotice = { jamCoordinator?.dismissHostCopyrightNotice() },
+                                onChangeVideo = { jamSystemFilePicker.launch(arrayOf("video/*")) }
                             )
                         }
                     }
                     is JamUiPhase.JoiningPreview -> {
-                        val autoStart = jp.autoStreamOnWifi && jp.isOnWifi && jp.matchedLocalUri == null && jp.streamSupported && !jp.streamLimitReached
-                        LaunchedEffect(jp, autoStart) {
-                            if (autoStart) {
-                                val pair = jamCoordinator?.startModeBStream()
-                                if (pair != null) {
-                                    startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
-                                }
+                        val autoLocal = jp.matchedLocalUri != null
+                        val autoStream = jp.matchedLocalUri == null && jp.streamSupported && !jp.streamLimitReached
+                        LaunchedEffect(jp, autoLocal, autoStream) {
+                            val pair = when {
+                                autoLocal -> jamCoordinator?.selectMatchedLocalCopyAndWatch()
+                                autoStream -> jamCoordinator?.startModeBStream()
+                                else -> null
+                            }
+                            if (pair != null) {
+                                startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
                             }
                         }
-                        if (!autoStart) {
+                        if (!autoLocal && !autoStream) {
                             JamModalSheet(
                                 title = "Joining ${jp.hostName}'s jam",
                                 subtitle = "End-to-end encrypted session",
@@ -1021,7 +1028,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     is JamUiPhase.NeedsVideoSelection -> {
-                        val streamMeta = if (settings.jamHostStreamEnabled) jamSession?.remoteStreamMeta else null
+                        val streamMeta = jamSession?.remoteStreamMeta
                         JamModalSheet(title = "Pick your copy", subtitle = "Choose your local copy of the video to verify sync", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
                             JamGuestVideoPickerContent(
                                 videos = videos,
@@ -1098,7 +1105,10 @@ class MainActivity : ComponentActivity() {
                                     onLeaveOrEnd = {
                                         showActiveSessionSheet = false
                                         jamCoordinator?.leaveOrEndSession()
-                                    }
+                                    },
+                                    onSetPeerControl = { peerId, allowed -> jamCoordinator?.setPeerControl(peerId, allowed) },
+                                    onToggleViewerVideoChange = { allowed -> jamCoordinator?.setAllowViewerVideoChange(allowed) },
+                                    onChangeVideo = { jamSystemFilePicker.launch(arrayOf("video/*")) }
                                 )
                             }
                         }

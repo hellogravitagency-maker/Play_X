@@ -137,6 +137,15 @@ fn is_http_source(source: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
+pub fn append_fast_http_args(cmd: &mut Command, source: &str, user_agent: Option<&str>) {
+    if is_http_source(source) {
+        cmd.args(["-fflags", "+nobuffer+fastseek", "-probesize", "1048576", "-analyzeduration", "1500000"]);
+        if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.args(["-user_agent", ua]);
+        }
+    }
+}
+
 pub fn probe(tools: &Tools, source: &str) -> Option<MediaInfo> {
     probe_with_ua(tools, source, None)
 }
@@ -144,11 +153,7 @@ pub fn probe(tools: &Tools, source: &str) -> Option<MediaInfo> {
 pub fn probe_with_ua(tools: &Tools, source: &str, user_agent: Option<&str>) -> Option<MediaInfo> {
     let mut cmd = command(&tools.ffprobe);
     cmd.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters"]);
-    if is_http_source(source) {
-        if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
-            cmd.args(["-user_agent", ua]);
-        }
-    }
+    append_fast_http_args(&mut cmd, source, user_agent);
     let out = cmd
         .arg(source)
         .stdout(Stdio::piped())
@@ -311,11 +316,7 @@ impl VideoDecoder {
         if p.hw {
             c.args(["-hwaccel", "auto"]);
         }
-        if is_http_source(&p.source) {
-            if let Some(ua) = p.user_agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                c.args(["-user_agent", ua]);
-            }
-        }
+        append_fast_http_args(&mut c, &p.source, p.user_agent.as_deref());
         c.args(["-ss", &format!("{:.3}", p.start), "-i"])
             .arg(&p.source)
             .args(["-map", "0:v:0", "-an", "-sn", "-vf", &chain.join(","), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
@@ -324,7 +325,7 @@ impl VideoDecoder {
         let mut out = child.stdout.take()?;
         let proc = Proc::new(child);
         let stop = proc.stop.clone();
-        let (tx, rx) = mpsc::sync_channel(4);
+        let (tx, rx) = mpsc::sync_channel(8);
         let (w, h, start) = (p.width, p.height, p.start);
         thread::spawn(move || {
             let mut n = 0u64;
@@ -432,6 +433,7 @@ pub fn audio_filters(p: &AudioParams) -> String {
 
 struct Session {
     sink: Arc<rodio::Sink>,
+    base_speed: f32,
     ready: Arc<AtomicBool>,
     ended: Arc<AtomicBool>,
     _proc: Proc,
@@ -460,11 +462,7 @@ impl AudioOut {
         let af = audio_filters(p);
         let mut c = command(&tools.ffmpeg);
         c.args(["-v", "error", "-nostdin"]);
-        if is_http_source(&p.source) {
-            if let Some(ua) = p.user_agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                c.args(["-user_agent", ua]);
-            }
-        }
+        append_fast_http_args(&mut c, &p.source, p.user_agent.as_deref());
         c.args(["-ss", &format!("{:.3}", p.start), "-i"])
             .arg(&p.source)
             .args(["-map", &format!("0:a:{}?", p.track), "-vn", "-sn"]);
@@ -498,14 +496,15 @@ impl AudioOut {
                 if filled < CHUNK {
                     break;
                 }
-                while s2.len() > 5 && !stop.load(Ordering::SeqCst) {
-                    thread::sleep(Duration::from_millis(10));
+                while s2.len() > 3 && !stop.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(8));
                 }
             }
             r2.store(true, Ordering::SeqCst);
             e2.store(true, Ordering::SeqCst);
         });
-        self.session = Some(Session { sink, ready, ended, _proc: proc });
+        let base_speed = (p.speed as f32).clamp(0.25, 4.0);
+        self.session = Some(Session { sink, base_speed, ready, ended, _proc: proc });
     }
 
     pub fn stop(&mut self) {
@@ -523,6 +522,18 @@ impl AudioOut {
     pub fn pause(&self) {
         if let Some(s) = &self.session {
             s.sink.pause();
+        }
+    }
+
+    pub fn base_speed(&self) -> f32 {
+        self.session.as_ref().map(|s| s.base_speed).unwrap_or(1.0)
+    }
+
+    /// Adjusts playback speed live via rodio without restarting FFmpeg (ideal for Jam drift nudges).
+    pub fn set_speed(&self, target_speed: f32) {
+        if let Some(s) = &self.session {
+            let ratio = (target_speed / s.base_speed.max(0.25)).clamp(0.5, 2.0);
+            s.sink.set_speed(ratio);
         }
     }
 
@@ -1199,5 +1210,19 @@ mod tests {
         assert!(f_mono.contains("pan=mono|c0=0.5*c0+0.5*c1"));
         assert!(!f_mono.contains("extrastereo"));
         assert!(f_mono.contains("atempo=2.0,atempo=2.0000"));
+    }
+
+    #[test]
+    fn append_fast_http_args_applies_only_to_http_sources() {
+        let mut local_cmd = Command::new("ffmpeg");
+        append_fast_http_args(&mut local_cmd, "C:\\Movies\\film.mkv", Some("GX/1.0"));
+        assert_eq!(local_cmd.get_args().count(), 0);
+
+        let mut http_cmd = Command::new("ffmpeg");
+        append_fast_http_args(&mut http_cmd, "http://127.0.0.1:9090/stream.mkv", Some("GX/1.0"));
+        let args: Vec<String> = http_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.contains(&"+nobuffer+fastseek".to_string()));
+        assert!(args.contains(&"1048576".to_string()));
+        assert!(args.contains(&"GX/1.0".to_string()));
     }
 }

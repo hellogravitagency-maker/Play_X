@@ -57,4 +57,7 @@ object JamCrypto {
 
     fun openFriendInvite(receiverXPriv: ByteArray, sealedBytes: ByteArray): OpenedInvite =
         openInvite(receiverXPriv, sealedBytes)
+
+    fun newStreamCipher(role: JamRole, sharedSecret: ByteArray): JamSessionCrypto =
+        createStreamCipher(role, sharedSecret)
 }

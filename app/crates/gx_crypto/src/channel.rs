@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chacha20poly1305::{
     aead::{Aead, Payload},
@@ -10,6 +10,9 @@ use sha2::Sha256;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
+
+const REPLAY_WORDS: usize = 32; // 32 * 64 = 2048-frame sliding replay window
+const REPLAY_WINDOW_SIZE: u64 = (REPLAY_WORDS * 64) as u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum JamRole {
@@ -120,6 +123,55 @@ struct ChannelState {
     recv_key: [u8; 32],
     send_seq: u64,
     last_recv_seq: u64,
+    replay_bitmap: [u64; REPLAY_WORDS],
+}
+
+impl ChannelState {
+    fn check_replay(&self, seq: u64) -> bool {
+        if seq == 0 {
+            return false;
+        }
+        if seq > self.last_recv_seq {
+            return true;
+        }
+        let diff = self.last_recv_seq - seq;
+        if diff >= REPLAY_WINDOW_SIZE {
+            return false;
+        }
+        let word = (diff / 64) as usize;
+        let bit = diff % 64;
+        (self.replay_bitmap[word] & (1u64 << bit)) == 0
+    }
+
+    fn mark_accepted(&mut self, seq: u64) {
+        if seq > self.last_recv_seq {
+            let shift = seq - self.last_recv_seq;
+            if shift >= REPLAY_WINDOW_SIZE {
+                self.replay_bitmap = [0u64; REPLAY_WORDS];
+            } else {
+                let word_shift = (shift / 64) as usize;
+                let bit_shift = (shift % 64) as u32;
+                let mut next = [0u64; REPLAY_WORDS];
+                for i in word_shift..REPLAY_WORDS {
+                    let mut val = self.replay_bitmap[i - word_shift] << bit_shift;
+                    if bit_shift > 0 && i > word_shift {
+                        val |= self.replay_bitmap[i - word_shift - 1] >> (64 - bit_shift);
+                    }
+                    next[i] = val;
+                }
+                self.replay_bitmap = next;
+            }
+            self.last_recv_seq = seq;
+            self.replay_bitmap[0] |= 1u64;
+        } else {
+            let diff = self.last_recv_seq - seq;
+            if diff < REPLAY_WINDOW_SIZE {
+                let word = (diff / 64) as usize;
+                let bit = diff % 64;
+                self.replay_bitmap[word] |= 1u64 << bit;
+            }
+        }
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -141,10 +193,43 @@ impl JamSessionCrypto {
                 recv_key,
                 send_seq: 0,
                 last_recv_seq: 0,
+                replay_bitmap: [0u64; REPLAY_WORDS],
             }),
             safety_words_list: words,
         }
     }
+
+    pub fn from_stream_secret(role: JamRole, shared_secret: &[u8]) -> Result<Self, CryptoError> {
+        if shared_secret.len() < 16 {
+            return Err(CryptoError::InvalidKeyLength);
+        }
+        let hk = Hkdf::<Sha256>::new(Some(b"gx-jam-v1|direct-stream"), shared_secret);
+        let mut k_h2g = [0u8; 32];
+        let mut k_g2h = [0u8; 32];
+        hk.expand(b"gx-jam-v1|stream-h2g", &mut k_h2g)
+            .map_err(|e| CryptoError::InternalError { msg: e.to_string() })?;
+        hk.expand(b"gx-jam-v1|stream-g2h", &mut k_g2h)
+            .map_err(|e| CryptoError::InternalError { msg: e.to_string() })?;
+        let (send_key, recv_key) = match role {
+            JamRole::Host => (k_h2g, k_g2h),
+            JamRole::Guest => (k_g2h, k_h2g),
+        };
+        Ok(Self {
+            state: Mutex::new(ChannelState {
+                send_key,
+                recv_key,
+                send_seq: 0,
+                last_recv_seq: 0,
+                replay_bitmap: [0u64; REPLAY_WORDS],
+            }),
+            safety_words_list: Vec::new(),
+        })
+    }
+}
+
+#[uniffi::export]
+pub fn create_stream_cipher(role: JamRole, shared_secret: Vec<u8>) -> Result<Arc<JamSessionCrypto>, CryptoError> {
+    JamSessionCrypto::from_stream_secret(role, &shared_secret).map(Arc::new)
 }
 
 #[uniffi::export]
@@ -205,7 +290,7 @@ impl JamSessionCrypto {
             .lock()
             .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
 
-        if seq <= st.last_recv_seq {
+        if !st.check_replay(seq) {
             return Err(CryptoError::ReplayRejected);
         }
 
@@ -221,7 +306,7 @@ impl JamSessionCrypto {
             )
             .map_err(|_| CryptoError::DecryptionFailed)?;
 
-        st.last_recv_seq = seq;
+        st.mark_accepted(seq);
         Ok(DecryptedFrame { seq, plaintext })
     }
 }

@@ -411,4 +411,51 @@ class JamPrivacyAndFingerprintTest {
         assertEquals(2_500_000, JamTranscoder.TARGET_VIDEO_BITRATE_BPS)
         assertEquals("jam_transcode", JamTranscoder.TRANSCODE_DIR_NAME)
     }
+
+    @Test
+    fun directAndUdpPayloadsRoundtripAndChunkStoreBoundsMemory() {
+        val directOffer = com.playx.player.jam.domain.DirectOfferPayload(
+            endpoints = listOf("192.168.1.42:51234", "203.0.113.5:51234"),
+            authTokenHex = "0123456789abcdef0123456789abcdef",
+            streamSecretB64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        )
+        val decodedOffer = JamCborCodec.decodePayload<com.playx.player.jam.domain.DirectOfferPayload>(
+            JamCborCodec.encodePayload(directOffer)
+        )
+        assertEquals(directOffer, decodedOffer)
+
+        val frag = com.playx.player.jam.domain.UdpChunkFragmentPayload(
+            streamId = "s1",
+            offsetBytes = 65_536L,
+            totalLen = 1100,
+            fragIdx = 0,
+            fragCount = 1,
+            data = ByteArray(1100) { 0x3A },
+            eof = false
+        )
+        val decFrag = JamCborCodec.decodePayload<com.playx.player.jam.domain.UdpChunkFragmentPayload>(
+            JamCborCodec.encodePayload(frag)
+        )
+        assertEquals(frag.streamId, decFrag.streamId)
+        assertEquals(frag.offsetBytes, decFrag.offsetBytes)
+        assertTrue(frag.data.contentEquals(decFrag.data))
+
+        // Verify HostStreamChunkStore bounds RAM chunk count when streaming large files
+        val chunkSize = 64
+        val totalChunks = HostStreamChunkStore.MAX_CACHED_CHUNKS + 100
+        val store = HostStreamChunkStore("s-lru", fileSizeBytes = totalChunks.toLong() * chunkSize, chunkSizeBytes = chunkSize)
+        for (i in 0 until totalChunks) {
+            store.onChunkReceived(
+                StreamChunkDataPayload(
+                    streamId = "s-lru",
+                    offsetBytes = i.toLong() * chunkSize,
+                    data = ByteArray(chunkSize) { (i and 0xFF).toByte() },
+                    eof = i == totalChunks - 1
+                )
+            )
+        }
+        assertTrue("Expected bounded chunk count <= MAX_CACHED_CHUNKS, got ${store.chunkCount()}",
+            store.chunkCount() <= HostStreamChunkStore.MAX_CACHED_CHUNKS)
+        store.close()
+    }
 }

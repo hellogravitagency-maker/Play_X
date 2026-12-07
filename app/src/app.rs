@@ -2,7 +2,7 @@
 
 use crate::demo;
 use crate::home_ui::{folder_row, media_row};
-use crate::jam::{DesktopJamController, JamCmd, JamControlMode, JamEvent};
+use crate::jam::{DesktopJamController, JamCmd, JamEvent};
 use crate::mechanics::{self as m, bits, Direction, TapZone};
 use crate::media::{self, AudioOut, AudioParams, MediaInfo, ScanEntry, Tools, VideoDecoder, VideoFrame, VideoParams};
 use crate::settings::{Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SortMode, ThemeMode};
@@ -1341,19 +1341,19 @@ impl PlayerApp {
                     let target = m::clamp_speed(rate as f64);
                     if (self.speed - target).abs() > 0.002 {
                         self.speed = target;
-                        self.apply_rate(false);
+                        let base = self.audio.as_ref().map(|a| a.base_speed() as f64).unwrap_or(target);
+                        let restart_audio = (target - base).abs() > 0.14;
+                        self.apply_rate(restart_audio);
                     }
                 }
-                JamEvent::ModeBStreamReady(path, title) => {
-                    self.open_path(&path);
-                    if let Some(cur) = &mut self.current {
-                        cur.title = title;
-                    }
+                JamEvent::ModeBStreamReady(source, title) => {
+                    self.open_media(source, title);
                     self.jam.send(JamCmd::EnterPlayer);
                     self.show_home_jam_sheet = false;
+                    self.show_player_jam_popup = false;
                     self.in_player = true;
                     self.sheet = Some(Sheet::Jam);
-                    self.toast("Mode B E2EE stream ready".into());
+                    self.toast("Streaming encrypted video from host".into());
                 }
                 JamEvent::Toast(msg) => self.toast(msg),
                 _ => {}
@@ -1373,7 +1373,9 @@ impl PlayerApp {
                 });
             } else {
                 self.jam.send(JamCmd::UpdateFollowerPos(pos_ms));
-                self.jam.send(JamCmd::LocalBuffering(self.waiting_since.is_some()));
+                let debounced_buffering = self.playing
+                    && self.waiting_since.is_some_and(|w| w.elapsed() >= Duration::from_millis(400));
+                self.jam.send(JamCmd::LocalBuffering(debounced_buffering));
             }
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -1801,16 +1803,24 @@ impl PlayerApp {
         self.shown = None;
         self.ambient_targets = [[18.0, 18.0, 20.0]; AMBIENT_ZONES];
         self.ambient_core_target = [18.0, 18.0, 20.0];
+        let is_http = source.starts_with("http://") || source.starts_with("https://");
+        let is_jam_loopback = source.starts_with("http://127.0.0.1:");
         if demo {
             self.subs = demo::cues();
             self.sub_name = "Demo guide".into();
-        } else if let Some(side) = media::find_sidecar(Path::new(&source)) {
-            if let Some(c) = subtitles::load(&side) {
-                self.subs = c;
-                self.sub_name = side.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        } else if !is_http {
+            if let Some(side) = media::find_sidecar(Path::new(&source)) {
+                if let Some(c) = subtitles::load(&side) {
+                    self.subs = c;
+                    self.sub_name = side.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                }
             }
         }
-        let resume = if self.s.resume_enabled && !demo { self.s.resume.get(&source).copied().unwrap_or(0.0) } else { 0.0 };
+        let resume = if self.s.resume_enabled && !demo && !is_jam_loopback {
+            self.s.resume.get(&source).copied().unwrap_or(0.0)
+        } else {
+            0.0
+        };
         self.previews.clear();
         self.preview_asked = None;
         self.preview_source = source.clone();
@@ -2045,7 +2055,7 @@ impl PlayerApp {
 
     fn toggle_play(&mut self) {
         if self.jam.snap.active {
-            if self.jam.snap.is_host || self.jam.snap.control_mode == JamControlMode::EVERYONE {
+            if self.jam.snap.can_control_playback {
                 let pos_ms = (self.pos() * 1000.0) as i64;
                 if self.playing {
                     self.jam.send(JamCmd::ReqPause(pos_ms));
@@ -2062,7 +2072,7 @@ impl PlayerApp {
 
     pub(crate) fn seek(&mut self, to: f64) {
         if self.jam.snap.active {
-            if self.jam.snap.is_host || self.jam.snap.control_mode == JamControlMode::EVERYONE {
+            if self.jam.snap.can_control_playback {
                 self.jam.send(JamCmd::ReqSeek((to.max(0.0) * 1000.0) as i64));
             } else {
                 self.toast("Host-only playback control".into());
@@ -2100,7 +2110,7 @@ impl PlayerApp {
 
     pub(crate) fn set_speed(&mut self, s: f64, restart_audio: bool) {
         if self.jam.snap.active {
-            if self.jam.snap.is_host || self.jam.snap.control_mode == JamControlMode::EVERYONE {
+            if self.jam.snap.can_control_playback {
                 self.jam.send(JamCmd::ReqRate(m::clamp_speed(s) as f32));
             }
             return;
@@ -2111,9 +2121,12 @@ impl PlayerApp {
     }
 
     pub(crate) fn apply_rate(&mut self, restart_audio: bool) {
-        self.clock.set_rate(self.effective_speed());
+        let eff = self.effective_speed();
+        self.clock.set_rate(eff);
         if restart_audio {
             self.restart_audio();
+        } else if let Some(a) = &self.audio {
+            a.set_speed(eff as f32);
         }
     }
 
@@ -2363,7 +2376,7 @@ impl PlayerApp {
 
     fn save_resume(&mut self) {
         let Some(c) = &self.current else { return };
-        if c.demo {
+        if c.demo || c.source.starts_with("http://127.0.0.1:") {
             return;
         }
         let key = c.source.clone();
@@ -4281,19 +4294,21 @@ impl PlayerApp {
                 p.rect_filled(frame.expand(3.0), 14.0, Color32::from_black_alpha(160));
                 demo::paint(&p.with_clip_rect(frame), frame, t);
                 drew_thumb = true;
-            } else if let Some(tx) = &self.preview_tx {
-                let bucket = (t / 2.0).floor().max(0.0) as u64;
-                if self.preview_asked != Some(bucket) && !self.previews.contains_key(&bucket) {
-                    let _ = tx.send((self.preview_source.clone(), bucket));
-                    self.preview_asked = Some(bucket);
-                }
-                let near = (0..6u64).find_map(|d| self.previews.get(&bucket.saturating_sub(d)).or(self.previews.get(&(bucket + d))));
-                if let Some(tex) = near {
-                    let ts = tex.size_vec2();
-                    let fit = Rect::from_center_size(frame.center(), ts * (size.x / ts.x).min(size.y / ts.y));
-                    p.rect_filled(fit.expand(3.0), 14.0, Color32::from_black_alpha(160));
-                    p.image(tex.id(), fit, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                    drew_thumb = true;
+            } else if !self.preview_source.starts_with("http://127.0.0.1:") {
+                if let Some(tx) = &self.preview_tx {
+                    let bucket = (t / 2.0).floor().max(0.0) as u64;
+                    if self.preview_asked != Some(bucket) && !self.previews.contains_key(&bucket) {
+                        let _ = tx.send((self.preview_source.clone(), bucket));
+                        self.preview_asked = Some(bucket);
+                    }
+                    let near = (0..6u64).find_map(|d| self.previews.get(&bucket.saturating_sub(d)).or(self.previews.get(&(bucket + d))));
+                    if let Some(tex) = near {
+                        let ts = tex.size_vec2();
+                        let fit = Rect::from_center_size(frame.center(), ts * (size.x / ts.x).min(size.y / ts.y));
+                        p.rect_filled(fit.expand(3.0), 14.0, Color32::from_black_alpha(160));
+                        p.image(tex.id(), fit, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                        drew_thumb = true;
+                    }
                 }
             }
         }

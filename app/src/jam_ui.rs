@@ -344,7 +344,7 @@ impl PlayerApp {
                     if k::switch(ui, &mut self.s.jam_relay_only, "Hide my IP (relay only)").changed() {
                         self.s.save();
                     }
-                    if k::switch(ui, &mut self.s.jam_host_stream, "Mode B: Host-Stream").changed() {
+                    if k::switch(ui, &mut self.s.jam_host_stream, "Stream video directly to guests").changed() {
                         self.s.save();
                     }
                 });
@@ -357,7 +357,7 @@ impl PlayerApp {
                             relay_only: self.s.jam_relay_only,
                         });
                     }
-                    if k::pill_button(ui, None, "Start Hosting", false).clicked() {
+                    if k::pill_button(ui, None, "Host Video", false).clicked() {
                         if let Some(cur) = &self.current {
                             let path = if cur.demo { None } else { Some(PathBuf::from(&cur.source)) };
                             self.start_jam_host_for_path(path);
@@ -373,11 +373,37 @@ impl PlayerApp {
             }
             JamPhaseView::Creating | JamPhaseView::Connecting => {
                 k::bento_frame().show(ui, |ui| {
-                    ui.label(RichText::new("Setting up end-to-end encrypted session…").size(13.5).color(k::text()));
-                    ui.add_space(8.0);
-                    if k::pill_button(ui, None, "Cancel", false).clicked() {
-                        self.jam.send(JamCmd::Leave);
+                    let msg = if snap.safety_words.is_empty() {
+                        "Setting up end-to-end encrypted session…"
+                    } else {
+                        "Authenticated! Connecting fast E2EE stream from host…"
+                    };
+                    ui.label(RichText::new(msg).size(13.5).color(k::text()));
+                    if !snap.safety_words.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!("Safety words: {}", snap.safety_words.join(" · ")))
+                                .size(11.0)
+                                .monospace()
+                                .color(k::text2()),
+                        );
                     }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if k::pill_button(ui, None, "Cancel", false).clicked() {
+                            self.jam.send(JamCmd::Leave);
+                        }
+                        if !snap.is_host && !snap.safety_words.is_empty() && k::chip(ui, "Use Local File", false).clicked() {
+                            if let Some(p) = rfd::FileDialog::new()
+                                .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
+                                .pick_file()
+                            {
+                                self.open_path(&p);
+                                let dur = (self.duration() * 1000.0) as i64;
+                                self.jam.send(JamCmd::SelectGuestVideo { path: p, duration_ms: dur });
+                            }
+                        }
+                    });
                 });
             }
             JamPhaseView::HostingLobby | JamPhaseView::InSession => {
@@ -436,6 +462,23 @@ impl PlayerApp {
                                 self.jam.send(JamCmd::InviteMore);
                             }
                         });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Viewers with control can change video:")
+                                    .size(11.5)
+                                    .color(k::text2()),
+                            );
+                            if k::chip(
+                                ui,
+                                if snap.allow_viewer_video_change { "Allowed ✓" } else { "Host Only" },
+                                snap.allow_viewer_video_change,
+                            )
+                            .clicked()
+                            {
+                                self.jam.send(JamCmd::SetAllowViewerVideoChange(!snap.allow_viewer_video_change));
+                            }
+                        });
                     });
                 }
 
@@ -452,6 +495,15 @@ impl PlayerApp {
                             let tag = if p.is_host { format!("{} (Host)", p.display_name) } else { p.display_name.clone() };
                             ui.label(RichText::new(tag).size(13.0).color(k::text()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if snap.is_host && !p.is_host && snap.control_mode == JamControlMode::HOST_ONLY {
+                                    let label = if p.can_control { "Control ✓" } else { "Allow Control" };
+                                    if k::chip(ui, label, p.can_control).clicked() {
+                                        self.jam.send(JamCmd::SetPeerControl {
+                                            peer_id: p.id.clone(),
+                                            allowed: !p.can_control,
+                                        });
+                                    }
+                                }
                                 if p.is_host != snap.is_host && !p.ed_pub_hex.is_empty() {
                                     let label = match p.friend_save {
                                         FriendSaveStatus::None => "Save Friend",
@@ -467,10 +519,14 @@ impl PlayerApp {
                                 }
                                 let st = if p.is_buffering {
                                     "Buffering"
+                                } else if !p.is_host && p.can_control && snap.control_mode == JamControlMode::HOST_ONLY {
+                                    "Controller"
                                 } else if p.file_matched {
                                     "Synced"
+                                } else if p.is_host {
+                                    "Host"
                                 } else {
-                                    "Checking"
+                                    "Streaming"
                                 };
                                 ui.label(RichText::new(st).size(10.5).monospace().color(k::text3()));
                             });
@@ -479,7 +535,7 @@ impl PlayerApp {
                 });
 
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if matches!(snap.phase, JamPhaseView::HostingLobby)
                         && k::pill_button(ui, Some(Icon::Play), "Open Player", true).clicked()
                     {
@@ -488,6 +544,26 @@ impl PlayerApp {
                         self.show_player_jam_popup = false;
                         self.in_player = true;
                         self.sheet = Some(Sheet::Jam);
+                    }
+                    if snap.can_change_video && k::pill_button(ui, Some(Icon::Folder), "Change Video", false).clicked() {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
+                            .pick_file()
+                        {
+                            self.open_path(&p);
+                            let dur = (self.duration() * 1000.0) as i64;
+                            self.jam.send(JamCmd::ChangeVideo { path: p, duration_ms: dur });
+                        }
+                    }
+                    if !snap.is_host && k::chip(ui, "Use Local File", false).clicked() {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
+                            .pick_file()
+                        {
+                            self.open_path(&p);
+                            let dur = (self.duration() * 1000.0) as i64;
+                            self.jam.send(JamCmd::SelectGuestVideo { path: p, duration_ms: dur });
+                        }
                     }
                     if k::pill_button(ui, None, if snap.is_host { "End Jam" } else { "Leave Jam" }, false).clicked() {
                         self.jam.send(JamCmd::Leave);
@@ -572,20 +648,20 @@ impl PlayerApp {
             );
             return;
         }
-        let downloading = snap.stream_progress_bytes > 0;
-        let btn_label = if downloading {
+        let streaming = snap.stream_progress_bytes > 0;
+        let btn_label = if streaming {
             format!(
-                "Buffering Mode B · {:.1} / {:.1} MB",
+                "Streaming from Host · {:.1} / {:.1} MB buffered",
                 snap.stream_progress_bytes as f64 / (1024.0 * 1024.0),
                 meta.file_size_bytes as f64 / (1024.0 * 1024.0)
             )
         } else {
             format!(
-                "Stream from Host (Mode B · {:.1} MB)",
+                "Watch Host Stream ({:.1} MB)",
                 meta.file_size_bytes as f64 / (1024.0 * 1024.0)
             )
         };
-        if k::pill_button(ui, Some(Icon::Play), &btn_label, false).clicked() && !downloading {
+        if k::pill_button(ui, Some(Icon::Play), &btn_label, true).clicked() && !streaming {
             self.jam.send(JamCmd::StartModeBStream);
         }
     }
@@ -862,9 +938,9 @@ impl PlayerApp {
             ui.add_space(8.0);
             k::bento_divider(ui);
             ui.add_space(8.0);
-            save |= k::switch(ui, &mut self.s.jam_host_stream, "Mode B: Host Video Streaming (Beta)").changed();
+            save |= k::switch(ui, &mut self.s.jam_host_stream, "Stream Video Directly to Guests (4K / Original)").changed();
             ui.label(
-                RichText::new("Lets the host stream encrypted chunks directly when a guest doesn't have a local copy.")
+                RichText::new("Host streams encrypted video chunks directly to invited devices so guests watch immediately without downloading the file.")
                     .size(12.0)
                     .color(k::text2()),
             );
