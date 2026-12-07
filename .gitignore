@@ -24,18 +24,8 @@ app/keystore/
 *.exe
 app/dist/
 
-# Screenshots & scratch/investigation artifacts
+# Logs & temporary screenshots
+*.log
+hs_err_pid*.log
 app/shots/
-capture/
-checks/
-inbox/
-investigation.cany/
-orginal/
-pinned/
-reference/
-agent-session.jsonl
-build-activity.log
-craft.json
-feed.json
-transcript.json
-usage.json
+launch_video/

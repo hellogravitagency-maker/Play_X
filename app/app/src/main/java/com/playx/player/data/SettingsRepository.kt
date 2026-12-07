@@ -2,6 +2,7 @@ package com.playx.player.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.playx.player.BuildConfig
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.GestureFlags
@@ -35,6 +36,12 @@ class SettingsRepository(context: Context) {
     val settings: StateFlow<PlayerSettings> = _settings.asStateFlow()
 
     private fun loadSettings(): PlayerSettings {
+        if (!prefs.getBoolean("subtitle_borderless_v1", false)) {
+            prefs.edit()
+                .putBoolean("subtitle_bkcolor_enabled", false)
+                .putBoolean("subtitle_borderless_v1", true)
+                .apply()
+        }
         val alignCode = prefs.getInt("subtitle_alignment", SubtitleAlignment.CENTER.code)
         val alignment = SubtitleAlignment.entries.firstOrNull { it.code == alignCode }
             ?: SubtitleAlignment.CENTER
@@ -58,14 +65,24 @@ class SettingsRepository(context: Context) {
             ?.takeIf { it.size == 5 }
             ?: listOf<Short>(0, 0, 0, 0, 0)
 
+        val defaultUa = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)"
+        val savedUa = prefs.getString("http_user_agent", defaultUa)
+        val resolvedUa = when {
+            savedUa.isNullOrBlank() -> defaultUa
+            savedUa == "PlayX/2.0 (Android)" || savedUa == "GXPlayer/2.0 (Android)" -> defaultUa
+            else -> savedUa
+        }
+
         return PlayerSettings(
             gestureFlags = prefs.getInt("gestures", GestureFlags.DEFAULT),
             dragSeekSpeedSecPerCm = prefs.getFloat("drag_seek_speed", 10.0f),
             doubleTapSeekSeconds = prefs.getInt("navi_move_interval", 10),
             longPressFastSpeed = prefs.getFloat("player_fast_speed", 2.0f),
             autoHideDelayMs = prefs.getInt("interface_auto_hide_delay", 2000),
+            resumeEnabled = prefs.getBoolean("resume_enabled", true),
             showRemainingTime = prefs.getBoolean("show_left_time", false),
             audioBoostEnabled = prefs.getBoolean("audio_boost_enabled", true),
+            softwareBoostPercent = prefs.getInt("software_boost_percent", 100).coerceIn(0, 200),
             nightModeEnabled = prefs.getBoolean("night_mode_enabled", false),
             nightModeStrength = prefs.getFloat("night_mode_strength", 0.28f),
             defaultDecoderMode = decoder,
@@ -74,7 +91,7 @@ class SettingsRepository(context: Context) {
                 scale = prefs.getFloat("subtitle_scale", 1.0f).coerceIn(0.5f, 5.5f),
                 bottomPaddingDp = prefs.getFloat("subtitle_bottom_padding", 36f).coerceIn(0f, 400f),
                 textColorArgb = prefs.getLong("subtitle_text_color", 0xFFFFFFFF),
-                backgroundEnabled = prefs.getBoolean("subtitle_bkcolor_enabled", true),
+                backgroundEnabled = prefs.getBoolean("subtitle_bkcolor_enabled", false),
                 backgroundColorArgb = prefs.getLong("subtitle_bkcolor", 0xAA0A0A0F),
                 borderEnabled = prefs.getBoolean("subtitle_border_enabled", true),
                 alignment = alignment,
@@ -92,9 +109,7 @@ class SettingsRepository(context: Context) {
             sleepFinishCurrentVideo = prefs.getBoolean("sleep_finish_last_media", false),
             shortcutsEnabled = prefs.getBoolean("shortcuts_enabled", true),
             stereoMode = stereoMode,
-            httpUserAgent = prefs.getString("http_user_agent", "GXPlayer/2.0 (Android)")
-                ?.takeUnless { it == "PlayX/2.0 (Android)" }
-                ?: "GXPlayer/2.0 (Android)",
+            httpUserAgent = resolvedUa,
             libraryViewMode = prefs.getString("library_view_mode", null)?.let { raw ->
                 LibraryViewMode.entries.firstOrNull { it.name == raw }
             } ?: if (prefs.getBoolean("list_grid", false)) LibraryViewMode.GRID else LibraryViewMode.LIST,
@@ -115,15 +130,23 @@ class SettingsRepository(context: Context) {
             ambientGlowEnabled = prefs.getBoolean("ambient_glow_enabled", true),
             autoRotateToVideo = prefs.getBoolean("auto_rotate_to_video", true),
             themeMode = AppThemeMode.entries.firstOrNull {
-                it.name == prefs.getString("theme_mode", AppThemeMode.SYSTEM.name)
-            } ?: AppThemeMode.SYSTEM,
+                it.name == prefs.getString("theme_mode", AppThemeMode.DARK.name)
+            } ?: AppThemeMode.DARK,
+            jamDisplayName = prefs.getString("jam_display_name", "Android")?.takeIf { it.isNotBlank() } ?: "Android",
             jamRelayOnly = prefs.getBoolean("jam_relay_only", false),
-            jamHostStreamEnabled = prefs.getBoolean("jam_host_stream_enabled", false)
+            jamHostStreamEnabled = prefs.getBoolean("jam_host_stream_enabled", true),
+            jamAutoStreamOnWifi = prefs.getBoolean("jam_auto_stream_on_wifi", false),
+            jamDefaultHostOnly = prefs.getBoolean("jam_default_host_only", false),
+            jamShowReactions = prefs.getBoolean("jam_show_reactions", true),
+            jamShowHudChip = prefs.getBoolean("jam_show_hud_chip", true),
+            jamCopyrightNoticeAck = prefs.getBoolean("jam_copyright_notice_ack", false)
         )
     }
 
     fun updateSettings(transform: (PlayerSettings) -> PlayerSettings) {
-        val updated = transform(_settings.value)
+        val current = _settings.value
+        val updated = transform(current)
+        if (updated == current) return
         _settings.value = updated
         prefs.edit().apply {
             putInt("gestures", updated.gestureFlags)
@@ -131,8 +154,10 @@ class SettingsRepository(context: Context) {
             putInt("navi_move_interval", updated.doubleTapSeekSeconds)
             putFloat("player_fast_speed", updated.longPressFastSpeed)
             putInt("interface_auto_hide_delay", updated.autoHideDelayMs)
+            putBoolean("resume_enabled", updated.resumeEnabled)
             putBoolean("show_left_time", updated.showRemainingTime)
             putBoolean("audio_boost_enabled", updated.audioBoostEnabled)
+            putInt("software_boost_percent", updated.softwareBoostPercent.coerceIn(0, 200))
             putBoolean("night_mode_enabled", updated.nightModeEnabled)
             putFloat("night_mode_strength", updated.nightModeStrength)
             putString("default_decoder", updated.defaultDecoderMode.name)
@@ -173,8 +198,14 @@ class SettingsRepository(context: Context) {
             putBoolean("ambient_glow_enabled", updated.ambientGlowEnabled)
             putBoolean("auto_rotate_to_video", updated.autoRotateToVideo)
             putString("theme_mode", updated.themeMode.name)
+            putString("jam_display_name", updated.jamDisplayName.trim().ifBlank { "Android" })
             putBoolean("jam_relay_only", updated.jamRelayOnly)
             putBoolean("jam_host_stream_enabled", updated.jamHostStreamEnabled)
+            putBoolean("jam_auto_stream_on_wifi", updated.jamAutoStreamOnWifi)
+            putBoolean("jam_default_host_only", updated.jamDefaultHostOnly)
+            putBoolean("jam_show_reactions", updated.jamShowReactions)
+            putBoolean("jam_show_hud_chip", updated.jamShowHudChip)
+            putBoolean("jam_copyright_notice_ack", updated.jamCopyrightNoticeAck)
             apply()
         }
     }
@@ -191,6 +222,14 @@ class SettingsRepository(context: Context) {
         if (clean.isEmpty()) return
         updateSettings { cur ->
             cur.copy(customFolders = cur.customFolders + clean)
+        }
+    }
+
+    fun removeCustomFolder(path: String) {
+        val clean = path.trim()
+        if (clean.isEmpty()) return
+        updateSettings { cur ->
+            cur.copy(customFolders = cur.customFolders - clean)
         }
     }
 
@@ -237,7 +276,9 @@ class SettingsRepository(context: Context) {
 
     fun saveResumePosition(uriKey: String, positionMs: Long, durationMs: Long) {
         val persisted = if (durationMs > 0L && positionMs >= durationMs - 2500L) 0L else positionMs.coerceAtLeast(0L)
-        resumePrefs.edit().putLong(uriKey, persisted).apply()
+        resumePrefs.edit().apply {
+            if (persisted == 0L) remove(uriKey) else putLong(uriKey, persisted)
+        }.apply()
         if (_settings.value.lastPlayedUri != uriKey) {
             setLastPlayedUri(uriKey)
         }

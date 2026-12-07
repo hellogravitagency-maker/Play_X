@@ -1,3 +1,4 @@
 [bindings.kotlin]
 package_name = "com.playx.player.jam.crypto"
 cdylib_name = "gx_crypto"
+android_cleaner = true

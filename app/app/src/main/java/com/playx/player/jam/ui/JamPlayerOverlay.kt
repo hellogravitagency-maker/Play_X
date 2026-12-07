@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.playx.player.jam.domain.FriendSaveState
 import com.playx.player.jam.domain.JamChatMessage
 import com.playx.player.jam.domain.JamFloatingReaction
 import com.playx.player.jam.domain.JamSessionState
@@ -99,9 +100,12 @@ val JAM_QUICK_REACTIONS = listOf("♥", "★", "👏", "😂", "😮", "🔥")
 fun JamPlayerOverlayHud(
     sessionState: JamSessionState,
     unreadChatCount: Int = 0,
+    showHudChip: Boolean = true,
     onOpenSecuritySheet: () -> Unit,
     onOpenChat: () -> Unit = {},
     onSendReaction: (String) -> Unit = {},
+    onSaveFriend: (peerId: String) -> Unit = {},
+    onIgnoreFriend: (peerId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
@@ -119,6 +123,7 @@ fun JamPlayerOverlayHud(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        if (showHudChip) {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
@@ -167,23 +172,56 @@ fun JamPlayerOverlayHud(
             }
 
             // Monochrome participant initial circles (up to 4 visible + overflow badge for 5..8)
-            Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val visible = sessionState.participants.take(4)
                 visible.forEach { p ->
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(if (p.isHost) Color(0xFFF5F5F7) else Color(0xFF262629))
-                            .border(1.dp, Color(0xFF0C0C0E), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = p.displayName.take(1).uppercase(),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (p.isHost) Color(0xFF000000) else Color(0xFFF5F5F7)
-                        )
+                    val isRemote = p.isHost != sessionState.isHost
+                    val showBadge = isRemote && p.edPubHex.isNotBlank()
+                    val badgeSymbol = when (p.friendSaveState) {
+                        FriendSaveState.MUTUAL_SAVED -> "✓"
+                        FriendSaveState.LOCAL_REQUESTED -> "…"
+                        FriendSaveState.NONE, FriendSaveState.PEER_REQUESTED -> "+"
+                    }
+                    Box(modifier = Modifier.size(28.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .align(Alignment.BottomStart)
+                                .clip(CircleShape)
+                                .background(if (p.isHost) Color(0xFFF5F5F7) else Color(0xFF262629))
+                                .border(1.dp, Color(0xFF0C0C0E), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = p.displayName.take(1).uppercase(),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (p.isHost) Color(0xFF000000) else Color(0xFFF5F5F7)
+                            )
+                        }
+                        if (showBadge) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (p.friendSaveState == FriendSaveState.MUTUAL_SAVED) Color(0xFFF5F5F7) else Color(0xFF1A1A1D)
+                                    )
+                                    .border(0.8.dp, Color(0xB3FFFFFF), CircleShape)
+                                    .clickable(
+                                        enabled = p.friendSaveState == FriendSaveState.NONE || p.friendSaveState == FriendSaveState.PEER_REQUESTED
+                                    ) { onSaveFriend(p.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = badgeSymbol,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (p.friendSaveState == FriendSaveState.MUTUAL_SAVED) Color(0xFF000000) else Color(0xFFF5F5F7)
+                                )
+                            }
+                        }
                     }
                 }
                 if (sessionState.participants.size > 4) {
@@ -269,6 +307,20 @@ fun JamPlayerOverlayHud(
                 }
             }
         }
+        } else if (!sessionState.waitingForName.isNullOrBlank()) {
+            GravitGlassSurface(
+                shape = CircleShape,
+                fillColor = Color(0xCC0C0C0E),
+                borderColor = Color(0x38FFFFFF)
+            ) {
+                Text(
+                    text = "Waiting for ${sessionState.waitingForName}…",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFFF5F5F7),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
 
         if (showQuickReactions) {
             GravitGlassSurface(
@@ -294,6 +346,89 @@ fun JamPlayerOverlayHud(
                         ) {
                             Text(text = sym, fontSize = 15.sp, color = Color(0xFFF5F5F7))
                         }
+                    }
+                }
+            }
+        }
+
+        val readyLbl = sessionState.readinessLabel
+        if (!readyLbl.isNullOrBlank()) {
+            GravitGlassSurface(
+                shape = CircleShape,
+                fillColor = Color(0xCC0C0C0E),
+                borderColor = Color(0x38FFFFFF)
+            ) {
+                Text(
+                    text = readyLbl,
+                    fontSize = 11.5.sp,
+                    color = Color(0xFFF5F5F7),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        val bwWarn = sessionState.bandwidthWarning
+        if (!bwWarn.isNullOrBlank()) {
+            GravitGlassSurface(
+                shape = CircleShape,
+                fillColor = Color(0xCC0C0C0E),
+                borderColor = Color(0x66FFFFFF)
+            ) {
+                Text(
+                    text = bwWarn,
+                    fontSize = 11.sp,
+                    color = Color(0xFFF5F5F7),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        val incomingFriendReqs = sessionState.participants.filter {
+            it.isHost != sessionState.isHost && it.friendSaveState == FriendSaveState.PEER_REQUESTED
+        }
+        incomingFriendReqs.forEach { requester ->
+            GravitGlassSurface(
+                shape = CircleShape,
+                fillColor = Color(0xE60C0C0E),
+                borderColor = Color(0x66FFFFFF)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${requester.displayName} wants to add you as a friend",
+                        fontSize = 11.5.sp,
+                        color = Color(0xFFF5F5F7)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFFF5F5F7))
+                            .clickable { onSaveFriend(requester.id) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Accept",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF000000)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(0.75.dp, Color(0x66FFFFFF), CircleShape)
+                            .clickable { onIgnoreFriend(requester.id) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Ignore",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFF5F5F7)
+                        )
                     }
                 }
             }

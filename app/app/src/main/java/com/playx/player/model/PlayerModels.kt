@@ -1,6 +1,8 @@
 package com.playx.player.model
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
+import com.playx.player.BuildConfig
 
 /**
  * Exact gesture bitmask flags extracted from MX Player (`uao.a`, `lhh.p`, `SkinViewInflater`).
@@ -29,7 +31,7 @@ enum class LibraryCategory(val label: String) {
     WATCHING("Watching"),
     RECENT("Recent"),
     FAVORITES("Favorites"),
-    UHD_HD("4K"),
+    UHD_HD("4K / HD"),
     SUBTITLED("Subtitles"),
     LONG_FORM("10m+")
 }
@@ -37,7 +39,7 @@ enum class LibraryCategory(val label: String) {
 enum class AppThemeMode(val label: String) {
     SYSTEM("System"),
     WHITE("White"),
-    DARK("Dark")
+    DARK("Black")
 }
 
 enum class DecoderMode(val label: String, val description: String) {
@@ -69,6 +71,7 @@ enum class StereoMode(val code: Int, val label: String) {
     REVERSE_STEREO(2, "Reverse L/R")
 }
 
+@Immutable
 data class VideoBookmark(
     val positionMs: Long,
     val label: String
@@ -107,6 +110,7 @@ enum class SortOrder(val label: String) {
     }
 }
 
+@Immutable
 data class StorageVolumeSummary(
     val rootPath: String,
     val label: String,
@@ -116,6 +120,7 @@ data class StorageVolumeSummary(
     val hasNew: Boolean
 )
 
+@Immutable
 data class ExplorerSubfolder(
     val path: String,
     val name: String,
@@ -148,6 +153,7 @@ object LockTarget {
     const val BOTH = TOUCH or ROTATION
 }
 
+@Immutable
 data class TrackOption(
     val groupIndex: Int,
     val trackIndex: Int,
@@ -161,6 +167,7 @@ enum class SubtitleAlignment(val code: Int, val label: String) {
     RIGHT(5, "Right")
 }
 
+@Immutable
 data class VideoItem(
     val id: Long,
     val title: String,
@@ -190,21 +197,18 @@ data class VideoItem(
         }
 }
 
+@Immutable
 data class VideoFolder(
     val name: String,
     val path: String,
-    val videos: List<VideoItem>
-) {
-    val totalDurationMs: Long get() = videos.sumOf { it.durationMs }
-    val totalSizeBytes: Long get() = videos.sumOf { it.sizeBytes }
-    val latestModifiedSec: Long get() = videos.maxOfOrNull { it.dateModifiedSec } ?: 0L
-    val hasNew: Boolean
-        get() {
-            val nowSec = System.currentTimeMillis() / 1000L
-            return videos.any { it.resumePositionMs <= 1000L && (nowSec - it.dateModifiedSec) in 0L..(7L * 86_400L) }
-        }
-}
+    val videos: List<VideoItem>,
+    val totalDurationMs: Long = videos.sumOf { it.durationMs },
+    val totalSizeBytes: Long = videos.sumOf { it.sizeBytes },
+    val latestModifiedSec: Long = videos.maxOfOrNull { it.dateModifiedSec } ?: 0L,
+    val hasNew: Boolean = false
+)
 
+@Immutable
 data class SubtitleCue(
     val index: Int,
     val startMs: Long,
@@ -212,26 +216,30 @@ data class SubtitleCue(
     val text: String
 )
 
+@Immutable
 data class SubtitleStyle(
     val textSizeSp: Float = 20f,
     val scale: Float = 1.0f,
     val bottomPaddingDp: Float = 36f,
     val textColorArgb: Long = 0xFFFFFFFF,
-    val backgroundEnabled: Boolean = true,
+    val backgroundEnabled: Boolean = false,
     val backgroundColorArgb: Long = 0xAA0A0A0F,
     val borderEnabled: Boolean = true,
     val alignment: SubtitleAlignment = SubtitleAlignment.CENTER,
     val fadeOut: Boolean = true
 )
 
+@Immutable
 data class PlayerSettings(
     val gestureFlags: Int = GestureFlags.DEFAULT,
     val dragSeekSpeedSecPerCm: Float = 10.0f,
     val doubleTapSeekSeconds: Int = 10,
     val longPressFastSpeed: Float = 2.0f,
     val autoHideDelayMs: Int = 2000,
+    val resumeEnabled: Boolean = true,
     val showRemainingTime: Boolean = false,
     val audioBoostEnabled: Boolean = true,
+    val softwareBoostPercent: Int = 100,
     val nightModeEnabled: Boolean = false,
     val nightModeStrength: Float = 0.28f,
     val defaultDecoderMode: DecoderMode = DecoderMode.HW,
@@ -248,7 +256,7 @@ data class PlayerSettings(
     val sleepFinishCurrentVideo: Boolean = false,
     val shortcutsEnabled: Boolean = true,
     val stereoMode: StereoMode = StereoMode.STEREO,
-    val httpUserAgent: String = "GXPlayer/2.0 (Android)",
+    val httpUserAgent: String = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
     val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
     val displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
     val customFolders: Set<String> = emptySet(),
@@ -262,11 +270,18 @@ data class PlayerSettings(
     val reduceMotion: Boolean = false,
     val ambientGlowEnabled: Boolean = true,
     val autoRotateToVideo: Boolean = true,
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val jamDisplayName: String = "Android",
     val jamRelayOnly: Boolean = false,
-    val jamHostStreamEnabled: Boolean = false
+    val jamHostStreamEnabled: Boolean = true,
+    val jamAutoStreamOnWifi: Boolean = false,
+    val jamDefaultHostOnly: Boolean = false,
+    val jamShowReactions: Boolean = true,
+    val jamShowHudChip: Boolean = true,
+    val jamCopyrightNoticeAck: Boolean = false
 )
 
+@Immutable
 data class ABLoopState(
     val pointAMs: Long? = null,
     val pointBMs: Long? = null,
@@ -275,11 +290,13 @@ data class ABLoopState(
     val isActive: Boolean get() = enabled && pointAMs != null && pointBMs != null && pointBMs > pointAMs
 }
 
+@Immutable
 data class EqualizerPreset(
     val name: String,
     val bandLevelsMb: List<Short>
 )
 
+@Immutable
 data class EqualizerState(
     val available: Boolean = false,
     val enabled: Boolean = false,

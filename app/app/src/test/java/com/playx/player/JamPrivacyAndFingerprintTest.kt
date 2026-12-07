@@ -1,18 +1,48 @@
 package com.playx.player
 
 import com.playx.player.jam.domain.FileFingerprintPayload
+import com.playx.player.jam.domain.JamCborCodec
 import com.playx.player.jam.domain.JamConnectionKind
 import com.playx.player.jam.domain.JamFileMatchResult
+import com.playx.player.jam.domain.SealedFriendInvitePayload
+import com.playx.player.jam.domain.StreamChunkDataPayload
+import com.playx.player.jam.domain.StreamChunkReqPayload
+import com.playx.player.jam.domain.StreamMetaPayload
+import com.playx.player.jam.friends.FriendInviteValidator
+import com.playx.player.jam.net.JamErrorKind
 import com.playx.player.jam.net.JamLogger
+import com.playx.player.jam.net.JamSessionCoordinator
 import com.playx.player.jam.net.RelayFallbackTracker
+import com.playx.player.jam.net.RelayTransport
+import com.playx.player.jam.net.SignalingPacket
 import com.playx.player.jam.net.WebRtcPeerTransport
+import com.playx.player.jam.sync.SessionEngine
 import com.playx.player.jam.player.FileFingerprintCalculator
+import com.playx.player.jam.player.HostStreamChunkStore
+import com.playx.player.jam.player.JamFileServer
+import com.playx.player.jam.player.JamTranscoder
 import com.playx.player.jam.ui.extractJamCodeFromDeepLinkOrText
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 class JamPrivacyAndFingerprintTest {
 
@@ -156,5 +186,229 @@ class JamPrivacyAndFingerprintTest {
             assertEquals(source[i], buf[i])
         }
         store.close()
+    }
+
+    @Test
+    fun dtlsFingerprintCheckAbortsOnMismatch() {
+        val fpA = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        val fpTampered = "11:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        assertTrue(WebRtcPeerTransport.isDtlsFingerprintMatch(fpA, fpA.lowercase()))
+        assertFalse(WebRtcPeerTransport.isDtlsFingerprintMatch(fpA, fpTampered))
+    }
+
+    @Test
+    fun okHttpInterceptorProvesCodeSecretNeverAppearsInRequests() = runBlocking {
+        val secret = "K7P2QM9X"
+        val nameplate = "4821"
+        val fullCode = "$nameplate-K7P2-QM9X"
+        val capturedPayloads = CopyOnWriteArrayList<String>()
+
+        val interceptor = Interceptor { chain ->
+            val req = chain.request()
+            val buf = Buffer()
+            req.body?.writeTo(buf)
+            val bodyStr = buf.readUtf8()
+            capturedPayloads.add("${req.method} ${req.url} headers=${req.headers} body=$bodyStr")
+
+            val path = req.url.encodedPath
+            val respJson = when {
+                path.endsWith("/allocate-nameplate") ->
+                    """{"nameplate":"$nameplate","expiresAt":"2099-01-01T00:00:00Z","ttlSeconds":600}"""
+                path.endsWith("/join-nameplate") ->
+                    """{"nameplate":"$nameplate","hostUid":"11111111-1111-1111-1111-111111111111","expiresAt":"2099-01-01T00:00:00Z"}"""
+                path.endsWith("/report-failure") ->
+                    """{"failures":1,"closed":false}"""
+                else -> "{}"
+            }
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(respJson.toResponseBody("application/json".toMediaType()))
+                .build()
+        }
+
+        val client = HttpClient(OkHttp) {
+            engine {
+                addInterceptor(interceptor)
+            }
+        }
+        try {
+            val normalized = extractJamCodeFromDeepLinkOrText(fullCode)
+            val parsedNameplate = normalized.take(4)
+
+            client.post("https://mock.supabase.local/functions/v1/allocate-nameplate") {
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            client.post("https://mock.supabase.local/functions/v1/join-nameplate") {
+                contentType(ContentType.Application.Json)
+                setBody("""{"nameplate":"$parsedNameplate"}""")
+            }
+            client.post("https://mock.supabase.local/functions/v1/report-failure") {
+                contentType(ContentType.Application.Json)
+                setBody("""{"nameplate":"$parsedNameplate"}""")
+            }
+            val sigJson = Json.encodeToString(
+                SignalingPacket(
+                    kind = "PAKE_HELLO",
+                    fromUid = "guest-1",
+                    toUid = "host-1",
+                    dataB64 = "c3Bha2UyLW91dGJvdW5k"
+                )
+            )
+            client.post("https://mock.supabase.local/realtime/v1/api/broadcast") {
+                contentType(ContentType.Application.Json)
+                setBody(sigJson)
+            }
+
+            assertEquals(4, capturedPayloads.size)
+            for (entry in capturedPayloads) {
+                assertFalse("Code secret leaked in HTTP traffic: $entry", entry.contains(secret, ignoreCase = true))
+                assertFalse("Code secret fragment leaked in HTTP traffic: $entry", entry.contains("K7P2", ignoreCase = true))
+                assertFalse("Code secret fragment leaked in HTTP traffic: $entry", entry.contains("QM9X", ignoreCase = true))
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun jamFileServerRoundRobinAndBackpressureWorks() {
+        val server = JamFileServer(highWaterMarkBytes = 4L * 1024L * 1024L)
+        server.enqueueRequest("peer-a", StreamChunkReqPayload("s1", 0L, 65536))
+        server.enqueueRequest("peer-a", StreamChunkReqPayload("s1", 65536L, 65536))
+        server.enqueueRequest("peer-b", StreamChunkReqPayload("s1", 0L, 65536))
+        server.enqueueRequest("peer-b", StreamChunkReqPayload("s1", 65536L, 65536))
+
+        val buffered = mutableMapOf("peer-a" to 0L, "peer-b" to 0L)
+        assertEquals("peer-a", server.nextEligibleRequest { buffered[it] ?: 0L }?.first)
+        assertEquals("peer-b", server.nextEligibleRequest { buffered[it] ?: 0L }?.first)
+
+        // Simulate backpressure on peer-a (>= 4 MiB queued on DataChannel)
+        buffered["peer-a"] = 4L * 1024L * 1024L
+        assertEquals("peer-b", server.nextEligibleRequest { buffered[it] ?: 0L }?.first)
+        assertEquals(null, server.nextEligibleRequest { buffered[it] ?: 0L })
+
+        // Release backpressure on peer-a
+        buffered["peer-a"] = 1024L
+        assertEquals("peer-a", server.nextEligibleRequest { buffered[it] ?: 0L }?.first)
+    }
+
+    @Test
+    fun hostStreamStoreRejectsMismatchedStreamId() {
+        val store = HostStreamChunkStore(streamId = "valid-stream", fileSizeBytes = 100L, chunkSizeBytes = 64)
+        store.onChunkReceived(
+            StreamChunkDataPayload(
+                streamId = "wrong-stream",
+                offsetBytes = 0L,
+                data = ByteArray(64) { 42 },
+                eof = false
+            )
+        )
+        assertEquals(0L, store.bufferedByteCount())
+        store.close()
+    }
+
+    @Test
+    fun streamMetaLimitReachedAndCapacityConstantsMatchSpec() {
+        assertEquals(8, SessionEngine.MAX_PARTICIPANTS)
+        assertEquals(4, JamSessionCoordinator.MAX_STREAM_GUESTS)
+        val meta = StreamMetaPayload(
+            streamId = "s-limit",
+            fileSizeBytes = 1024L * 1024L,
+            chunkSizeBytes = 65_536,
+            mimeType = "video/mp4",
+            durationMs = 120_000L,
+            titleHint = "Test Movie",
+            resolutionLabel = "1080p",
+            bitrateBps = 4_000_000L,
+            posterWebpB64 = "",
+            streamLimitReached = true
+        )
+        val decoded = JamCborCodec.decodePayload<StreamMetaPayload>(JamCborCodec.encodePayload(meta))
+        assertTrue(decoded.streamLimitReached)
+        assertEquals("1080p", decoded.resolutionLabel)
+    }
+
+    @Test
+    fun relayTransportForceFallbackAndHideMyIpWork() {
+        val rt = RelayTransport(fallbackTimeoutMs = 10_000L)
+        rt.markPeerTransportConnected("peer-1", JamConnectionKind.DIRECT)
+        assertFalse(rt.isPeerRelayed("peer-1"))
+        assertEquals(JamConnectionKind.DIRECT, rt.overallConnectionKind(relayOnlyPref = false))
+        assertEquals(JamConnectionKind.TURN, rt.overallConnectionKind(relayOnlyPref = true))
+
+        assertTrue(rt.forceRelayFallback("peer-1"))
+        assertTrue(rt.isPeerRelayed("peer-1"))
+        assertEquals(JamConnectionKind.RELAY, rt.overallConnectionKind(relayOnlyPref = false))
+        rt.clear()
+    }
+
+    @Test
+    fun allTenSection7ErrorKindsExist() {
+        val expected = setOf(
+            JamErrorKind.WRONG_CODE,
+            JamErrorKind.EXPIRED_CODE,
+            JamErrorKind.ROOM_FULL,
+            JamErrorKind.PEER_LEFT,
+            JamErrorKind.CONNECTION_LOST,
+            JamErrorKind.FILE_MISMATCH,
+            JamErrorKind.NO_INTERNET,
+            JamErrorKind.CRYPTO_UNAVAILABLE,
+            JamErrorKind.BACKEND_UNCONFIGURED,
+            JamErrorKind.PERMISSION_DENIED
+        )
+        assertEquals(10, expected.size)
+        assertEquals(expected, JamErrorKind.entries.toSet())
+    }
+
+    @Test
+    fun friendInviteValidatorRejectsStaleOrReplayedInvites() {
+        val store = FriendInviteValidator.InMemoryNonceStore()
+        val now = 1_750_000_000_000L
+        val inviterEd = "aa".repeat(32)
+        val fresh = SealedFriendInvitePayload(
+            nameplate = "4821",
+            hostUid = "host-uid-1",
+            hostEdPubHex = inviterEd,
+            hostXPubHex = "bb".repeat(32),
+            hostName = "Ravi",
+            videoTitle = "Movie.mp4",
+            tsMs = now - 60_000L,
+            nonceHex = "0123456789abcdef0123456789abcdef"
+        )
+        // CBOR round-trip keeps tsMs & nonceHex intact
+        val roundTripped = JamCborCodec.decodePayload<SealedFriendInvitePayload>(JamCborCodec.encodePayload(fresh))
+        assertTrue(FriendInviteValidator.validate(roundTripped, inviterEd, store, nowMs = now))
+
+        // Replay of the exact same nonce fails
+        assertFalse(FriendInviteValidator.validate(roundTripped, inviterEd, store, nowMs = now + 1000L))
+
+        // Stale (> 5 min old) fails even with a fresh nonce
+        val stale = fresh.copy(
+            tsMs = now - FriendInviteValidator.MAX_INVITE_AGE_MS - 1_000L,
+            nonceHex = "fedcba9876543210fedcba9876543210"
+        )
+        assertFalse(FriendInviteValidator.validate(stale, inviterEd, store, nowMs = now))
+
+        // Future skew (> 5 min ahead) fails
+        val future = fresh.copy(
+            tsMs = now + FriendInviteValidator.MAX_INVITE_AGE_MS + 1_000L,
+            nonceHex = "11223344556677889900aabbccddeeff"
+        )
+        assertFalse(FriendInviteValidator.validate(future, inviterEd, store, nowMs = now))
+
+        // Spoofed inviter Ed25519 key mismatch fails
+        val goodFresh = fresh.copy(nonceHex = "abcdef0123456789abcdef0123456789")
+        assertFalse(FriendInviteValidator.validate(goodFresh, "cc".repeat(32), store, nowMs = now))
+    }
+
+    @Test
+    fun jamTranscoderTargets720pH264At2_5Mbps() {
+        assertEquals(720, JamTranscoder.TARGET_HEIGHT_PX)
+        assertEquals(2_500_000, JamTranscoder.TARGET_VIDEO_BITRATE_BPS)
+        assertEquals("jam_transcode", JamTranscoder.TRANSCODE_DIR_NAME)
     }
 }

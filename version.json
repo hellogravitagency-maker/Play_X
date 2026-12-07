@@ -1,0 +1,14 @@
+{
+  "versionCode": 5,
+  "versionName": "1.0.4",
+  "releaseTitle": "GX Player v1.0.4",
+  "releaseNotes": "• Antigravity Aurora design system replacing blue with warm gold, coral rose, lavender & ice-cyan mesh\n• Current Show live playback card & Current Update release notes viewer\n• Client-pulled GitHub OTA update channel & GX Jam E2EE watch together",
+  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.4/GX-Player.apk",
+  "apkSize": 95746976,
+  "sha256": "17c0490db5bf519bfb07d3bcf39aeef0363b2eff1b63a691952f9562e99fd80b",
+  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.4/GX-Player.exe",
+  "windowsExeSize": 23657176,
+  "windowsSha256": "bffb88207e519072531c89310d6a83c7fe81f15d5e42520f269f730dfb863af4",
+  "mandatory": false,
+  "publishedAt": "2026-12-03T17:10:00Z"
+}

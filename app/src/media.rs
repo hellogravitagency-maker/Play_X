@@ -1,11 +1,12 @@
 //! Media engine: FFmpeg processes decode video to RGBA frames and audio to PCM, which rodio plays.
 
 use eframe::egui::ColorImage;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -131,9 +132,24 @@ impl MediaInfo {
     }
 }
 
+fn is_http_source(source: &str) -> bool {
+    let lower = source.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 pub fn probe(tools: &Tools, source: &str) -> Option<MediaInfo> {
-    let out = command(&tools.ffprobe)
-        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters"])
+    probe_with_ua(tools, source, None)
+}
+
+pub fn probe_with_ua(tools: &Tools, source: &str, user_agent: Option<&str>) -> Option<MediaInfo> {
+    let mut cmd = command(&tools.ffprobe);
+    cmd.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters"]);
+    if is_http_source(source) {
+        if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.args(["-user_agent", ua]);
+        }
+    }
+    let out = cmd
         .arg(source)
         .stdout(Stdio::piped())
         .output()
@@ -273,6 +289,7 @@ pub struct VideoParams {
     pub filters: String,
     /// Lanczos scaling instead of bilinear: sharper downscaling of 1080p/4K.
     pub hq: bool,
+    pub user_agent: Option<String>,
 }
 
 pub struct VideoDecoder {
@@ -293,6 +310,11 @@ impl VideoDecoder {
         c.args(["-v", "error", "-nostdin"]);
         if p.hw {
             c.args(["-hwaccel", "auto"]);
+        }
+        if is_http_source(&p.source) {
+            if let Some(ua) = p.user_agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                c.args(["-user_agent", ua]);
+            }
         }
         c.args(["-ss", &format!("{:.3}", p.start), "-i"])
             .arg(&p.source)
@@ -346,6 +368,7 @@ pub struct AudioParams {
     pub reverb: u8,
     /// Even out loudness between quiet and loud scenes.
     pub normalize: bool,
+    pub user_agent: Option<String>,
 }
 
 pub fn audio_filters(p: &AudioParams) -> String {
@@ -436,7 +459,13 @@ impl AudioOut {
         let sink = Arc::new(sink);
         let af = audio_filters(p);
         let mut c = command(&tools.ffmpeg);
-        c.args(["-v", "error", "-nostdin", "-ss", &format!("{:.3}", p.start), "-i"])
+        c.args(["-v", "error", "-nostdin"]);
+        if is_http_source(&p.source) {
+            if let Some(ua) = p.user_agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                c.args(["-user_agent", ua]);
+            }
+        }
+        c.args(["-ss", &format!("{:.3}", p.start), "-i"])
             .arg(&p.source)
             .args(["-map", &format!("0:a:{}?", p.track), "-vn", "-sn"]);
         if !af.is_empty() {
@@ -461,7 +490,7 @@ impl AudioOut {
                     }
                 }
                 let samples: Vec<i16> =
-                    buf[..filled & !3].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                    buf[..filled & !3].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
                 if !samples.is_empty() {
                     s2.append(rodio::buffer::SamplesBuffer::new(2, 48000, samples));
                     r2.store(true, Ordering::SeqCst);
@@ -506,7 +535,7 @@ impl AudioOut {
 
     /// True when nothing is starting up (no session, or the first samples are queued).
     pub fn ready(&self) -> bool {
-        self.session.as_ref().map_or(true, |s| s.ready.load(Ordering::SeqCst))
+        self.session.as_ref().is_none_or(|s| s.ready.load(Ordering::SeqCst))
     }
 
     /// True while sound is still queued or being decoded.
@@ -578,23 +607,115 @@ pub fn path_drive_root(p: &Path) -> PathBuf {
     let mut comps = p.components();
     match (comps.next(), comps.next()) {
         (Some(Component::Prefix(prefix)), Some(Component::RootDir)) => {
-            let mut root = PathBuf::from(prefix.as_os_str());
+            let s = prefix.as_os_str().to_string_lossy();
+            let mut root = if s.len() == 2 && s.ends_with(':') {
+                PathBuf::from(format!("{}:", s.chars().next().unwrap_or('C').to_ascii_uppercase()))
+            } else {
+                PathBuf::from(prefix.as_os_str())
+            };
             root.push(std::path::MAIN_SEPARATOR_STR);
             root
         }
-        (Some(Component::Prefix(prefix)), _) => PathBuf::from(prefix.as_os_str()),
+        (Some(Component::Prefix(prefix)), _) => {
+            let s = prefix.as_os_str().to_string_lossy();
+            if s.len() == 2 && s.ends_with(':') {
+                PathBuf::from(format!("{}:", s.chars().next().unwrap_or('C').to_ascii_uppercase()))
+            } else {
+                PathBuf::from(prefix.as_os_str())
+            }
+        }
         (Some(Component::RootDir), _) => PathBuf::from(std::path::MAIN_SEPARATOR_STR),
         _ => PathBuf::from(std::path::MAIN_SEPARATOR_STR),
     }
 }
 
-/// Human-friendly label for a volume root (e.g. `Local Disk (C:)`, `Drive (E:)`).
+static DRIVE_LABEL_CACHE: OnceLock<Mutex<HashMap<char, Option<String>>>> = OnceLock::new();
+static MOUNTED_DRIVES_CACHE: OnceLock<Mutex<Option<Vec<PathBuf>>>> = OnceLock::new();
+
+/// Clears cached OS volume labels and mounted drives so newly mounted or renamed drives refresh.
+#[allow(dead_code)]
+pub fn clear_drive_label_cache() {
+    if let Some(lock) = DRIVE_LABEL_CACHE.get() {
+        if let Ok(mut map) = lock.lock() {
+            map.clear();
+        }
+    }
+    if let Some(lock) = MOUNTED_DRIVES_CACHE.get() {
+        if let Ok(mut list) = lock.lock() {
+            *list = None;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn query_volume_label(letter: char) -> Option<String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetVolumeInformationW(
+            lp_root_path_name: *const u16,
+            lp_volume_name_buffer: *mut u16,
+            n_volume_name_size: u32,
+            lp_volume_serial_number: *mut u32,
+            lp_maximum_component_length: *mut u32,
+            lp_file_system_flags: *mut u32,
+            lp_file_system_name_buffer: *mut u16,
+            n_file_system_name_size: u32,
+        ) -> i32;
+    }
+    let root = format!("{letter}:\\");
+    let wide: Vec<u16> = OsStr::new(&root).encode_wide().chain(std::iter::once(0)).collect();
+    let mut buf = [0u16; 260];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            wide.as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let name = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+    if name.is_empty() { None } else { Some(name) }
+}
+
+#[cfg(not(windows))]
+fn query_volume_label(_letter: char) -> Option<String> {
+    None
+}
+
+fn volume_label(letter: char) -> Option<String> {
+    let key = letter.to_ascii_uppercase();
+    let cache = DRIVE_LABEL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(cached) = map.get(&key) {
+            return cached.clone();
+        }
+    }
+    let probed = query_volume_label(key);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, probed.clone());
+    }
+    probed
+}
+
+/// Human-friendly label for a volume root (e.g. `Projects (P:)`, `Local Disk (C:)`, `Drive (E:)`).
 pub fn drive_display_name(root: &Path) -> String {
     let s = root.to_string_lossy();
     let trimmed = s.trim_end_matches(['\\', '/']);
     if trimmed.len() == 2 && trimmed.ends_with(':') {
         let letter = trimmed.chars().next().unwrap_or('C').to_ascii_uppercase();
-        if letter == 'C' {
+        if let Some(name) = volume_label(letter) {
+            format!("{name} ({letter}:)")
+        } else if letter == 'C' {
             format!("Local Disk ({letter}:)")
         } else {
             format!("Drive ({letter}:)")
@@ -628,12 +749,30 @@ pub fn explorer_breadcrumbs(dir: &Path) -> Vec<(String, PathBuf)> {
     crumbs
 }
 
-/// Returns every mounted drive root currently accessible (e.g. `C:\`, `E:\`, `H:\`, ... on Windows).
-pub fn mounted_drives() -> Vec<PathBuf> {
+fn drive_letter_of(root: &Path) -> Option<char> {
+    let s = root.to_string_lossy();
+    let trimmed = s.trim_end_matches(['\\', '/']);
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        trimmed.chars().next().map(|c| c.to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+fn probe_mounted_drives() -> Vec<PathBuf> {
     let mut out = Vec::new();
     #[cfg(windows)]
     {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLogicalDrives() -> u32;
+        }
+        let mask = unsafe { GetLogicalDrives() };
         for letter in b'C'..=b'Z' {
+            let bit = 1u32 << (letter - b'A');
+            if mask != 0 && (mask & bit) == 0 {
+                continue;
+            }
             let drive = PathBuf::from(format!("{}:\\", letter as char));
             if drive.is_dir() {
                 out.push(drive);
@@ -645,6 +784,41 @@ pub fn mounted_drives() -> Vec<PathBuf> {
         out.push(PathBuf::from("/"));
     }
     out
+}
+
+/// Refreshes mounted drives and OS volume labels off the UI thread and swaps caches atomically
+/// so the UI never flickers or stalls on Win32 volume queries during a rescan.
+pub fn refresh_drive_caches() {
+    let fresh_drives = probe_mounted_drives();
+    let mut fresh_labels = HashMap::new();
+    for root in &fresh_drives {
+        if let Some(letter) = drive_letter_of(root) {
+            fresh_labels.insert(letter, query_volume_label(letter));
+        }
+    }
+    let drives_cache = MOUNTED_DRIVES_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = drives_cache.lock() {
+        *guard = Some(fresh_drives);
+    }
+    let labels_cache = DRIVE_LABEL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = labels_cache.lock() {
+        *guard = fresh_labels;
+    }
+}
+
+/// Returns every mounted drive root currently accessible (e.g. `C:\`, `E:\`, `H:\`, ... on Windows).
+pub fn mounted_drives() -> Vec<PathBuf> {
+    let cache = MOUNTED_DRIVES_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
+    let probed = probe_mounted_drives();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(probed.clone());
+    }
+    probed
 }
 
 /// Discovers every user/storage root across the device (all drives C..Z + user profile + custom folders)
@@ -731,32 +905,74 @@ pub fn find_sidecar(video: &Path) -> Option<PathBuf> {
     })
 }
 
-fn scan_root_dir(dir: &Path, depth: u32, show_hidden: bool, limit: usize) -> Vec<ScanEntry> {
-    fn walk(
-        dir: &Path,
-        depth: u32,
+fn dir_visit_key(dir: &Path) -> String {
+    let s = dir.to_string_lossy();
+    let trimmed = s.trim_end_matches(['\\', '/']);
+    let norm = if trimmed.is_empty() {
+        s.as_ref()
+    } else if trimmed.len() == 2 && trimmed.ends_with(':') {
+        // Keep drive root distinct (e.g. "c:\\")
+        return format!("{}:\\", trimmed.chars().next().unwrap_or('C').to_ascii_lowercase());
+    } else {
+        trimmed
+    };
+    if cfg!(windows) {
+        norm.to_lowercase()
+    } else {
+        norm.to_string()
+    }
+}
+
+fn scan_root_dir_streaming(
+    dir: &Path,
+    depth: u32,
+    show_hidden: bool,
+    limit: usize,
+    visited_dirs: &Arc<Mutex<HashSet<String>>>,
+    tx: &std::sync::mpsc::Sender<Vec<ScanEntry>>,
+) -> bool {
+    struct Ctx<'a> {
         show_hidden: bool,
         limit: usize,
-        out: &mut Vec<ScanEntry>,
-        seen: &mut std::collections::HashSet<PathBuf>,
-    ) {
-        if out.len() >= limit {
+        total: usize,
+        batch: Vec<ScanEntry>,
+        seen_files: std::collections::HashSet<PathBuf>,
+        visited_dirs: &'a Arc<Mutex<HashSet<String>>>,
+        tx: &'a std::sync::mpsc::Sender<Vec<ScanEntry>>,
+        disconnected: bool,
+    }
+    fn flush(ctx: &mut Ctx<'_>) {
+        if !ctx.batch.is_empty() && !ctx.disconnected {
+            let chunk = std::mem::take(&mut ctx.batch);
+            if ctx.tx.send(chunk).is_err() {
+                ctx.disconnected = true;
+            }
+        }
+    }
+    fn walk(dir: &Path, depth: u32, ctx: &mut Ctx<'_>) {
+        if ctx.disconnected || ctx.total >= ctx.limit {
             return;
+        }
+        let key = dir_visit_key(dir);
+        if let Ok(mut guard) = ctx.visited_dirs.lock() {
+            if !guard.insert(key) {
+                return;
+            }
         }
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut entries: Vec<_> = rd.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         let names: Vec<String> = entries.iter().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
-        if !show_hidden && names.iter().any(|n| n == ".nomedia") {
+        if !ctx.show_hidden && names.iter().any(|n| n == ".nomedia") {
             return;
         }
         for e in &entries {
-            if out.len() >= limit {
+            if ctx.disconnected || ctx.total >= ctx.limit {
                 return;
             }
             let name = e.file_name().to_string_lossy().to_string();
             let lower = name.to_lowercase();
-            if (!show_hidden && name.starts_with('.')) || name.starts_with('$') {
+            if (!ctx.show_hidden && name.starts_with('.')) || name.starts_with('$') {
                 continue;
             }
             let Ok(ft) = e.file_type() else { continue };
@@ -766,45 +982,70 @@ fn scan_root_dir(dir: &Path, depth: u32, show_hidden: bool, limit: usize) -> Vec
             let p = e.path();
             if ft.is_dir() {
                 if depth > 0 && !is_ignored_dir(&lower) {
-                    walk(&p, depth - 1, show_hidden, limit, out, seen);
+                    walk(&p, depth - 1, ctx);
                 }
-            } else if is_video(&p) && seen.insert(p.clone()) {
+            } else if is_video(&p) && ctx.seen_files.insert(p.clone()) {
                 let meta = e.metadata().ok();
                 let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
                 let has_subs = names.iter().any(|n| {
                     n.starts_with(&format!("{stem}.")) && SUB_EXTS.iter().any(|x| n.ends_with(&format!(".{x}")))
                 });
-                out.push(ScanEntry {
+                ctx.batch.push(ScanEntry {
                     path: p,
                     size: meta.as_ref().map_or(0, |m| m.len()),
                     modified: meta.and_then(|m| m.modified().ok()).unwrap_or(SystemTime::UNIX_EPOCH),
                     has_subs,
                 });
+                ctx.total += 1;
+                if ctx.batch.len() >= 64 {
+                    flush(ctx);
+                }
             }
         }
     }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    walk(dir, depth, show_hidden, limit, &mut out, &mut seen);
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    out
+    let mut ctx = Ctx {
+        show_hidden,
+        limit,
+        total: 0,
+        batch: Vec::with_capacity(64),
+        seen_files: std::collections::HashSet::new(),
+        visited_dirs,
+        tx,
+        disconnected: false,
+    };
+    walk(dir, depth, &mut ctx);
+    flush(&mut ctx);
+    !ctx.disconnected
 }
 
-/// Scans all roots in parallel (one worker thread per root) and streams batches back as each drive finishes.
+/// Scans all roots with a bounded worker pool, deduplicating overlapping directories
+/// and streaming batches back smoothly without thrashing the disk.
 pub fn scan_folders_streaming(
     folders: &[PathBuf],
     entire_device: bool,
     show_hidden: bool,
     tx: std::sync::mpsc::Sender<Vec<ScanEntry>>,
 ) {
+    use std::collections::{HashSet, VecDeque};
     let roots = if entire_device { device_scan_roots(folders) } else { folders.to_vec() };
-    let mut handles = Vec::new();
-    for root in roots {
-        let root_tx = tx.clone();
+    if roots.is_empty() {
+        return;
+    }
+    let queue = Arc::new(Mutex::new(VecDeque::from(roots)));
+    let visited_dirs = Arc::new(Mutex::new(HashSet::new()));
+    let worker_count = queue.lock().map(|q| q.len().clamp(1, 4)).unwrap_or(1);
+    let mut handles = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        let q = Arc::clone(&queue);
+        let visited = Arc::clone(&visited_dirs);
+        let worker_tx = tx.clone();
         handles.push(std::thread::spawn(move || {
-            let found = scan_root_dir(&root, 10, show_hidden, 4000);
-            if !found.is_empty() {
-                let _ = root_tx.send(found);
+            loop {
+                let next_root = q.lock().ok().and_then(|mut g| g.pop_front());
+                let Some(root) = next_root else { break };
+                if !scan_root_dir_streaming(&root, 10, show_hidden, 4000, &visited, &worker_tx) {
+                    break;
+                }
             }
         }));
     }
@@ -898,5 +1139,65 @@ mod tests {
         let crumbs = explorer_breadcrumbs(p);
         assert!(crumbs.iter().any(|(label, _)| label == "Movies"));
         assert!(crumbs.iter().any(|(label, _)| label == "SciFi"));
+        let disp = drive_display_name(&root);
+        assert!(disp.ends_with("(E:)"), "unexpected drive display name: {disp}");
+    }
+
+    #[test]
+    fn streaming_scanner_deduplicates_nested_roots() {
+        let base = std::env::temp_dir().join(format!("playx-nested-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sub = base.join("Sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("clip.mp4"), b"v").unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        scan_folders_streaming(&[sub.clone(), base.clone()], false, false, tx);
+        let all: Vec<ScanEntry> = rx.into_iter().flatten().collect();
+        assert_eq!(all.len(), 1, "nested root must not emit duplicate scan entries");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn audio_filters_cover_speed_eq_routing_and_dsp_modes() {
+        let mut p = AudioParams {
+            source: "clip.mp4".into(),
+            start: 0.0,
+            pad: 0.25,
+            speed: 0.25,
+            track: 0,
+            eq: Some([4.0, 0.0, -3.0, 2.5, 5.0]),
+            bass: 0.5,
+            night: true,
+            fade_in: true,
+            dialogue: true,
+            spatial: true,
+            mono: false,
+            reverse_stereo: true,
+            reverb: 4,
+            normalize: true,
+            user_agent: None,
+        };
+        let f = audio_filters(&p);
+        assert!(f.contains("pan=stereo|c0=c1|c1=c0"));
+        assert!(f.contains("adelay=delays=250:all=1"));
+        assert!(f.contains("atempo=0.5,atempo=0.5000"));
+        assert!(f.contains("equalizer=f=60:t=o:w=1.2:g=4.0"));
+        assert!(f.contains("bass=g=6.0:f=110"));
+        assert!(f.contains("highpass=f=90"));
+        assert!(f.contains("extrastereo=m=1.8"));
+        assert!(f.contains("aecho=0.8:0.9:55|95:0.32|0.22"));
+        assert!(f.contains("acompressor="));
+        assert!(f.contains("dynaudnorm="));
+        assert!(f.contains("afade=t=in"));
+
+        // Mono collapses channels and suppresses spatial widening.
+        p.mono = true;
+        p.speed = 4.0;
+        let f_mono = audio_filters(&p);
+        assert!(f_mono.contains("pan=mono|c0=0.5*c0+0.5*c1"));
+        assert!(!f_mono.contains("extrastereo"));
+        assert!(f_mono.contains("atempo=2.0,atempo=2.0000"));
     }
 }

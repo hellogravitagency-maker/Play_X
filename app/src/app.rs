@@ -5,12 +5,14 @@ use crate::home_ui::{folder_row, media_row};
 use crate::jam::{DesktopJamController, JamCmd, JamControlMode, JamEvent};
 use crate::mechanics::{self as m, bits, Direction, TapZone};
 use crate::media::{self, AudioOut, AudioParams, MediaInfo, ScanEntry, Tools, VideoDecoder, VideoFrame, VideoParams};
-use crate::settings::{Bookmark, HomeViewTab, LoopMode, Settings, SortMode, ThemeMode};
+use crate::settings::{Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SortMode, ThemeMode};
+use crate::shoot::ShootController;
 use crate::subtitles::{self, Cue};
 use crate::ui_kit::{self as k, Icon};
+use crate::update::{self, UpdateEvent, WindowsUpdateInfo};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, ColorImage, CursorIcon, FontId, Id, Key, Layout, Margin, Pos2, Rect,
-    RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, ViewportCommand,
+    self, pos2, vec2, Align, Align2, Color32, ColorImage, CursorIcon, FontId, Id, Key, Layout, Margin, Mesh, Pos2,
+    Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -19,6 +21,310 @@ use std::time::{Duration, Instant, SystemTime};
 
 const fn ms(v: u64) -> Duration {
     Duration::from_millis(v)
+}
+
+const AMBIENT_ZONES: usize = 16;
+const AMBIENT_SEGMENTS: usize = 64;
+const AMBIENT_RINGS: usize = 6;
+
+fn enhance_ambient_rgb(rgb: [f32; 3]) -> [f32; 3] {
+    let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    [
+        (luma + (rgb[0] - luma) * 1.38).clamp(0.0, 255.0),
+        (luma + (rgb[1] - luma) * 1.38).clamp(0.0, 255.0),
+        (luma + (rgb[2] - luma) * 1.38).clamp(0.0, 255.0),
+    ]
+}
+
+fn sample_ambient_frame(w: usize, h: usize, rgba: &[u8]) -> ([[f32; 3]; AMBIENT_ZONES], [f32; 3]) {
+    let fallback = [18.0, 18.0, 20.0];
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return ([fallback; AMBIENT_ZONES], fallback);
+    }
+    let (nx, ny) = (16usize, 12usize);
+    let mut zone_sum = [[0.0_f32; 3]; AMBIENT_ZONES];
+    let mut zone_w = [0.0_f32; AMBIENT_ZONES];
+    let mut core_sum = [0.0_f32; 3];
+    let mut core_w = 0.0_f32;
+
+    for iy in 0..ny {
+        let v = (iy as f32 + 0.5) / ny as f32;
+        let py = ((v * h as f32) as usize).min(h - 1);
+        for ix in 0..nx {
+            let u = (ix as f32 + 0.5) / nx as f32;
+            let px = ((u * w as f32) as usize).min(w - 1);
+            let idx = (py * w + px) * 4;
+            let rgb = [rgba[idx] as f32, rgba[idx + 1] as f32, rgba[idx + 2] as f32];
+            // Down-weight pitch-black baked-in letterbox/pillarbox pixels so movie content
+            // drives the ambient color even when black bars are encoded into the video.
+            let max_c = rgb[0].max(rgb[1]).max(rgb[2]);
+            let content_w = if max_c < 14.0 { 0.06 } else { 1.0 };
+
+            core_sum[0] += rgb[0] * content_w;
+            core_sum[1] += rgb[1] * content_w;
+            core_sum[2] += rgb[2] * content_w;
+            core_w += content_w;
+
+            let dx = u - 0.5;
+            let dy = v - 0.5;
+            let r_edge = (dx.abs() * 2.0).max(dy.abs() * 2.0).clamp(0.0, 1.0);
+            let edge_w = (0.18 + 0.82 * r_edge * r_edge) * content_w;
+            let theta = dy.atan2(dx).rem_euclid(std::f32::consts::TAU);
+            let pos = (theta / std::f32::consts::TAU) * AMBIENT_ZONES as f32;
+            let z0 = (pos.floor() as usize) % AMBIENT_ZONES;
+            let z1 = (z0 + 1) % AMBIENT_ZONES;
+            let frac = pos - pos.floor();
+
+            for c in 0..3 {
+                zone_sum[z0][c] += rgb[c] * edge_w * (1.0 - frac);
+                zone_sum[z1][c] += rgb[c] * edge_w * frac;
+            }
+            zone_w[z0] += edge_w * (1.0 - frac);
+            zone_w[z1] += edge_w * frac;
+        }
+    }
+
+    let core_avg = if core_w > 0.001 {
+        enhance_ambient_rgb([core_sum[0] / core_w, core_sum[1] / core_w, core_sum[2] / core_w])
+    } else {
+        fallback
+    };
+
+    let mut zones = [core_avg; AMBIENT_ZONES];
+    for z in 0..AMBIENT_ZONES {
+        if zone_w[z] > 0.001 {
+            zones[z] = enhance_ambient_rgb([
+                zone_sum[z][0] / zone_w[z],
+                zone_sum[z][1] / zone_w[z],
+                zone_sum[z][2] / zone_w[z],
+            ]);
+        }
+    }
+    (zones, core_avg)
+}
+
+fn demo_ambient_targets(pos: f64) -> ([[f32; 3]; AMBIENT_ZONES], [f32; 3]) {
+    let mut zones = [[24.0_f32; 3]; AMBIENT_ZONES];
+    let mut core = [0.0_f32; 3];
+    for i in 0..AMBIENT_ZONES {
+        let angle = (i as f32 / AMBIENT_ZONES as f32) * std::f32::consts::TAU;
+        let wave = (pos as f32 * 0.45 + angle).sin() * 0.5 + 0.5;
+        let shimmer = (pos as f32 * 0.22 - angle * 2.0).cos() * 0.5 + 0.5;
+        let base = 24.0 + 18.0 * wave;
+        zones[i] = [base + 4.0 * shimmer, base + 3.0 * wave, base + 7.0 * shimmer];
+        for c in 0..3 {
+            core[c] += zones[i][c] / AMBIENT_ZONES as f32;
+        }
+    }
+    (zones, core)
+}
+
+fn sample_ambient_perimeter(zones: &[[f32; 3]; AMBIENT_ZONES], theta: f32) -> [f32; 3] {
+    let pos = (theta.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU) * AMBIENT_ZONES as f32;
+    let z0 = (pos.floor() as usize) % AMBIENT_ZONES;
+    let z1 = (z0 + 1) % AMBIENT_ZONES;
+    let frac = pos - pos.floor();
+    let w = 0.5 - 0.5 * (frac * std::f32::consts::PI).cos();
+    [
+        zones[z0][0] * (1.0 - w) + zones[z1][0] * w,
+        zones[z0][1] * (1.0 - w) + zones[z1][1] * w,
+        zones[z0][2] * (1.0 - w) + zones[z1][2] * w,
+    ]
+}
+
+fn build_ambient_fog_mesh(canvas: Rect, video: Rect, zones: &[[f32; 3]; AMBIENT_ZONES], core: [f32; 3]) -> Mesh {
+    let mut mesh = Mesh::default();
+    let hw = video.width() * 0.5;
+    let hh = video.height() * 0.5;
+    if hw < 1.0 || hh < 1.0 {
+        return mesh;
+    }
+    let center = video.center();
+    let spread = (canvas.width().max(canvas.height()) * 0.28).clamp(150.0, 340.0);
+    const T_STOPS: [f32; AMBIENT_RINGS] = [0.0, 0.14, 0.30, 0.50, 0.74, 1.0];
+    let per_quad = AMBIENT_SEGMENTS / 4;
+    let arc_steps = per_quad / 2;
+    let edge_steps = per_quad - arc_steps;
+
+    for t in T_STOPS {
+        let d = 2.0 + spread * t;
+        let bx = hw + d;
+        let by = hh + d;
+        let cr = (2.0 + (d - 2.0) * 1.65).min(bx.min(by));
+        let ex = (bx - cr).max(0.0);
+        let ey = (by - cr).max(0.0);
+        let bow_x = d * 0.14 * (ex / bx).clamp(0.0, 1.0);
+        let bow_y = d * 0.14 * (ey / by).clamp(0.0, 1.0);
+
+        let falloff = (t * std::f32::consts::FRAC_PI_2).cos().powi(3);
+        let alpha = (falloff * 112.0).round().clamp(0.0, 255.0) as u8;
+        let core_blend = (t * 0.65).min(0.65);
+
+        let mut push_pt = |ox: f32, oy: f32| {
+            let theta = oy.atan2(ox);
+            let edge_rgb = sample_ambient_perimeter(zones, theta);
+            let r = (edge_rgb[0] * (1.0 - core_blend) + core[0] * core_blend).round().clamp(0.0, 255.0) as u8;
+            let g = (edge_rgb[1] * (1.0 - core_blend) + core[1] * core_blend).round().clamp(0.0, 255.0) as u8;
+            let b = (edge_rgb[2] * (1.0 - core_blend) + core[2] * core_blend).round().clamp(0.0, 255.0) as u8;
+            mesh.colored_vertex(pos2(center.x + ox, center.y + oy), Color32::from_rgba_unmultiplied(r, g, b, alpha));
+        };
+
+        for q in 0..4 {
+            let base_a = q as f32 * std::f32::consts::FRAC_PI_2;
+            let (cx_q, cy_q) = match q {
+                0 => (ex, ey),
+                1 => (-ex, ey),
+                2 => (-ex, -ey),
+                _ => (ex, -ey),
+            };
+            for step in 0..arc_steps {
+                let a = base_a + (step as f32 / arc_steps as f32) * std::f32::consts::FRAC_PI_2;
+                push_pt(cx_q + cr * a.cos(), cy_q + cr * a.sin());
+            }
+            for step in 0..edge_steps {
+                let s = step as f32 / edge_steps as f32;
+                let curve = (s * std::f32::consts::PI).sin();
+                match q {
+                    0 => push_pt(ex * (1.0 - 2.0 * s), by + bow_x * curve),
+                    1 => push_pt(-bx - bow_y * curve, ey * (1.0 - 2.0 * s)),
+                    2 => push_pt(-ex * (1.0 - 2.0 * s), -by - bow_x * curve),
+                    _ => push_pt(bx + bow_y * curve, -ey * (1.0 - 2.0 * s)),
+                }
+            }
+        }
+    }
+
+    for r in 0..(AMBIENT_RINGS - 1) {
+        let base0 = r * AMBIENT_SEGMENTS;
+        let base1 = (r + 1) * AMBIENT_SEGMENTS;
+        for i in 0..AMBIENT_SEGMENTS {
+            let next = (i + 1) % AMBIENT_SEGMENTS;
+            let a = (base0 + i) as u32;
+            let b = (base0 + next) as u32;
+            let c = (base1 + next) as u32;
+            let d = (base1 + i) as u32;
+            mesh.add_triangle(a, b, c);
+            mesh.add_triangle(a, c, d);
+        }
+    }
+    mesh
+}
+
+/// Builds a subtle inward screen-edge ambient bloom along any side of `canvas` where the video
+/// reaches or nearly reaches the viewport edge (so 16:9, fullscreen, Fill, Stretch, and zoomed
+/// videos still show continuous ambient edge lighting).
+fn build_ambient_rim_mesh(canvas: Rect, video: Rect, zones: &[[f32; 3]; AMBIENT_ZONES], core: [f32; 3]) -> Mesh {
+    let mut mesh = Mesh::default();
+    if canvas.width() < 8.0 || canvas.height() < 8.0 || video.width() < 2.0 || video.height() < 2.0 {
+        return mesh;
+    }
+    let m_left = (video.left() - canvas.left()).max(0.0);
+    let m_right = (canvas.right() - video.right()).max(0.0);
+    let m_top = (video.top() - canvas.top()).max(0.0);
+    let m_bottom = (canvas.bottom() - video.bottom()).max(0.0);
+    const RIM_MARGIN_CUTOFF: f32 = 48.0;
+    if m_left >= RIM_MARGIN_CUTOFF
+        && m_right >= RIM_MARGIN_CUTOFF
+        && m_top >= RIM_MARGIN_CUTOFF
+        && m_bottom >= RIM_MARGIN_CUTOFF
+    {
+        return mesh;
+    }
+
+    let hw_c = canvas.width() * 0.5;
+    let hh_c = canvas.height() * 0.5;
+    let center = canvas.center();
+    let rim_depth = (canvas.width().min(canvas.height()) * 0.14).clamp(40.0, 108.0).min(hw_c.min(hh_c) * 0.45);
+    const RIM_STOPS: [f32; 4] = [0.0, 0.30, 0.65, 1.0];
+    let per_edge = AMBIENT_SEGMENTS / 4;
+
+    for t in RIM_STOPS {
+        let d = rim_depth * t;
+        let hw = (hw_c - d).max(1.0);
+        let hh = (hh_c - d).max(1.0);
+        let falloff = (1.0 - t).powf(2.4);
+
+        let mut push_pt = |ox: f32, oy: f32| {
+            let theta = oy.atan2(ox);
+            let ux = theta.cos();
+            let uy = theta.sin();
+            let mx = if ux >= 0.0 { m_right } else { m_left };
+            let my = if uy >= 0.0 { m_bottom } else { m_top };
+            let dir_margin = mx * ux * ux + my * uy * uy;
+            let rim_strength = (1.0 - dir_margin / RIM_MARGIN_CUTOFF).clamp(0.0, 1.0);
+            let alpha = (56.0 * rim_strength * falloff).round().clamp(0.0, 255.0) as u8;
+            if alpha == 0 {
+                mesh.colored_vertex(pos2(center.x + ox, center.y + oy), Color32::TRANSPARENT);
+            } else {
+                let edge_rgb = sample_ambient_perimeter(zones, theta);
+                let r = (edge_rgb[0] * 0.78 + core[0] * 0.22).round().clamp(0.0, 255.0) as u8;
+                let g = (edge_rgb[1] * 0.78 + core[1] * 0.22).round().clamp(0.0, 255.0) as u8;
+                let b = (edge_rgb[2] * 0.78 + core[2] * 0.22).round().clamp(0.0, 255.0) as u8;
+                mesh.colored_vertex(pos2(center.x + ox, center.y + oy), Color32::from_rgba_unmultiplied(r, g, b, alpha));
+            }
+        };
+
+        for step in 0..per_edge {
+            let s = step as f32 / per_edge as f32;
+            push_pt(-hw + 2.0 * hw * s, -hh);
+        }
+        for step in 0..per_edge {
+            let s = step as f32 / per_edge as f32;
+            push_pt(hw, -hh + 2.0 * hh * s);
+        }
+        for step in 0..per_edge {
+            let s = step as f32 / per_edge as f32;
+            push_pt(hw - 2.0 * hw * s, hh);
+        }
+        for step in 0..per_edge {
+            let s = step as f32 / per_edge as f32;
+            push_pt(-hw, hh - 2.0 * hh * s);
+        }
+    }
+
+    for r in 0..(RIM_STOPS.len() - 1) {
+        let base0 = r * AMBIENT_SEGMENTS;
+        let base1 = (r + 1) * AMBIENT_SEGMENTS;
+        for i in 0..AMBIENT_SEGMENTS {
+            let next = (i + 1) % AMBIENT_SEGMENTS;
+            let a = (base0 + i) as u32;
+            let b = (base0 + next) as u32;
+            let c = (base1 + next) as u32;
+            let d = (base1 + i) as u32;
+            mesh.add_triangle(a, b, c);
+            mesh.add_triangle(a, c, d);
+        }
+    }
+    mesh
+}
+
+/// Computes the multiplicative stage tint combining screen brightness and the warm eye-comfort
+/// blue-light filter. Multiplicative filtering keeps pure black letterboxes and dark shadows
+/// pitch black instead of washing them out with an orange haze.
+pub(crate) fn eye_comfort_tint(brightness: f32, night_enabled: bool, strength: f32) -> Color32 {
+    let b = brightness.clamp(0.0, 1.0);
+    let (r_scale, g_scale, b_scale) = if night_enabled {
+        let s = strength.clamp(0.05, 0.65);
+        (1.0_f32, (1.0 - 0.46 * s).clamp(0.55, 1.0), (1.0 - 1.15 * s).clamp(0.18, 1.0))
+    } else {
+        (1.0, 1.0, 1.0)
+    };
+    Color32::from_rgb(
+        (255.0 * b * r_scale).round().clamp(0.0, 255.0) as u8,
+        (255.0 * b * g_scale).round().clamp(0.0, 255.0) as u8,
+        (255.0 * b * b_scale).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+/// Multiplies a premultiplied `Color32` by `tint` while preserving its alpha channel.
+pub(crate) fn multiply_color(c: Color32, tint: Color32) -> Color32 {
+    if tint == Color32::WHITE {
+        return c;
+    }
+    let [r, g, b, a] = c.to_array();
+    let [tr, tg, tb, _] = tint.to_array();
+    let mul = |v: u8, t: u8| -> u8 { ((v as u16 * t as u16 + 127) / 255) as u8 };
+    Color32::from_rgba_premultiplied(mul(r, tr), mul(g, tg), mul(b, tb), a)
 }
 
 /// Playback position clock: advances at `rate` while running.
@@ -55,14 +361,41 @@ impl Clock {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Sheet {
-    Speed,
+    Play,
     Audio,
     Subtitles,
+    More,
     Jam,
-    Settings,
-    Info,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum SettingsPage {
+    #[default]
+    Overview,
+    Appearance,
+    Playback,
+    AudioSubs,
+    Gestures,
+    Storage,
+    Privacy,
+    About,
+}
+
+impl SettingsPage {
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            SettingsPage::Overview => "Settings",
+            SettingsPage::Appearance => "Appearance",
+            SettingsPage::Playback => "Playback & Decoder",
+            SettingsPage::AudioSubs => "Audio & Subtitles",
+            SettingsPage::Gestures => "Gestures",
+            SettingsPage::Storage => "Library & Storage",
+            SettingsPage::Privacy => "Watch Together",
+            SettingsPage::About => "About GX Player",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -148,7 +481,7 @@ struct Gesture {
     last_step_x: f32,
 }
 
-struct Osd {
+pub(crate) struct Osd {
     icon: Icon,
     title: String,
     value: String,
@@ -200,7 +533,6 @@ pub(crate) struct DriveSummary {
     pub(crate) folder_count: usize,
     pub(crate) video_count: usize,
     pub(crate) total_size: u64,
-    pub(crate) latest_modified: SystemTime,
     pub(crate) has_new: bool,
 }
 
@@ -230,7 +562,11 @@ pub struct PlayerApp {
     pub(crate) folder_filter: Option<PathBuf>,
     pub(crate) explorer_dir: Option<PathBuf>,
     pub(crate) drive_filter: Option<PathBuf>,
+    pub(crate) home_category: LibraryCategory,
+    pub(crate) settings_page: SettingsPage,
     pub(crate) show_sort_menu: bool,
+    pub(crate) show_actions_menu: bool,
+    pub(crate) show_search: bool,
     pub(crate) flat_limit: usize,
     pub(crate) search: String,
     pub(crate) url: String,
@@ -276,39 +612,48 @@ pub struct PlayerApp {
     sub_area_top: Option<f32>,
     src_size: Vec2,
     last_live_seek: Instant,
-    ambient: [f32; 3],
-    ambient_target: [f32; 3],
+    ambient_zones: [[f32; 3]; AMBIENT_ZONES],
+    ambient_targets: [[f32; 3]; AMBIENT_ZONES],
+    ambient_core: [f32; 3],
+    ambient_core_target: [f32; 3],
     last_sheet: Sheet,
     fade_next_start: bool,
-    preview_tx: Option<Sender<(String, u64)>>,
+    pub(crate) preview_tx: Option<Sender<(String, u64)>>,
     preview_rx: Receiver<(String, u64, ColorImage)>,
     previews: std::collections::HashMap<u64, TextureHandle>,
     preview_source: String,
     preview_asked: Option<u64>,
     lib_shown_at: Instant,
     pub(crate) hud_visible: bool,
-    pub(crate) show_quick_tools: bool,
-    pub(crate) settings_tab: u8,
+    pub(crate) show_speed_picker: bool,
     pub(crate) last_activity: Instant,
     pub(crate) locked: bool,
     pub(crate) sheet: Option<Sheet>,
-    osd: Option<Osd>,
+    pub(crate) osd: Option<Osd>,
+    pub(crate) volume_hud_at: Option<Instant>,
+    pub(crate) brightness_hud_at: Option<Instant>,
     toast: Option<(String, Instant)>,
     gesture: Gesture,
     pending_tap: Option<Instant>,
     tap_double_done: bool,
     tap_seek: Option<TapSeek>,
     scrub: Option<f64>,
-    show_remaining: bool,
     fullscreen: bool,
-    mini: bool,
+    fullscreen_changed_at: Option<Instant>,
+    pub(crate) mini: bool,
     normal_size: Option<Vec2>,
     pub(crate) sleep_until: Option<Instant>,
     pub(crate) sleep_minutes: u32,
     pub(crate) sleep_finish_pending: bool,
     last_resume_save: Instant,
     boost_hint_shown: bool,
-    // screenshots
+    // screenshots / showcase / shoot
+    pub(crate) showcase: bool,
+    pub(crate) shoot: Option<ShootController>,
+    pub(crate) shoot_cursor: Option<Pos2>,
+    pub(crate) shoot_hover_t: Option<f64>,
+    pub(crate) shoot_scrubber_rect: Option<Rect>,
+    pub(crate) shoot_inspector_scroll_bottom: bool,
     shot_path: Option<PathBuf>,
     frame_count: u32,
     shot_sent: bool,
@@ -316,6 +661,21 @@ pub struct PlayerApp {
     // GX Jam (Phase 6 & 7)
     pub(crate) jam: DesktopJamController,
     pub(crate) show_home_jam_sheet: bool,
+    pub(crate) show_player_jam_popup: bool,
+    // GitHub OTA Updates
+    pub(crate) update_rx: Option<Receiver<UpdateEvent>>,
+    pub(crate) update_checking: bool,
+    pub(crate) update_downloading: bool,
+    pub(crate) update_progress: f32,
+    pub(crate) update_status: Option<String>,
+    pub(crate) update_error: Option<String>,
+    pub(crate) update_available: Option<WindowsUpdateInfo>,
+    pub(crate) current_release: WindowsUpdateInfo,
+    pub(crate) show_update_dialog: bool,
+    pub(crate) show_current_update: bool,
+    // Windows Explorer File Icons & Associations
+    pub(crate) win_assoc_status: crate::win_assoc::AssocStatus,
+    pub(crate) win_assoc_note: Option<String>,
 }
 
 fn spawn_worker(tools: Tools, results: Sender<WorkResult>, ctx: egui::Context) -> Sender<PathBuf> {
@@ -359,56 +719,35 @@ fn spawn_preview_worker(tools: Tools, results: Sender<(String, u64, ColorImage)>
 }
 
 impl PlayerApp {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        shot_path: Option<PathBuf>,
-        open: Option<PathBuf>,
-        demo_mode: bool,
-        initial_sheet: Option<String>,
-        initial_theme: Option<ThemeMode>,
-    ) -> Self {
-        let system_dark = cc.egui_ctx.style().visuals.dark_mode;
-        k::setup_style(&cc.egui_ctx);
-        let mut s = Settings::load();
-        if let Some(tm) = initial_theme {
-            s.theme_mode = tm;
-        }
-        let init_dark = match s.theme_mode {
-            ThemeMode::White => false,
-            ThemeMode::Dark => true,
-            ThemeMode::System => system_dark,
-        };
-        k::apply_theme(&cc.egui_ctx, init_dark);
-        let tools = media::find_tools();
-        let mut audio = AudioOut::new();
-        if let Some(a) = &mut audio {
-            a.set_volume(s.volume_pct / 100.0);
-        }
-        let (res_tx, work_rx) = mpsc::channel();
-        let work_tx = if shot_path.is_none() {
-            tools.clone().map(|t| spawn_worker(t, res_tx, cc.egui_ctx.clone()))
-        } else {
-            None
-        };
-        let (prev_res_tx, preview_rx) = mpsc::channel();
-        let preview_tx = tools.clone().map(|t| spawn_preview_worker(t, prev_res_tx, cc.egui_ctx.clone()));
+    #[cfg(test)]
+    pub(crate) fn new_for_test(ctx: &egui::Context) -> Self {
+        k::setup_style(ctx);
+        k::apply_theme(ctx, true);
+        let (_, work_rx) = mpsc::channel();
+        let (_, preview_rx) = mpsc::channel();
+        let s = Settings::default();
         let fast_hold_speed = s.fast_speed;
-        let mut app = Self {
+        let jam_display_name = s.jam_display_name.clone();
+        Self {
             s,
-            system_dark,
-            tools,
-            audio,
+            system_dark: true,
+            tools: None,
+            audio: None,
             in_player: false,
             items: Vec::new(),
             scan_rx: None,
             scan_seen: HashSet::new(),
-            work_tx,
+            work_tx: None,
             work_rx,
             folders_tab: true,
             folder_filter: None,
             explorer_dir: None,
             drive_filter: None,
+            home_category: LibraryCategory::All,
+            settings_page: SettingsPage::Overview,
             show_sort_menu: false,
+            show_actions_menu: false,
+            show_search: false,
             flat_limit: 240,
             search: String::new(),
             url: String::new(),
@@ -450,9 +789,191 @@ impl PlayerApp {
             sub_area_top: None,
             src_size: vec2(demo::WIDTH, demo::HEIGHT),
             last_live_seek: Instant::now(),
-            ambient: [22.0, 22.0, 24.0],
-            ambient_target: [22.0, 22.0, 24.0],
-            last_sheet: Sheet::Settings,
+            ambient_zones: [[18.0, 18.0, 20.0]; AMBIENT_ZONES],
+            ambient_targets: [[18.0, 18.0, 20.0]; AMBIENT_ZONES],
+            ambient_core: [18.0, 18.0, 20.0],
+            ambient_core_target: [18.0, 18.0, 20.0],
+            last_sheet: Sheet::Play,
+            fade_next_start: false,
+            preview_tx: None,
+            preview_rx,
+            previews: std::collections::HashMap::new(),
+            preview_source: String::new(),
+            preview_asked: None,
+            lib_shown_at: Instant::now(),
+            hud_visible: true,
+            show_speed_picker: false,
+            last_activity: Instant::now(),
+            locked: false,
+            sheet: None,
+            osd: None,
+            volume_hud_at: None,
+            brightness_hud_at: None,
+            toast: None,
+            gesture: Gesture::default(),
+            pending_tap: None,
+            tap_double_done: false,
+            tap_seek: None,
+            scrub: None,
+            fullscreen: false,
+            fullscreen_changed_at: None,
+            mini: false,
+            normal_size: None,
+            sleep_until: None,
+            sleep_minutes: 0,
+            sleep_finish_pending: false,
+            last_resume_save: Instant::now(),
+            boost_hint_shown: false,
+            showcase: false,
+            shoot: None,
+            shoot_cursor: None,
+            shoot_hover_t: None,
+            shoot_scrubber_rect: None,
+            shoot_inspector_scroll_bottom: false,
+            shot_path: None,
+            frame_count: 0,
+            shot_sent: false,
+            snapshot_pending: false,
+            jam: {
+                let mut j = DesktopJamController::new();
+                if !jam_display_name.trim().is_empty() {
+                    j.display_name_input = jam_display_name.clone();
+                }
+                j
+            },
+            show_home_jam_sheet: false,
+            show_player_jam_popup: false,
+            update_rx: None,
+            update_checking: false,
+            update_downloading: false,
+            update_progress: 0.0,
+            update_status: None,
+            update_error: None,
+            update_available: None,
+            current_release: update::bundled_current_release(),
+            show_update_dialog: false,
+            show_current_update: false,
+            win_assoc_status: crate::win_assoc::AssocStatus::default(),
+            win_assoc_note: None,
+        }
+    }
+
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        shot_path: Option<PathBuf>,
+        shoot_out: Option<PathBuf>,
+        open: Option<PathBuf>,
+        demo_mode: bool,
+        showcase: bool,
+        initial_sheet: Option<String>,
+        initial_theme: Option<ThemeMode>,
+    ) -> Self {
+        let system_dark = cc.egui_ctx.style().visuals.dark_mode;
+        k::setup_style(&cc.egui_ctx);
+        let mut s = Settings::load();
+        if let Some(tm) = initial_theme {
+            s.theme_mode = tm;
+        }
+        let init_dark = match s.theme_mode {
+            ThemeMode::White => false,
+            ThemeMode::Dark => true,
+            ThemeMode::System => system_dark,
+        };
+        k::apply_theme(&cc.egui_ctx, init_dark);
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(handle) = cc.window_handle() {
+                if let RawWindowHandle::Win32(h) = handle.as_raw() {
+                    crate::win_frame::install(h.hwnd.get(), init_dark);
+                }
+            }
+        }
+        let tools = media::find_tools();
+        let shoot = shoot_out.and_then(|out_mp4| {
+            let ff = tools.as_ref().map_or_else(|| PathBuf::from("ffmpeg"), |t| t.ffmpeg.clone());
+            Some(ShootController::new(out_mp4, ff))
+        });
+        let mut audio = if shoot.is_some() { None } else { AudioOut::new() };
+        if let Some(a) = &mut audio {
+            a.set_volume(s.volume_pct / 100.0);
+        }
+        let (res_tx, work_rx) = mpsc::channel();
+        let work_tx = if shot_path.is_none() {
+            tools.clone().map(|t| spawn_worker(t, res_tx, cc.egui_ctx.clone()))
+        } else {
+            None
+        };
+        let (prev_res_tx, preview_rx) = mpsc::channel();
+        let preview_tx = tools.clone().map(|t| spawn_preview_worker(t, prev_res_tx, cc.egui_ctx.clone()));
+        let fast_hold_speed = s.fast_speed;
+        let jam_display_name = s.jam_display_name.clone();
+        let mut app = Self {
+            s,
+            system_dark,
+            tools,
+            audio,
+            in_player: false,
+            items: Vec::new(),
+            scan_rx: None,
+            scan_seen: HashSet::new(),
+            work_tx,
+            work_rx,
+            folders_tab: true,
+            folder_filter: None,
+            explorer_dir: None,
+            drive_filter: None,
+            home_category: LibraryCategory::All,
+            settings_page: SettingsPage::Overview,
+            show_sort_menu: false,
+            show_actions_menu: false,
+            show_search: false,
+            flat_limit: 240,
+            search: String::new(),
+            url: String::new(),
+            show_url: false,
+            show_new_folder: false,
+            new_folder_name: String::new(),
+            current: None,
+            video: None,
+            pending: None,
+            shown: None,
+            tex: None,
+            frames_since_restart: 0,
+            video_eof: false,
+            waiting_since: None,
+            clock: Clock { rate: 1.0, ..Default::default() },
+            playing: false,
+            ended: false,
+            speed: 1.0,
+            fast_hold: false,
+            fast_hold_speed,
+            muted: false,
+            audio_track: 0,
+            audio_delay: 0.0,
+            external_audio: None,
+            video_off: false,
+            subs: Vec::new(),
+            sub_name: String::new(),
+            sub_delay: 0.0,
+            sub_speed: 1.0,
+            subs_visible: true,
+            sub_rx: None,
+            aspect: Aspect::Fit,
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+            tune: VideoTune::default(),
+            ab: (None, None),
+            canvas: Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)),
+            sub_rect: None,
+            sub_area_top: None,
+            src_size: vec2(demo::WIDTH, demo::HEIGHT),
+            last_live_seek: Instant::now(),
+            ambient_zones: [[18.0, 18.0, 20.0]; AMBIENT_ZONES],
+            ambient_targets: [[18.0, 18.0, 20.0]; AMBIENT_ZONES],
+            ambient_core: [18.0, 18.0, 20.0],
+            ambient_core_target: [18.0, 18.0, 20.0],
+            last_sheet: Sheet::Play,
             fade_next_start: false,
             preview_tx,
             preview_rx,
@@ -461,20 +982,21 @@ impl PlayerApp {
             preview_asked: None,
             lib_shown_at: Instant::now(),
             hud_visible: true,
-            show_quick_tools: false,
-            settings_tab: 0,
+            show_speed_picker: false,
             last_activity: Instant::now(),
             locked: false,
             sheet: None,
             osd: None,
+            volume_hud_at: None,
+            brightness_hud_at: None,
             toast: None,
             gesture: Gesture::default(),
             pending_tap: None,
             tap_double_done: false,
             tap_seek: None,
             scrub: None,
-            show_remaining: false,
             fullscreen: false,
+            fullscreen_changed_at: None,
             mini: false,
             normal_size: None,
             sleep_until: None,
@@ -482,14 +1004,44 @@ impl PlayerApp {
             sleep_finish_pending: false,
             last_resume_save: Instant::now(),
             boost_hint_shown: false,
+            showcase,
+            shoot,
+            shoot_cursor: None,
+            shoot_hover_t: None,
+            shoot_scrubber_rect: None,
+            shoot_inspector_scroll_bottom: false,
             shot_path,
             frame_count: 0,
             shot_sent: false,
             snapshot_pending: false,
-            jam: DesktopJamController::new(),
+            jam: {
+                let mut j = DesktopJamController::new();
+                if !jam_display_name.trim().is_empty() {
+                    j.display_name_input = jam_display_name.clone();
+                }
+                j
+            },
             show_home_jam_sheet: false,
+            show_player_jam_popup: false,
+            update_rx: None,
+            update_checking: false,
+            update_downloading: false,
+            update_progress: 0.0,
+            update_status: None,
+            update_error: None,
+            update_available: None,
+            current_release: update::bundled_current_release(),
+            show_update_dialog: false,
+            show_current_update: false,
+            win_assoc_status: crate::win_assoc::AssocStatus::default(),
+            win_assoc_note: None,
         };
         app.rescan();
+        if app.shot_path.is_none() && !app.showcase {
+            crate::win_assoc::sync_on_startup();
+            app.win_assoc_status = crate::win_assoc::query_status();
+            app.check_for_updates(false);
+        }
         if let Some(p) = open {
             app.open_path(&p);
         } else if demo_mode {
@@ -498,12 +1050,15 @@ impl PlayerApp {
         }
         if let Some(sh) = initial_sheet.as_deref() {
             app.sheet = match sh {
-                "speed" => Some(Sheet::Speed),
+                "speed" => {
+                    app.show_speed_picker = true;
+                    Some(Sheet::Play)
+                }
                 "audio" => Some(Sheet::Audio),
                 "subtitles" | "subs" => Some(Sheet::Subtitles),
-                "info" => Some(Sheet::Info),
+                "info" | "more" => Some(Sheet::More),
                 "jam" => Some(Sheet::Jam),
-                "settings" => Some(Sheet::Settings),
+                "settings" | "play" | "controls" => Some(Sheet::Play),
                 _ => None,
             };
         }
@@ -514,11 +1069,14 @@ impl PlayerApp {
 
     pub(crate) fn rescan(&mut self) {
         let folders = self.s.folders.clone();
-        let entire_device = !self.s.scan_custom_only;
+        let entire_device = !self.s.scan_custom_only && !self.showcase;
         let show_hidden = self.s.show_hidden;
         self.scan_seen.clear();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
+            if entire_device {
+                media::refresh_drive_caches();
+            }
             media::scan_folders_streaming(&folders, entire_device, show_hidden, tx);
         });
         self.scan_rx = Some(rx);
@@ -555,9 +1113,7 @@ impl PlayerApp {
                     let px = |i: &MediaItem| i.info.as_ref().map_or(0u64, |x| x.width as u64 * x.height as u64);
                     px(b).cmp(&px(a)).then_with(|| b.size.cmp(&a.size)).then_with(|| media::natural_cmp(&a.name, &b.name))
                 }
-                SortMode::DrivePath => {
-                    media::natural_cmp(&a.key, &b.key)
-                }
+                SortMode::DrivePath => media::natural_cmp(&a.key, &b.key),
                 SortMode::Count => {
                     let ca = folder_counts.get(&a.folder).copied().unwrap_or(0);
                     let cb = folder_counts.get(&b.folder).copied().unwrap_or(0);
@@ -565,36 +1121,42 @@ impl PlayerApp {
                         .then_with(|| media::natural_cmp(&a.folder.to_string_lossy(), &b.folder.to_string_lossy()))
                         .then_with(|| media::natural_cmp(&a.name, &b.name))
                 }
-            };
+            }
+            .then_with(|| media::natural_cmp(&a.key, &b.key));
             if desc { ord.reverse() } else { ord }
         });
     }
 
     fn poll_background(&mut self, ctx: &egui::Context) {
+        let was_empty = self.items.is_empty();
         let mut got_batch = false;
         let mut scan_done = false;
         if let Some(rx) = &self.scan_rx {
+            let mut existing: Option<HashMap<String, usize>> = None;
             loop {
                 match rx.try_recv() {
                     Ok(entries) => {
-                        let mut existing: HashMap<String, usize> = self
-                            .items
-                            .iter()
-                            .enumerate()
-                            .map(|(i, it)| (it.key.clone(), i))
-                            .collect();
+                        let existing_map = existing.get_or_insert_with(|| {
+                            self.items
+                                .iter()
+                                .enumerate()
+                                .map(|(i, it)| (it.key.clone(), i))
+                                .collect()
+                        });
                         for e in entries {
                             let key = e.path.to_string_lossy().to_string();
                             self.scan_seen.insert(key.clone());
-                            if let Some(&idx) = existing.get(&key) {
+                            if let Some(&idx) = existing_map.get(&key) {
                                 self.items[idx].size = e.size;
                                 self.items[idx].modified = e.modified;
                                 self.items[idx].has_subs = e.has_subs;
                             } else {
                                 let idx = self.items.len();
-                                existing.insert(key.clone(), idx);
+                                existing_map.insert(key.clone(), idx);
+                                let raw_name = e.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                                let name = if self.showcase { clean_showcase_title(&raw_name) } else { raw_name };
                                 self.items.push(MediaItem {
-                                    name: e.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+                                    name,
                                     folder: e.path.parent().map(Path::to_path_buf).unwrap_or_default(),
                                     key,
                                     path: e.path,
@@ -621,10 +1183,13 @@ impl PlayerApp {
             self.items.retain(|it| self.scan_seen.contains(&it.key));
             self.scan_rx = None;
             self.sort_items();
-            self.lib_shown_at = Instant::now();
+            ctx.request_repaint();
         } else if got_batch {
             self.sort_items();
-            self.lib_shown_at = Instant::now();
+            if was_empty && !self.items.is_empty() {
+                self.lib_shown_at = Instant::now();
+            }
+            ctx.request_repaint();
         }
         while let Ok((path, info, thumb)) = self.work_rx.try_recv() {
             if let Some(item) = self.items.iter_mut().find(|i| i.path == path) {
@@ -657,9 +1222,115 @@ impl PlayerApp {
             }
         }
         self.poll_jam(ctx);
+        self.poll_updates(ctx);
+    }
+
+    pub(crate) fn check_for_updates(&mut self, manual: bool) {
+        if self.update_checking || self.update_downloading {
+            return;
+        }
+        self.update_checking = true;
+        self.update_error = None;
+        if manual {
+            self.update_status = Some("Checking for updates…".into());
+        }
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = update::check_for_updates(update::CURRENT_VERSION);
+            let _ = tx.send(UpdateEvent::CheckDone(res));
+        });
+    }
+
+    pub(crate) fn start_update_download(&mut self) {
+        if self.update_downloading {
+            return;
+        }
+        let Some(info) = self.update_available.clone() else { return };
+        if !info.has_direct_exe {
+            if let Err(e) = update::open_release_in_browser(&info.download_url) {
+                self.update_error = Some(format!("Couldn't open release page: {e}"));
+            }
+            return;
+        }
+        self.update_downloading = true;
+        self.update_progress = 0.04;
+        self.update_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = update::download_exe_update(&info.download_url, &info.sha256, &tx);
+            let _ = tx.send(UpdateEvent::DownloadDone(res));
+        });
+    }
+
+    fn poll_updates(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.update_rx.take() else { return };
+        let mut keep = true;
+        loop {
+            match rx.try_recv() {
+                Ok(UpdateEvent::CheckDone(res)) => {
+                    self.update_checking = false;
+                    keep = false;
+                    match res {
+                        Ok(Some(info)) => {
+                            self.update_status = Some(format!("Update available: v{}", info.version_name));
+                            self.update_available = Some(info);
+                            self.show_update_dialog = true;
+                        }
+                        Ok(None) => {
+                            if self.update_status.is_some() {
+                                self.update_status = Some(format!("Up to date (v{})", update::CURRENT_VERSION));
+                                self.toast(format!("You're on the latest version (v{})", update::CURRENT_VERSION));
+                            }
+                        }
+                        Err(err) => {
+                            if self.update_status.is_some() {
+                                self.update_status = Some("Unable to check updates".into());
+                                self.toast("Unable to check updates right now".into());
+                            }
+                            self.update_error = Some(err);
+                        }
+                    }
+                }
+                Ok(UpdateEvent::DownloadProgress(p)) => {
+                    self.update_progress = p;
+                }
+                Ok(UpdateEvent::DownloadDone(res)) => {
+                    self.update_downloading = false;
+                    keep = false;
+                    match res {
+                        Ok(staged) => match update::apply_windows_update_and_relaunch(&staged) {
+                            Ok(()) => {
+                                self.show_update_dialog = false;
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                            }
+                            Err(e) => {
+                                self.update_error = Some(format!("Couldn't apply update: {e}"));
+                            }
+                        },
+                        Err(e) => {
+                            self.update_error = Some(format!("Download failed: {e}"));
+                        }
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.update_checking = false;
+                    self.update_downloading = false;
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.update_rx = Some(rx);
+            ctx.request_repaint();
+        }
     }
 
     fn poll_jam(&mut self, ctx: &egui::Context) {
+        let was_active = self.jam.snap.active;
         let events = self.jam.poll_events();
         for ev in events {
             match ev {
@@ -687,6 +1358,10 @@ impl PlayerApp {
                 JamEvent::Toast(msg) => self.toast(msg),
                 _ => {}
             }
+        }
+        if was_active && !self.jam.snap.active && (self.speed - 1.0).abs() > 0.002 {
+            self.speed = 1.0;
+            self.apply_rate(false);
         }
         if self.jam.snap.active {
             let pos_ms = (self.pos() * 1000.0) as i64;
@@ -720,11 +1395,29 @@ impl PlayerApp {
             .collect()
     }
 
+    pub(crate) fn folder_count(&self) -> usize {
+        let mut set: HashSet<&Path> = HashSet::new();
+        for it in &self.items {
+            if self.drive_filter.as_ref().is_none_or(|df| media::path_drive_root(&it.folder) == *df) {
+                set.insert(it.folder.as_path());
+            }
+        }
+        for dir in &self.s.folders {
+            if self.drive_filter.as_ref().is_none_or(|df| media::path_drive_root(dir) == *df)
+                && !set.contains(dir.as_path())
+                && dir.is_dir()
+            {
+                set.insert(dir.as_path());
+            }
+        }
+        set.len()
+    }
+
     pub(crate) fn folder_summaries(&self) -> Vec<FolderSummary> {
         let recent_cutoff = SystemTime::now()
             .checked_sub(Duration::from_secs(7 * 86_400))
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        let mut map: HashMap<PathBuf, FolderSummary> = HashMap::new();
+        let mut map: HashMap<&Path, FolderSummary> = HashMap::new();
         for it in &self.items {
             if let Some(df) = &self.drive_filter {
                 if media::path_drive_root(&it.folder) != *df {
@@ -733,7 +1426,7 @@ impl PlayerApp {
             }
             let unstarted = !self.s.resume.contains_key(&it.key);
             let is_recent = it.modified >= recent_cutoff && unstarted;
-            map.entry(it.folder.clone())
+            map.entry(it.folder.as_path())
                 .and_modify(|e| {
                     e.count += 1;
                     e.total_size = e.total_size.saturating_add(it.size);
@@ -765,26 +1458,28 @@ impl PlayerApp {
                     continue;
                 }
             }
-            if dir.is_dir() && !map.contains_key(dir) {
-                let name = dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| dir.display().to_string());
-                let modified = std::fs::metadata(dir)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(SystemTime::UNIX_EPOCH);
-                map.insert(
-                    dir.clone(),
-                    FolderSummary {
-                        path: dir.clone(),
-                        name,
-                        count: 0,
-                        total_size: 0,
-                        latest_modified: modified,
-                        has_new: false,
-                    },
-                );
+            if !map.contains_key(dir.as_path()) {
+                if let Ok(meta) = std::fs::metadata(dir) {
+                    if meta.is_dir() {
+                        let name = dir
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| dir.display().to_string());
+                        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                        map.insert(
+                            dir.as_path(),
+                            FolderSummary {
+                                path: dir.clone(),
+                                name,
+                                count: 0,
+                                total_size: 0,
+                                latest_modified: modified,
+                                has_new: false,
+                            },
+                        );
+                    }
+                }
             }
         }
         let mut out: Vec<FolderSummary> = map.into_values().collect();
@@ -797,7 +1492,9 @@ impl PlayerApp {
                 SortMode::Size | SortMode::Resolution => b.total_size.cmp(&a.total_size),
                 SortMode::Length | SortMode::Count => b.count.cmp(&a.count).then_with(|| b.total_size.cmp(&a.total_size)),
                 SortMode::DrivePath => media::natural_cmp(&a.path.to_string_lossy(), &b.path.to_string_lossy()),
-            };
+            }
+            .then_with(|| media::natural_cmp(&a.name, &b.name))
+            .then_with(|| a.path.cmp(&b.path));
             if desc { ord.reverse() } else { ord }
         });
         out
@@ -807,21 +1504,19 @@ impl PlayerApp {
         let recent_cutoff = SystemTime::now()
             .checked_sub(Duration::from_secs(7 * 86_400))
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        struct Acc {
-            folders: HashSet<PathBuf>,
+        struct Acc<'a> {
+            folders: HashSet<&'a Path>,
             video_count: usize,
             total_size: u64,
-            latest_modified: SystemTime,
             has_new: bool,
         }
-        let mut map: HashMap<PathBuf, Acc> = HashMap::new();
-        if !self.s.scan_custom_only {
+        let mut map: HashMap<PathBuf, Acc<'_>> = HashMap::new();
+        if !self.s.scan_custom_only && !self.showcase {
             for root in media::mounted_drives() {
                 map.entry(root).or_insert_with(|| Acc {
                     folders: HashSet::new(),
                     video_count: 0,
                     total_size: 0,
-                    latest_modified: SystemTime::UNIX_EPOCH,
                     has_new: false,
                 });
             }
@@ -834,15 +1529,11 @@ impl PlayerApp {
                 folders: HashSet::new(),
                 video_count: 0,
                 total_size: 0,
-                latest_modified: SystemTime::UNIX_EPOCH,
                 has_new: false,
             });
-            e.folders.insert(it.folder.clone());
+            e.folders.insert(it.folder.as_path());
             e.video_count += 1;
             e.total_size = e.total_size.saturating_add(it.size);
-            if it.modified > e.latest_modified {
-                e.latest_modified = it.modified;
-            }
             e.has_new |= is_recent;
         }
         let mut out: Vec<DriveSummary> = map
@@ -850,28 +1541,28 @@ impl PlayerApp {
             .map(|(root, acc)| {
                 let s = root.to_string_lossy();
                 let short_tag = s.trim_end_matches(['\\', '/']).to_string();
+                let (label, tag) = if self.showcase {
+                    ("Media Vault".to_string(), "4K".to_string())
+                } else {
+                    (
+                        media::drive_display_name(&root),
+                        if short_tag.is_empty() { "/".into() } else { short_tag },
+                    )
+                };
                 DriveSummary {
-                    label: media::drive_display_name(&root),
-                    short_tag: if short_tag.is_empty() { "/".into() } else { short_tag },
+                    label,
+                    short_tag: tag,
                     root,
                     folder_count: acc.folders.len(),
                     video_count: acc.video_count,
                     total_size: acc.total_size,
-                    latest_modified: acc.latest_modified,
                     has_new: acc.has_new,
                 }
             })
             .collect();
-        let desc = self.s.sort_desc;
-        let mode = self.s.sort;
+        // Keep drive locations in deterministic drive-letter order so drives never jump or shuffle while scanning.
         out.sort_by(|a, b| {
-            let ord = match mode {
-                SortMode::Date => b.latest_modified.cmp(&a.latest_modified),
-                SortMode::Size | SortMode::Resolution => b.total_size.cmp(&a.total_size),
-                SortMode::Count | SortMode::Length => b.video_count.cmp(&a.video_count),
-                SortMode::Name | SortMode::Type | SortMode::DrivePath => media::natural_cmp(&a.short_tag, &b.short_tag),
-            };
-            if desc && !matches!(mode, SortMode::DrivePath) { ord.reverse() } else { ord }
+            media::natural_cmp(&a.short_tag, &b.short_tag).then_with(|| a.root.cmp(&b.root))
         });
         out
     }
@@ -880,14 +1571,14 @@ impl PlayerApp {
         let recent_cutoff = SystemTime::now()
             .checked_sub(Duration::from_secs(7 * 86_400))
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        struct SubAcc {
-            sub_folders: HashSet<PathBuf>,
+        struct SubAcc<'a> {
+            sub_folders: HashSet<&'a Path>,
             video_count: usize,
             total_size: u64,
             latest_modified: SystemTime,
             has_new: bool,
         }
-        let mut sub_map: HashMap<PathBuf, SubAcc> = HashMap::new();
+        let mut sub_map: HashMap<PathBuf, SubAcc<'_>> = HashMap::new();
         let mut direct_videos = Vec::new();
         let q = self.search.to_lowercase();
 
@@ -916,7 +1607,7 @@ impl PlayerApp {
                             latest_modified: SystemTime::UNIX_EPOCH,
                             has_new: false,
                         });
-                        acc.sub_folders.insert(it.folder.clone());
+                        acc.sub_folders.insert(it.folder.as_path());
                         acc.video_count += 1;
                         acc.total_size = acc.total_size.saturating_add(it.size);
                         if it.modified > acc.latest_modified {
@@ -955,7 +1646,9 @@ impl PlayerApp {
                 SortMode::Size | SortMode::Resolution => b.total_size.cmp(&a.total_size),
                 SortMode::Count | SortMode::Length => b.video_count.cmp(&a.video_count).then_with(|| b.total_size.cmp(&a.total_size)),
                 SortMode::DrivePath => media::natural_cmp(&a.path.to_string_lossy(), &b.path.to_string_lossy()),
-            };
+            }
+            .then_with(|| media::natural_cmp(&a.name, &b.name))
+            .then_with(|| a.path.cmp(&b.path));
             if desc { ord.reverse() } else { ord }
         });
         (subfolders, direct_videos)
@@ -963,11 +1656,13 @@ impl PlayerApp {
 
     pub(crate) fn quick_access_dirs(&self) -> Vec<(String, PathBuf, usize)> {
         let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) {
-            for sub in ["Videos", "Downloads", "Desktop", "Movies"] {
-                let p = home.join(sub);
-                if p.is_dir() && !candidates.contains(&p) {
-                    candidates.push(p);
+        if !self.showcase {
+            if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) {
+                for sub in ["Videos", "Downloads", "Desktop", "Movies"] {
+                    let p = home.join(sub);
+                    if p.is_dir() && !candidates.contains(&p) {
+                        candidates.push(p);
+                    }
                 }
             }
         }
@@ -993,10 +1688,24 @@ impl PlayerApp {
             .collect()
     }
 
-    fn go_home(&mut self) {
+    fn go_home(&mut self, ctx: &egui::Context) {
         self.save_resume();
         self.set_playing(false);
         self.sheet = None;
+        self.osd = None;
+        self.volume_hud_at = None;
+        self.brightness_hud_at = None;
+        self.show_player_jam_popup = false;
+        if self.fullscreen {
+            self.fullscreen = false;
+            self.fullscreen_changed_at = Some(Instant::now());
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+        }
+        if self.mini {
+            self.mini = false;
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(self.normal_size.unwrap_or(vec2(1360.0, 820.0))));
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+        }
         self.in_player = false;
     }
 
@@ -1045,11 +1754,16 @@ impl PlayerApp {
                 self.s.save();
             }
             self.rescan();
-            self.toast(format!("Added folder {}", p.display()));
+            if self.showcase {
+                self.toast("Added folder to library".into());
+            } else {
+                self.toast(format!("Added folder {}", p.display()));
+            }
         } else if media::has_ext(p, media::SUB_EXTS) {
             self.load_subtitle_file(p);
         } else {
-            let title = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let raw = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let title = if self.showcase { clean_showcase_title(&raw) } else { raw };
             self.open_media(p.to_string_lossy().to_string(), title);
         }
     }
@@ -1060,7 +1774,8 @@ impl PlayerApp {
             return;
         };
         let cached = self.items.iter().find(|i| i.key == source).and_then(|i| i.info.clone());
-        let Some(info) = cached.or_else(|| media::probe(&tools, &source)) else {
+        let ua = self.s.http_user_agent.clone();
+        let Some(info) = cached.or_else(|| media::probe_with_ua(&tools, &source, Some(&ua))) else {
             self.toast(format!("Couldn't open \"{title}\""));
             return;
         };
@@ -1084,6 +1799,8 @@ impl PlayerApp {
         self.pan = Vec2::ZERO;
         self.tex = None;
         self.shown = None;
+        self.ambient_targets = [[18.0, 18.0, 20.0]; AMBIENT_ZONES];
+        self.ambient_core_target = [18.0, 18.0, 20.0];
         if demo {
             self.subs = demo::cues();
             self.sub_name = "Demo guide".into();
@@ -1249,6 +1966,7 @@ impl PlayerApp {
                 hw: self.s.hw_decode,
                 filters: self.video_filters(),
                 hq: self.s.hq_scaling,
+                user_agent: Some(self.s.http_user_agent.clone()),
             };
             self.video = VideoDecoder::start(&tools, &params);
         }
@@ -1279,6 +1997,7 @@ impl PlayerApp {
             reverse_stereo: self.s.reverse_stereo,
             reverb: self.s.reverb_preset,
             normalize: self.s.normalize_audio,
+            user_agent: Some(self.s.http_user_agent.clone()),
         };
         let vol = self.effective_volume();
         if let Some(a) = &mut self.audio {
@@ -1299,7 +2018,7 @@ impl PlayerApp {
         self.waiting_since = Some(Instant::now());
     }
 
-    fn set_playing(&mut self, on: bool) {
+    pub(crate) fn set_playing(&mut self, on: bool) {
         if on && self.ended {
             self.playing = true;
             self.seek(0.0);
@@ -1339,8 +2058,6 @@ impl PlayerApp {
             return;
         }
         self.set_playing(!self.playing);
-        let (icon, text) = if self.playing { (Icon::Play, "Play") } else { (Icon::Pause, "Paused") };
-        self.show_osd(icon, text, String::new(), None);
     }
 
     pub(crate) fn seek(&mut self, to: f64) {
@@ -1407,8 +2124,7 @@ impl PlayerApp {
         if let Some(a) = &mut self.audio {
             a.set_volume(vol);
         }
-        let title = if self.s.volume_pct > 100.0 { "Volume boost" } else { "Volume" };
-        self.show_osd(Icon::Volume, title, format!("{:.0}%", self.s.volume_pct), Some(self.s.volume_pct / 200.0));
+        self.volume_hud_at = Some(Instant::now());
     }
 
     pub(crate) fn toggle_mute(&mut self) {
@@ -1417,14 +2133,12 @@ impl PlayerApp {
         if let Some(a) = &mut self.audio {
             a.set_volume(vol);
         }
-        let (i, t) = if self.muted { (Icon::Mute, "Muted") } else { (Icon::Volume, "Sound on") };
-        self.show_osd(i, t, String::new(), None);
+        self.volume_hud_at = Some(Instant::now());
     }
 
-    fn set_brightness(&mut self, level: f32) {
+    pub(crate) fn set_brightness(&mut self, level: f32) {
         self.s.brightness_level = level.clamp(0.0, m::BRIGHTNESS_STEPS as f32);
-        let b = m::brightness_curve(self.s.brightness_level.round(), m::BRIGHTNESS_STEPS, m::BRIGHTNESS_MIN);
-        self.show_osd(Icon::Sun, "Brightness", format!("{:.0}%", b * 100.0), Some(b as f32));
+        self.brightness_hud_at = Some(Instant::now());
     }
 
     fn pump_video(&mut self, ctx: &egui::Context) {
@@ -1458,23 +2172,14 @@ impl PlayerApp {
             Some(t) => t.set(img, TextureOptions::LINEAR),
             None => self.tex = Some(ctx.load_texture("video", img, TextureOptions::LINEAR)),
         }
-        // Average colour for the ambient light: sample a coarse grid instead of every pixel.
-        let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
-        let step = (f.w * f.h / 400).max(1) * 4;
-        for px in f.rgba.chunks_exact(4).step_by(step / 4) {
-            sum[0] += px[0] as f32;
-            sum[1] += px[1] as f32;
-            sum[2] += px[2] as f32;
-            n += 1.0;
-        }
-        if n > 0.0 {
-            self.ambient_target = [sum[0] / n, sum[1] / n, sum[2] / n];
-        }
+        let (zones, core) = sample_ambient_frame(f.w, f.h, &f.rgba);
+        self.ambient_targets = zones;
+        self.ambient_core_target = core;
         self.frames_since_restart += 1;
         self.shown = Some(f);
     }
 
-    fn frame_step(&mut self, ctx: &egui::Context, forward: bool) {
+    pub(crate) fn frame_step(&mut self, ctx: &egui::Context, forward: bool) {
         if self.playing {
             self.set_playing(false);
         }
@@ -1527,15 +2232,16 @@ impl PlayerApp {
         let auto_hide = ms(m::auto_hide_ms(self.s.auto_hide_index));
         if self.hud_visible
             && self.playing
+            && !self.ended
             && self.sheet.is_none()
             && self.scrub.is_none()
-            && !self.show_quick_tools
+            && !self.show_speed_picker
             && self.shot_path.is_none()
             && !self.show_url
             && self.last_activity.elapsed() > auto_hide
         {
             self.hud_visible = false;
-            self.show_quick_tools = false;
+            self.show_speed_picker = false;
         }
 
         // A-B repeat and the end of the media.
@@ -1685,7 +2391,7 @@ impl PlayerApp {
         self.toast(text);
     }
 
-    fn snapshot(&mut self, ctx: &egui::Context) {
+    pub(crate) fn snapshot(&mut self, ctx: &egui::Context) {
         if self.is_demo() || self.shown.is_none() {
             self.snapshot_pending = true;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
@@ -1700,20 +2406,178 @@ impl PlayerApp {
             None => return,
         };
         match result {
-            Ok(()) => self.toast(format!("Snapshot saved to {}", path.display())),
+            Ok(()) => {
+                if self.showcase {
+                    self.toast("Snapshot saved".into());
+                } else {
+                    self.toast(format!("Snapshot saved to {}", path.display()));
+                }
+            }
             Err(e) => self.toast(format!("Couldn't save the snapshot: {e}")),
+        }
+    }
+
+    fn window_title_bar(&mut self, ctx: &egui::Context) -> Option<Rect> {
+        if self.in_player && self.fullscreen {
+            return None;
+        }
+        let bar_h = if self.mini { 36.0 } else { 46.0 };
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let win_w = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map_or_else(|| ctx.screen_rect().width(), |r| r.width());
+        let wide = win_w >= 920.0;
+        let bar_bg = if self.in_player { k::PITCH } else { k::bg() };
+        let mut controls_rect = None;
+
+        egui::TopBottomPanel::top("window-title-bar")
+            .exact_height(bar_h)
+            .frame(
+                egui::Frame::new()
+                    .fill(bar_bg)
+                    .stroke(Stroke::NONE)
+                    .inner_margin(Margin::symmetric(14, 0)),
+            )
+            .show(ctx, |ui| {
+                let full_rect = ui.max_rect();
+                let mut action = None;
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let controls_w = k::window_controls_width(self.mini);
+                    if self.in_player || !wide {
+                        let badge_sz = if self.mini { 18.0 } else { 22.0 };
+                        let (badge_r, _) = ui.allocate_exact_size(vec2(badge_sz, badge_sz), Sense::hover());
+                        k::paint_brand_badge(ui.painter(), badge_r);
+
+                        let title_text = if self.in_player {
+                            if let Some(cur) = &self.current {
+                                format!("GX Player  ·  {}", k::ellipsize(&cur.title, 48))
+                            } else {
+                                "GX Player".to_string()
+                            }
+                        } else {
+                            "GX Player".to_string()
+                        };
+                        let label_max_w = (ui.available_width() - controls_w - 12.0).max(0.0);
+                        if label_max_w >= 24.0 {
+                            ui.allocate_ui_with_layout(vec2(label_max_w, bar_h), Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(title_text)
+                                            .size(if self.mini { 12.0 } else { 13.0 })
+                                            .family(k::semibold())
+                                            .color(if self.in_player { k::CINEMA_INK2 } else { k::text2() }),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+                        }
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (cr, act) = k::window_controls_bar(ui, maximized, self.mini, self.in_player);
+                        controls_rect = Some(cr);
+                        action = act;
+                    });
+                });
+
+                // Drag anywhere on the title bar outside the window controls capsule.
+                let drag_right = controls_rect.map_or(full_rect.right(), |cr| cr.left() - 8.0);
+                let drag_rect = Rect::from_min_max(pos2(full_rect.left(), full_rect.top() + 4.0), pos2(drag_right, full_rect.bottom()));
+                if drag_rect.width() > 20.0 {
+                    let drag_resp = ui.interact(drag_rect, Id::new("window-titlebar-drag"), Sense::click_and_drag());
+                    if drag_resp.drag_started_by(egui::PointerButton::Primary) {
+                        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                    }
+                    if drag_resp.double_clicked() {
+                        if !maximized && self.mini {
+                            self.mini = false;
+                            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+                        }
+                        ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+                    }
+                }
+
+                if let Some(act) = action {
+                    match act {
+                        k::WindowAction::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+                        k::WindowAction::MaximizeToggle => {
+                            if !maximized && self.mini {
+                                self.mini = false;
+                                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+                            }
+                            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+                        }
+                        k::WindowAction::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
+                    }
+                }
+            });
+
+        controls_rect
+    }
+
+    fn handle_window_resize(&self, ctx: &egui::Context, controls_rect: Option<Rect>) {
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        if self.fullscreen || maximized {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let edge = 5.0_f32;
+        let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        if controls_rect.is_some_and(|cr| cr.expand(2.0).contains(pos)) {
+            return;
+        }
+        let left = pos.x <= screen.left() + edge;
+        let right = pos.x >= screen.right() - edge;
+        let top = pos.y <= screen.top() + 4.0;
+        let bottom = pos.y >= screen.bottom() - edge;
+
+        use egui::viewport::ResizeDirection;
+        let dir = match (left, right, top, bottom) {
+            (true, _, true, _) => Some((ResizeDirection::NorthWest, egui::CursorIcon::ResizeNwSe)),
+            (_, true, true, _) => Some((ResizeDirection::NorthEast, egui::CursorIcon::ResizeNeSw)),
+            (true, _, _, true) => Some((ResizeDirection::SouthWest, egui::CursorIcon::ResizeNeSw)),
+            (_, true, _, true) => Some((ResizeDirection::SouthEast, egui::CursorIcon::ResizeNwSe)),
+            (true, _, _, _) => Some((ResizeDirection::West, egui::CursorIcon::ResizeHorizontal)),
+            (_, true, _, _) => Some((ResizeDirection::East, egui::CursorIcon::ResizeHorizontal)),
+            (_, _, true, _) => Some((ResizeDirection::North, egui::CursorIcon::ResizeVertical)),
+            (_, _, _, true) => Some((ResizeDirection::South, egui::CursorIcon::ResizeVertical)),
+            _ => None,
+        };
+        if let Some((rd, cursor)) = dir {
+            ctx.set_cursor_icon(cursor);
+            if ctx.input(|i| i.pointer.primary_pressed()) {
+                ctx.send_viewport_cmd(ViewportCommand::BeginResize(rd));
+            }
         }
     }
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         self.fullscreen = !self.fullscreen;
+        self.fullscreen_changed_at = Some(Instant::now());
+        if self.fullscreen && self.mini {
+            self.mini = false;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+        }
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
     }
 
-    fn toggle_mini(&mut self, ctx: &egui::Context) {
+    pub(crate) fn toggle_mini(&mut self, ctx: &egui::Context) {
         self.mini = !self.mini;
         if self.mini {
-            self.normal_size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
+            if self.fullscreen {
+                self.fullscreen = false;
+                self.fullscreen_changed_at = Some(Instant::now());
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+            }
+            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            if maximized {
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+            } else {
+                self.normal_size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
+            }
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(560.0, 315.0)));
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
             self.sheet = None;
@@ -1723,7 +2587,7 @@ impl PlayerApp {
         }
     }
 
-    fn wake(&mut self) {
+    pub(crate) fn wake(&mut self) {
         self.hud_visible = true;
         self.last_activity = Instant::now();
     }
@@ -1732,12 +2596,11 @@ impl PlayerApp {
         self.toast = Some((text, Instant::now()));
     }
 
-    fn show_osd(&mut self, icon: Icon, title: &str, value: String, fraction: Option<f32>) {
+    pub(crate) fn show_osd(&mut self, icon: Icon, title: &str, value: String, fraction: Option<f32>) {
         self.osd = Some(Osd { icon, title: title.to_string(), value, fraction, at: Instant::now() });
     }
 
     fn toggle_sheet(&mut self, s: Sheet) {
-        self.show_quick_tools = false;
         self.sheet = if self.sheet == Some(s) { None } else { Some(s) };
         self.wake();
     }
@@ -1757,10 +2620,24 @@ impl PlayerApp {
         }
         if !self.in_player {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                if self.show_sort_menu {
+                if self.show_home_jam_sheet {
+                    self.show_home_jam_sheet = false;
+                } else if self.show_actions_menu {
+                    self.show_actions_menu = false;
+                } else if self.show_sort_menu {
                     self.show_sort_menu = false;
                 } else if self.show_url {
                     self.show_url = false;
+                } else if self.show_new_folder {
+                    self.show_new_folder = false;
+                } else if self.s.home_view == HomeViewTab::Settings {
+                    if self.settings_page != SettingsPage::Overview {
+                        self.settings_page = SettingsPage::Overview;
+                    } else {
+                        self.switch_home_view(HomeViewTab::Explorer);
+                    }
+                } else if self.s.home_view == HomeViewTab::WatchTogether {
+                    self.switch_home_view(HomeViewTab::Explorer);
                 } else if self.folder_filter.is_some() {
                     self.folder_filter = None;
                 } else if let Some(dir) = self.explorer_dir.clone() {
@@ -1803,14 +2680,18 @@ impl PlayerApp {
                 Key::S => self.snapshot(ctx),
                 Key::F | Key::F11 => self.toggle_fullscreen(ctx),
                 Key::Escape => {
-                    if self.fullscreen {
+                    if self.show_player_jam_popup {
+                        self.show_player_jam_popup = false;
+                    } else if self.fullscreen {
                         self.toggle_fullscreen(ctx);
                     } else if self.mini {
                         self.toggle_mini(ctx);
+                    } else if self.show_speed_picker {
+                        self.show_speed_picker = false;
                     } else if self.sheet.is_some() {
                         self.sheet = None;
                     } else {
-                        self.go_home();
+                        self.go_home(ctx);
                     }
                 }
                 Key::M => self.toggle_mute(),
@@ -1836,7 +2717,7 @@ impl PlayerApp {
                     self.play_neighbour(-1);
                 }
                 Key::B => self.s.show_library = !self.s.show_library,
-                Key::I => self.toggle_sheet(Sheet::Info),
+                Key::I => self.toggle_sheet(Sheet::More),
                 Key::E => self.toggle_sheet(Sheet::Audio),
                 Key::H => {
                     self.s.hw_decode = !self.s.hw_decode;
@@ -2220,14 +3101,18 @@ impl PlayerApp {
             return;
         }
         k::bento_frame().show(ui, |ui| {
-            ui.label(RichText::new("Play from a web address").strong().color(k::text()));
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.url)
-                    .hint_text(RichText::new("https://example.com/video.m3u8").color(k::text2()))
-                    .desired_width(f32::INFINITY),
-            );
+            ui.label(RichText::new("Network Stream").size(15.0).family(k::semibold()).color(k::text()));
+            ui.label(RichText::new("Enter an MP4, MKV, HLS (.m3u8), or DASH (.mpd) link.").size(12.0).color(k::text2()));
+            ui.add_space(6.0);
+            let w = ui.available_width();
+            let edit = k::text_input_box(ui, &mut self.url, "https://example.com/video.m3u8", w);
+            ui.add_space(6.0);
+            ui.label(RichText::new("User-Agent").size(11.5).color(k::text2()));
+            ui.add_space(3.0);
+            k::text_input_box(ui, &mut self.s.http_user_agent, "GXPlayer/1.0.4 (Windows)", w);
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if !self.s.recent_streams.is_empty() {
+                ui.add_space(4.0);
                 let mut picked: Option<String> = None;
                 ui.horizontal_wrapped(|ui| {
                     for prev in self.s.recent_streams.iter().take(5) {
@@ -2241,9 +3126,14 @@ impl PlayerApp {
                     self.url = p;
                 }
             }
-            ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 if (k::chip(ui, "Play", true).clicked() || enter) && !self.url.trim().is_empty() {
                     let u = self.url.trim().to_string();
+                    if self.s.http_user_agent.trim().is_empty() {
+                        self.s.http_user_agent = crate::settings::default_user_agent();
+                    }
                     self.s.recent_streams.retain(|x| x != &u);
                     self.s.recent_streams.insert(0, u.clone());
                     self.s.recent_streams.truncate(12);
@@ -2280,10 +3170,28 @@ impl PlayerApp {
         self.s.save();
     }
 
-    pub(crate) fn go_explorer_dir(&mut self, dir: Option<PathBuf>) {
-        self.explorer_dir = dir;
-        self.s.home_view = HomeViewTab::Explorer;
+    pub(crate) fn switch_home_view(&mut self, view: HomeViewTab) {
+        self.s.home_view = view;
+        if view == HomeViewTab::Settings {
+            self.settings_page = SettingsPage::Overview;
+        }
+        if view != HomeViewTab::Explorer {
+            self.folder_filter = None;
+        }
         self.flat_limit = 240;
+        self.show_actions_menu = false;
+        self.show_sort_menu = false;
+        self.show_home_jam_sheet = false;
+        self.show_url = false;
+        self.show_new_folder = false;
+        self.s.save();
+    }
+
+    pub(crate) fn go_explorer_dir(&mut self, dir: Option<PathBuf>) {
+        self.switch_home_view(HomeViewTab::Explorer);
+        self.drive_filter = None;
+        self.folder_filter = None;
+        self.explorer_dir = dir;
     }
 
     fn library_ui(&mut self, ui: &mut Ui) {
@@ -2313,7 +3221,7 @@ impl PlayerApp {
             ui.allocate_ui_with_layout(vec2(meta_w, 24.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("{n} videos · {} folders", folders.len()))
+                        RichText::new(format!("{} videos · {} fld", k::fmt_count(n), folders.len()))
                             .size(11.5)
                             .monospace()
                             .color(k::text3()),
@@ -2374,12 +3282,8 @@ impl PlayerApp {
             self.folders_tab = next_tab;
         }
         if !self.folders_tab {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(RichText::new("Search videos").color(k::text2()))
-                    .desired_width(f32::INFINITY)
-                    .margin(vec2(10.0, 6.0)),
-            );
+            ui.add_space(4.0);
+            k::search_field(ui, Id::new("player-lib-search"), &mut self.search, "Search videos", ui.available_width());
             if let Some(f) = self.folder_filter.clone() {
                 ui.horizontal(|ui| {
                     let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -2407,7 +3311,15 @@ impl PlayerApp {
                 let mut remove: Option<PathBuf> = None;
                 for f in &self.s.folders {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(k::ellipsize(&f.display().to_string(), 34)).color(k::text2()));
+                        let lbl = if self.showcase {
+                            f.file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| "Studio Library".into())
+                        } else {
+                            k::ellipsize(&f.display().to_string(), 34)
+                        };
+                        ui.label(RichText::new(lbl).color(k::text2()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if k::icon_button(ui, Icon::Close, 24.0, false, "Stop scanning this folder").clicked() {
                                 remove = Some(f.clone());
@@ -2447,28 +3359,34 @@ impl PlayerApp {
                     );
                 }
                 for (row_i, idx) in list.into_iter().enumerate() {
-                    if !self.items[idx].requested {
-                        if let Some(tx) = &self.work_tx {
-                            let _ = tx.send(self.items[idx].path.clone());
-                        }
-                        self.items[idx].requested = true;
-                    }
-                    let it = &self.items[idx];
-                    let dur = it.info.as_ref().map_or(0.0, |i| i.duration);
-                    let meta = if dur > 0.0 {
-                        format!("{}  •  {}", k::fmt_time(dur), k::fmt_size(it.size))
-                    } else {
-                        k::fmt_size(it.size)
+                    let (key, name, resp) = {
+                        let it = &self.items[idx];
+                        let dur = it.info.as_ref().map_or(0.0, |i| i.duration);
+                        let meta = if dur > 0.0 {
+                            format!("{}  •  {}", k::fmt_time(dur), k::fmt_size(it.size))
+                        } else {
+                            k::fmt_size(it.size)
+                        };
+                        let res = it.info.as_ref().and_then(|i| i.resolution_label());
+                        let cc = it.has_subs || it.info.as_ref().is_some_and(|i| !i.subtitles.is_empty());
+                        let progress = self.s.resume.get(&it.key).map_or(0.0, |p| if dur > 0.0 { (p / dur) as f32 } else { 0.0 });
+                        let resp = ui
+                            .push_id(&it.key, |ui| {
+                                ui.scope(|ui| {
+                                    ui.multiply_opacity(row_alpha(row_i + 1));
+                                    media_row(ui, &it.name, &meta, res.as_deref(), cc, it.thumb.as_ref(), progress, it.key == cur)
+                                })
+                                .inner
+                            })
+                            .inner;
+                        (it.key.clone(), it.name.clone(), resp)
                     };
-                    let res = it.info.as_ref().and_then(|i| i.resolution_label());
-                    let cc = it.has_subs || it.info.as_ref().is_some_and(|i| !i.subtitles.is_empty());
-                    let progress = self.s.resume.get(&it.key).map_or(0.0, |p| if dur > 0.0 { (p / dur) as f32 } else { 0.0 });
-                    ui.scope(|ui| {
-                        ui.multiply_opacity(row_alpha(row_i + 1));
-                        if media_row(ui, &it.name, &meta, res.as_deref(), cc, it.thumb.as_ref(), progress, it.key == cur).clicked() {
-                            open = Some((it.key.clone(), it.name.clone()));
-                        }
-                    });
+                    if ui.is_rect_visible(resp.rect.expand(120.0)) {
+                        self.request_item_meta(idx);
+                    }
+                    if resp.clicked() {
+                        open = Some((key, name));
+                    }
                 }
                 if let Some((src, name)) = open {
                     if src == demo::SOURCE {
@@ -2501,24 +3419,25 @@ impl PlayerApp {
         self.src_size = vec2(sw, sh);
         let rect = self.video_rect(canvas, sw, sh, ui.ctx().pixels_per_point());
         if demo {
-            let ph = ((pos * 0.16).sin() * 0.5 + 0.5) as f32;
-            self.ambient_target = [18.0 + 6.0 * ph, 18.0 + 6.0 * ph, 20.0 + 6.0 * ph];
+            let (zones, core) = demo_ambient_targets(pos);
+            self.ambient_targets = zones;
+            self.ambient_core_target = core;
         }
-        self.paint_ambient(&painter, canvas, rect, ui.ctx());
+        let b = m::brightness_curve(self.s.brightness_level.round(), m::BRIGHTNESS_STEPS, m::BRIGHTNESS_MIN) as f32;
+        let stage_tint = eye_comfort_tint(b, self.s.night_filter_enabled, self.s.night_filter_strength);
+        self.paint_ambient(&painter, canvas, rect, ui.ctx(), stage_tint);
         let clipped = painter.with_clip_rect(canvas.intersect(rect));
         if self.video_off || (!demo && self.info().is_some_and(|i| i.width == 0)) {
-            paint_audio_only(&painter, canvas, self.current.as_ref().map_or("", |c| c.title.as_str()), pos);
+            paint_audio_only(&painter, canvas, self.current.as_ref().map_or("", |c| c.title.as_str()), pos, stage_tint);
         } else if demo {
-            demo::paint(&clipped, rect, pos);
+            demo::paint_tinted(&clipped, rect, pos, stage_tint);
+            self.paint_ambient_rim(&painter, canvas, rect, stage_tint);
         } else if let Some(tex) = &self.tex {
-            clipped.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            clipped.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), stage_tint);
+            self.paint_ambient_rim(&painter, canvas, rect, stage_tint);
         }
 
-        let b = m::brightness_curve(self.s.brightness_level.round(), m::BRIGHTNESS_STEPS, m::BRIGHTNESS_MIN);
-        if b < 0.999 {
-            painter.rect_filled(canvas, 0.0, Color32::from_black_alpha(((1.0 - b) * 255.0) as u8));
-        }
-        (self.sub_rect, self.sub_area_top) = self.paint_subtitles(&painter, canvas, pos);
+        (self.sub_rect, self.sub_area_top) = self.paint_subtitles(&painter, canvas, pos, stage_tint);
         self.paint_badges(&painter, canvas);
         self.paint_player_jam_overlay(ui);
 
@@ -2529,21 +3448,57 @@ impl PlayerApp {
         self.handle_canvas_input(ui.ctx(), &resp, canvas);
     }
 
-    /// "Ambient light": the picture's average colour spills softly into the black bars around
-    /// it, easing between scenes so it never flickers.
-    fn paint_ambient(&mut self, painter: &egui::Painter, canvas: Rect, video: Rect, ctx: &egui::Context) {
-        if !self.s.ambient_light || (self.tex.is_none() && !self.is_demo()) {
+    /// "Ambient light": smooth continuous multi-stop edge fog rendered as a vertex-colored
+    /// gradient mesh around the video border with zero rectangular steps or corner seams.
+    fn paint_ambient(&mut self, painter: &egui::Painter, canvas: Rect, video: Rect, ctx: &egui::Context, tint: Color32) {
+        if self.video_off || !self.s.ambient_light || (self.tex.is_none() && !self.is_demo()) {
             return;
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
-        let k_ease = 1.0 - (-dt * 2.5).exp();
-        for c in 0..3 {
-            self.ambient[c] += (self.ambient_target[c] - self.ambient[c]) * k_ease;
+        let rate = if self.s.reduce_motion { 1.4 } else { 3.2 };
+        let k_ease = 1.0 - (-dt * rate).exp();
+        let mut max_delta = 0.0_f32;
+        for z in 0..AMBIENT_ZONES {
+            for c in 0..3 {
+                let d = self.ambient_targets[z][c] - self.ambient_zones[z][c];
+                max_delta = max_delta.max(d.abs());
+                self.ambient_zones[z][c] += d * k_ease;
+            }
         }
-        let [r, g, b] = self.ambient.map(|v| v.clamp(0.0, 255.0) as u8);
-        for (grow, alpha) in [(18.0, 46u8), (46.0, 30), (90.0, 18), (150.0, 10), (230.0, 5)] {
-            let rr = video.expand(grow).intersect(canvas.expand(40.0));
-            painter.rect_filled(rr, grow + 20.0, Color32::from_rgba_unmultiplied(r, g, b, alpha));
+        for c in 0..3 {
+            let d = self.ambient_core_target[c] - self.ambient_core[c];
+            max_delta = max_delta.max(d.abs());
+            self.ambient_core[c] += d * k_ease;
+        }
+        if max_delta > 0.45 {
+            ctx.request_repaint();
+        }
+        if video.contains_rect(canvas) || video.width() < 2.0 || video.height() < 2.0 {
+            return;
+        }
+        let mut mesh = build_ambient_fog_mesh(canvas, video, &self.ambient_zones, self.ambient_core);
+        if tint != Color32::WHITE {
+            for v in &mut mesh.vertices {
+                v.color = multiply_color(v.color, tint);
+            }
+        }
+        if !mesh.indices.is_empty() {
+            painter.add(Shape::mesh(mesh));
+        }
+    }
+
+    fn paint_ambient_rim(&self, painter: &egui::Painter, canvas: Rect, video: Rect, tint: Color32) {
+        if !self.s.ambient_light || (self.tex.is_none() && !self.is_demo()) {
+            return;
+        }
+        let mut mesh = build_ambient_rim_mesh(canvas, video, &self.ambient_zones, self.ambient_core);
+        if tint != Color32::WHITE {
+            for v in &mut mesh.vertices {
+                v.color = multiply_color(v.color, tint);
+            }
+        }
+        if !mesh.indices.is_empty() {
+            painter.add(Shape::mesh(mesh));
         }
     }
 
@@ -2573,23 +3528,33 @@ impl PlayerApp {
 
     /// Draws the active subtitle lines; returns the text's box and the top of the subtitle area
     /// (two lines high when nothing is showing, like MX's SubView).
-    fn paint_subtitles(&self, painter: &egui::Painter, canvas: Rect, pos: f64) -> (Option<Rect>, Option<f32>) {
+    fn paint_subtitles(&self, painter: &egui::Painter, canvas: Rect, pos: f64, tint: Color32) -> (Option<Rect>, Option<f32>) {
         if !self.subs_visible || self.subs.is_empty() {
             return (None, None);
         }
         let size = (m::SUB_BASE_SP * self.s.sub_scale * 1.5).clamp(8.0, 160.0);
-        let lift = if self.hud_visible && !self.locked { 168.0 } else { 30.0 };
+        let lift = if (self.hud_visible || !self.playing || self.ended) && !self.locked { 112.0 } else { 28.0 };
         let bottom = canvas.bottom() - lift - self.s.sub_bottom;
         let empty_top = bottom - size * 2.6;
         let text: Vec<&str> = subtitles::active_scaled(&self.subs, pos, self.sub_speed, self.sub_delay)
             .map(|c| c.text.as_str())
             .collect();
-        if text.is_empty() {
+        let has_text = !text.is_empty();
+        let sub_alpha = k::spring_bool(
+            painter.ctx(),
+            Id::new("sub-fade-spring"),
+            has_text,
+            0.16,
+            1.0,
+            !self.s.sub_fade_out || self.s.reduce_motion,
+        )
+        .clamp(0.0, 1.0);
+        if !has_text {
             return (None, Some(empty_top));
         }
         let font = FontId::proportional(size);
         let [r, g, b] = self.s.sub_color;
-        let color = Color32::from_rgb(r, g, b);
+        let color = multiply_color(Color32::from_rgb(r, g, b), tint).gamma_multiply(sub_alpha);
         let wrap = canvas.width() * 0.86;
         let lines: Vec<String> = text.join("\n").lines().map(str::to_string).collect();
         let galleys: Vec<_> = lines.iter().map(|l| (painter.layout(l.clone(), font.clone(), color, wrap), l)).collect();
@@ -2600,23 +3565,31 @@ impl PlayerApp {
             5 => canvas.right() - canvas.width() * 0.07 - w,
             _ => canvas.center().x - w / 2.0,
         };
-        let text_rect = Rect::from_min_size(pos2(x_for(max_w), bottom - total_h), vec2(max_w, total_h)).expand2(vec2(16.0, 8.0));
+        let pad = if self.s.sub_background || self.gesture.on_sub_text {
+            vec2(12.0, 6.0)
+        } else {
+            vec2(4.0, 2.0)
+        };
+        let text_rect = Rect::from_min_size(pos2(x_for(max_w), bottom - total_h), vec2(max_w, total_h)).expand2(pad);
         if self.gesture.on_sub_text {
             let [_, r, g, b] = m::SUBTITLE_PRESS_ARGB.to_be_bytes();
             let a = (m::SUBTITLE_PRESS_ARGB >> 24) as u8;
-            painter.rect_filled(text_rect, 12.0, Color32::from_rgba_unmultiplied(r, g, b, a));
+            painter.rect_filled(text_rect, 8.0, Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(sub_alpha));
         } else if self.s.sub_background {
-            painter.rect_filled(text_rect, 12.0, Color32::from_black_alpha(165));
+            painter.rect_filled(text_rect, 8.0, Color32::from_black_alpha(166).gamma_multiply(sub_alpha));
         }
-        let outline = (self.s.sub_border * 10.0).clamp(0.0, 8.0);
+        let outline = (self.s.sub_border * 8.0).clamp(0.0, 4.0);
         let mut y = bottom - total_h;
         for (g, line) in galleys {
             let top_left = pos2(x_for(g.size().x), y);
-            if outline > 0.3 {
-                let dark = painter.layout(line.clone(), font.clone(), Color32::BLACK, wrap);
+            if outline > 0.25 {
+                let shadow_col = Color32::from_black_alpha(230).gamma_multiply(sub_alpha);
+                let dark = painter.layout(line.clone(), font.clone(), shadow_col, wrap);
+                painter.galley(top_left + vec2(0.0, 1.5), dark.clone(), shadow_col);
+                let ring = (outline * 0.45).max(0.8);
                 for i in 0..8 {
                     let a = i as f32 * std::f32::consts::PI / 4.0;
-                    painter.galley(top_left + vec2(a.cos(), a.sin()) * outline, dark.clone(), Color32::BLACK);
+                    painter.galley(top_left + vec2(a.cos(), a.sin()) * ring, dark.clone(), shadow_col);
                 }
             }
             y += g.size().y;
@@ -2640,7 +3613,6 @@ impl PlayerApp {
         if self.fast_hold {
             let r = Rect::from_center_size(pos2(canvas.center().x, canvas.top() + 104.0), vec2(158.0, 38.0));
             painter.rect_filled(r, 19.0, k::CINEMA_GLASS);
-            painter.rect_stroke(r, 19.0, Stroke::new(1.0_f32, k::CINEMA_BORDER_SUBTLE), StrokeKind::Inside);
             let label = format!("{:.2}×  ▶▶", self.fast_hold_speed);
             painter.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(17.0), k::CINEMA_INK);
         }
@@ -2655,50 +3627,43 @@ impl PlayerApp {
     fn overlays(&mut self, ctx: &egui::Context) {
         let cv = self.canvas;
         let reduce = self.s.reduce_motion;
-        let show_hud = (self.hud_visible || !self.playing) && !self.locked;
+        let show_hud = (self.hud_visible || !self.playing || self.ended) && !self.locked;
         // Spring-driven HUD visibility (critically damped, zero overshoot)
         let hud = k::spring_bool(ctx, Id::new("hud-spring"), show_hud, 0.26, 1.0, reduce).clamp(0.0, 1.0);
         if hud > 0.01 {
-            // Cinema protective edge scrims so monochrome controls stay legible over bright scenes
+            // Protective edge gradient scrims (full-bleed, zero floating cards — matching Android PlayerScreen)
             let scrim_painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, Id::new("cinema-scrim")));
-            let top_scrim = Rect::from_min_size(cv.min, vec2(cv.width(), 120.0));
-            let bot_scrim = Rect::from_min_size(pos2(cv.left(), cv.bottom() - 170.0), vec2(cv.width(), 170.0));
-            k::paint_vertical_scrim(&scrim_painter, top_scrim, true, (150.0 * hud) as u8);
-            k::paint_vertical_scrim(&scrim_painter, bot_scrim, false, (185.0 * hud) as u8);
+            let top_scrim = Rect::from_min_size(cv.min, vec2(cv.width(), 116.0));
+            let bot_scrim = Rect::from_min_size(pos2(cv.left(), cv.bottom() - 178.0), vec2(cv.width(), 178.0));
+            k::paint_vertical_scrim(&scrim_painter, top_scrim, true, (184.0 * hud) as u8);
+            k::paint_vertical_scrim(&scrim_painter, bot_scrim, false, (214.0 * hud) as u8);
 
-            let top_w = (cv.width() - 32.0).max(260.0);
-            let dock_w = (cv.width() - 40.0).clamp(300.0, 880.0);
-            let slide = if reduce { 0.0 } else { (1.0 - hud) * 18.0 };
-            egui::Area::new(Id::new("top-bar"))
-                .order(egui::Order::Foreground)
-                .interactable(show_hud)
-                .fixed_pos(pos2(cv.left() + 16.0, cv.top() + 12.0 - slide))
-                .show(ctx, |ui| {
-                    ui.multiply_opacity(hud);
-                    self.top_bar(ui, top_w)
-                });
-            if self.show_quick_tools {
-                egui::Area::new(Id::new("quick-tools-scrim"))
+            if self.show_speed_picker {
+                egui::Area::new(Id::new("speed-picker-scrim"))
                     .order(egui::Order::Middle)
                     .fixed_pos(cv.min)
                     .show(ctx, |ui| {
                         let (_, r) = ui.allocate_exact_size(cv.size(), Sense::click());
-                        ui.painter().rect_filled(cv, 0.0, Color32::from_black_alpha((112.0 * hud) as u8));
+                        ui.painter().rect_filled(cv, 0.0, Color32::from_black_alpha((50.0 * hud) as u8));
                         if r.clicked() {
-                            self.show_quick_tools = false;
+                            self.show_speed_picker = false;
                         }
                     });
-                egui::Area::new(Id::new("shortcuts-bar"))
-                    .order(egui::Order::Foreground)
-                    .interactable(show_hud)
-                    .pivot(Align2::RIGHT_TOP)
-                    .fixed_pos(pos2(cv.right() - 16.0, cv.top() + 72.0 - slide))
-                    .show(ctx, |ui| {
-                        ui.multiply_opacity(hud);
-                        self.shortcuts_bar(ui, 336.0_f32.min((cv.width() - 32.0).max(240.0)));
-                    });
             }
-            egui::Area::new(Id::new("bottom-bar"))
+
+            let top_w = (cv.width() - 32.0).max(220.0);
+            let dock_w = (cv.width() - 40.0).clamp(260.0, 920.0);
+            let slide = if reduce { 0.0 } else { (1.0 - hud) * 14.0 };
+            let top_resp = egui::Area::new(Id::new("top-bar"))
+                .order(egui::Order::Foreground)
+                .interactable(show_hud)
+                .fixed_pos(pos2(cv.left() + 16.0, cv.top() + 14.0 - slide))
+                .show(ctx, |ui| {
+                    ui.multiply_opacity(hud);
+                    self.top_bar(ui, top_w)
+                });
+
+            let bot_resp = egui::Area::new(Id::new("bottom-bar"))
                 .order(egui::Order::Foreground)
                 .interactable(show_hud)
                 .pivot(Align2::CENTER_BOTTOM)
@@ -2707,6 +3672,11 @@ impl PlayerApp {
                     ui.multiply_opacity(hud);
                     self.bottom_bar(ui, dock_w)
                 });
+            if show_hud && (top_resp.response.hovered() || bot_resp.response.hovered()) {
+                self.wake();
+            }
+        } else {
+            self.show_speed_picker = false;
         }
         self.up_next_card(ctx, cv, hud);
         if self.locked && self.hud_visible {
@@ -2761,6 +3731,68 @@ impl PlayerApp {
                     self.inspector_ui(ui, sheet, sheet_h, false)
                 });
         }
+        self.player_jam_modal_ui(ctx);
+        if !self.locked {
+            let bri_dragging = self.gesture.mode == GMode::Brightness;
+            let bri_active = bri_dragging || self.brightness_hud_at.is_some_and(|at| at.elapsed() < ms(1100));
+            let b = m::brightness_curve(self.s.brightness_level.round(), m::BRIGHTNESS_STEPS, m::BRIGHTNESS_MIN) as f32;
+            paint_side_meter_hud(
+                ctx,
+                SideMeterSpec {
+                    id: "brightness-hud",
+                    vis_id: "brightness-hud-vis",
+                    spring_id: "brightness-hud-spring",
+                    active: bri_active,
+                    dragging: bri_dragging,
+                    cleared: self.brightness_hud_at.is_none() && !bri_dragging,
+                    cv,
+                    hud,
+                    reduce,
+                    is_right: false,
+                    right_inset: 20.0,
+                    icon: Icon::Sun,
+                    icon_phase: b,
+                    value_text: format!("{:.0}%", b * 100.0),
+                    fraction: b,
+                    threshold_mark: None,
+                    boost_color: None,
+                    dimmed: false,
+                },
+            );
+
+            let vol_dragging = self.gesture.mode == GMode::Volume;
+            let vol_active = vol_dragging || self.volume_hud_at.is_some_and(|at| at.elapsed() < ms(1100));
+            let sheet_offset = if !dock_inspector && alpha > 0.01 { 396.0 * alpha + 16.0 } else { 0.0 };
+            let boosted = self.s.volume_pct > 100.0 && !self.muted;
+            let value_text = if self.muted {
+                "Mute".to_string()
+            } else {
+                format!("{:.0}%", self.s.volume_pct)
+            };
+            paint_side_meter_hud(
+                ctx,
+                SideMeterSpec {
+                    id: "volume-hud",
+                    vis_id: "volume-hud-vis",
+                    spring_id: "volume-hud-spring",
+                    active: vol_active,
+                    dragging: vol_dragging,
+                    cleared: self.volume_hud_at.is_none() && !vol_dragging,
+                    cv,
+                    hud,
+                    reduce,
+                    is_right: true,
+                    right_inset: 20.0 + sheet_offset,
+                    icon: if self.muted { Icon::Mute } else { Icon::Volume },
+                    icon_phase: if self.muted { 0.0 } else { self.s.volume_pct / 100.0 },
+                    value_text,
+                    fraction: (self.s.volume_pct / m::VOLUME_MAX_PERCENT).clamp(0.0, 1.0),
+                    threshold_mark: Some(100.0 / m::VOLUME_MAX_PERCENT),
+                    boost_color: boosted.then_some(Color32::from_rgb(253, 223, 172)),
+                    dimmed: self.muted,
+                },
+            );
+        }
         if let Some(o) = &self.osd {
             let age = o.at.elapsed().as_secs_f32();
             if age < 0.9 {
@@ -2789,11 +3821,11 @@ impl PlayerApp {
                                     ui.label(RichText::new(&o.value).size(28.0 * scale).family(k::semibold()).color(k::CINEMA_INK));
                                 }
                                 if let Some(f) = o.fraction {
-                                    let (r, _) = ui.allocate_exact_size(vec2(180.0, 6.0), Sense::hover());
-                                    ui.painter().rect_filled(r, 3.0, Color32::from_white_alpha(40));
+                                    let (r, _) = ui.allocate_exact_size(vec2(180.0, 5.0), Sense::hover());
+                                    ui.painter().rect_filled(r, 2.5, Color32::from_white_alpha(44));
                                     let shown = k::spring_f32(ui.ctx(), Id::new("osd-bar-spring"), f.clamp(0.0, 1.0), 0.16, 1.0, reduce);
                                     let filled = Rect::from_min_size(r.min, vec2(r.width() * shown.clamp(0.0, 1.0), r.height()));
-                                    ui.painter().rect_filled(filled, 3.0, k::CINEMA_INK);
+                                    ui.painter().rect_filled(filled, 2.5, k::CINEMA_INK);
                                 }
                             });
                         });
@@ -2849,14 +3881,7 @@ impl PlayerApp {
                 k::cinema_glass_frame().corner_radius(20.0).inner_margin(Margin::same(12)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(96.0, 54.0), Sense::hover());
-                        match &thumb {
-                            Some(tex) => {
-                                ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                            }
-                            None => {
-                                ui.painter().rect_filled(r, 10.0, Color32::from_rgb(24, 24, 26));
-                            }
-                        }
+                        k::paint_rounded_thumb(ui, r, 10.0, thumb.as_ref(), 16.0);
                         ui.vertical(|ui| {
                             ui.label(RichText::new(format!("Up next in {left:.0} s")).size(12.0).color(k::CINEMA_INK2));
                             ui.label(RichText::new(k::ellipsize(&name, 26)).size(15.0).family(k::semibold()).color(k::CINEMA_INK));
@@ -2870,317 +3895,313 @@ impl PlayerApp {
         }
     }
 
-    fn shortcuts_bar(&mut self, ui: &mut Ui, width: f32) {
-        let resp = k::cinema_glass_frame().corner_radius(20.0).inner_margin(Margin::same(14)).show(ui, |ui| {
-            ui.set_width((width - 28.0).max(240.0));
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 7.0;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("PLAYER CONTROLS").size(10.5).monospace().color(k::CINEMA_INK2));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        if k::cinema_chip(ui, "Settings", false).on_hover_text("Open organized Player Settings").clicked() {
-                            self.show_quick_tools = false;
-                            self.sheet = Some(Sheet::Settings);
-                        }
-                        if k::cinema_chip(ui, "+1f", false).on_hover_text("Next frame (.)").clicked() {
-                            self.frame_step(ui.ctx(), true);
-                        }
-                        if k::cinema_chip(ui, "-1f", false).on_hover_text("Previous frame (,)").clicked() {
-                            self.frame_step(ui.ctx(), false);
-                        }
-                    });
-                });
-
-                let (d1, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().hline(d1.x_range(), d1.center().y, Stroke::new(1.0_f32, k::CINEMA_BORDER_SUBTLE));
-
-                ui.label(RichText::new("PLAYBACK").size(9.5).monospace().color(k::CINEMA_INK2));
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    if k::cinema_chip(ui, if self.muted { "Unmute" } else { "Mute" }, self.muted).clicked() {
-                        self.toggle_mute();
-                    }
-                    let ab = match self.ab {
-                        (Some(_), Some(_)) => "A-B ✓",
-                        (Some(_), None) => "A → B",
-                        _ => "A-B",
-                    };
-                    if k::cinema_chip(ui, ab, self.ab.0.is_some()).on_hover_text("A-B repeat (A)").clicked() {
-                        self.mark_ab();
-                    }
-                    if k::cinema_chip(ui, self.s.loop_mode.label(), self.s.loop_mode != LoopMode::Off).clicked() {
-                        self.s.loop_mode = self.s.loop_mode.next();
-                        self.s.save();
-                    }
-                    if k::cinema_chip(ui, "Shuffle", self.s.shuffle).clicked() {
-                        self.s.shuffle = !self.s.shuffle;
-                        self.s.save();
-                    }
-                });
-
-                ui.label(RichText::new("PICTURE & AUDIO").size(9.5).monospace().color(k::CINEMA_INK2));
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    if k::cinema_chip(ui, "Night", self.s.night_mode).clicked() {
-                        self.s.night_mode = !self.s.night_mode;
-                        self.s.save();
-                        self.restart_audio();
-                    }
-                    let rot_lbl = if self.tune.rotate != 0 { format!("Rotate {}°", self.tune.rotate) } else { "Rotate".into() };
-                    if k::cinema_chip(ui, &rot_lbl, self.tune.rotate != 0).clicked() {
-                        self.tune.rotate = (self.tune.rotate + 90) % 360;
-                        let p = self.pos();
-                        self.restart_at(p);
-                    }
-                    if k::cinema_chip(ui, "Mirror", self.tune.mirror).clicked() {
-                        self.tune.mirror = !self.tune.mirror;
-                        let p = self.pos();
-                        self.restart_at(p);
-                    }
-                    if k::cinema_chip(ui, "Flip V", self.tune.flip).clicked() {
-                        self.tune.flip = !self.tune.flip;
-                        let p = self.pos();
-                        self.restart_at(p);
-                    }
-                    if k::cinema_chip(ui, if self.video_off { "Video On" } else { "Audio Only" }, self.video_off).clicked() {
-                        self.video_off = !self.video_off;
-                        let p = self.pos();
-                        self.restart_at(p);
-                    }
-                });
-
-                let (d1, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().hline(d1.x_range(), d1.center().y, Stroke::new(1.0_f32, k::CINEMA_BORDER_SUBTLE));
-
-                ui.label(RichText::new("VIEW & CAPTURE").size(9.5).monospace().color(k::CINEMA_INK2));
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    if k::cinema_chip(ui, "Info", self.sheet == Some(Sheet::Info)).clicked() {
-                        self.toggle_sheet(Sheet::Info);
-                    }
-                    if k::cinema_chip(ui, "Mini", self.mini).clicked() {
-                        self.toggle_mini(ui.ctx());
-                        self.show_quick_tools = false;
-                    }
-                    if k::cinema_chip(ui, "+Bookmark", false).clicked() {
-                        self.add_bookmark();
-                        self.show_quick_tools = false;
-                    }
-                    if k::cinema_chip(ui, "Snapshot", false).clicked() {
-                        self.snapshot(ui.ctx());
-                        self.show_quick_tools = false;
-                    }
-                });
-            });
-        });
-        k::paint_specular_rim(ui.painter(), resp.response.rect, 20.0);
-    }
-
     fn top_bar(&mut self, ui: &mut Ui, width: f32) {
-        let resp = k::cinema_glass_frame().corner_radius(22.0).inner_margin(Margin::symmetric(14, 7)).show(ui, |ui| {
-            ui.set_width((width - 28.0).max(240.0));
-            ui.horizontal(|ui| {
-                ui.set_height(38.0);
-                if k::cinema_chip(ui, "‹ Home", false).on_hover_text("Back to Home workspace (Esc)").clicked() {
-                    self.go_home();
+        ui.set_width(width.max(240.0));
+        ui.horizontal(|ui| {
+            ui.set_height(42.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if k::cinema_back_button(ui, 36.0, "Back to Library (Esc)").clicked() {
+                self.go_home(ui.ctx());
+            }
+            if k::cinema_icon_button(ui, Icon::Sidebar, 36.0, self.s.show_library, "Show or hide sidebar (B)").clicked() {
+                self.s.show_library = !self.s.show_library;
+                if self.fullscreen && self.s.show_library {
+                    self.toggle_fullscreen(ui.ctx());
                 }
-                if k::cinema_icon_button(ui, Icon::Sidebar, 36.0, self.s.show_library, "Show or hide sidebar (B)").clicked() {
-                    self.s.show_library = !self.s.show_library;
-                    if self.fullscreen && self.s.show_library {
-                        self.toggle_fullscreen(ui.ctx());
+            }
+            let show_mini = width >= 420.0 || self.mini;
+            let show_eye = width >= 360.0;
+            let right_icons = if DesktopJamController::is_configured() { 4.0 } else { 3.0 }
+                + if show_mini { 1.0 } else { 0.0 }
+                + if show_eye { 1.0 } else { 0.0 };
+            let title_w = (ui.available_width() - right_icons * 40.0 - 16.0).max(60.0);
+            let title = self.current.as_ref().map_or(String::new(), |c| c.title.clone());
+            let mut meta_parts: Vec<String> = Vec::new();
+            if let Some(res) = self.info().and_then(|i| i.resolution_label()) {
+                meta_parts.push(res);
+            }
+            if (self.speed - 1.0).abs() > 0.01 {
+                meta_parts.push(format!("{:.2}×", self.speed));
+            }
+            if self.muted {
+                meta_parts.push("Muted".into());
+            }
+            if let Some(t) = self.sleep_until {
+                let left = t.saturating_duration_since(Instant::now()).as_secs();
+                meta_parts.push(format!("Sleep {}:{:02}", left / 60, left % 60));
+            }
+
+            ui.allocate_ui_with_layout(vec2(title_w, 42.0), Layout::top_down(Align::LEFT), |ui| {
+                ui.add(egui::Label::new(RichText::new(title).size(15.5).family(k::semibold()).color(k::CINEMA_INK)).truncate());
+                if !meta_parts.is_empty() {
+                    ui.add(
+                        egui::Label::new(RichText::new(meta_parts.join(" · ")).size(11.5).color(k::CINEMA_INK2)).truncate(),
+                    );
+                }
+            });
+
+            let capsule_slot = ui.painter().add(egui::Shape::Noop);
+            let mut capsule_rect: Option<Rect> = None;
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let set_r = k::cinema_icon_button(ui, Icon::Settings, 34.0, self.sheet == Some(Sheet::Play) || self.sheet == Some(Sheet::More), "Player settings & options");
+                capsule_rect = Some(set_r.rect);
+                if set_r.clicked() {
+                    self.show_speed_picker = false;
+                    self.toggle_sheet(Sheet::Play);
+                }
+                if DesktopJamController::is_configured() {
+                    let jam_resp = k::cinema_icon_button(
+                        ui,
+                        Icon::Groups,
+                        34.0,
+                        self.show_player_jam_popup || self.sheet == Some(Sheet::Jam) || self.jam.snap.active,
+                        "Watch Together (GX Jam)",
+                    );
+                    if jam_resp.double_clicked() {
+                        self.show_speed_picker = false;
+                        self.show_player_jam_popup = false;
+                    } else if jam_resp.clicked() {
+                        self.show_speed_picker = false;
+                        self.show_player_jam_popup = !self.show_player_jam_popup;
                     }
                 }
-                let compact = width < 640.0;
-                let icons = if compact { 3.0 } else { 5.0 };
-                let telemetry_w = if compact { 0.0 } else { 90.0 };
-                let title_w = (ui.available_width() - icons * 44.0 - 134.0 - telemetry_w).max(40.0);
-                let title = self.current.as_ref().map_or(String::new(), |c| c.title.clone());
-                ui.allocate_ui_with_layout(vec2(title_w, 38.0), Layout::left_to_right(Align::Center), |ui| {
-                    let (dot_r, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
-                    ui.painter().circle_filled(dot_r.center(), 3.0, if self.playing { k::CINEMA_INK } else { k::CINEMA_INK2 });
-                    ui.add(egui::Label::new(RichText::new(title).size(15.5).family(k::semibold()).color(k::CINEMA_INK)).truncate());
-                });
-                if !compact {
-                    if let Some(info) = self.info() {
-                        if info.width > 0 && info.height > 0 {
-                            ui.label(
-                                RichText::new(format!("{}×{}", info.width, info.height))
-                                    .size(11.0)
-                                    .monospace()
-                                    .color(k::CINEMA_INK2),
-                            );
-                        }
+                if k::cinema_icon_button(ui, Icon::Eq, 34.0, self.sheet == Some(Sheet::Audio), "Audio & Equalizer (E)").clicked() {
+                    self.show_speed_picker = false;
+                    self.toggle_sheet(Sheet::Audio);
+                }
+                let sub_r = k::cinema_icon_button(ui, Icon::Subs, 34.0, self.sheet == Some(Sheet::Subtitles), "Subtitles (C)");
+                capsule_rect = capsule_rect.map(|r| r.union(sub_r.rect));
+                if sub_r.clicked() {
+                    self.show_speed_picker = false;
+                    self.toggle_sheet(Sheet::Subtitles);
+                }
+                if show_eye {
+                    let eye_r = k::cinema_icon_button(
+                        ui,
+                        Icon::Sun,
+                        34.0,
+                        self.s.night_filter_enabled,
+                        "Toggle eye-comfort filter",
+                    );
+                    capsule_rect = capsule_rect.map(|r| r.union(eye_r.rect));
+                    if eye_r.clicked() {
+                        self.s.night_filter_enabled = !self.s.night_filter_enabled;
+                        self.s.save();
+                        self.toast(if self.s.night_filter_enabled {
+                            "Eye comfort filter ON".into()
+                        } else {
+                            "Eye comfort filter OFF".into()
+                        });
                     }
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if DesktopJamController::is_configured()
-                        && k::cinema_chip(ui, "Jam", self.sheet == Some(Sheet::Jam) || self.jam.snap.active)
-                            .on_hover_text("GX Jam · E2EE Watch Together")
-                            .clicked()
-                    {
-                        self.toggle_sheet(Sheet::Jam);
-                    }
-                    if k::cinema_icon_button(ui, Icon::Tune, 36.0, self.sheet == Some(Sheet::Settings), "Inspector & settings").clicked() {
-                        self.toggle_sheet(Sheet::Settings);
-                    }
-                    if k::cinema_chip(ui, "Tools", self.show_quick_tools)
-                        .on_hover_text("Quick playback, transform & capture tools")
-                        .clicked()
-                    {
-                        self.show_quick_tools = !self.show_quick_tools;
-                        if self.show_quick_tools {
-                            self.sheet = None;
-                        }
-                        self.wake();
-                    }
-                    if k::cinema_icon_button(ui, Icon::Mini, 36.0, self.mini, "Mini player, always on top").clicked() {
+                if show_mini {
+                    let mini_r = k::cinema_icon_button(ui, Icon::Mini, 34.0, self.mini, "Mini player, always on top");
+                    capsule_rect = capsule_rect.map(|r| r.union(mini_r.rect));
+                    if mini_r.clicked() {
                         self.toggle_mini(ui.ctx());
                     }
-                    if !compact
-                        && k::cinema_icon_button(ui, Icon::Info, 36.0, self.sheet == Some(Sheet::Info), "Media properties (I)")
-                            .clicked()
-                    {
-                        self.toggle_sheet(Sheet::Info);
-                    }
-                    if k::cinema_icon_button(ui, Icon::Subs, 36.0, self.sheet == Some(Sheet::Subtitles), "Subtitles").clicked() {
-                        self.toggle_sheet(Sheet::Subtitles);
-                    }
-                    if !compact
-                        && k::cinema_icon_button(ui, Icon::Eq, 36.0, self.sheet == Some(Sheet::Audio), "Sound & equalizer (E)")
-                            .clicked()
-                    {
-                        self.toggle_sheet(Sheet::Audio);
-                    }
-                    let hw = if self.s.hw_decode { "HW" } else { "SW" };
-                    if k::cinema_chip(ui, hw, self.s.hw_decode)
-                        .on_hover_text("Hardware / software decoding (H)")
-                        .clicked()
-                    {
-                        self.s.hw_decode = !self.s.hw_decode;
-                        let p = self.pos();
-                        self.restart_at(p);
-                        self.s.save();
-                    }
-                });
+                }
             });
+            if let Some(cr) = capsule_rect {
+                let pill = cr.expand2(vec2(5.0, 4.0));
+                let r = pill.height() * 0.5;
+                ui.painter().set(
+                    capsule_slot,
+                    egui::Shape::rect_filled(pill, r, Color32::from_rgba_unmultiplied(18, 18, 22, 200)),
+                );
+            }
         });
-        k::paint_specular_rim(ui.painter(), resp.response.rect, 22.0);
     }
 
     fn bottom_bar(&mut self, ui: &mut Ui, width: f32) {
-        let resp = k::cinema_glass_frame().corner_radius(24.0).inner_margin(Margin::symmetric(18, 12)).show(ui, |ui| {
-            let w = (width - 36.0).max(260.0);
-            ui.set_width(w);
+        let w = width.max(240.0);
+        ui.set_width(w);
+        ui.vertical_centered(|ui| {
+            // Inline Playback Speed Picker Pill (matching Android showSpeedPicker)
+            if self.show_speed_picker {
+                let compact_speed = w < 480.0;
+                let presets: &[f64] = if compact_speed {
+                    &[0.5, 1.0, 1.5, 2.0]
+                } else {
+                    &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
+                };
+                k::cinema_glass_frame().corner_radius(22.0).inner_margin(Margin::symmetric(8, 5)).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+                        if k::cinema_chip(ui, "−", false).on_hover_text("Slower (-0.05×)").clicked() {
+                            self.set_speed((self.speed - m::SPEED_STEP).max(m::SPEED_MIN), true);
+                        }
+                        for &spd in presets {
+                            let selected = (self.speed - spd).abs() < 0.02;
+                            let lbl = if (spd - 1.0).abs() < 0.01 {
+                                "1×".into()
+                            } else if (spd - 2.0).abs() < 0.01 {
+                                "2×".into()
+                            } else if (spd - 3.0).abs() < 0.01 {
+                                "3×".into()
+                            } else {
+                                format!("{spd}×")
+                            };
+                            if k::cinema_chip(ui, &lbl, selected).clicked() {
+                                self.set_speed(spd, true);
+                                self.show_speed_picker = false;
+                            }
+                        }
+                        if k::cinema_chip(ui, "+", false).on_hover_text("Faster (+0.05×)").clicked() {
+                            self.set_speed((self.speed + m::SPEED_STEP).min(m::SPEED_MAX), true);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            } else if self.ab.0.is_some() {
+                // Contextual A-B Repeat Pill
+                let ab_text = match self.ab {
+                    (Some(a), Some(b)) => format!("A {} — B {}  ×", k::fmt_time(a), k::fmt_time(b)),
+                    (Some(a), None) => format!("A {} · Click to set B", k::fmt_time(a)),
+                    _ => String::new(),
+                };
+                if k::cinema_chip(ui, &ab_text, true).on_hover_text("A-B repeat (A)").clicked() {
+                    self.mark_ab();
+                }
+                ui.add_space(6.0);
+            }
+
             let dur = self.duration();
             let pos = self.scrub.unwrap_or_else(|| self.pos());
-            ui.horizontal(|ui| {
-                ui.set_height(26.0);
-                ui.allocate_ui_with_layout(vec2(54.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(RichText::new(k::fmt_time(pos)).size(12.5).monospace().color(k::CINEMA_INK));
+            k::cinema_glass_frame()
+                .corner_radius(24.0)
+                .inner_margin(Margin::symmetric(18, 12))
+                .show(ui, |ui| {
+                    let inner_w = (w - 36.0).max(200.0);
+                    ui.set_width(inner_w);
+                    ui.horizontal(|ui| {
+                        ui.set_height(24.0);
+                        ui.allocate_ui_with_layout(vec2(52.0, 24.0), Layout::left_to_right(Align::Center), |ui| {
+                            ui.label(RichText::new(k::fmt_time(pos)).size(11.5).monospace().color(k::CINEMA_INK));
+                        });
+                        let sw = (ui.available_width() - 60.0).max(40.0);
+                        self.scrubber(ui, sw, dur);
+                        let right = if self.s.show_remaining_time {
+                            format!("-{}", k::fmt_time((dur - pos).max(0.0)))
+                        } else {
+                            k::fmt_time(dur)
+                        };
+                        ui.allocate_ui_with_layout(vec2(52.0, 24.0), Layout::right_to_left(Align::Center), |ui| {
+                            let label = egui::Label::new(RichText::new(right).size(11.5).monospace().color(k::CINEMA_INK2)).sense(Sense::click());
+                            if ui.add(label).on_hover_text("Toggle remaining time").clicked() {
+                                self.s.show_remaining_time = !self.s.show_remaining_time;
+                                self.s.save();
+                            }
+                        });
+                    });
+
+                    ui.add_space(6.0);
+                    let compact = w < 580.0;
+                    let step = self.s.seek_step;
+                    let (row_rect, _) = ui.allocate_exact_size(vec2(inner_w, 42.0), Sense::hover());
+
+                    // Left cluster: playlist nav + utilities
+                    let left_rect = Rect::from_min_size(row_rect.min, vec2((inner_w * 0.34).max(80.0), 42.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if k::cinema_icon_button(ui, Icon::Prev, 32.0, false, "Previous video (P)").clicked() {
+                                self.play_neighbour(-1);
+                            }
+                            if k::cinema_icon_button(ui, Icon::Next, 32.0, false, "Next video (N)").clicked() {
+                                self.play_neighbour(1);
+                            }
+                            if k::cinema_icon_button(ui, Icon::Lock, 32.0, false, "Lock controls (L)").clicked() {
+                                self.locked = true;
+                                self.show_speed_picker = false;
+                                self.sheet = None;
+                                self.toast("Controls locked — click the lock or press L".into());
+                            }
+                            if !compact && k::cinema_icon_button(ui, Icon::Camera, 32.0, false, "Save snapshot (S)").clicked() {
+                                self.snapshot(ui.ctx());
+                            }
+                        });
+                    });
+
+                    // Center transport cluster: Seek Back · Primary Play/Pause Orb · Seek Forward
+                    let center_w = if compact { 46.0 } else { 126.0 };
+                    let center_rect = Rect::from_center_size(row_rect.center(), vec2(center_w, 42.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if !compact && k::cinema_icon_button(ui, Icon::Rewind, 34.0, false, &format!("Backward {step:.0}s (←)")).clicked() {
+                                self.seek_by(-step);
+                            }
+                            if self.ended {
+                                let (rp_rect, rp_resp) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
+                                let scale = if rp_resp.is_pointer_button_down_on() { 0.91 } else { 1.0 };
+                                ui.painter().circle_filled(rp_rect.center(), 21.0 * scale, k::CINEMA_INK);
+                                k::paint_icon(ui.painter(), Icon::Replay, Rect::from_center_size(rp_rect.center(), vec2(17.0, 17.0)), Color32::BLACK);
+                                if rp_resp.on_hover_text("Replay (Space)").clicked() {
+                                    self.playing = true;
+                                    self.seek(0.0);
+                                }
+                            } else if k::cinema_play_button(ui, self.playing, 42.0, "Play / pause (Space)").clicked() {
+                                self.toggle_play();
+                            }
+                            if !compact && k::cinema_icon_button(ui, Icon::Forward, 34.0, false, &format!("Forward {step:.0}s (→)")).clicked() {
+                                self.seek_by(step);
+                            }
+                        });
+                    });
+
+                    // Right cluster: speed, volume, aspect, fullscreen
+                    let right_rect = Rect::from_min_max(pos2(row_rect.right() - (inner_w * 0.36).max(96.0), row_rect.top()), row_rect.max);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if k::cinema_icon_button(ui, Icon::Fullscreen, 34.0, self.fullscreen, "Full screen (F)").clicked() {
+                                self.toggle_fullscreen(ui.ctx());
+                            }
+                            if k::cinema_chip(ui, self.aspect.label(), self.aspect != Aspect::Fit).on_hover_text("Aspect ratio").clicked() {
+                                self.aspect = self.aspect.next();
+                                self.zoom = 1.0;
+                                self.pan = Vec2::ZERO;
+                            }
+                            if !compact {
+                                let vol = if self.muted { "Muted".to_string() } else { format!("{:.0}%", self.s.volume_pct) };
+                                let boosted = self.s.volume_pct > 100.0 && !self.muted;
+                                if k::cinema_chip(ui, &vol, self.muted || boosted)
+                                    .on_hover_text("Click to mute (M); scroll on video to adjust")
+                                    .clicked()
+                                {
+                                    self.toggle_mute();
+                                }
+                            }
+                            let speed_text = if self.fast_hold { format!("{:.1}×", self.s.fast_speed) } else { format!("{:.2}×", self.speed) };
+                            let speed_on = self.show_speed_picker || (self.speed - 1.0).abs() > 0.01 || self.fast_hold;
+                            let spd_resp = k::cinema_chip(ui, &speed_text, speed_on)
+                                .on_hover_text("Click for speed picker; right-click to reset 1.0×");
+                            if spd_resp.clicked() {
+                                self.show_speed_picker = !self.show_speed_picker;
+                                self.wake();
+                            } else if spd_resp.secondary_clicked() {
+                                self.set_speed(1.0, true);
+                                self.show_speed_picker = false;
+                            }
+                            if (self.zoom - 1.0).abs() > 0.02 {
+                                if k::cinema_chip(ui, &format!("{:.0}%", self.zoom * 100.0), true).on_hover_text("Reset zoom").clicked() {
+                                    self.zoom = 1.0;
+                                    self.pan = Vec2::ZERO;
+                                }
+                            }
+                        });
+                    });
                 });
-                let sw = (ui.available_width() - 62.0).max(40.0);
-                self.scrubber(ui, sw, dur);
-                let right = if self.show_remaining { format!("-{}", k::fmt_time(dur - pos)) } else { k::fmt_time(dur) };
-                ui.allocate_ui_with_layout(vec2(54.0, 26.0), Layout::right_to_left(Align::Center), |ui| {
-                    let label = egui::Label::new(RichText::new(right).size(12.5).monospace().color(k::CINEMA_INK2)).sense(Sense::click());
-                    if ui.add(label).on_hover_text("Show remaining time").clicked() {
-                        self.show_remaining = !self.show_remaining;
-                    }
-                });
-            });
-            let (row, _) = ui.allocate_exact_size(vec2(w, 52.0), Sense::hover());
-            let compact = w < 520.0;
-            let show_prev_next = w >= 590.0;
-            let mid_w = if show_prev_next { 40.0 * 4.0 + 50.0 + 32.0 } else { 40.0 * 2.0 + 50.0 + 16.0 };
-            let mid = Rect::from_center_size(row.center(), vec2(mid_w, 52.0));
-            let left = Rect::from_min_max(row.min, pos2(mid.left() - 8.0, row.max.y));
-            let right = Rect::from_min_max(pos2(mid.right() + 8.0, row.min.y), row.max);
-
-            let mut lu = ui.new_child(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
-            let lock_icon = if self.locked { Icon::Lock } else { Icon::Unlock };
-            if k::cinema_icon_button(&mut lu, lock_icon, 36.0, false, "Lock controls (L)").clicked() {
-                self.locked = true;
-                self.show_quick_tools = false;
-                self.sheet = None;
-                self.toast("Controls locked — click the lock or press L".into());
-            }
-            let speed_text = if self.fast_hold { format!("{:.1}×", self.s.fast_speed) } else { format!("{:.2}×", self.speed) };
-            let speed_on = (self.speed - 1.0).abs() > 1e-3 || self.fast_hold;
-            if k::cinema_chip(&mut lu, &speed_text, speed_on)
-                .on_hover_text("Playback speed")
-                .clicked()
-            {
-                self.toggle_sheet(Sheet::Speed);
-            }
-            if !compact {
-                if k::cinema_chip(&mut lu, self.aspect.label(), self.aspect != Aspect::Fit).on_hover_text("Aspect ratio").clicked() {
-                    self.aspect = self.aspect.next();
-                    self.zoom = 1.0;
-                    self.pan = Vec2::ZERO;
-                }
-                if self.ab.0.is_some() && left.width() >= 220.0 {
-                    let ab = match self.ab {
-                        (Some(_), Some(_)) => "A-B ✓",
-                        (Some(_), None) => "A → B",
-                        _ => "A-B",
-                    };
-                    if k::cinema_chip(&mut lu, ab, true)
-                        .on_hover_text("A-B repeat (A)")
-                        .clicked()
-                    {
-                        self.mark_ab();
-                    }
-                }
-            }
-
-            let mut mu = ui.new_child(UiBuilder::new().max_rect(mid).layout(Layout::left_to_right(Align::Center)));
-            if show_prev_next && k::cinema_icon_button(&mut mu, Icon::Prev, 38.0, false, "Previous video (P)").clicked() {
-                self.play_neighbour(-1);
-            }
-            let step = self.s.seek_step;
-            if k::cinema_icon_button(&mut mu, Icon::Rewind, 38.0, false, &format!("Back {step:.0} s (←)")).clicked() {
-                self.seek_by(-step);
-            }
-            if k::cinema_play_button(&mut mu, self.playing, 50.0, "Play / pause (Space)").clicked() {
-                self.toggle_play();
-            }
-            if k::cinema_icon_button(&mut mu, Icon::Forward, 38.0, false, &format!("Forward {step:.0} s (→)")).clicked() {
-                self.seek_by(step);
-            }
-            if show_prev_next && k::cinema_icon_button(&mut mu, Icon::Next, 38.0, false, "Next video (N)").clicked() {
-                self.play_neighbour(1);
-            }
-
-            let mut ru = ui.new_child(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)));
-            if k::cinema_icon_button(&mut ru, Icon::Fullscreen, 36.0, self.fullscreen, "Full screen (F)").clicked() {
-                self.toggle_fullscreen(ui.ctx());
-            }
-            if !compact {
-                let vol = if self.muted { "Muted".to_string() } else { format!("{:.0}%", self.s.volume_pct) };
-                let boosted = self.s.volume_pct > 100.0 && !self.muted;
-                if k::cinema_chip(&mut ru, &vol, self.muted || boosted)
-                    .on_hover_text("Click to mute (M); scroll on video to adjust")
-                    .clicked()
-                {
-                    self.toggle_mute();
-                }
-                if right.width() >= 195.0 && k::cinema_chip(&mut ru, self.s.loop_mode.label(), self.s.loop_mode != LoopMode::Off).clicked() {
-                    self.s.loop_mode = self.s.loop_mode.next();
-                    self.s.save();
-                }
-            }
-            if k::cinema_icon_button(&mut ru, Icon::Camera, 36.0, false, "Save snapshot (S)").clicked() {
-                self.snapshot(ui.ctx());
-            }
         });
-        k::paint_specular_rim(ui.painter(), resp.response.rect, 24.0);
     }
 
     fn scrubber(&mut self, ui: &mut Ui, width: f32, dur: f64) {
         let (rect, resp) = ui.allocate_exact_size(vec2(width.max(40.0), 26.0), Sense::click_and_drag());
+        self.shoot_scrubber_rect = Some(rect);
         let p = ui.painter().clone();
-        let active = resp.hovered() || resp.dragged();
+        let active = resp.hovered() || resp.dragged() || self.shoot_hover_t.is_some();
         // The track swells and the knob grows smoothly while the pointer is on it.
         let grow = ui.ctx().animate_bool_with_time(resp.id.with("grow"), active, 0.16);
         let th = 4.0 + 4.0 * grow;
@@ -3189,12 +4210,18 @@ impl PlayerApp {
         let x_of = |t: f64| track.left() + track.width() * if dur > 0.0 { (t / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
         let t_at = |x: f32| ((x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * dur;
         let shown = self.scrub.unwrap_or_else(|| self.pos());
-        if let Some(hp) = resp.hover_pos() {
+        let synthetic_hp = self.shoot_hover_t.map(|ht| pos2(x_of(ht), track.center().y));
+        let effective_hp = resp.hover_pos().or(synthetic_hp);
+        if let Some(hp) = effective_hp {
             // Hover "ghost" fill up to the pointer.
             let r = Rect::from_min_max(track.min, pos2(hp.x.clamp(track.left(), track.right()), track.max.y));
             p.rect_filled(r, th / 2.0, Color32::from_white_alpha(40));
         }
-        p.rect_filled(Rect::from_min_max(track.min, pos2(x_of(shown), track.max.y)), th / 2.0, Color32::WHITE);
+        p.rect_filled(Rect::from_min_max(track.min, pos2(x_of(shown), track.max.y)), th / 2.0, Color32::TRANSPARENT);
+        let active_bar = Rect::from_min_max(track.min, pos2(x_of(shown), track.max.y));
+        if active_bar.width() > 0.5 {
+            p.rect_filled(active_bar, th / 2.0, Color32::WHITE);
+        }
         if let Some(a) = self.ab.0 {
             let bx = self.ab.1.map_or(x_of(a) + 2.0, x_of);
             let r = Rect::from_min_max(pos2(x_of(a), track.top() - 3.0), pos2(bx, track.bottom() + 3.0));
@@ -3203,22 +4230,23 @@ impl PlayerApp {
         if let Some(info) = self.info() {
             for ch in &info.chapters {
                 if ch.start > 0.0 && dur > 0.0 {
-                    p.circle_filled(pos2(x_of(ch.start), track.center().y), 2.5, Color32::from_white_alpha(160));
+                    p.circle_filled(pos2(x_of(ch.start), track.center().y), 2.5, Color32::from_white_alpha(180));
                 }
             }
         }
         if let Some(cur) = &self.current {
             if let Some(bms) = self.s.bookmarks.get(&cur.source) {
                 for bm in bms {
-                    p.circle_filled(pos2(x_of(bm.pos), track.center().y), 3.4, Color32::WHITE);
+                    p.circle_filled(pos2(x_of(bm.pos), track.center().y), 3.6, Color32::from_white_alpha(230));
                 }
             }
         }
         let knob = pos2(x_of(shown), track.center().y);
-        p.circle_filled(knob, 10.0 + 8.0 * grow, Color32::from_white_alpha((28.0 * grow) as u8));
+        p.circle_filled(knob, 10.5 + 8.0 * grow, Color32::from_white_alpha((48.0 * (0.2 + 0.8 * grow)) as u8));
         p.circle_filled(knob, 6.0 + 3.5 * grow, Color32::WHITE);
-        if let Some(hp) = resp.hover_pos() {
-            self.paint_seek_preview(&p, rect, hp.x, t_at(hp.x));
+        if let Some(hp) = effective_hp {
+            let t_prev = self.shoot_hover_t.unwrap_or_else(|| t_at(hp.x));
+            self.paint_seek_preview(&p, rect, hp.x, t_prev);
         }
         if resp.dragged() || resp.drag_started() {
             if let Some(pp) = resp.interact_pointer_pos() {
@@ -3265,14 +4293,13 @@ impl PlayerApp {
                     let fit = Rect::from_center_size(frame.center(), ts * (size.x / ts.x).min(size.y / ts.y));
                     p.rect_filled(fit.expand(3.0), 14.0, Color32::from_black_alpha(160));
                     p.image(tex.id(), fit, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                    p.rect_stroke(fit, 10.0, Stroke::new(1.5_f32, Color32::from_white_alpha(70)), StrokeKind::Outside);
                     drew_thumb = true;
                 }
             }
         }
         let g = p.layout_no_wrap(k::fmt_time(t), FontId::new(13.5, k::semibold()), Color32::WHITE);
-        let r = Rect::from_center_size(label_rect.center(), g.size() + vec2(16.0, 8.0));
-        p.rect_filled(r, r.height() / 2.0, Color32::from_black_alpha(if drew_thumb { 220 } else { 200 }));
+        let r = Rect::from_center_size(label_rect.center(), g.size() + vec2(18.0, 8.0));
+        p.rect_filled(r, r.height() / 2.0, Color32::from_black_alpha(if drew_thumb { 226 } else { 208 }));
         p.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
     }
 
@@ -3297,9 +4324,15 @@ impl PlayerApp {
                 let part = img.region(&self.canvas, Some(ctx.pixels_per_point()));
                 let bytes: Vec<u8> = part.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
                 let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let path = media::snapshot_dir().join(format!("PlayX_{stamp}.png"));
+                let path = media::snapshot_dir().join(format!("GXPlayer_{stamp}.png"));
                 match media::save_png(&path, part.size[0], part.size[1], &bytes) {
-                    Ok(()) => self.toast(format!("Snapshot saved to {}", path.display())),
+                    Ok(()) => {
+                        if self.showcase {
+                            self.toast("Snapshot saved".into());
+                        } else {
+                            self.toast(format!("Snapshot saved to {}", path.display()));
+                        }
+                    }
                     Err(e) => self.toast(format!("Couldn't save the snapshot: {e}")),
                 }
             }
@@ -3322,16 +4355,149 @@ pub(crate) fn committed(r: &egui::Response) -> bool {
     r.drag_stopped() || (r.changed() && !r.dragged())
 }
 
-fn paint_audio_only(p: &egui::Painter, canvas: Rect, title: &str, t: f64) {
+struct SideMeterSpec {
+    id: &'static str,
+    vis_id: &'static str,
+    spring_id: &'static str,
+    active: bool,
+    dragging: bool,
+    cleared: bool,
+    cv: Rect,
+    hud: f32,
+    reduce: bool,
+    is_right: bool,
+    right_inset: f32,
+    icon: Icon,
+    icon_phase: f32,
+    value_text: String,
+    fraction: f32,
+    threshold_mark: Option<f32>,
+    boost_color: Option<Color32>,
+    dimmed: bool,
+}
+
+/// Renders a vertical frosted-glass edge capsule for sound or brightness adjustments.
+fn paint_side_meter_hud(ctx: &egui::Context, spec: SideMeterSpec) {
+    if spec.cleared {
+        ctx.data_mut(|d| d.insert_temp(Id::new(spec.vis_id), (0.0_f32, 0.0_f32)));
+        return;
+    }
+    if spec.active {
+        let prev = ctx
+            .data(|d| d.get_temp::<(f32, f32)>(Id::new(spec.vis_id)))
+            .map_or(0.0, |(p, _)| p);
+        if prev < 0.25 {
+            ctx.data_mut(|d| d.insert_temp(Id::new(spec.vis_id), (0.25_f32, 2.0_f32)));
+        }
+    }
+    let vis_resp = if spec.active { 0.10 } else { 0.22 };
+    let vis = k::spring_bool(ctx, Id::new(spec.vis_id), spec.active, vis_resp, 1.0, spec.reduce).clamp(0.0, 1.0);
+    if !spec.active && vis < 0.01 {
+        return;
+    }
+    let safe_top = spec.cv.top() + if spec.hud > 0.1 { 62.0 } else { 20.0 };
+    let safe_bot = spec.cv.bottom() - if spec.hud > 0.1 { 126.0 } else { 20.0 };
+    let pill_h = (safe_bot - safe_top).clamp(112.0, 212.0);
+    let center_y = (safe_top + safe_bot) * 0.5;
+    let slide = if spec.reduce { 0.0 } else { (1.0 - vis) * 16.0 };
+    let (pivot, anchor_x) = if spec.is_right {
+        (Align2::RIGHT_CENTER, spec.cv.right() - spec.right_inset + slide)
+    } else {
+        (Align2::LEFT_CENTER, spec.cv.left() + 20.0 - slide)
+    };
+    egui::Area::new(Id::new(spec.id))
+        .order(egui::Order::Tooltip)
+        .interactable(false)
+        .pivot(pivot)
+        .fixed_pos(pos2(anchor_x, center_y))
+        .show(ctx, |ui| {
+            ui.multiply_opacity(vis);
+            k::cinema_glass_frame()
+                .corner_radius(27.0)
+                .stroke(Stroke::new(0.85_f32, Color32::from_white_alpha(26)))
+                .inner_margin(Margin::ZERO)
+                .show(ui, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(54.0, pill_h), Sense::hover());
+                    let p = ui.painter();
+                    let label_col = if spec.dimmed {
+                        k::CINEMA_INK2
+                    } else {
+                        spec.boost_color.unwrap_or(k::CINEMA_INK)
+                    };
+                    p.text(
+                        pos2(rect.center().x, rect.top() + 18.0),
+                        Align2::CENTER_CENTER,
+                        &spec.value_text,
+                        FontId::new(11.5, k::semibold()),
+                        label_col,
+                    );
+
+                    let track = Rect::from_min_max(
+                        pos2(rect.center().x - 4.0, rect.top() + 34.0),
+                        pos2(rect.center().x + 4.0, rect.bottom() - 38.0),
+                    );
+                    p.rect_filled(track, 4.0, Color32::from_white_alpha(38));
+
+                    if let Some(mark) = spec.threshold_mark {
+                        let mark_y = track.bottom() - track.height() * mark.clamp(0.0, 1.0);
+                        p.line_segment(
+                            [pos2(track.left() - 4.0, mark_y), pos2(track.right() + 4.0, mark_y)],
+                            Stroke::new(1.0_f32, Color32::from_white_alpha(58)),
+                        );
+                    }
+
+                    let bar_resp = if spec.dragging { 0.06 } else { 0.12 };
+                    let shown = k::spring_f32(
+                        ui.ctx(),
+                        Id::new(spec.spring_id),
+                        spec.fraction.clamp(0.0, 1.0),
+                        bar_resp,
+                        1.0,
+                        spec.reduce,
+                    )
+                    .clamp(0.0, 1.0);
+                    let fill_h = track.height() * shown;
+                    if fill_h > 0.5 {
+                        let clamped_h = fill_h.max(6.0).min(track.height());
+                        let fill_rect = Rect::from_min_max(pos2(track.left(), track.bottom() - clamped_h), track.max);
+                        let base_fill = if spec.dimmed { Color32::from_white_alpha(68) } else { k::CINEMA_INK };
+                        p.rect_filled(fill_rect, 4.0, base_fill);
+                        if !spec.dimmed {
+                            if let (Some(mark), Some(bc)) = (spec.threshold_mark, spec.boost_color) {
+                                let mark_y = track.bottom() - track.height() * mark.clamp(0.0, 1.0);
+                                if fill_rect.top() < mark_y {
+                                    let boost_clip = Rect::from_min_max(
+                                        pos2(track.left() - 1.0, track.top() - 1.0),
+                                        pos2(track.right() + 1.0, mark_y),
+                                    );
+                                    p.with_clip_rect(boost_clip).rect_filled(fill_rect, 4.0, bc);
+                                }
+                            }
+                        }
+                    }
+
+                    let icon_rect = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 20.0), vec2(20.0, 20.0));
+                    let icon_col = if spec.dimmed {
+                        k::CINEMA_INK2
+                    } else {
+                        spec.boost_color.unwrap_or(k::CINEMA_INK)
+                    };
+                    k::paint_icon_live(p, spec.icon, icon_rect, icon_col, spec.icon_phase);
+                });
+        });
+}
+
+fn paint_audio_only(p: &egui::Painter, canvas: Rect, title: &str, t: f64, tint: Color32) {
+    let mc = |c: Color32| multiply_color(c, tint);
     let c = canvas.center();
     for i in 0..3 {
-        let r = 70.0 + i as f32 * 36.0 + ((t * 2.0 + i as f64).sin() as f32) * 6.0;
-        p.circle_stroke(c, r, Stroke::new(1.5_f32, Color32::from_white_alpha(((0.35 - i as f32 * 0.10) * 255.0) as u8)));
+        let r = 74.0 + i as f32 * 38.0 + ((t * 2.0 + i as f64).sin() as f32) * 6.0;
+        p.circle_stroke(c, r, Stroke::new(1.5_f32, mc(Color32::from_white_alpha(90 - i as u8 * 24))));
     }
-    p.circle_filled(c, 56.0, k::CINEMA_CHIP);
-    p.circle_stroke(c, 56.0, Stroke::new(1.0_f32, k::CINEMA_BORDER_SUBTLE));
-    k::paint_icon(p, Icon::Volume, Rect::from_center_size(c, vec2(48.0, 48.0)), k::CINEMA_INK);
-    p.text(c + vec2(0.0, 170.0), Align2::CENTER_CENTER, title, FontId::proportional(20.0), k::CINEMA_INK);
+    p.circle_filled(c, 58.0, mc(Color32::from_white_alpha(26)));
+    p.circle_stroke(c, 58.0, Stroke::new(1.2_f32, mc(Color32::from_white_alpha(80))));
+    k::paint_icon(p, Icon::Headphones, Rect::from_center_size(c, vec2(48.0, 48.0)), mc(k::CINEMA_INK));
+    p.text(c + vec2(0.0, 170.0), Align2::CENTER_CENTER, title, FontId::proportional(20.0), mc(k::CINEMA_INK));
 }
 
 impl eframe::App for PlayerApp {
@@ -3341,13 +4507,29 @@ impl eframe::App for PlayerApp {
             ThemeMode::Dark => true,
             ThemeMode::System => self.system_dark,
         };
-        k::apply_theme(ctx, dark);
+        // Cinema Player always uses smoked dark obsidian surfaces so sidebars harmonize with the dark stage.
+        let effective_dark = if self.in_player { true } else { dark };
+        k::apply_theme(ctx, effective_dark);
+        k::sync_window_icon(ctx, dark);
+        crate::win_frame::set_dark_mode(effective_dark);
         k::set_reduce_motion(ctx, self.s.reduce_motion);
+        if !self.in_player && self.fullscreen {
+            self.fullscreen = false;
+            self.fullscreen_changed_at = Some(Instant::now());
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+        } else if self.in_player
+            && self.fullscreen
+            && self.fullscreen_changed_at.is_none_or(|t| t.elapsed() > ms(400))
+            && ctx.input(|i| i.viewport().fullscreen) == Some(false)
+        {
+            self.fullscreen = false;
+        }
         self.poll_background(ctx);
         self.handle_dropped(ctx);
         self.handle_keys(ctx);
         self.tick(ctx);
-        if self.in_player {
+        let controls_rect = if self.in_player {
+            let cr = self.window_title_bar(ctx);
             let show_side = self.s.show_library && !self.fullscreen && !self.mini;
             let side_t = k::spring_bool(ctx, Id::new("player-sidebar-spring"), show_side, 0.28, 1.0, self.s.reduce_motion);
             if side_t > 0.02 {
@@ -3356,8 +4538,8 @@ impl eframe::App for PlayerApp {
                     .resizable(false)
                     .frame(
                         egui::Frame::new()
-                            .fill(k::sidebar())
-                            .stroke(Stroke::new(0.8_f32, k::border_subtle()))
+                            .fill(k::cinema_sidebar())
+                            .stroke(Stroke::NONE)
                             .inner_margin(Margin { left: 16, right: 14, top: 18, bottom: 12 }),
                     )
                     .show(ctx, |ui| {
@@ -3380,8 +4562,8 @@ impl eframe::App for PlayerApp {
                         .resizable(false)
                         .frame(
                             egui::Frame::new()
-                                .fill(k::sidebar())
-                                .stroke(Stroke::new(0.8_f32, k::border_subtle()))
+                                .fill(k::cinema_sidebar())
+                                .stroke(Stroke::NONE)
                                 .inner_margin(Margin { left: 16, right: 16, top: 18, bottom: 14 }),
                         )
                         .show(ctx, |ui| {
@@ -3393,22 +4575,27 @@ impl eframe::App for PlayerApp {
             }
             egui::CentralPanel::default().frame(egui::Frame::new().fill(k::PITCH)).show(ctx, |ui| self.player_ui(ui));
             self.overlays(ctx);
+            cr
         } else {
+            k::paint_backdrop(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect());
             let wide = ctx.input(|i| i.viewport().inner_rect).map_or(1360.0, |r| r.width()) >= 920.0;
             if wide {
                 egui::SidePanel::left("home-rail")
-                    .exact_width(240.0)
+                    .exact_width(248.0)
                     .resizable(false)
                     .frame(
                         egui::Frame::new()
                             .fill(k::sidebar())
-                            .stroke(Stroke::new(1.0_f32, k::border_subtle()))
-                            .inner_margin(Margin { left: 16, right: 14, top: 20, bottom: 14 }),
+                            .stroke(Stroke::new(0.85_f32, k::border_subtle()))
+                            .inner_margin(Margin { left: 16, right: 14, top: 20, bottom: 20 }),
                     )
                     .show(ctx, |ui| self.home_rail_ui(ui));
             }
+            let cr = self.window_title_bar(ctx);
             egui::CentralPanel::default().frame(egui::Frame::new().fill(k::bg())).show(ctx, |ui| self.home_ui(ui, wide));
-        }
+            cr
+        };
+        self.handle_window_resize(ctx, controls_rect);
         // Subtle GRAVIT drag-and-drop overlay when files hover over the window
         let dragging_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if dragging_files {
@@ -3417,7 +4604,7 @@ impl eframe::App for PlayerApp {
             p.rect_filled(screen, 0.0, Color32::from_black_alpha(if k::is_dark() { 170 } else { 90 }));
             let card = Rect::from_center_size(screen.center(), vec2(360.0, 120.0));
             p.rect_filled(card, 20.0, k::glass());
-            p.rect_stroke(card, 20.0, Stroke::new(1.5_f32, k::border()), StrokeKind::Inside);
+            p.rect_stroke(card, 20.0, Stroke::new(1.0_f32, k::border()), StrokeKind::Inside);
             p.text(
                 card.center() - vec2(0.0, 10.0),
                 Align2::CENTER_CENTER,
@@ -3433,18 +4620,25 @@ impl eframe::App for PlayerApp {
                 k::text2(),
             );
         }
+        self.home_update_modal_ui(ctx);
         self.screenshot_mode(ctx);
+        self.step_shoot(ctx);
         let busy = self.playing
             || self.waiting_since.is_some()
-            || self.scan_rx.is_some()
+            || self.update_rx.is_some()
             || (!self.s.reduce_motion && self.lib_shown_at.elapsed() < ms(650))
             || self.osd.as_ref().is_some_and(|o| o.at.elapsed() < ms(1000))
+            || matches!(self.gesture.mode, GMode::Volume | GMode::Brightness)
+            || self.volume_hud_at.is_some_and(|at| at.elapsed() < ms(1450))
+            || self.brightness_hud_at.is_some_and(|at| at.elapsed() < ms(1450))
             || self.toast.as_ref().is_some_and(|t| t.1.elapsed() < ms(2700))
             || self.tap_seek.is_some()
             || self.pending_tap.is_some()
             || self.gesture.press_at.is_some();
         if busy {
             ctx.request_repaint();
+        } else if self.scan_rx.is_some() {
+            ctx.request_repaint_after(ms(33));
         } else {
             ctx.request_repaint_after(ms(250));
         }
@@ -3455,5 +4649,355 @@ impl Drop for PlayerApp {
     fn drop(&mut self) {
         self.save_resume();
         self.s.save();
+    }
+}
+
+/// Strips downloader/app suffixes and hyphens for clean showcase titles without exposing raw filename tags.
+pub(crate) fn clean_showcase_title(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    for pat in ["-SnapYT.App", ".SnapYT.App", "SnapYT.App", ".App", ".app"] {
+        if let Some(pos) = s.to_lowercase().find(&pat.to_lowercase()) {
+            s.replace_range(pos..pos + pat.len(), "");
+        }
+    }
+    let cleaned = s.replace(['-', '_'], " ");
+    let collapsed: Vec<&str> = cleaned.split_whitespace().collect();
+    if collapsed.is_empty() {
+        raw.trim().to_string()
+    } else {
+        collapsed.join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showcase_title_strips_downloader_tags_and_normalizes() {
+        assert_eq!(clean_showcase_title("Avengers-Doomsday-2.App"), "Avengers Doomsday 2");
+        assert_eq!(clean_showcase_title("Avengers-Doomsday-SnapYT.App (1)"), "Avengers Doomsday (1)");
+        assert_eq!(clean_showcase_title("Avengers-Doomsday-SnapYT.App"), "Avengers Doomsday");
+    }
+
+    #[test]
+    fn showcase_mode_hides_drive_labels_and_user_folders() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.showcase = true;
+        app.items.push(MediaItem {
+            key: r"E:\Doomsday\Avengers-Doomsday-2.App.mp4".into(),
+            path: PathBuf::from(r"E:\Doomsday\Avengers-Doomsday-2.App.mp4"),
+            folder: PathBuf::from(r"E:\Doomsday"),
+            name: clean_showcase_title("Avengers-Doomsday-2.App"),
+            size: 132_000_000,
+            modified: SystemTime::UNIX_EPOCH,
+            has_subs: false,
+            info: None,
+            thumb: None,
+            requested: false,
+        });
+        let drives = app.drive_summaries();
+        assert_eq!(drives.len(), 1);
+        assert_eq!(drives[0].label, "Media Vault");
+        assert_eq!(drives[0].short_tag, "4K");
+    }
+
+    #[test]
+    fn play_pause_sound_and_brightness_do_not_trigger_center_osd() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.in_player = true;
+        app.canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+
+        app.toggle_play();
+        assert!(app.osd.is_none());
+        app.toggle_play();
+        assert!(app.osd.is_none());
+
+        app.set_volume(140.0);
+        assert!(app.osd.is_none());
+        assert!(app.volume_hud_at.is_some());
+
+        app.toggle_mute();
+        assert!(app.osd.is_none());
+        assert!(app.volume_hud_at.is_some());
+
+        app.set_brightness(42.0);
+        assert!(app.osd.is_none());
+        assert!(app.brightness_hud_at.is_some());
+
+        app.gesture.mode = GMode::Brightness;
+        let out = ctx.run(Default::default(), |ctx| {
+            app.overlays(ctx);
+        });
+        assert!(!out.shapes.is_empty());
+        // Verify both side HUDs render with visible opacity immediately on frame 1 while dragging.
+        assert!(ctx.memory(|m| m.area_rect(Id::new("brightness-hud")).is_some()));
+        assert!(ctx.memory(|m| m.area_rect(Id::new("volume-hud")).is_some()));
+        let bri_vis = ctx
+            .data(|d| d.get_temp::<(f32, f32)>(Id::new("brightness-hud-vis")))
+            .map_or(0.0, |(p, _)| p);
+        assert!(bri_vis >= 0.25, "expected immediate visibility while dragging, got {bri_vis}");
+    }
+
+    #[test]
+    fn drive_summaries_stay_in_deterministic_order_while_loading() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.s.sort = SortMode::Date;
+        app.s.scan_custom_only = false;
+
+        let initial_tags: Vec<String> = app.drive_summaries().into_iter().map(|d| d.short_tag).collect();
+        for _ in 0..10 {
+            let next_tags: Vec<String> = app.drive_summaries().into_iter().map(|d| d.short_tag).collect();
+            assert_eq!(next_tags, initial_tags, "empty drives must not shuffle across frames");
+        }
+
+        // Adding newer items on a later drive must not reorder drives in DRIVE LOCATIONS.
+        app.items.push(MediaItem {
+            key: r"Z:\Clips\clip.mp4".into(),
+            path: PathBuf::from(r"Z:\Clips\clip.mp4"),
+            folder: PathBuf::from(r"Z:\Clips"),
+            name: "clip".into(),
+            size: 10_000,
+            modified: SystemTime::now(),
+            has_subs: false,
+            info: None,
+            thumb: None,
+            requested: false,
+        });
+        let after_tags: Vec<String> = app.drive_summaries().into_iter().map(|d| d.short_tag).collect();
+        let mut expected = initial_tags.clone();
+        if !expected.iter().any(|t| t == "Z:") {
+            expected.push("Z:".into());
+            expected.sort_by(|a, b| media::natural_cmp(a, b));
+        }
+        assert_eq!(after_tags, expected);
+    }
+
+    #[test]
+    fn ambient_fog_mesh_has_smooth_outer_fade_and_local_edge_colors() {
+        let (w, h) = (32usize, 24usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) * 4;
+                // Left half warm amber, right half cool cyan
+                if x < w / 2 {
+                    rgba[idx] = 220;
+                    rgba[idx + 1] = 110;
+                    rgba[idx + 2] = 40;
+                } else {
+                    rgba[idx] = 40;
+                    rgba[idx + 1] = 180;
+                    rgba[idx + 2] = 230;
+                }
+                rgba[idx + 3] = 255;
+            }
+        }
+        let (zones, core) = sample_ambient_frame(w, h, &rgba);
+        // Zone 0 is right (+x, theta=0), Zone 8 is left (-x, theta=pi)
+        assert!(zones[0][2] > zones[0][0], "right edge fog should lean cool cyan: {:?}", zones[0]);
+        assert!(zones[8][0] > zones[8][2], "left edge fog should lean warm amber: {:?}", zones[8]);
+
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+        let video = Rect::from_min_size(pos2(160.0, 90.0), vec2(960.0, 540.0));
+        let mesh = build_ambient_fog_mesh(canvas, video, &zones, core);
+        assert_eq!(mesh.vertices.len(), AMBIENT_RINGS * AMBIENT_SEGMENTS);
+        assert_eq!(mesh.indices.len(), (AMBIENT_RINGS - 1) * AMBIENT_SEGMENTS * 6);
+        // Innermost ring glows softly; outermost ring fades completely to transparent black.
+        assert!(mesh.vertices[0].color.a() > 90);
+        let outer_start = (AMBIENT_RINGS - 1) * AMBIENT_SEGMENTS;
+        assert!(mesh.vertices[outer_start..].iter().all(|v| v.color == Color32::TRANSPARENT));
+    }
+
+    #[test]
+    fn window_title_bar_keeps_minimize_controls_visible_in_narrow_mini_player() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.in_player = true;
+        app.mini = true;
+        app.current = Some(Current {
+            source: "demo://long".into(),
+            title: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW_Long_Movie_Title".into(),
+            info: None,
+            demo: true,
+        });
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(560.0, 315.0))),
+            ..Default::default()
+        };
+        let mut controls = None;
+        let _ = ctx.run(raw, |ctx| {
+            controls = app.window_title_bar(ctx);
+        });
+        let cr = controls.expect("window_title_bar should return controls rect");
+        assert!(cr.left() >= 400.0 && cr.right() <= 550.0, "controls rect must stay inside 560px titlebar: {cr:?}");
+        assert!((cr.width() - k::window_controls_width(true)).abs() < 0.01);
+    }
+
+    #[test]
+    fn go_home_and_toggle_mini_restore_window_controls_from_fullscreen() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.in_player = true;
+        app.toggle_fullscreen(&ctx);
+        assert!(app.fullscreen);
+
+        // Switching to mini player from fullscreen must exit fullscreen so controls stay visible.
+        app.toggle_mini(&ctx);
+        assert!(app.mini);
+        assert!(!app.fullscreen);
+
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(560.0, 315.0))),
+            ..Default::default()
+        };
+        let mut controls = None;
+        let _ = ctx.run(raw.clone(), |ctx| {
+            controls = app.window_title_bar(ctx);
+        });
+        assert!(controls.is_some(), "mini player must render minimize/maximize/close controls");
+
+        // Leaving player via Back while fullscreen must also clear fullscreen & mini and keep controls visible on Home.
+        app.toggle_fullscreen(&ctx);
+        assert!(app.fullscreen);
+        assert!(!app.mini);
+        app.go_home(&ctx);
+        assert!(!app.in_player);
+        assert!(!app.fullscreen);
+        assert!(!app.mini);
+
+        let mut home_controls = None;
+        let _ = ctx.run(raw, |ctx| {
+            home_controls = app.window_title_bar(ctx);
+        });
+        assert!(home_controls.is_some(), "home screen must always render minimize/maximize/close controls");
+    }
+
+    #[test]
+    fn window_title_bar_keeps_controls_inside_very_narrow_window() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.in_player = true;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(220.0, 200.0))),
+            ..Default::default()
+        };
+        let mut controls = None;
+        let _ = ctx.run(raw, |ctx| {
+            controls = app.window_title_bar(ctx);
+        });
+        let cr = controls.expect("window_title_bar should return controls rect");
+        assert!(cr.right() <= 210.0, "controls rect must stay inside 220px titlebar: {cr:?}");
+        assert!((cr.width() - k::window_controls_width(false)).abs() < 0.01);
+    }
+
+    #[test]
+    fn eye_comfort_tint_preserves_blacks_and_reduces_blue_light() {
+        assert_eq!(eye_comfort_tint(1.0, false, 0.28), Color32::WHITE);
+
+        let warm = eye_comfort_tint(1.0, true, 0.28);
+        assert_eq!(warm.r(), 255);
+        assert!(warm.g() < warm.r() && warm.b() < warm.g(), "expected R > G > B for warm filter, got {warm:?}");
+
+        // Pure black stays pure black (no orange haze over letterboxes or dark scenes).
+        assert_eq!(multiply_color(Color32::BLACK, warm), Color32::BLACK);
+        assert_eq!(multiply_color(Color32::TRANSPARENT, warm), Color32::TRANSPARENT);
+
+        // Lowering brightness + eye comfort scales both cleanly without lifting blacks.
+        let dimmed = eye_comfort_tint(0.5, true, 0.28);
+        assert!(dimmed.r() <= 130 && dimmed.b() < dimmed.g() && dimmed.g() < dimmed.r());
+        assert_eq!(multiply_color(Color32::BLACK, dimmed), Color32::BLACK);
+    }
+
+    #[test]
+    fn ambient_mode_works_for_fullscreen_and_baked_letterbox_videos() {
+        // 1. Video with baked-in black bars at top/bottom still captures interior movie colors.
+        let (w, h) = (16usize, 12usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) * 4;
+                if y >= 2 && y < h - 2 {
+                    rgba[idx] = 40;
+                    rgba[idx + 1] = 150;
+                    rgba[idx + 2] = 240;
+                }
+                rgba[idx + 3] = 255;
+            }
+        }
+        let (zones, core) = sample_ambient_frame(w, h, &rgba);
+        assert!(core[2] > 180.0, "expected bright blue core despite baked black bars: {core:?}");
+        assert!(zones[4][2] > 150.0, "expected bottom zone to reflect movie blue, not black bars: {:?}", zones[4]);
+
+        // 2. Fullscreen / Fill video filling entire canvas produces smooth inward rim mesh.
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+        let rim = build_ambient_rim_mesh(canvas, canvas, &zones, core);
+        assert!(!rim.indices.is_empty(), "fullscreen video should emit inward ambient rim mesh");
+        assert!(rim.vertices[0].color.a() > 20);
+        let inner_start = 3 * AMBIENT_SEGMENTS;
+        assert!(rim.vertices[inner_start..].iter().all(|v| v.color == Color32::TRANSPARENT));
+    }
+
+    #[test]
+    fn player_screen_all_features_and_inspector_tabs_render_and_update_cleanly() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.open_demo();
+        assert!(app.in_player);
+        assert!(app.playing);
+        assert!(!app.subs.is_empty());
+
+        // Exercise Eye Comfort + Ambient + Subtitle sync/scroll + A-B Repeat + Bookmarks + Video filters.
+        app.s.night_filter_enabled = true;
+        app.s.night_filter_strength = 0.35;
+        app.s.ambient_light = true;
+        app.set_brightness(38.0);
+        app.set_volume(130.0);
+        app.nudge_sub_delay(0.2);
+        assert!((app.sub_delay - 0.2).abs() < 1e-6);
+
+        app.seek(5.0);
+        app.mark_ab();
+        app.seek(12.0);
+        app.mark_ab();
+        assert!(app.ab.0.is_some() && app.ab.1.is_some());
+        app.add_bookmark();
+        assert!(!app.s.bookmarks.is_empty());
+
+        app.tune.rotate = 90;
+        app.tune.mirror = true;
+        app.tune.flip = true;
+        app.tune.deinterlace = true;
+        app.tune.brightness = 0.1;
+        let vf = app.video_filters();
+        assert!(vf.contains("yadif") && vf.contains("transpose=1") && vf.contains("hflip") && vf.contains("vflip") && vf.contains("eq="));
+
+        // Render full player screen (stage + HUD + all inspector sheets) across frames.
+        for sheet in [Sheet::Play, Sheet::Audio, Sheet::Subtitles, Sheet::More, Sheet::Jam] {
+            app.sheet = Some(sheet);
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.player_ui(ui);
+                });
+                app.overlays(ctx);
+                egui::SidePanel::right("test-insp").exact_width(348.0).show(ctx, |ui| {
+                    app.inspector_ui(ui, sheet, 620.0, true);
+                });
+            });
+            assert!(!out.shapes.is_empty(), "expected non-empty draw shapes for sheet {sheet:?}");
+        }
+
+        // Sleep finish pending pauses playback on video end instead of looping.
+        app.sleep_finish_pending = true;
+        app.on_end();
+        assert!(!app.playing);
+        assert!(app.ended);
     }
 }

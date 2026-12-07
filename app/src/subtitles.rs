@@ -21,7 +21,9 @@ pub fn decode(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && (bytes[0] == 0xFF && bytes[1] == 0xFE || bytes[0] == 0xFE && bytes[1] == 0xFF) {
         let le = bytes[0] == 0xFF;
         let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
             .collect();
         return String::from_utf16_lossy(&units);
@@ -332,7 +334,7 @@ pub fn next_start(cues: &[Cue], t: f64) -> Option<f64> {
 }
 
 pub fn prev_start(cues: &[Cue], t: f64) -> Option<f64> {
-    cues.iter().map(|c| c.start).filter(|s| *s < t - 0.5).last()
+    cues.iter().map(|c| c.start).rfind(|s| *s < t - 0.5)
 }
 
 pub fn next_start_scaled(cues: &[Cue], pos: f64, speed: f64, delay: f64) -> Option<f64> {

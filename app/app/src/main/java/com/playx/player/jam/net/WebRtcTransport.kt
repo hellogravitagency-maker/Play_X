@@ -47,6 +47,8 @@ class WebRtcPeerTransport(
     relayOnly: Boolean,
     private val onSendEncryptedSignal: (ByteArray) -> Unit,
     private val onControlMessage: (ByteArray) -> Unit,
+    private val onMediaMessage: (ByteArray) -> Unit = {},
+    private val onMediaChannelOpen: () -> Unit = {},
     private val onConnected: (JamConnectionKind) -> Unit,
     private val onDisconnected: (String) -> Unit
 ) {
@@ -77,11 +79,17 @@ class WebRtcPeerTransport(
                 ?: return null
             return line.substringAfter("sha-256 ", "").trim().uppercase()
         }
+
+        fun isDtlsFingerprintMatch(expectedSdpFingerprint: String?, remoteCertFingerprint: String?): Boolean {
+            if (expectedSdpFingerprint.isNullOrBlank() || remoteCertFingerprint.isNullOrBlank()) return true
+            return expectedSdpFingerprint.trim().equals(remoteCertFingerprint.trim(), ignoreCase = true)
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
     private var peerConnection: PeerConnection? = null
     private var ctrlChannel: DataChannel? = null
+    private var mediaChannel: DataChannel? = null
     private var expectedRemoteDtlsFingerprint: String? = null
     private val dtlsVerified = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
@@ -126,6 +134,7 @@ class WebRtcPeerTransport(
                 when (newState) {
                     PeerConnection.IceConnectionState.CONNECTED,
                     PeerConnection.IceConnectionState.COMPLETED -> {
+                        iceRestarts.set(0)
                         verifyDtlsAndInspectConnection()
                     }
                     PeerConnection.IceConnectionState.DISCONNECTED -> {
@@ -147,8 +156,9 @@ class WebRtcPeerTransport(
             }
 
             override fun onDataChannel(dc: DataChannel) {
-                if (dc.label() == "ctrl") {
-                    bindDataChannel(dc)
+                when (dc.label()) {
+                    "ctrl" -> bindDataChannel(dc)
+                    "media" -> bindMediaDataChannel(dc)
                 }
             }
 
@@ -168,6 +178,11 @@ class WebRtcPeerTransport(
                 negotiated = false
             }
             peerConnection?.createDataChannel("ctrl", dcInit)?.let { bindDataChannel(it) }
+            val mediaInit = DataChannel.Init().apply {
+                ordered = true
+                negotiated = false
+            }
+            peerConnection?.createDataChannel("media", mediaInit)?.let { bindMediaDataChannel(it) }
         }
     }
 
@@ -179,8 +194,15 @@ class WebRtcPeerTransport(
 
     fun onEncryptedSignalFrame(aeadFrame: ByteArray) {
         if (closed.get()) return
-        val decrypted = sessionCrypto.decryptFrame(aeadFrame)
-        val msg = json.decodeFromString<EncryptedSignalMessage>(decrypted.plaintext.decodeToString())
+        val msg = runCatching {
+            val decrypted = sessionCrypto.decryptFrame(aeadFrame)
+            json.decodeFromString<EncryptedSignalMessage>(decrypted.plaintext.decodeToString())
+        }.getOrElse { err ->
+            JamLogger.w("Rejected tampered or invalid signaling frame from $peerId", err)
+            close()
+            onDisconnected("Security check failed: tampered signaling frame")
+            return
+        }
         val pc = peerConnection ?: return
 
         when (msg.type) {
@@ -218,11 +240,27 @@ class WebRtcPeerTransport(
         return dc.send(DataChannel.Buffer(ByteBuffer.wrap(encrypted), true))
     }
 
+    fun isMediaChannelOpen(): Boolean {
+        val dc = mediaChannel ?: return false
+        return !closed.get() && dc.state() == DataChannel.State.OPEN
+    }
+
+    fun mediaBufferedAmount(): Long = mediaChannel?.bufferedAmount() ?: 0L
+
+    fun sendMediaPlaintext(cborBytes: ByteArray): Boolean {
+        val dc = mediaChannel ?: return false
+        if (closed.get() || dc.state() != DataChannel.State.OPEN) return false
+        val encrypted = sessionCrypto.encryptFrame(cborBytes)
+        return dc.send(DataChannel.Buffer(ByteBuffer.wrap(encrypted), true))
+    }
+
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { ctrlChannel?.close() }
+        runCatching { mediaChannel?.close() }
         runCatching { peerConnection?.close() }
         ctrlChannel = null
+        mediaChannel = null
         peerConnection = null
     }
 
@@ -267,6 +305,28 @@ class WebRtcPeerTransport(
         })
     }
 
+    private fun bindMediaDataChannel(dc: DataChannel) {
+        mediaChannel = dc
+        dc.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previousAmount: Long) {}
+            override fun onStateChange() {
+                if (dc.state() == DataChannel.State.OPEN) {
+                    onMediaChannelOpen()
+                }
+            }
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                val bytes = ByteArray(buffer.data.remaining())
+                buffer.data.get(bytes)
+                runCatching {
+                    val decrypted = sessionCrypto.decryptFrame(bytes)
+                    onMediaMessage(decrypted.plaintext)
+                }.onFailure { err ->
+                    JamLogger.w("Rejected media frame from $peerId", err)
+                }
+            }
+        })
+    }
+
     private fun verifyDtlsAndInspectConnection() {
         val pc = peerConnection ?: return
         pc.getStats { report: RTCStatsReport ->
@@ -295,7 +355,7 @@ class WebRtcPeerTransport(
                 val _unused = certStat
             }
 
-            if (expected != null && remoteCertFp != null && expected != remoteCertFp) {
+            if (!isDtlsFingerprintMatch(expected, remoteCertFp)) {
                 JamLogger.w("DTLS certificate fingerprint mismatch; aborting peer $peerId")
                 close()
                 onDisconnected("Security check failed: DTLS fingerprint mismatch")

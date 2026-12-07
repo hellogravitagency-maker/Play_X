@@ -117,7 +117,7 @@ object SubtitleParser {
                 cues.add(SubtitleCue(idx++, startMs, endMs, body))
             }
         }
-        return cues
+        return cues.sortedBy { it.startMs }
     }
 
     private fun parseMpl2(text: String): List<SubtitleCue> {
@@ -224,7 +224,17 @@ object SubtitleParser {
     ): SubtitleCue? {
         if (cues.isEmpty()) return null
         val effectivePos = (positionMs * subtitleSpeed.coerceIn(0.5f, 2.0f)).toLong() - syncOffsetMs
-        return cues.firstOrNull { effectivePos in it.startMs..it.endMs }
+        val upper = upperBoundStart(cues, effectivePos)
+        var best: SubtitleCue? = null
+        var i = upper - 1
+        while (i >= 0 && (effectivePos - cues[i].startMs) <= 120_000L) {
+            val cue = cues[i]
+            if (effectivePos <= cue.endMs) {
+                best = cue
+            }
+            i--
+        }
+        return best
     }
 
     fun findAdjacentCueStartMs(
@@ -237,14 +247,36 @@ object SubtitleParser {
         if (cues.isEmpty()) return null
         val speed = subtitleSpeed.coerceIn(0.5f, 2.0f)
         val effectivePos = (positionMs * speed).toLong() - syncOffsetMs
-        val currentIdx = cues.indexOfFirst { effectivePos in it.startMs..it.endMs }
+        val upper = upperBoundStart(cues, effectivePos)
+        var currentIdx = -1
+        var i = upper - 1
+        while (i >= 0 && (effectivePos - cues[i].startMs) <= 120_000L) {
+            if (effectivePos <= cues[i].endMs) {
+                currentIdx = i
+            }
+            i--
+        }
         val targetIdx = if (currentIdx >= 0) {
             (currentIdx + deltaIndex).coerceIn(0, cues.lastIndex)
         } else if (deltaIndex > 0) {
-            cues.indexOfFirst { it.startMs > effectivePos }.takeIf { it >= 0 } ?: cues.lastIndex
+            if (upper in cues.indices) upper else cues.lastIndex
         } else {
-            cues.indexOfLast { it.startMs < effectivePos }.takeIf { it >= 0 } ?: 0
+            (upper - 1).coerceAtLeast(0)
         }
         return ((cues[targetIdx].startMs + syncOffsetMs) / speed).toLong().coerceAtLeast(0L)
+    }
+
+    private fun upperBoundStart(cues: List<SubtitleCue>, targetMs: Long): Int {
+        var lo = 0
+        var hi = cues.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cues[mid].startMs <= targetMs) {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo
     }
 }

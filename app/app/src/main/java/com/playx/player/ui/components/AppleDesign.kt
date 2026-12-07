@@ -1,17 +1,12 @@
 package com.playx.player.ui.components
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
-import android.util.LruCache
-import android.util.Size
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -19,12 +14,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -53,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,16 +60,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import com.playx.player.R
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -79,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,10 +98,10 @@ import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
 import com.playx.player.ui.theme.GravitTitanium
+import com.playx.player.ui.theme.GravitVoid
 import com.playx.player.ui.theme.LocalGravitColors
 import com.playx.player.ui.theme.LocalReduceMotionOverride
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -198,37 +198,43 @@ fun Modifier.gravitPressScale(
     enableHaptic: Boolean = false,
     onClick: () -> Unit
 ): Modifier = composed {
-    var isPressed by remember { mutableStateOf(false) }
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) pressedScale else 1f,
-        animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
-        label = "gravitPressScale"
-    )
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (isPressed) 0.88f else 1f,
-        animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
-        label = "gravitPressAlpha"
-    )
+    val scope = rememberCoroutineScope()
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestHaptic by rememberUpdatedState(enableHaptic)
+    val latestReduceMotion by rememberUpdatedState(reduceMotion)
+    val pressProgress = remember { Animatable(0f) }
 
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            alpha = pressAlpha
+            val p = pressProgress.value
+            if (p > 0.001f) {
+                val s = 1f - (1f - pressedScale) * p
+                scaleX = s
+                scaleY = s
+                alpha = 1f - 0.12f * p
+            }
         }
-        .pointerInput(onClick, enableHaptic) {
+        .pointerInput(pressedScale) {
             detectTapGestures(
                 onPress = {
-                    isPressed = true
+                    if (latestReduceMotion) {
+                        pressProgress.snapTo(1f)
+                    } else {
+                        scope.launch { pressProgress.animateTo(1f, GravitMotion.microSpring()) }
+                    }
                     val released = tryAwaitRelease()
-                    isPressed = false
+                    if (latestReduceMotion) {
+                        pressProgress.snapTo(0f)
+                    } else {
+                        scope.launch { pressProgress.animateTo(0f, GravitMotion.microSpring()) }
+                    }
                     if (released) {
-                        if (enableHaptic) {
+                        if (latestHaptic) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
-                        onClick()
+                        latestOnClick()
                     }
                 }
             )
@@ -242,7 +248,7 @@ fun Modifier.applePressScale(
 ): Modifier = gravitPressScale(pressedScale, enableHaptic, onClick)
 
 /**
- * Machined translucent dark titanium glass container with top specular rim.
+ * Clean monochrome container matching Windows `ui_kit.rs` surface/glass frames.
  */
 @Composable
 fun GravitGlassSurface(
@@ -254,16 +260,17 @@ fun GravitGlassSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val effectiveFill = if (opaqueFallback) GravitGlassOpaque else fillColor
-    val specularBrush = if (GravitIsDark) {
-        Brush.verticalGradient(colors = listOf(GravitSpecularRim, borderColor, Color(0x0CFFFFFF)))
-    } else {
-        Brush.verticalGradient(colors = listOf(borderColor, borderColor))
-    }
     Box(
         modifier = modifier
             .clip(shape)
             .background(effectiveFill)
-            .border(width = 0.85.dp, brush = specularBrush, shape = shape),
+            .then(
+                if (borderColor.alpha > 0.005f) {
+                    Modifier.border(width = 0.85.dp, color = borderColor, shape = shape)
+                } else {
+                    Modifier
+                }
+            ),
         content = content
     )
 }
@@ -277,23 +284,42 @@ fun AppleGlassSurface(
 ) = GravitGlassSurface(modifier = modifier, shape = shape, fillColor = fillColor, content = content)
 
 /**
- * GRAVIT Titanium Bento / Grouped Card (`#17171D` + subtle `9%` hairline).
+ * Flat Apple White & Black monochrome backdrop with zero gradients (matches Windows `paint_backdrop`).
+ */
+@Composable
+fun GravitMeshBackground(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(GravitVoid)
+    )
+}
+
+/**
+ * Clean flat monochrome Bento Card matching Windows `ui_kit.rs::bento_frame`.
  */
 @Composable
 fun GravitBentoCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = GravitRadius.lg,
+    cornerRadius: Dp = 14.dp,
     fillColor: Color = GravitTitanium,
     borderColor: Color = GravitBorderSubtle,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val effectiveBorder = if (GravitIsDark && borderColor == GravitBorderSubtle) Color.Transparent else borderColor
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(fillColor)
-            .border(0.75.dp, borderColor, shape),
+            .then(
+                if (effectiveBorder.alpha > 0.005f) {
+                    Modifier.border(0.85.dp, effectiveBorder, shape)
+                } else {
+                    Modifier
+                }
+            ),
         content = content
     )
 }
@@ -336,7 +362,7 @@ fun GravitTwoToneTitle(
 }
 
 /**
- * GRAVIT Monochrome Primary / Secondary Hairline Pill Button.
+ * Monochrome Apple Pill Button (Primary solid contrast ink / Secondary frosted glass).
  */
 @Composable
 fun GravitPillButton(
@@ -344,19 +370,21 @@ fun GravitPillButton(
     icon: ImageVector? = null,
     primary: Boolean = true,
     accentDot: Boolean = false,
+    accentColor: Color = GravitPillFill,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val bg = if (primary) GravitPillFill else GravitTitanium
     val fg = if (primary) GravitPillText else GravitTextPrimary
-    val border = if (primary) Color.Transparent else GravitBorder
+    val border = if (primary || GravitIsDark) Color.Transparent else GravitBorderSubtle
+    val _unusedAccent = accentColor
 
     Row(
         modifier = modifier
-            .height(44.dp)
+            .height(42.dp)
             .clip(CircleShape)
             .background(bg)
-            .then(if (!primary) Modifier.border(0.85.dp, border, CircleShape) else Modifier)
+            .then(if (border.alpha > 0.005f) Modifier.border(0.85.dp, border, CircleShape) else Modifier)
             .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -367,7 +395,7 @@ fun GravitPillButton(
                 modifier = Modifier
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(fg.copy(alpha = 0.8f))
+                    .background(fg.copy(alpha = 0.78f))
             )
             Spacer(Modifier.width(8.dp))
         }
@@ -393,24 +421,27 @@ fun GravitPillButton(
 }
 
 /**
- * Apple / GRAVIT Floating Pill Switcher with spring-gliding neutral pill thumb.
+ * Floating Segmented Switcher with spring-gliding frosted glass thumb and optional icons.
  */
 @Composable
 fun GravitSegmentedPill(
     tabs: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icons: List<ImageVector>? = null
 ) {
     val reduceMotion = rememberReduceMotion()
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(40.dp)
             .clip(CircleShape)
             .background(GravitTitanium)
-            .border(0.75.dp, GravitBorderSubtle, CircleShape)
-            .padding(4.dp)
+            .then(
+                if (!GravitIsDark) Modifier.border(0.75.dp, GravitBorderSubtle, CircleShape) else Modifier
+            )
+            .padding(3.dp)
     ) {
         val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
         val indicatorOffset by animateDpAsState(
@@ -420,16 +451,19 @@ fun GravitSegmentedPill(
         )
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                 .width(tabWidth)
                 .fillMaxHeight()
                 .clip(CircleShape)
                 .background(GravitElevatedHigh)
-                .border(0.6.dp, GravitBorder, CircleShape)
+                .then(
+                    if (!GravitIsDark) Modifier.border(0.7.dp, GravitBorderSubtle, CircleShape) else Modifier
+                )
         )
         Row(modifier = Modifier.fillMaxSize()) {
             tabs.forEachIndexed { idx, label ->
                 val selected = idx == selectedIndex
+                val tabIcon = icons?.getOrNull(idx)
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -439,6 +473,15 @@ fun GravitSegmentedPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
+                    if (tabIcon != null) {
+                        Icon(
+                            imageVector = tabIcon,
+                            contentDescription = null,
+                            tint = if (selected) GravitTextPrimary else GravitTextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                    }
                     Text(
                         text = label,
                         fontSize = 13.sp,
@@ -513,7 +556,8 @@ fun AppleSheetDragHandle(modifier: Modifier = Modifier) {
 fun GravitMonochromeSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accentColor: Color = GravitPillFill
 ) {
     val palette = LocalGravitColors.current
     val reduceMotion = rememberReduceMotion()
@@ -524,20 +568,23 @@ fun GravitMonochromeSwitch(
     )
     val track = if (checked) palette.pillFill else palette.switchOffTrack
     val knob = if (checked) palette.switchKnobOn else palette.switchKnobOff
+    val _unusedAccent = accentColor
     Box(
         modifier = modifier
             .width(48.dp)
             .height(28.dp)
             .clip(CircleShape)
             .background(track)
+            .then(if (!checked) Modifier.border(0.75.dp, palette.border, CircleShape) else Modifier)
             .clickable { onCheckedChange(!checked) }
             .padding(3.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
             modifier = Modifier
-                .offset(x = knobOffset)
+                .offset { IntOffset(knobOffset.roundToPx(), 0) }
                 .size(22.dp)
+                .shadow(1.5.dp, CircleShape)
                 .clip(CircleShape)
                 .background(knob)
         )
@@ -575,54 +622,6 @@ fun AppleAnimatedPlayPauseIcon(
     }
 }
 
-private object ThumbnailMemoryCache {
-    private val cache = object : LruCache<String, ImageBitmap>(64) {}
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val thumbDispatcher = Dispatchers.IO.limitedParallelism(4)
-
-    fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
-    fun put(key: String, bmp: ImageBitmap) = synchronized(cache) { cache.put(key, bmp) }
-
-    suspend fun load(context: Context, uri: Uri): ImageBitmap? {
-        val key = uri.toString()
-        get(key)?.let { return it }
-        return withContext(thumbDispatcher) {
-            get(key)?.let { return@withContext it }
-            val bitmap: Bitmap? = runCatching {
-                when (uri.scheme?.lowercase()) {
-                    "content" -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            context.contentResolver.loadThumbnail(uri, Size(480, 270), null)
-                        } else {
-                            extractFrame(context, uri)
-                        }
-                    }
-                    "file", null -> extractFrame(context, uri)
-                    else -> null
-                }
-            }.getOrNull()
-            bitmap?.asImageBitmap()?.also { put(key, it) }
-        }
-    }
-
-    private fun extractFrame(context: Context, uri: Uri): Bitmap? {
-        val mmr = MediaMetadataRetriever()
-        return try {
-            if (uri.scheme == "file" && uri.path != null) {
-                mmr.setDataSource(uri.path)
-            } else {
-                mmr.setDataSource(context, uri)
-            }
-            mmr.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: mmr.frameAtTime
-        } catch (_: Throwable) {
-            null
-        } finally {
-            runCatching { mmr.release() }
-        }
-    }
-}
-
 /**
  * Displays a cached real video thumbnail with smooth fade-in, or a refined titanium placeholder.
  */
@@ -633,41 +632,53 @@ fun AppleVideoThumbnail(
     shape: Shape = RoundedCornerShape(10.dp),
     showPlayIconOnEmpty: Boolean = true,
     showBorder: Boolean = true,
-    iconSize: Dp = 20.dp
+    iconSize: Dp = 20.dp,
+    targetWidth: Int = 320,
+    targetHeight: Int = 180
 ) {
     val context = LocalContext.current
-    var image by remember(uri) { mutableStateOf(ThumbnailMemoryCache.get(uri.toString())) }
-
-    LaunchedEffect(uri) {
-        if (image == null) {
-            image = ThumbnailMemoryCache.load(context, uri)
-        }
+    val initial = remember(uri, targetWidth, targetHeight) {
+        ThumbnailCache.getMemory(uri, targetWidth, targetHeight)
+    }
+    var image by remember(uri, targetWidth, targetHeight) { mutableStateOf(initial) }
+    val reduceMotion = rememberReduceMotion()
+    val fadeAnim = remember(uri, targetWidth, targetHeight) {
+        Animatable(if (initial != null || reduceMotion) 1f else 0f)
     }
 
-    val reduceMotion = rememberReduceMotion()
-    val thumbAlpha by animateFloatAsState(
-        targetValue = if (image != null) 1f else 0f,
-        animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
-        label = "thumbFade"
-    )
+    LaunchedEffect(uri, targetWidth, targetHeight) {
+        if (image == null) {
+            val loaded = ThumbnailCache.load(context, uri, targetWidth, targetHeight)
+            if (loaded != null) {
+                image = loaded
+                if (reduceMotion) {
+                    fadeAnim.snapTo(1f)
+                } else {
+                    fadeAnim.animateTo(1f, GravitMotion.uiSpring())
+                }
+            }
+        }
+    }
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(listOf(GravitTitanium, GravitElevated))
-            )
+            .background(GravitElevated)
             .then(if (showBorder) Modifier.border(0.6.dp, GravitBorderSubtle, shape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        if (image != null) {
+        val bmp = image
+        if (bmp != null) {
             Image(
-                bitmap = image!!,
+                bitmap = bmp,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = thumbAlpha }
+                    .graphicsLayer {
+                        val a = fadeAnim.value
+                        if (a < 0.999f) alpha = a
+                    }
             )
         } else if (showPlayIconOnEmpty) {
             Icon(
@@ -681,7 +692,7 @@ fun AppleVideoThumbnail(
 }
 
 /**
- * Apple / GRAVIT Continuous Monochrome Slider without Material3 stop-dot or detached thumb gaps.
+ * Monochrome Apple Continuous Capsule Slider.
  */
 @Composable
 fun GravitSlider(
@@ -689,12 +700,16 @@ fun GravitSlider(
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeStart: Color = GravitPillFill,
+    activeEnd: Color = GravitPillFill
 ) {
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
     val clamped = value.coerceIn(valueRange.start, valueRange.endInclusive)
     val rawFraction = ((clamped - valueRange.start) / span).coerceIn(0f, 1f)
     val latestOnChange by rememberUpdatedState(onValueChange)
+    val _unusedStart = activeStart
+    val _unusedEnd = activeEnd
 
     fun mapX(xPx: Float, widthPx: Float): Float {
         val raw = ((xPx / widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f) * span) + valueRange.start
@@ -710,8 +725,8 @@ fun GravitSlider(
     val isDark = GravitIsDark
     val activeColor = GravitTextPrimary
     val inactiveColor = GravitTrackNeutral
-    val thumbFill = if (isDark) Color(0xFFF5F5F7) else Color(0xFFFFFFFF)
-    val thumbStroke = if (isDark) Color(0x40FFFFFF) else Color(0xFF1D1D1F)
+    val thumbFill = Color.White
+    val thumbStroke = if (isDark) Color(0x66FFFFFF) else Color(0xFF111216)
 
     BoxWithConstraints(
         modifier = modifier
@@ -756,7 +771,110 @@ fun GravitSlider(
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
                 .background(thumbFill)
-                .border(1.5.dp, thumbStroke, CircleShape)
+                .border(1.35.dp, thumbStroke, CircleShape)
+        )
+    }
+}
+
+/**
+ * Returns the sculpted Rounded icon in Dark Theme (or active states), and crisp Outlined icon in White Theme.
+ */
+@Composable
+fun gravitThemedIcon(
+    filled: ImageVector,
+    outlined: ImageVector,
+    forceFilled: Boolean = false
+): ImageVector = if (GravitIsDark || forceFilled) filled else outlined
+
+/**
+ * Theme-matched glossy orb brand logo (matches Windows `paint_brand_badge`).
+ */
+@Composable
+fun GravitBrandBadge(
+    size: Dp = 36.dp,
+    modifier: Modifier = Modifier
+) {
+    val logoRes = if (GravitIsDark) R.drawable.playx_logo_black else R.drawable.playx_logo_white
+    Image(
+        painter = painterResource(id = logoRes),
+        contentDescription = "GX Player",
+        contentScale = ContentScale.Fit,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+    )
+}
+
+/**
+ * Sleek theme-matched glass squircle icon well matching Windows `paint_icon_tile`.
+ */
+@Composable
+fun GravitIconTile(
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    tileSize: Dp = 36.dp,
+    cornerRadius: Dp = 9.dp,
+    iconSize: Dp = 18.dp
+) {
+    val _unusedTint = tint
+    val isDark = GravitIsDark
+    val shape = RoundedCornerShape(cornerRadius)
+    val bgBrush = if (isDark) {
+        Brush.verticalGradient(listOf(Color(0xFF23232A), Color(0xFF151519)))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEEEF3)))
+    }
+    val rimBrush = if (isDark) {
+        Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x10FFFFFF)))
+    } else {
+        Brush.verticalGradient(listOf(Color(0x22000000), Color(0x14000000)))
+    }
+    Box(
+        modifier = modifier
+            .size(tileSize)
+            .then(if (!isDark) Modifier.shadow(1.5.dp, shape, ambientColor = Color(0x18000000), spotColor = Color(0x18000000)) else Modifier)
+            .clip(shape)
+            .background(bgBrush)
+            .border(0.85.dp, rimBrush, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = GravitTextPrimary,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/**
+ * Compact tinted pill badge for metadata (NEW, 4K, CC, Live, Boost, etc.).
+ */
+@Composable
+fun GravitBadgePill(
+    text: String,
+    backgroundColor: Color,
+    contentColor: Color,
+    borderColor: Color = contentColor.copy(alpha = 0.35f),
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(backgroundColor)
+            .then(
+                if (borderColor.alpha > 0.005f) Modifier.border(0.7.dp, borderColor, CircleShape) else Modifier
+            )
+            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = contentColor,
+            maxLines = 1
         )
     }
 }

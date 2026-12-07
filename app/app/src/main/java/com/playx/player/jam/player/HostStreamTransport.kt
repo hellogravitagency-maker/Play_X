@@ -9,6 +9,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import com.playx.player.jam.domain.StreamChunkDataPayload
+import com.playx.player.jam.domain.StreamChunkReqPayload
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -240,44 +241,140 @@ class HostStreamDataSourceFactory(
 
 /**
  * Reads a bounded slice of the host's selected local video URI for Mode B chunk serving.
+ * Strictly rejects out-of-range offsets, non-positive lengths, or mismatched stream IDs.
  */
 fun readHostVideoChunk(
     context: Context,
     uri: Uri,
     streamId: String,
     offsetBytes: Long,
-    lengthBytes: Int = HostStreamChunkStore.DEFAULT_CHUNK_BYTES
+    lengthBytes: Int = HostStreamChunkStore.DEFAULT_CHUNK_BYTES,
+    expectedStreamId: String? = null
 ): StreamChunkDataPayload? {
+    if (expectedStreamId != null && streamId != expectedStreamId) return null
+    if (offsetBytes < 0L || lengthBytes <= 0) return null
     val safeLen = lengthBytes.coerceIn(1, HostStreamChunkStore.DEFAULT_CHUNK_BYTES)
-    val safeOffset = offsetBytes.coerceAtLeast(0L)
     return runCatching {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
             FileInputStream(pfd.fileDescriptor).channel.use { channel ->
                 val totalSize = channel.size()
-                if (safeOffset >= totalSize) {
-                    return@use StreamChunkDataPayload(
-                        streamId = streamId,
-                        offsetBytes = safeOffset,
-                        data = ByteArray(0),
-                        eof = true
-                    )
+                if (offsetBytes >= totalSize) {
+                    return@use null
                 }
-                channel.position(safeOffset)
-                val expected = min(safeLen.toLong(), totalSize - safeOffset).toInt()
+                channel.position(offsetBytes)
+                val expected = min(safeLen.toLong(), totalSize - offsetBytes).toInt()
                 val buf = ByteBuffer.allocate(expected)
                 while (buf.hasRemaining()) {
                     val n = channel.read(buf)
                     if (n < 0) break
                 }
                 val out = if (buf.position() == expected) buf.array() else buf.array().copyOf(buf.position())
-                val eof = (safeOffset + out.size.toLong()) >= totalSize
+                val eof = (offsetBytes + out.size.toLong()) >= totalSize
                 StreamChunkDataPayload(
                     streamId = streamId,
-                    offsetBytes = safeOffset,
+                    offsetBytes = offsetBytes,
                     data = out,
                     eof = eof
                 )
             }
         }
     }.getOrNull()
+}
+
+/**
+ * Host-side round-robin chunk server for Mode B host-stream with 4 MiB DataChannel backpressure
+ * and initial 4 MiB upload throughput probing.
+ */
+class JamFileServer(
+    private val highWaterMarkBytes: Long = HIGH_WATER_MARK_BYTES
+) {
+    companion object {
+        const val HIGH_WATER_MARK_BYTES: Long = 4L * 1024L * 1024L // 4 MiB
+        const val PROBE_TARGET_BYTES: Long = 4L * 1024L * 1024L // 4 MiB
+    }
+
+    private val queueLock = ReentrantLock()
+    private val peerQueues = LinkedHashMap<String, ArrayDeque<StreamChunkReqPayload>>()
+    private val peerOrder = ArrayList<String>()
+    private var rrCursor = 0
+
+    @Volatile
+    private var probeStartedAtMs: Long = 0L
+
+    @Volatile
+    private var probeBytesSent: Long = 0L
+
+    @Volatile
+    var measuredUploadBps: Long = 0L
+        private set
+
+    fun enqueueRequest(peerId: String, req: StreamChunkReqPayload) {
+        queueLock.withLock {
+            val q = peerQueues.getOrPut(peerId) {
+                peerOrder.add(peerId)
+                ArrayDeque()
+            }
+            // Deduplicate identical pending requests
+            if (q.none { it.offsetBytes == req.offsetBytes && it.streamId == req.streamId }) {
+                q.addLast(req)
+            }
+        }
+    }
+
+    fun removePeer(peerId: String) {
+        queueLock.withLock {
+            peerQueues.remove(peerId)
+            peerOrder.remove(peerId)
+            if (rrCursor >= peerOrder.size) rrCursor = 0
+        }
+    }
+
+    fun clear() {
+        queueLock.withLock {
+            peerQueues.clear()
+            peerOrder.clear()
+            rrCursor = 0
+            probeStartedAtMs = 0L
+            probeBytesSent = 0L
+            measuredUploadBps = 0L
+        }
+    }
+
+    fun hasPendingRequests(): Boolean = queueLock.withLock {
+        peerQueues.values.any { it.isNotEmpty() }
+    }
+
+    /**
+     * Pops one request in fair round-robin order for a peer whose `mediaBufferedAmount` is below
+     * the 4 MiB high-water mark.
+     */
+    fun nextEligibleRequest(bufferedAmountProvider: (String) -> Long): Pair<String, StreamChunkReqPayload>? {
+        queueLock.withLock {
+            if (peerOrder.isEmpty()) return null
+            val count = peerOrder.size
+            for (step in 0 until count) {
+                val idx = (rrCursor + step) % count
+                val peerId = peerOrder[idx]
+                val q = peerQueues[peerId] ?: continue
+                if (q.isEmpty()) continue
+                if (bufferedAmountProvider(peerId) >= highWaterMarkBytes) continue
+                val req = q.removeFirst()
+                rrCursor = (idx + 1) % count
+                return peerId to req
+            }
+            return null
+        }
+    }
+
+    fun recordBytesSent(bytes: Int, nowMs: Long) {
+        if (bytes <= 0) return
+        if (probeStartedAtMs == 0L) {
+            probeStartedAtMs = nowMs
+        }
+        probeBytesSent += bytes.toLong()
+        val elapsedMs = (nowMs - probeStartedAtMs).coerceAtLeast(1L)
+        if (probeBytesSent >= PROBE_TARGET_BYTES || elapsedMs >= 1500L) {
+            measuredUploadBps = (probeBytesSent * 8L * 1000L) / elapsedMs
+        }
+    }
 }

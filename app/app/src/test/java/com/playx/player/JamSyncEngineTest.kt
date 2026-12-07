@@ -105,6 +105,20 @@ class JamSyncEngineTest {
     }
 
     @Test
+    fun decodesRustCiboriumByteStringJamFrame() {
+        // Real CBOR bytes produced by Rust desktop (ciborium) for CLOCK_PING JamFrame
+        val rustHex = "a5617601637365710264747970656a434c4f434b5f50494e476673656e74417419131b677061796c6f616451a26670696e674964016474304d7319131b"
+        val bytes = rustHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val frame = JamCborCodec.decodeFrame(bytes)
+        assertEquals(1, frame.v)
+        assertEquals(2L, frame.seq)
+        assertEquals(JamFrameType.CLOCK_PING, frame.type)
+        val ping = JamCborCodec.decodePayload<com.playx.player.jam.domain.ClockPingPayload>(frame.payload)
+        assertEquals(1L, ping.pingId)
+        assertEquals(4891L, ping.t0Ms)
+    }
+
+    @Test
     fun clockSyncPicksLowestRttAndSmoothsWithEwma() {
         val sync = ClockSync()
         // True offset = +5000 ms (host = local + 5000)
@@ -369,5 +383,48 @@ class JamSyncEngineTest {
         pump()
         assertEquals(1, g2Reactions.size)
         assertEquals("★", g2Reactions[0].symbol)
+    }
+
+    @Test
+    fun clockSyncConvergesWithin10MsUnder50MsJitter() {
+        val sync = ClockSync()
+        val trueOffsetMs = 12_345L
+        val rng = java.util.Random(42L)
+        var localNow = 1_000L
+
+        // Run initial 8-sample burst + 2 EWMA resync bursts (30s apart)
+        for (burst in 0 until 3) {
+            if (burst > 0) localNow += 30_000L
+            for (i in 0 until 8) {
+                val (pingId, t0) = sync.nextPingIfDue(localNow)!!
+                // Simulate network RTT where at least one sample per burst has low symmetric RTT (~6-10ms)
+                // and other samples have up to +-50ms jitter.
+                val forwardMs: Long
+                val returnMs: Long
+                if (i == 4) {
+                    forwardMs = 4L
+                    returnMs = 4L
+                } else {
+                    forwardMs = (25L + rng.nextInt(51) - 25L).coerceAtLeast(2L)
+                    returnMs = (25L + rng.nextInt(51) - 25L).coerceAtLeast(2L)
+                }
+                val hostRecv = t0 + trueOffsetMs + forwardMs
+                val hostSend = hostRecv + 1L
+                val localRecv = t0 + forwardMs + 1L + returnMs
+                sync.onPong(
+                    ClockPongPayload(
+                        pingId = pingId,
+                        t0Ms = t0,
+                        hostRecvMs = hostRecv,
+                        hostSendMs = hostSend
+                    ),
+                    localRecvMs = localRecv
+                )
+                localNow += 100L
+            }
+        }
+        assertTrue(sync.isSynced)
+        val err = abs(sync.offsetMs - trueOffsetMs)
+        assertTrue("Expected clock error <= 10ms under +-50ms jitter, got ${err}ms", err <= 10L)
     }
 }

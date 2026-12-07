@@ -87,35 +87,38 @@ class JamFirebaseMessagingService : FirebaseMessagingService() {
         private const val INVITE_NOTIFICATION_ID = 4102
 
         fun ensureChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                    val ch = NotificationChannel(
-                        CHANNEL_ID,
-                        CHANNEL_NAME,
-                        NotificationManager.IMPORTANCE_HIGH
-                    ).apply {
-                        description = "End-to-end encrypted GX Jam friend invites"
-                    }
-                    nm.createNotificationChannel(ch)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "End-to-end encrypted GX Jam friend invites"
                 }
+                nm.createNotificationChannel(ch)
             }
         }
 
         fun syncCurrentFcmTokenAndRegisterMailbox(context: Context, signaling: SupabaseSignaling = SupabaseSignaling()) {
             if (!JamCrypto.isAvailable || !signaling.isConfigured) return
+            val appCtx = context.applicationContext
             runCatching {
-                FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                    if (!token.isNullOrBlank()) {
+                FirebaseMessaging.getInstance().token
+                    .addOnSuccessListener { token ->
                         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                            registerDeviceMailbox(context.applicationContext, token, signaling)
+                            registerDeviceMailbox(appCtx, token.orEmpty(), signaling)
                         }
                     }
-                }
+                    .addOnFailureListener {
+                        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                            registerDeviceMailbox(appCtx, "", signaling)
+                        }
+                    }
             }.onFailure {
                 // Firebase not configured (e.g., no google-services.json yet): register mailbox with empty FCM token for in-app polling
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    registerDeviceMailbox(context.applicationContext, "", signaling)
+                    registerDeviceMailbox(appCtx, "", signaling)
                 }
             }
         }
@@ -170,6 +173,17 @@ class JamFirebaseMessagingService : FirebaseMessagingService() {
             }.getOrNull() ?: return null
 
             val now = System.currentTimeMillis()
+            val valid = FriendInviteValidator.validate(
+                payload = payload,
+                authenticatedInviterEdHex = inviterEdHex,
+                nonceStore = FriendInviteValidator.PrefsNonceStore(context),
+                nowMs = now
+            )
+            if (!valid) {
+                JamLogger.w("Rejected stale or replayed friend invite from $inviterEdHex")
+                return null
+            }
+
             val pending = PendingFriendInvite(
                 inviteId = item.inviteId,
                 friendId = friend.friendId,

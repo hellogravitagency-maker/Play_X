@@ -25,8 +25,10 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,17 +56,24 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.lifecycle.lifecycleScope
 import com.playx.player.audio.AudioDspController
+import com.playx.player.data.PlaylistHolder
 import com.playx.player.data.SettingsRepository
 import com.playx.player.jam.crypto.JamCrypto
+import com.playx.player.jam.domain.JamControlMode
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.net.JamUiPhase
+import com.playx.player.jam.ui.JamEndOfJamSummaryContent
 import com.playx.player.jam.ui.JamErrorContent
 import com.playx.player.jam.ui.JamHostLobbySheetContent
 import com.playx.player.jam.ui.JamModalSheet
 import com.playx.player.jam.ui.JamProgressContent
 import com.playx.player.jam.ui.JamSecurityDetailsContent
+import com.playx.player.jam.ui.JamStartFromMovieSheetContent
+import com.playx.player.jam.ui.JamTranscodingProgressContent
 import com.playx.player.model.ABLoopState
+import com.playx.player.model.AppThemeMode
 import com.playx.player.model.AspectMode
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.LockTarget
@@ -76,15 +85,16 @@ import com.playx.player.model.VideoBookmark
 import com.playx.player.player.GestureEngine
 import com.playx.player.player.PlaybackService
 import com.playx.player.subtitles.SubtitleParser
-import com.playx.player.ui.components.AdvancedToolsSheet
-import com.playx.player.ui.components.AudioEqualizerSheet
-import com.playx.player.ui.components.MediaPropertiesSheet
-import com.playx.player.ui.components.PlaylistAndBookmarksSheet
-import com.playx.player.ui.components.SubtitleSettingsSheet
+import com.playx.player.ui.components.PlayerSideSettingsPanel
+import com.playx.player.ui.components.PlayerSideTab
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.screens.PlayerScreen
 import com.playx.player.ui.theme.PlayXTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
@@ -146,12 +156,17 @@ class PlayerActivity : ComponentActivity() {
             ?: initialUri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
             ?: "Video"
         val initialSubUri = intent.getStringExtra(EXTRA_SUB_URI)?.let { Uri.parse(it) }
-        val playlistUris = intent.getStringArrayListExtra(EXTRA_PLAYLIST_URIS) ?: arrayListOf(initialUri.toString())
-        val rawTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES) ?: arrayListOf(initialTitle)
-        val playlistTitles = ArrayList(
-            playlistUris.indices.map { i -> rawTitles.getOrElse(i) { initialTitle } }
+        val startIndexArg = intent.getIntExtra(EXTRA_START_INDEX, 0)
+        val playlistPayload = PlaylistHolder.getOrFallback(
+            intentUris = intent.getStringArrayListExtra(EXTRA_PLAYLIST_URIS),
+            intentTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES),
+            fallbackUri = initialUri.toString(),
+            fallbackTitle = initialTitle,
+            startIndex = startIndexArg
         )
-        val startIndex = intent.getIntExtra(EXTRA_START_INDEX, 0).coerceIn(0, (playlistUris.size - 1).coerceAtLeast(0))
+        val playlistUris = playlistPayload.uris
+        val playlistTitles = playlistPayload.titles
+        val startIndex = playlistPayload.startIndex
 
         val bindIntent = Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_LOCAL_BIND)
         startService(Intent(this, PlaybackService::class.java))
@@ -180,6 +195,7 @@ class PlayerActivity : ComponentActivity() {
                 val jamSessionState = jamCoordinator?.sessionState?.collectAsState()?.value ?: JamSessionState()
                 val jamChatMessages = jamCoordinator?.chatMessages?.collectAsState()?.value ?: emptyList()
                 val jamFloatingReactions = jamCoordinator?.floatingReactions?.collectAsState()?.value ?: emptyList()
+                val jamSessionSummary = jamCoordinator?.sessionSummary?.collectAsState()?.value
                 LaunchedEffect(jamSessionState.active, svc, player) {
                     activeSessionPlayer = if (svc != null && jamSessionState.active) {
                         svc.attachJamWrapper() ?: player
@@ -194,15 +210,23 @@ class PlayerActivity : ComponentActivity() {
                 val eqState by audioDsp.state.collectAsState()
 
                 var isPlaying by remember { mutableStateOf(false) }
-                var currentPosMs by remember { mutableLongStateOf(0L) }
-                var durationMs by remember { mutableLongStateOf(0L) }
+                val currentPosState = remember { mutableLongStateOf(0L) }
+                val durationState = remember { mutableLongStateOf(0L) }
                 var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
                 var aspectMode by remember { mutableStateOf(AspectMode.FIT) }
+                var zoomScale by remember { mutableFloatStateOf(1.0f) }
 
                 val maxSysVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
                 var volumePercent by remember {
                     val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    mutableIntStateOf((cur * 100) / maxSysVol)
+                    val sysPct = (cur * 100) / maxSysVol
+                    val savedBoost = settingsRepository.settings.value.softwareBoostPercent
+                    val initial = if (settingsRepository.settings.value.audioBoostEnabled && savedBoost > 100 && sysPct >= 95) {
+                        savedBoost
+                    } else {
+                        sysPct
+                    }
+                    mutableIntStateOf(initial)
                 }
                 var brightnessNorm by remember { mutableFloatStateOf(0.55f) }
 
@@ -239,15 +263,25 @@ class PlayerActivity : ComponentActivity() {
                     mutableStateOf(settingsRepository.getBookmarks(currentUri.toString()))
                 }
 
-                var showAudioSheet by remember { mutableStateOf(false) }
-                var showSubtitleSheet by remember { mutableStateOf(false) }
-                var showToolsSheet by remember { mutableStateOf(false) }
-                var showQueueSheet by remember { mutableStateOf(false) }
-                var showMediaInfoSheet by remember { mutableStateOf(false) }
+                var sidePanelTab by remember { mutableStateOf<PlayerSideTab?>(null) }
 
                 val subPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) {
-                        externalCues = SubtitleParser.parseFromUri(this, uri)
+                        val fileName = uri.lastPathSegment ?: "subtitle.srt"
+                        val rawText = runCatching {
+                            contentResolver.openInputStream(uri)?.use { stream ->
+                                val bytes = stream.readBytes()
+                                if (bytes.size <= 2 * 1024 * 1024) bytes.toString(Charsets.UTF_8) else null
+                            }
+                        }.getOrNull()
+                        if (rawText != null) {
+                            externalCues = SubtitleParser.parseText(rawText, fileName)
+                            if (jamSessionState.active && jamSessionState.isHost) {
+                                jamCoordinator?.shareExternalSubtitle(fileName, rawText)
+                            }
+                        } else {
+                            externalCues = SubtitleParser.parseFromUri(this, uri)
+                        }
                         subVisible = true
                         Toast.makeText(this, "Loaded ${externalCues.size} subtitle cues", Toast.LENGTH_SHORT).show()
                     }
@@ -257,6 +291,19 @@ class PlayerActivity : ComponentActivity() {
                         externalAudioUri = uri
                         externalAudioName = uri.lastPathSegment ?: "External Audio"
                         Toast.makeText(this, "Loaded external audio: $externalAudioName", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                LaunchedEffect(jamCoordinator) {
+                    val coord = jamCoordinator ?: return@LaunchedEffect
+                    coord.incomingSubtitle.collect { sharedSub ->
+                        externalCues = SubtitleParser.parseText(sharedSub.content, sharedSub.fileName)
+                        subVisible = true
+                        Toast.makeText(
+                            this@PlayerActivity,
+                            "Host shared subtitles (${externalCues.size} cues)",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
 
@@ -278,11 +325,11 @@ class PlayerActivity : ComponentActivity() {
                     return true
                 }
 
-                // Switch decoder mode via PlaybackService
-                LaunchedEffect(decoderMode) {
+                // Switch decoder mode / Jam buffer profile via PlaybackService
+                LaunchedEffect(decoderMode, jamSessionState.active) {
                     val svc = playbackService
                     if (svc != null) {
-                        activeExoPlayer = svc.ensurePlayer(decoderMode)
+                        activeExoPlayer = svc.ensurePlayer(decoderMode, jamLoadControl = jamSessionState.active)
                     }
                 }
 
@@ -296,7 +343,7 @@ class PlayerActivity : ComponentActivity() {
                     videoNaturalHeight = 0
                     videoUnappliedRotationDeg = 0
                     isEnded = false
-                    val resumeMs = settingsRepository.getResumePosition(currentUri.toString())
+                    val resumeMs = if (settings.resumeEnabled) settingsRepository.getResumePosition(currentUri.toString()) else 0L
                     val mediaItem = MediaItem.Builder()
                         .setUri(currentUri)
                         .setMediaMetadata(
@@ -352,17 +399,26 @@ class PlayerActivity : ComponentActivity() {
 
                 LaunchedEffect(initialSubUri, currentIndex) {
                     if (currentIndex == startIndex && initialSubUri != null) {
-                        externalCues = SubtitleParser.parseFromUri(this@PlayerActivity, initialSubUri)
+                        externalCues = withContext(Dispatchers.IO) {
+                            SubtitleParser.parseFromUri(this@PlayerActivity, initialSubUri)
+                        }
                     } else {
                         externalCues = emptyList()
                     }
                 }
 
                 // Player listeners (playback state, audio session DSP, embedded tracks, loop/auto-advance)
-                LaunchedEffect(player) {
+                DisposableEffect(player) {
                     val listener = object : Player.Listener {
                         override fun onIsPlayingChanged(playing: Boolean) {
                             isPlaying = playing
+                            if (!playing && settings.resumeEnabled) {
+                                val pos = player.currentPosition.coerceAtLeast(0L)
+                                val dur = player.duration.coerceAtLeast(0L)
+                                if (dur > 0L) {
+                                    settingsRepository.saveResumePosition(currentUri.toString(), pos, dur)
+                                }
+                            }
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -372,7 +428,7 @@ class PlayerActivity : ComponentActivity() {
                             }
                             isEnded = playbackState == Player.STATE_ENDED
                             if (playbackState == Player.STATE_READY) {
-                                durationMs = player.duration.coerceAtLeast(0L)
+                                durationState.longValue = player.duration.coerceAtLeast(0L)
                             } else if (playbackState == Player.STATE_ENDED) {
                                 if (sleepFinishPending) {
                                     sleepFinishPending = false
@@ -447,22 +503,32 @@ class PlayerActivity : ComponentActivity() {
                     if (player.audioSessionId > 0) {
                         audioDsp.attachToSession(player.audioSessionId)
                     }
+                    onDispose {
+                        player.removeListener(listener)
+                    }
                 }
 
-                // Position poll, A-B loop enforcement, and resume checkpoint
+                // Position poll, A-B loop enforcement, and periodic resume checkpoint (every 10s)
                 LaunchedEffect(player, abLoop) {
                     var tick = 0
                     while (true) {
-                        currentPosMs = player.currentPosition.coerceAtLeast(0L)
-                        durationMs = player.duration.coerceAtLeast(0L)
-                        isPlaying = player.isPlaying
+                        val pos = player.currentPosition.coerceAtLeast(0L)
+                        val dur = player.duration.coerceAtLeast(0L)
+                        currentPosState.longValue = pos
+                        if (dur != durationState.longValue) {
+                            durationState.longValue = dur
+                        }
+                        val playingNow = player.isPlaying
+                        if (playingNow != isPlaying) {
+                            isPlaying = playingNow
+                        }
 
-                        if (abLoop.isActive && currentPosMs >= abLoop.pointBMs!!) {
+                        if (abLoop.isActive && pos >= abLoop.pointBMs!!) {
                             player.seekTo(abLoop.pointAMs!!)
                         }
 
-                        if (tick % 10 == 0 && durationMs > 0L) {
-                            settingsRepository.saveResumePosition(currentUri.toString(), currentPosMs, durationMs)
+                        if (tick > 0 && tick % 100 == 0 && dur > 0L && settings.resumeEnabled) {
+                            settingsRepository.saveResumePosition(currentUri.toString(), pos, dur)
                         }
                         tick++
                         delay(100L)
@@ -515,6 +581,10 @@ class PlayerActivity : ComponentActivity() {
                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStreamVol, 0)
                     }
                     audioDsp.setSoftwareBoostPercent(clamped)
+                    val persistedBoost = if (clamped > 100) clamped else 100
+                    if (settingsRepository.settings.value.softwareBoostPercent != persistedBoost) {
+                        settingsRepository.updateSettings { it.copy(softwareBoostPercent = persistedBoost) }
+                    }
                 }
 
                 fun applyScreenOrientation(mode: ScreenOrientationMode) {
@@ -556,38 +626,48 @@ class PlayerActivity : ComponentActivity() {
                         .build()
                 }
 
-                val activeCue = if (!subVisible) {
-                    null
-                } else {
-                    SubtitleParser.findActiveCue(externalCues, currentPosMs, subSyncOffsetMs, subSpeedFloat)
+                val activeCue by remember {
+                    derivedStateOf {
+                        if (!subVisible || externalCues.isEmpty()) null
+                        else SubtitleParser.findActiveCue(externalCues, currentPosState.longValue, subSyncOffsetMs, subSpeedFloat)
+                    }
                 }
                 val activeCueText = activeCue?.text ?: if (subVisible) embeddedSubtitleText else null
 
                 keySubToggleHandler = { subVisible = !subVisible }
                 keyCueJumpHandler = { delta ->
-                    val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosMs, subSyncOffsetMs, delta, subSpeedFloat)
+                    val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosState.longValue, subSyncOffsetMs, delta, subSpeedFloat)
                     if (target != null) {
                         player.seekTo(target)
-                        currentPosMs = target
+                        currentPosState.longValue = target
                     }
                 }
                 keyMuteHandler = { muted = !muted }
                 keyRotateHandler = { videoRotationDeg = (videoRotationDeg + 90) % 360 }
 
                 fun addBookmarkAtCurrent() {
-                    val bm = VideoBookmark(currentPosMs, "Scene ${bookmarks.size + 1} (${formatTimeMs(currentPosMs)})")
+                    val pos = currentPosState.longValue
+                    val bm = VideoBookmark(pos, "Scene ${bookmarks.size + 1} (${formatTimeMs(pos)})")
                     val next = (bookmarks + bm).sortedBy { it.positionMs }
                     bookmarks = next
                     settingsRepository.saveBookmarks(currentUri.toString(), next)
-                    Toast.makeText(this@PlayerActivity, "Bookmarked ${formatTimeMs(currentPosMs)}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@PlayerActivity, "Bookmarked ${formatTimeMs(pos)}", Toast.LENGTH_SHORT).show()
+                }
+
+                val nextTrackTitle = remember(currentIndex, playlistTitles, settings.loopMode) {
+                    when {
+                        currentIndex + 1 < playlistTitles.size -> playlistTitles[currentIndex + 1]
+                        settings.loopMode == LoopMode.ALL && playlistTitles.size > 1 -> playlistTitles[0]
+                        else -> null
+                    }
                 }
 
                 PlayerScreen(
                     player = controlPlayer,
                     title = currentTitle,
                     isPlaying = isPlaying,
-                    currentPositionMs = currentPosMs,
-                    durationMs = durationMs,
+                    positionState = currentPosState,
+                    durationState = durationState,
                     playbackSpeed = playbackSpeed,
                     decoderMode = decoderMode,
                     aspectMode = aspectMode,
@@ -608,31 +688,34 @@ class PlayerActivity : ComponentActivity() {
                     isInPipMode = isInPip,
                     hasNext = currentIndex < playlistUris.lastIndex || settings.loopMode == LoopMode.ALL,
                     hasPrev = currentIndex > 0 || settings.loopMode == LoopMode.ALL,
+                    nextTitle = nextTrackTitle,
                     isBuffering = isBuffering,
                     isEnded = isEnded,
                     videoWidth = videoNaturalWidth,
                     videoHeight = videoNaturalHeight,
                     videoUnappliedRotationDeg = videoUnappliedRotationDeg,
+                    zoomScale = zoomScale,
+                    onZoomScaleChange = { zoomScale = it },
                     onBack = { finish() },
                     onTogglePlayPause = {
                         if (controlPlayer.isPlaying) controlPlayer.pause() else controlPlayer.play()
                     },
                     onSeekTo = { pos ->
-                        val clamped = pos.coerceIn(0L, durationMs.coerceAtLeast(1L))
+                        val clamped = pos.coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
                         controlPlayer.seekTo(clamped)
-                        currentPosMs = clamped
+                        currentPosState.longValue = clamped
                     },
                     onSeekBy = { delta ->
-                        val clamped = (controlPlayer.currentPosition + delta).coerceIn(0L, durationMs.coerceAtLeast(1L))
+                        val clamped = (controlPlayer.currentPosition + delta).coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
                         controlPlayer.seekTo(clamped)
-                        currentPosMs = clamped
+                        currentPosState.longValue = clamped
                     },
                     onStepFrame = { frameDelta ->
                         controlPlayer.pause()
                         val stepMs = 33L * frameDelta
-                        val clamped = (controlPlayer.currentPosition + stepMs).coerceIn(0L, durationMs.coerceAtLeast(1L))
+                        val clamped = (controlPlayer.currentPosition + stepMs).coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
                         controlPlayer.seekTo(clamped)
-                        currentPosMs = clamped
+                        currentPosState.longValue = clamped
                     },
                     onChangeSpeed = { speed ->
                         val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
@@ -653,10 +736,10 @@ class PlayerActivity : ComponentActivity() {
                     onBrightnessChange = ::applyBrightness,
                     onVolumePercentChange = ::applyVolumePercent,
                     onJumpSubtitleCue = { delta ->
-                        val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosMs, subSyncOffsetMs, delta, subSpeedFloat)
+                        val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosState.longValue, subSyncOffsetMs, delta, subSpeedFloat)
                         if (target != null) {
                             controlPlayer.seekTo(target)
-                            currentPosMs = target
+                            currentPosState.longValue = target
                         }
                     },
                     onSubtitleBottomPaddingChange = { nextPad ->
@@ -686,7 +769,7 @@ class PlayerActivity : ComponentActivity() {
                         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     },
                     onEnterPip = { enterPip() },
-                    onCaptureSnapshot = { captureFrameSnapshot(currentUri, currentPosMs) },
+                    onCaptureSnapshot = { captureFrameSnapshot(currentUri, currentPosState.longValue) },
                     onToggleBackgroundPlay = {
                         backgroundPlayEnabled = !backgroundPlayEnabled
                         Toast.makeText(
@@ -746,18 +829,19 @@ class PlayerActivity : ComponentActivity() {
                         Toast.makeText(this, if (next) "Shuffle ON" else "Shuffle OFF", Toast.LENGTH_SHORT).show()
                     },
                     onToggleAbRepeat = {
+                        val pos = currentPosState.longValue
                         abLoop = when {
-                            abLoop.pointAMs == null -> abLoop.copy(pointAMs = currentPosMs, enabled = false)
-                            abLoop.pointBMs == null && currentPosMs > abLoop.pointAMs!! -> abLoop.copy(pointBMs = currentPosMs, enabled = true)
+                            abLoop.pointAMs == null -> abLoop.copy(pointAMs = pos, enabled = false)
+                            abLoop.pointBMs == null && pos > abLoop.pointAMs!! -> abLoop.copy(pointBMs = pos, enabled = true)
                             else -> ABLoopState()
                         }
                     },
                     onAddBookmark = ::addBookmarkAtCurrent,
-                    onOpenQueueSheet = { showQueueSheet = true },
-                    onOpenMediaInfo = { showMediaInfoSheet = true },
-                    onOpenAudioSheet = { showAudioSheet = true },
-                    onOpenSubtitleSheet = { showSubtitleSheet = true },
-                    onOpenToolsSheet = { showToolsSheet = true },
+                    onOpenQueueSheet = { sidePanelTab = PlayerSideTab.QUEUE },
+                    onOpenMediaInfo = { sidePanelTab = PlayerSideTab.PICTURE },
+                    onOpenAudioSheet = { sidePanelTab = PlayerSideTab.AUDIO },
+                    onOpenSubtitleSheet = { sidePanelTab = PlayerSideTab.SUBTITLES },
+                    onOpenToolsSheet = { sidePanelTab = PlayerSideTab.CONTROLS },
                     onPrevVideo = { advancePlaylist(-1, wrap = settings.loopMode == LoopMode.ALL) },
                     onNextVideo = { advancePlaylist(1, wrap = settings.loopMode == LoopMode.ALL) },
                     jamAvailable = jamAvailable,
@@ -765,24 +849,76 @@ class PlayerActivity : ComponentActivity() {
                     jamChatMessages = jamChatMessages,
                     jamFloatingReactions = jamFloatingReactions,
                     onOpenJamSheet = {
-                        if (!jamSessionState.active && jamPhase == JamUiPhase.Idle) {
-                            jamCoordinator?.startHosting(
-                                "Host",
-                                currentUri,
-                                currentTitle,
-                                durationMs,
-                                relayOnly = settings.jamRelayOnly,
-                                hostStreamEnabled = settings.jamHostStreamEnabled
-                            )
-                        }
                         showJamSheet = true
                     },
                     onSendJamChat = { text -> jamCoordinator?.sendChatMessage(text) },
-                    onSendJamReaction = { sym -> jamCoordinator?.sendReaction(sym) }
+                    onSendJamReaction = { sym -> jamCoordinator?.sendReaction(sym) },
+                    onSaveJamFriend = { peerId -> jamCoordinator?.requestSaveFriend(peerId) },
+                    onIgnoreJamFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) }
                 )
 
                 if (showJamSheet) {
                     when (val jp = jamPhase) {
+                        is JamUiPhase.Idle -> {
+                            val jamFriends by remember(jamCoordinator) {
+                                jamCoordinator?.friendRepository?.observeAllFriends() ?: flowOf(emptyList())
+                            }.collectAsState(initial = emptyList())
+                            JamModalSheet(title = "Start GX Jam", subtitle = "Invite friends or create a shareable 12-char code", onDismiss = { showJamSheet = false }) {
+                                JamStartFromMovieSheetContent(
+                                    movieTitle = currentTitle,
+                                    friends = jamFriends,
+                                    onStartWithCode = { makeLighter ->
+                                        jamCoordinator?.startHostingWithOptionalLighterCopy(
+                                            displayName = settings.jamDisplayName,
+                                            videoUri = currentUri,
+                                            videoTitle = currentTitle,
+                                            durationHintMs = durationState.longValue,
+                                            relayOnly = settings.jamRelayOnly,
+                                            hostStreamEnabled = settings.jamHostStreamEnabled,
+                                            makeLighterCopy = makeLighter
+                                        )
+                                        if (settings.jamDefaultHostOnly) {
+                                            jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                        }
+                                    },
+                                    onInviteFriends = { selected, makeLighter ->
+                                        jamCoordinator?.startHostingWithOptionalLighterCopy(
+                                            displayName = settings.jamDisplayName,
+                                            videoUri = currentUri,
+                                            videoTitle = currentTitle,
+                                            durationHintMs = durationState.longValue,
+                                            relayOnly = settings.jamRelayOnly,
+                                            hostStreamEnabled = settings.jamHostStreamEnabled,
+                                            makeLighterCopy = makeLighter,
+                                            friends = selected
+                                        )
+                                        if (settings.jamDefaultHostOnly) {
+                                            jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                        }
+                                    },
+                                    onCancel = { showJamSheet = false }
+                                )
+                            }
+                        }
+                        is JamUiPhase.TranscodingLighterCopy -> {
+                            JamModalSheet(
+                                title = "Preparing 720p Copy",
+                                subtitle = "Transcoding lighter H.264 stream",
+                                onDismiss = {
+                                    jamCoordinator?.cancelLighterCopyTranscode()
+                                    showJamSheet = false
+                                }
+                            ) {
+                                JamTranscodingProgressContent(
+                                    movieTitle = jp.movieTitle,
+                                    progressPercent = jp.progressPercent,
+                                    onCancel = {
+                                        jamCoordinator?.cancelLighterCopyTranscode()
+                                        showJamSheet = false
+                                    }
+                                )
+                            }
+                        }
                         is JamUiPhase.CreatingRoom -> {
                             JamModalSheet(title = "Starting GX Jam", subtitle = "Allocating private room & hashing video", onDismiss = { showJamSheet = false }) {
                                 JamProgressContent("Setting up end-to-end encrypted room…") {
@@ -803,6 +939,9 @@ class PlayerActivity : ComponentActivity() {
                                     onEndJam = {
                                         jamCoordinator?.leaveOrEndSession()
                                         showJamSheet = false
+                                    },
+                                    onDismissCopyrightNotice = {
+                                        jamCoordinator?.dismissHostCopyrightNotice()
                                     }
                                 )
                             }
@@ -816,13 +955,16 @@ class PlayerActivity : ComponentActivity() {
                                     error = jp,
                                     onRetry = {
                                         jamCoordinator?.startHosting(
-                                            "Host",
+                                            settings.jamDisplayName,
                                             currentUri,
                                             currentTitle,
-                                            durationMs,
+                                            durationState.longValue,
                                             relayOnly = settings.jamRelayOnly,
                                             hostStreamEnabled = settings.jamHostStreamEnabled
                                         )
+                                        if (settings.jamDefaultHostOnly) {
+                                            jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                        }
                                     },
                                     onDismiss = {
                                         jamCoordinator?.leaveOrEndSession()
@@ -838,6 +980,7 @@ class PlayerActivity : ComponentActivity() {
                                     onToggleControlMode = { mode -> jamCoordinator?.setControlMode(mode) },
                                     onInviteMore = { jamCoordinator?.inviteMore() },
                                     onSaveFriend = { peerId -> jamCoordinator?.requestSaveFriend(peerId) },
+                                    onIgnoreFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) },
                                     onLeaveOrEnd = {
                                         jamCoordinator?.leaveOrEndSession()
                                         showJamSheet = false
@@ -848,182 +991,179 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
-                if (showAudioSheet) {
-                    AudioEqualizerSheet(
-                        eqState = eqState,
-                        presets = audioDsp.presets,
-                        audioTracks = audioTracks,
-                        stereoMode = settings.stereoMode,
-                        muted = muted,
-                        audioDelayMs = audioDelayMs,
-                        externalAudioName = externalAudioName,
-                        onSelectAudioTrack = ::selectTrack,
-                        onPickExternalAudio = { audioPicker.launch(arrayOf("audio/*")) },
-                        onToggleMute = { muted = it },
-                        onSelectStereoMode = { mode ->
-                            settingsRepository.updateSettings { it.copy(stereoMode = mode) }
-                            playbackService?.setStereoMode(mode)
-                        },
-                        onAudioDelayChange = { nextDelay ->
-                            val delta = nextDelay - audioDelayMs
-                            audioDelayMs = nextDelay
-                            if (delta != 0L) subSyncOffsetMs += delta
-                        },
-                        onToggleEq = { enabled ->
-                            audioDsp.setEqualizerEnabled(enabled)
-                            settingsRepository.updateSettings { it.copy(eqEnabled = enabled) }
-                        },
-                        onSelectPreset = { preset ->
-                            audioDsp.applyPreset(preset)
-                            settingsRepository.updateSettings {
-                                it.copy(eqEnabled = true, eqPresetName = preset.name, eqBandLevelsMb = preset.bandLevelsMb)
-                            }
-                        },
-                        onBandLevelChange = { idx, mb ->
-                            audioDsp.setBandLevel(idx, mb)
-                            val updatedBands = audioDsp.state.value.bandLevelsMb
-                            settingsRepository.updateSettings {
-                                it.copy(eqPresetName = "Custom", eqBandLevelsMb = updatedBands)
-                            }
-                        },
-                        onBassBoostChange = { strength ->
-                            audioDsp.setBassBoost(strength)
-                            settingsRepository.updateSettings { it.copy(bassBoostStrength = strength) }
-                        },
-                        onVirtualizerChange = { strength ->
-                            audioDsp.setVirtualizer(strength)
-                            settingsRepository.updateSettings { it.copy(virtualizerStrength = strength) }
-                        },
-                        onReverbChange = { reverb ->
-                            audioDsp.setReverbPreset(reverb)
-                            settingsRepository.updateSettings { it.copy(reverbPreset = reverb) }
-                        },
-                        onSoftwareBoostChange = ::applyVolumePercent,
-                        onDismiss = { showAudioSheet = false }
-                    )
+                if (jamSessionSummary != null) {
+                    JamModalSheet(
+                        title = "Jam Ended",
+                        subtitle = jamSessionSummary.movieTitle,
+                        onDismiss = { jamCoordinator?.dismissSessionSummary() }
+                    ) {
+                        JamEndOfJamSummaryContent(
+                            summary = jamSessionSummary,
+                            onAcceptFriend = { participant -> jamCoordinator?.acceptFriendFromSummary(participant) },
+                            onDone = { jamCoordinator?.dismissSessionSummary() }
+                        )
+                    }
                 }
 
-                if (showSubtitleSheet) {
-                    SubtitleSettingsSheet(
-                        settings = settings,
-                        hasLoadedSubtitle = externalCues.isNotEmpty(),
-                        cueCount = externalCues.size,
-                        syncOffsetMs = subSyncOffsetMs,
-                        subtitleSpeed = subSpeedFloat,
-                        subtitleCues = externalCues,
-                        activeCueIndex = activeCue?.index ?: -1,
-                        embeddedTracks = embeddedSubTracks,
-                        onSelectEmbeddedTrack = { opt ->
-                            selectTrack(opt)
-                            subVisible = true
-                        },
-                        onJumpCue = { delta ->
-                            val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosMs, subSyncOffsetMs, delta, subSpeedFloat)
-                            if (target != null) {
-                                player.seekTo(target)
-                                currentPosMs = target
-                            }
-                        },
-                        onSeekToCueMs = { targetMs ->
-                            player.seekTo(targetMs)
-                            currentPosMs = targetMs
-                        },
-                        onSubtitleSpeedChange = { subSpeedFloat = it },
-                        onPickSubtitleFile = { subPicker.launch(arrayOf("*/*")) },
-                        onClearSubtitle = { subVisible = !subVisible },
-                        onSyncOffsetChange = { subSyncOffsetMs = it },
-                        onUpdateSettings = { settingsRepository.updateSettings(it) },
-                        onDismiss = { showSubtitleSheet = false }
-                    )
-                }
-
-                if (showToolsSheet) {
-                    AdvancedToolsSheet(
-                        settings = settings,
-                        decoderMode = decoderMode,
-                        abLoop = abLoop,
-                        currentPositionMs = currentPosMs,
-                        sleepTimerRemainingSec = sleepTimerRemainingSec,
-                        activeSleepMinutes = activeSleepMinutes,
-                        videoRotationDeg = videoRotationDeg,
-                        mirrorHorizontal = mirrorHorizontal,
-                        flipVertical = flipVertical,
-                        videoTrackOff = videoTrackOff,
-                        backgroundPlayEnabled = backgroundPlayEnabled,
-                        onSelectDecoder = { mode ->
-                            decoderMode = mode
-                            settingsRepository.updateSettings { it.copy(defaultDecoderMode = mode) }
-                        },
-                        onSetPointA = { pos -> abLoop = abLoop.copy(pointAMs = pos, enabled = abLoop.pointBMs != null) },
-                        onSetPointB = { pos ->
-                            val a = abLoop.pointAMs ?: 0L
-                            abLoop = if (pos > a) abLoop.copy(pointAMs = a, pointBMs = pos, enabled = true)
-                            else abLoop.copy(pointBMs = pos, enabled = false)
-                        },
-                        onClearABLoop = { abLoop = ABLoopState() },
-                        onSetSleepTimerMin = { mins ->
-                            activeSleepMinutes = mins
-                            sleepFinishPending = false
-                            sleepTimerRemainingSec = mins?.times(60)
-                        },
-                        onRotateVideo = { videoRotationDeg = (videoRotationDeg + 90) % 360 },
-                        onToggleMirror = { mirrorHorizontal = !mirrorHorizontal },
-                        onToggleFlipVertical = { flipVertical = !flipVertical },
-                        onToggleVideoTrackOff = { videoTrackOff = it },
-                        onToggleBackgroundPlay = { backgroundPlayEnabled = it },
-                        onOpenQueueSheet = {
-                            showToolsSheet = false
-                            showQueueSheet = true
-                        },
-                        onOpenMediaInfo = {
-                            showToolsSheet = false
-                            showMediaInfoSheet = true
-                        },
-                        onToggleGestureFlag = { settingsRepository.toggleGestureFlag(it) },
-                        onUpdateSettings = { settingsRepository.updateSettings(it) },
-                        onDismiss = { showToolsSheet = false }
-                    )
-                }
-
-                if (showQueueSheet) {
-                    PlaylistAndBookmarksSheet(
-                        playlistTitles = playlistTitles,
-                        currentIndex = currentIndex,
-                        bookmarks = bookmarks,
-                        currentPositionMs = currentPosMs,
-                        onSelectPlaylistIndex = { idx ->
-                            if (idx in playlistUris.indices) {
-                                currentIndex = idx
-                                currentUri = Uri.parse(playlistUris[idx])
-                                currentTitle = playlistTitles[idx]
-                            }
-                        },
-                        onAddBookmark = ::addBookmarkAtCurrent,
-                        onSeekToBookmark = { bm ->
-                            player.seekTo(bm.positionMs)
-                            currentPosMs = bm.positionMs
-                        },
-                        onDeleteBookmark = { bm ->
-                            val next = bookmarks.filterNot { it == bm }
-                            bookmarks = next
-                            settingsRepository.saveBookmarks(currentUri.toString(), next)
-                        },
-                        onDismiss = { showQueueSheet = false }
-                    )
-                }
-
-                if (showMediaInfoSheet) {
-                    MediaPropertiesSheet(
-                        title = currentTitle,
-                        sourceUri = currentUri.toString(),
-                        resolution = videoResolution,
-                        durationMs = durationMs,
-                        decoderLabel = "${decoderMode.label} (${decoderMode.description})",
-                        audioTrackCount = audioTracks.size + (if (externalAudioUri != null) 1 else 0),
-                        subtitleTrackCount = embeddedSubTracks.size + (if (externalCues.isNotEmpty()) 1 else 0),
-                        onDismiss = { showMediaInfoSheet = false }
-                    )
-                }
+                PlayerSideSettingsPanel(
+                    activeTab = sidePanelTab,
+                    onSelectTab = { sidePanelTab = it },
+                    onDismiss = { sidePanelTab = null },
+                    settings = settings,
+                    playbackSpeed = playbackSpeed,
+                    aspectMode = aspectMode,
+                    zoomScale = zoomScale,
+                    decoderMode = decoderMode,
+                    abLoop = abLoop,
+                    currentPositionMs = if (sidePanelTab != null) currentPosState.longValue else 0L,
+                    durationMs = if (sidePanelTab != null) durationState.longValue else 0L,
+                    sleepTimerRemainingSec = sleepTimerRemainingSec,
+                    activeSleepMinutes = activeSleepMinutes,
+                    videoRotationDeg = videoRotationDeg,
+                    mirrorHorizontal = mirrorHorizontal,
+                    flipVertical = flipVertical,
+                    videoTrackOff = videoTrackOff,
+                    backgroundPlayEnabled = backgroundPlayEnabled,
+                    onToggleTheme = {
+                        val next = if (settings.themeMode == AppThemeMode.WHITE) AppThemeMode.DARK else AppThemeMode.WHITE
+                        settingsRepository.updateSettings { it.copy(themeMode = next) }
+                    },
+                    onChangeSpeed = { speed ->
+                        val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
+                        playbackSpeed = clamped
+                        controlPlayer.playbackParameters = PlaybackParameters(clamped)
+                    },
+                    onSelectAspect = { mode -> aspectMode = mode },
+                    onChangeZoom = { next -> zoomScale = GestureEngine.clampZoom(next) },
+                    onResetZoom = { zoomScale = 1.0f },
+                    onStepFrame = { frameDelta ->
+                        controlPlayer.pause()
+                        val stepMs = 33L * frameDelta
+                        val clamped = (controlPlayer.currentPosition + stepMs).coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
+                        controlPlayer.seekTo(clamped)
+                        currentPosState.longValue = clamped
+                    },
+                    onCaptureSnapshot = { captureFrameSnapshot(currentUri, currentPosState.longValue) },
+                    onEnterPip = { enterPip() },
+                    onSelectDecoder = { mode ->
+                        decoderMode = mode
+                        settingsRepository.updateSettings { it.copy(defaultDecoderMode = mode) }
+                    },
+                    onSetPointA = { pos -> abLoop = abLoop.copy(pointAMs = pos, enabled = abLoop.pointBMs != null) },
+                    onSetPointB = { pos ->
+                        val a = abLoop.pointAMs ?: 0L
+                        abLoop = if (pos > a) abLoop.copy(pointAMs = a, pointBMs = pos, enabled = true)
+                        else abLoop.copy(pointBMs = pos, enabled = false)
+                    },
+                    onClearABLoop = { abLoop = ABLoopState() },
+                    onSetSleepTimerMin = { mins ->
+                        activeSleepMinutes = mins
+                        sleepFinishPending = false
+                        sleepTimerRemainingSec = mins?.times(60)
+                    },
+                    onRotateVideo = { videoRotationDeg = (videoRotationDeg + 90) % 360 },
+                    onToggleMirror = { mirrorHorizontal = !mirrorHorizontal },
+                    onToggleFlipVertical = { flipVertical = !flipVertical },
+                    onToggleVideoTrackOff = { videoTrackOff = it },
+                    onToggleBackgroundPlay = { backgroundPlayEnabled = it },
+                    onToggleGestureFlag = { settingsRepository.toggleGestureFlag(it) },
+                    onUpdateSettings = { settingsRepository.updateSettings(it) },
+                    eqState = eqState,
+                    presets = audioDsp.presets,
+                    audioTracks = audioTracks,
+                    stereoMode = settings.stereoMode,
+                    muted = muted,
+                    externalAudioName = externalAudioName,
+                    onSelectAudioTrack = ::selectTrack,
+                    onPickExternalAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                    onClearExternalAudio = {
+                        externalAudioUri = null
+                        externalAudioName = null
+                        Toast.makeText(this@PlayerActivity, "Switched to embedded audio", Toast.LENGTH_SHORT).show()
+                    },
+                    onToggleMute = { muted = it },
+                    onSelectStereoMode = { mode ->
+                        settingsRepository.updateSettings { it.copy(stereoMode = mode) }
+                        playbackService?.setStereoMode(mode)
+                    },
+                    onToggleEq = { enabled ->
+                        audioDsp.setEqualizerEnabled(enabled)
+                        settingsRepository.updateSettings { it.copy(eqEnabled = enabled) }
+                    },
+                    onSelectPreset = { preset ->
+                        audioDsp.applyPreset(preset)
+                        settingsRepository.updateSettings {
+                            it.copy(eqEnabled = true, eqPresetName = preset.name, eqBandLevelsMb = preset.bandLevelsMb)
+                        }
+                    },
+                    onBandLevelChange = { idx, mb ->
+                        audioDsp.setBandLevel(idx, mb)
+                        val updatedBands = audioDsp.state.value.bandLevelsMb
+                        settingsRepository.updateSettings {
+                            it.copy(eqPresetName = "Custom", eqBandLevelsMb = updatedBands)
+                        }
+                    },
+                    onBassBoostChange = { strength ->
+                        audioDsp.setBassBoost(strength)
+                        settingsRepository.updateSettings { it.copy(bassBoostStrength = strength) }
+                    },
+                    onVirtualizerChange = { strength ->
+                        audioDsp.setVirtualizer(strength)
+                        settingsRepository.updateSettings { it.copy(virtualizerStrength = strength) }
+                    },
+                    onReverbChange = { reverb ->
+                        audioDsp.setReverbPreset(reverb)
+                        settingsRepository.updateSettings { it.copy(reverbPreset = reverb) }
+                    },
+                    onSoftwareBoostChange = ::applyVolumePercent,
+                    hasLoadedSubtitle = externalCues.isNotEmpty(),
+                    syncOffsetMs = subSyncOffsetMs,
+                    subtitleSpeed = subSpeedFloat,
+                    subtitleCues = externalCues,
+                    activeCueIndex = activeCue?.index ?: -1,
+                    embeddedSubTracks = embeddedSubTracks,
+                    onSelectEmbeddedSubTrack = { opt ->
+                        selectTrack(opt)
+                        subVisible = true
+                    },
+                    onJumpSubtitleCue = { delta ->
+                        val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosState.longValue, subSyncOffsetMs, delta, subSpeedFloat)
+                        if (target != null) {
+                            controlPlayer.seekTo(target)
+                            currentPosState.longValue = target
+                        }
+                    },
+                    onSeekToMs = { targetMs ->
+                        player.seekTo(targetMs)
+                        currentPosState.longValue = targetMs
+                    },
+                    onSubtitleSpeedChange = { subSpeedFloat = it },
+                    onPickSubtitleFile = { subPicker.launch(arrayOf("*/*")) },
+                    onToggleSubtitleVisible = { subVisible = !subVisible },
+                    onSyncOffsetChange = { subSyncOffsetMs = it },
+                    title = currentTitle,
+                    videoResolution = videoResolution,
+                    playlistTitles = playlistTitles,
+                    currentIndex = currentIndex,
+                    bookmarks = bookmarks,
+                    onSelectPlaylistIndex = { idx ->
+                        if (idx in playlistUris.indices) {
+                            currentIndex = idx
+                            currentUri = Uri.parse(playlistUris[idx])
+                            currentTitle = playlistTitles[idx]
+                        }
+                    },
+                    onAddBookmark = ::addBookmarkAtCurrent,
+                    onSeekToBookmark = { bm ->
+                        player.seekTo(bm.positionMs)
+                        currentPosState.longValue = bm.positionMs
+                    },
+                    onDeleteBookmark = { bm ->
+                        val next = bookmarks.filterNot { it == bm }
+                        bookmarks = next
+                        settingsRepository.saveBookmarks(currentUri.toString(), next)
+                    }
+                )
             }
         }
     }
@@ -1036,23 +1176,42 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun captureFrameSnapshot(uri: Uri, positionMs: Long) {
-        runCatching {
-            val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(this, uri)
-            val bitmap = retriever.getFrameAtTime(positionMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            retriever.release()
-            if (bitmap != null) {
-                val outDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
-                val outFile = File(outDir, "PlayX_Snap_${System.currentTimeMillis()}.png")
-                FileOutputStream(outFile).use { fos ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        val appContext = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val retriever = MediaMetadataRetriever()
+                val bitmap = try {
+                    retriever.setDataSource(appContext, uri)
+                    retriever.getFrameAtTime(positionMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    runCatching { retriever.release() }
                 }
-                Toast.makeText(this, "Saved snapshot: ${outFile.name}", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Snapshot unavailable for this stream", Toast.LENGTH_SHORT).show()
+                if (bitmap != null) {
+                    try {
+                        val outDir = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: appContext.filesDir
+                        val outFile = File(outDir, "GXPlayer_Snap_${System.currentTimeMillis()}.png")
+                        FileOutputStream(outFile).use { fos ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                        }
+                        outFile.name
+                    } finally {
+                        bitmap.recycle()
+                    }
+                } else {
+                    null
+                }
             }
-        }.onFailure {
-            Toast.makeText(this, "Snapshot failed: ${it.localizedMessage}", Toast.LENGTH_SHORT).show()
+            withContext(Dispatchers.Main) {
+                result.onSuccess { name ->
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        if (name != null) "Saved snapshot: $name" else "Snapshot unavailable for this stream",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }.onFailure {
+                    Toast.makeText(this@PlayerActivity, "Snapshot failed: ${it.localizedMessage}", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -1089,7 +1248,7 @@ class PlayerActivity : ComponentActivity() {
             val pos = p.currentPosition.coerceAtLeast(0L)
             val dur = p.duration.coerceAtLeast(0L)
             val uri = p.currentMediaItem?.localConfiguration?.uri?.toString()
-            if (uri != null && dur > 0L) {
+            if (uri != null && dur > 0L && settingsRepository.settings.value.resumeEnabled) {
                 settingsRepository.saveResumePosition(uri, pos, dur)
             }
             if (!backgroundPlayEnabled && !jamActive) {

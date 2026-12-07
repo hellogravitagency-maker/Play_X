@@ -13,8 +13,8 @@ $WorkspaceRoot = (Resolve-Path (Join-Path $AppDir "..")).Path
 $DistDir = Join-Path $AppDir "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
-$PlayxDistApk = Join-Path $DistDir "playx.apk"
-$PlayxRootApk = Join-Path $WorkspaceRoot "playx.apk"
+$PlayxDistApk = Join-Path $DistDir "GX-Player.apk"
+$PlayxRootApk = Join-Path $WorkspaceRoot "GX-Player.apk"
 
 if ($Build -or (-not (Test-Path $PlayxDistApk))) {
     if (-not $env:JAVA_HOME) {
@@ -50,7 +50,7 @@ if ($Build -or (-not (Test-Path $PlayxDistApk))) {
         versionName = $verName
         sizeBytes = $size
         sha256 = $hash
-        apkUrl = "/playx.apk"
+        apkUrl = "/GX-Player.apk"
         builtAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
         notes = $Notes
     } | ConvertTo-Json -Depth 3

@@ -31,7 +31,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -39,22 +41,30 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
+import com.playx.player.data.DemoVideoGenerator
 import com.playx.player.data.MediaRepository
+import com.playx.player.data.PlaylistHolder
 import com.playx.player.data.SettingsRepository
+import com.playx.player.data.StorageOptimizer
 import com.playx.player.jam.crypto.JamCrypto
+import com.playx.player.jam.domain.JamControlMode
 import com.playx.player.jam.friends.FriendEntity
 import com.playx.player.jam.friends.JamFirebaseMessagingService
 import com.playx.player.jam.friends.JamInviteBus
 import com.playx.player.jam.net.JamUiPhase
+import com.playx.player.jam.ui.JamEndOfJamSummaryContent
 import com.playx.player.jam.ui.JamErrorContent
 import com.playx.player.jam.ui.JamFileCheckContent
 import com.playx.player.jam.ui.JamFriendsSheetContent
 import com.playx.player.jam.ui.JamGuestVideoPickerContent
 import com.playx.player.jam.ui.JamHostLobbySheetContent
 import com.playx.player.jam.ui.JamIncomingInviteContent
+import com.playx.player.jam.ui.JamJoiningPreviewContent
 import com.playx.player.jam.ui.JamJoinSheetContent
 import com.playx.player.jam.ui.JamModalSheet
 import com.playx.player.jam.ui.JamProgressContent
+import com.playx.player.jam.ui.JamSecurityDetailsContent
+import com.playx.player.jam.ui.JamTranscodingProgressContent
 import com.playx.player.jam.ui.extractJamCodeFromDeepLinkOrText
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.LibraryDisplayMode
@@ -62,11 +72,16 @@ import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.SortOrder
 import com.playx.player.model.VideoItem
 import com.playx.player.player.PlaybackService
+import com.playx.player.ui.components.AppUpdateDialog
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitMotion
 import com.playx.player.ui.components.GravitPillButton
 import com.playx.player.ui.components.MediaPropertiesSheet
+import com.playx.player.ui.components.ThumbnailCache
 import com.playx.player.ui.components.rememberReduceMotion
+import com.playx.player.update.AppUpdateManager
+import com.playx.player.update.UpdateInfo
+import com.playx.player.update.UpdateNotificationManager
 import com.playx.player.ui.screens.LibraryScreen
 import com.playx.player.ui.screens.SettingsScreen
 import com.playx.player.ui.theme.GravitIsDark
@@ -86,7 +101,10 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -95,6 +113,7 @@ class MainActivity : ComponentActivity() {
     private var playbackService by mutableStateOf<PlaybackService?>(null)
     private var serviceBound = false
     private var pendingDeepLinkCode by mutableStateOf<String?>(null)
+    private var pendingUpdateCheckTrigger by mutableIntStateOf(0)
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -130,6 +149,9 @@ class MainActivity : ComponentActivity() {
                 JamFirebaseMessagingService.dismissInviteNotification(this)
                 JamInviteBus.clear(inviteId)
             }
+            UpdateNotificationManager.ACTION_SHOW_UPDATE -> {
+                pendingUpdateCheckTrigger++
+            }
         }
     }
 
@@ -148,6 +170,11 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ThumbnailCache.trimMemory(level)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -157,10 +184,14 @@ class MainActivity : ComponentActivity() {
         settingsRepository = SettingsRepository(applicationContext)
         mediaRepository = MediaRepository(applicationContext, settingsRepository)
         handleIncomingIntent(intent)
-        JamFirebaseMessagingService.syncCurrentFcmTokenAndRegisterMailbox(applicationContext)
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            StorageOptimizer.runStartupCleanup(applicationContext)
+            delay(600L)
+            JamFirebaseMessagingService.syncCurrentFcmTokenAndRegisterMailbox(applicationContext)
+        }
 
         val bindIntent = Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_LOCAL_BIND)
-        startService(Intent(this, PlaybackService::class.java))
         serviceBound = bindService(bindIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
         val bootSettings = settingsRepository.settings.value
@@ -214,7 +245,12 @@ class MainActivity : ComponentActivity() {
                 var showHostPickerSheet by remember { mutableStateOf(false) }
                 var showJoinSheet by remember { mutableStateOf(false) }
                 var showFriendsSheet by remember { mutableStateOf(false) }
+                var showActiveSessionSheet by remember { mutableStateOf(false) }
                 var invitingFriend by remember { mutableStateOf<FriendEntity?>(null) }
+                var pendingSystemFileInviteFriend by remember { mutableStateOf<FriendEntity?>(null) }
+                var availableLiveUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+                var showLiveUpdateDialog by remember { mutableStateOf(false) }
+                var hasCheckedUpdateInSession by remember { mutableStateOf(false) }
                 val jamAvailable = remember { JamCrypto.isAvailable }
                 val jamCoordinator = playbackService?.jamCoordinator
                 val jamPhaseState = jamCoordinator?.phase?.collectAsState()
@@ -222,13 +258,39 @@ class MainActivity : ComponentActivity() {
                 val jamPhase = jamPhaseState?.value ?: JamUiPhase.Idle
                 val jamSession = jamSessionFlowState?.value
                 val pendingFriendInvite by JamInviteBus.pendingInvite.collectAsState()
-                val friendsListState = remember(jamCoordinator) {
-                    jamCoordinator?.friendRepository?.observeAllFriends()
-                }?.collectAsState(initial = emptyList())
-                val friendsList = friendsListState?.value ?: emptyList()
+
+                var hasAskedJamNotifications by remember { mutableStateOf(false) }
+                val jamNotificationPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (!granted) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Enable Notifications in App Settings for Jam controls and friend invites.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                fun maybeRequestJamNotifications() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !hasAskedJamNotifications &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        hasAskedJamNotifications = true
+                        jamNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
 
                 LaunchedEffect(pendingDeepLinkCode) {
                     if (!pendingDeepLinkCode.isNullOrBlank() && jamAvailable) {
+                        if (jamPhase != JamUiPhase.Idle) {
+                            jamCoordinator?.leaveOrEndSession()
+                        }
+                        showActiveSessionSheet = false
                         showJoinSheet = true
                     }
                 }
@@ -243,16 +305,33 @@ class MainActivity : ComponentActivity() {
                         val rawName = uri.lastPathSegment ?: "Local Video"
                         val title = rawName.substringAfterLast('/').substringAfterLast(':').ifBlank { "Local Video" }
                         val coord = jamCoordinator ?: return@rememberLauncherForActivityResult
+                        val friendToInvite = pendingSystemFileInviteFriend
+                        pendingSystemFileInviteFriend = null
                         if (jamPhase is JamUiPhase.NeedsVideoSelection || jamPhase is JamUiPhase.FileCheckReady) {
                             coord.selectGuestVideoAndVerify(uri, title)
+                        } else if (friendToInvite != null) {
+                            coord.inviteFriend(
+                                friend = friendToInvite,
+                                displayName = settings.jamDisplayName,
+                                videoUri = uri,
+                                videoTitle = title,
+                                relayOnly = settings.jamRelayOnly,
+                                hostStreamEnabled = settings.jamHostStreamEnabled
+                            )
+                            if (settings.jamDefaultHostOnly) {
+                                coord.setControlMode(JamControlMode.HOST_ONLY)
+                            }
                         } else {
                             coord.startHosting(
-                                "Host",
+                                settings.jamDisplayName,
                                 uri,
                                 title,
                                 relayOnly = settings.jamRelayOnly,
                                 hostStreamEnabled = settings.jamHostStreamEnabled
                             )
+                            if (settings.jamDefaultHostOnly) {
+                                coord.setControlMode(JamControlMode.HOST_ONLY)
+                            }
                         }
                     }
                 }
@@ -332,17 +411,78 @@ class MainActivity : ComponentActivity() {
                     verifiedCustomFolders = mediaRepository.filterExistingCustomFolders(settings.customFolders)
                 }
 
-                LaunchedEffect(settings.showHiddenFiles, settings.sortOrder, settings.sortReversed) {
+                LaunchedEffect(settings.showHiddenFiles) {
                     refreshLibrary(settings.sortOrder, settings.showHiddenFiles, settings.sortReversed)
+                }
+
+                LaunchedEffect(settings.sortOrder, settings.sortReversed) {
+                    if (videos.isNotEmpty()) {
+                        val reSorted = withContext(Dispatchers.Default) {
+                            mediaRepository.sortVideos(videos, settings.sortOrder, settings.sortReversed)
+                        }
+                        if (reSorted != videos) {
+                            videos = reSorted
+                        }
+                    }
+                }
+
+                LaunchedEffect(pendingUpdateCheckTrigger) {
+                    if (pendingUpdateCheckTrigger > 0) {
+                        if (availableLiveUpdate != null) {
+                            showLiveUpdateDialog = true
+                        } else {
+                            runCatching {
+                                val installedVer = AppUpdateManager.getInstalledVersionName(applicationContext)
+                                AppUpdateManager.checkForUpdates(applicationContext, installedVer).getOrNull()?.let { update ->
+                                    availableLiveUpdate = update
+                                    showLiveUpdateDialog = true
+                                }
+                            }
+                        }
+                    }
                 }
 
                 DisposableEffect(this@MainActivity) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME && videos.isNotEmpty()) {
-                            val resumeMap = settingsRepository.getAllResumePositions()
-                            videos = videos.map { v ->
-                                val nextResume = resumeMap[v.uri.toString()] ?: 0L
-                                if (v.resumePositionMs == nextResume) v else v.copy(resumePositionMs = nextResume)
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            if (videos.isNotEmpty()) {
+                                val currentVideos = videos
+                                scope.launch(Dispatchers.IO) {
+                                    val resumeMap = settingsRepository.getAllResumePositions()
+                                    var changed = false
+                                    val updated = currentVideos.map { v ->
+                                        val nextResume = resumeMap[v.uri.toString()] ?: 0L
+                                        if (v.resumePositionMs == nextResume) v
+                                        else {
+                                            changed = true
+                                            v.copy(resumePositionMs = nextResume)
+                                        }
+                                    }
+                                    if (changed) {
+                                        withContext(Dispatchers.Main) {
+                                            if (videos === currentVideos) {
+                                                videos = updated
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (!hasCheckedUpdateInSession) {
+                                hasCheckedUpdateInSession = true
+                                scope.launch {
+                                    runCatching {
+                                        val installedVer = AppUpdateManager.getInstalledVersionName(applicationContext)
+                                        AppUpdateManager.checkForUpdates(applicationContext, installedVer).getOrNull()?.let { update ->
+                                            availableLiveUpdate = update
+                                            showLiveUpdateDialog = true
+                                            UpdateNotificationManager.showUpdateAvailable(
+                                                context = applicationContext,
+                                                versionName = update.versionName,
+                                                releaseNotes = update.releaseTitle
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -352,17 +492,41 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val folders = remember(videos, settings.sortOrder, settings.sortReversed, verifiedCustomFolders) {
-                    mediaRepository.groupIntoFolders(
-                        videos = videos,
-                        sortOrder = settings.sortOrder,
-                        sortReversed = settings.sortReversed,
-                        customFolders = verifiedCustomFolders,
-                        verifyCustomFolders = false
-                    )
+                val folders by produceState(
+                    initialValue = emptyList(),
+                    videos,
+                    settings.sortOrder,
+                    settings.sortReversed,
+                    verifiedCustomFolders
+                ) {
+                    value = if (videos.size <= 80) {
+                        mediaRepository.groupIntoFolders(
+                            videos = videos,
+                            sortOrder = settings.sortOrder,
+                            sortReversed = settings.sortReversed,
+                            customFolders = verifiedCustomFolders,
+                            verifyCustomFolders = false
+                        )
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            mediaRepository.groupIntoFolders(
+                                videos = videos,
+                                sortOrder = settings.sortOrder,
+                                sortReversed = settings.sortReversed,
+                                customFolders = verifiedCustomFolders,
+                                verifyCustomFolders = false
+                            )
+                        }
+                    }
                 }
-                val volumes = remember(videos) {
-                    mediaRepository.groupIntoVolumes(videos)
+                val volumes by produceState(initialValue = emptyList(), videos) {
+                    value = if (videos.size <= 80) {
+                        mediaRepository.groupIntoVolumes(videos)
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            mediaRepository.groupIntoVolumes(videos)
+                        }
+                    }
                 }
 
                 BackHandler(enabled = showSettingsScreen) {
@@ -392,6 +556,14 @@ class MainActivity : ComponentActivity() {
                             onBack = { showSettingsScreen = false },
                             onRefreshLibrary = { refreshLibrary() },
                             onClearRecentStreams = { settingsRepository.clearRecentStreams() },
+                            onAddCustomFolder = { path ->
+                                settingsRepository.addCustomFolder(path)
+                                refreshLibrary()
+                            },
+                            onRemoveCustomFolder = { path ->
+                                settingsRepository.removeCustomFolder(path)
+                                refreshLibrary()
+                            },
                             onToggleGestureFlag = { settingsRepository.toggleGestureFlag(it) },
                             onUpdateSettings = { settingsRepository.updateSettings(it) }
                         )
@@ -412,6 +584,10 @@ class MainActivity : ComponentActivity() {
                             recentStreams = settings.recentStreams,
                             httpUserAgent = settings.httpUserAgent,
                             isDarkTheme = isDark,
+                            availableUpdateVersion = availableLiveUpdate?.versionName,
+                            onOpenAvailableUpdate = {
+                                if (availableLiveUpdate != null) showLiveUpdateDialog = true
+                            },
                             onToggleTheme = {
                                 val next = if (isDark) AppThemeMode.WHITE else AppThemeMode.DARK
                                 settingsRepository.updateSettings { it.copy(themeMode = next) }
@@ -474,20 +650,56 @@ class MainActivity : ComponentActivity() {
                             },
                             onShowVideoInfo = { inspectedVideo = it },
                             onPlayVideo = { item ->
-                                val uris = ArrayList(videos.map { it.uri.toString() })
-                                val titles = ArrayList(videos.map { it.title })
+                                val uris = videos.map { it.uri.toString() }
+                                val titles = videos.map { it.title }
                                 val idx = videos.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+                                PlaylistHolder.set(uris, titles, idx)
                                 startActivity(
                                     PlayerActivity.createIntent(
                                         context = this@MainActivity,
                                         uri = item.uri,
                                         title = item.title,
                                         subtitleUri = item.subtitleUri,
-                                        playlistUris = uris,
-                                        playlistTitles = titles,
+                                        playlistUris = if (uris.size <= 100) ArrayList(uris) else null,
+                                        playlistTitles = if (titles.size <= 100) ArrayList(titles) else null,
                                         startIndex = idx
                                     )
                                 )
+                            },
+                            onPlayFolder = { folderItems ->
+                                val first = folderItems.firstOrNull() ?: return@LibraryScreen
+                                val uris = folderItems.map { it.uri.toString() }
+                                val titles = folderItems.map { it.title }
+                                PlaylistHolder.set(uris, titles, 0)
+                                startActivity(
+                                    PlayerActivity.createIntent(
+                                        context = this@MainActivity,
+                                        uri = first.uri,
+                                        title = first.title,
+                                        subtitleUri = first.subtitleUri,
+                                        playlistUris = if (uris.size <= 100) ArrayList(uris) else null,
+                                        playlistTitles = if (titles.size <= 100) ArrayList(titles) else null,
+                                        startIndex = 0
+                                    )
+                                )
+                            },
+                            onPlayDemoReel = {
+                                scope.launch {
+                                    val demo = DemoVideoGenerator.ensureDemoMediaExists(applicationContext)
+                                    if (demo != null) {
+                                        val (videoFile, srtFile) = demo
+                                        startActivity(
+                                            PlayerActivity.createIntent(
+                                                context = this@MainActivity,
+                                                uri = Uri.fromFile(videoFile),
+                                                title = "Reference Studio Reel",
+                                                subtitleUri = Uri.fromFile(srtFile)
+                                            )
+                                        )
+                                    } else {
+                                        Toast.makeText(this@MainActivity, "Demo Reel unavailable on this device", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             },
                             onOpenSystemFile = { filePickerLauncher.launch(arrayOf("video/*")) },
                             onOpenStreamUrl = { url ->
@@ -498,9 +710,24 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenTunerSettings = { showSettingsScreen = true },
                             jamAvailable = jamAvailable,
-                            onStartJam = { showHostPickerSheet = true },
-                            onJoinJam = { showJoinSheet = true },
+                            onStartJam = {
+                                maybeRequestJamNotifications()
+                                if (jamPhase == JamUiPhase.InSession) {
+                                    showActiveSessionSheet = true
+                                } else {
+                                    showHostPickerSheet = true
+                                }
+                            },
+                            onJoinJam = {
+                                maybeRequestJamNotifications()
+                                if (jamPhase == JamUiPhase.InSession) {
+                                    showActiveSessionSheet = true
+                                } else {
+                                    showJoinSheet = true
+                                }
+                            },
                             onOpenJamFriends = {
+                                maybeRequestJamNotifications()
                                 showFriendsSheet = true
                                 scope.launch(Dispatchers.IO) {
                                     JamFirebaseMessagingService.fetchDecryptAndNotify(applicationContext)
@@ -518,16 +745,35 @@ class MainActivity : ComponentActivity() {
                     ) {
                         JamGuestVideoPickerContent(
                             videos = videos,
+                            showLighterCopyOption = true,
                             onPickVideo = { video ->
                                 showHostPickerSheet = false
                                 jamCoordinator?.startHosting(
-                                    "Host",
+                                    settings.jamDisplayName,
                                     video.uri,
                                     video.title,
                                     video.durationMs,
                                     relayOnly = settings.jamRelayOnly,
                                     hostStreamEnabled = settings.jamHostStreamEnabled
                                 )
+                                if (settings.jamDefaultHostOnly) {
+                                    jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                }
+                            },
+                            onPickVideoWithOptions = { video, makeLighterCopy ->
+                                showHostPickerSheet = false
+                                jamCoordinator?.startHostingWithOptionalLighterCopy(
+                                    displayName = settings.jamDisplayName,
+                                    videoUri = video.uri,
+                                    videoTitle = video.title,
+                                    durationHintMs = video.durationMs,
+                                    relayOnly = settings.jamRelayOnly,
+                                    hostStreamEnabled = settings.jamHostStreamEnabled,
+                                    makeLighterCopy = makeLighterCopy
+                                )
+                                if (settings.jamDefaultHostOnly) {
+                                    jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                }
                             },
                             onPickSystemFile = {
                                 showHostPickerSheet = false
@@ -549,12 +795,16 @@ class MainActivity : ComponentActivity() {
                     ) {
                         JamJoinSheetContent(
                             initialCode = pendingDeepLinkCode.orEmpty(),
+                            initialDisplayName = settings.jamDisplayName,
                             initialRelayOnly = settings.jamRelayOnly,
                             onJoin = { code, name, relayOnly ->
                                 showJoinSheet = false
                                 pendingDeepLinkCode = null
-                                settingsRepository.updateSettings { it.copy(jamRelayOnly = relayOnly) }
-                                jamCoordinator?.joinByCode(code, name, relayOnly = relayOnly)
+                                val cleanName = name.trim().ifBlank { settings.jamDisplayName }
+                                settingsRepository.updateSettings {
+                                    it.copy(jamRelayOnly = relayOnly, jamDisplayName = cleanName)
+                                }
+                                jamCoordinator?.joinByCode(code, cleanName, relayOnly = relayOnly)
                             },
                             onCancel = {
                                 showJoinSheet = false
@@ -566,8 +816,17 @@ class MainActivity : ComponentActivity() {
 
                 if (showFriendsSheet && jamAvailable) {
                     val repo = jamCoordinator?.friendRepository
-                    val myIdentity = remember(repo) { runCatching { repo?.getPublicIdentity() }.getOrNull() }
-                    val myVerifyQr = remember(repo) { runCatching { repo?.buildVerificationQrPayload().orEmpty() }.getOrDefault("") }
+                    val friendsList by remember(repo) {
+                        repo?.observeAllFriends() ?: flowOf(emptyList())
+                    }.collectAsState(initial = emptyList())
+                    val myIdentity by produceState<com.playx.player.jam.crypto.JamPublicIdentity?>(null, repo) {
+                        value = if (repo == null) null else withContext(Dispatchers.IO) {
+                            runCatching { repo.getPublicIdentity() }.getOrNull()
+                        }
+                    }
+                    val myVerifyQr = remember(myIdentity, repo) {
+                        if (myIdentity == null || repo == null) "" else runCatching { repo.buildVerificationQrPayload() }.getOrDefault("")
+                    }
                     JamModalSheet(
                         title = "Friends",
                         subtitle = "End-to-end encrypted Noise KK Jam invites",
@@ -625,15 +884,19 @@ class MainActivity : ComponentActivity() {
                                 invitingFriend = null
                                 jamCoordinator?.inviteFriend(
                                     friend = targetFriend,
-                                    displayName = "Host",
+                                    displayName = settings.jamDisplayName,
                                     videoUri = video.uri,
                                     videoTitle = video.title,
                                     durationHintMs = video.durationMs,
                                     relayOnly = settings.jamRelayOnly,
                                     hostStreamEnabled = settings.jamHostStreamEnabled
                                 )
+                                if (settings.jamDefaultHostOnly) {
+                                    jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                }
                             },
                             onPickSystemFile = {
+                                pendingSystemFileInviteFriend = targetFriend
                                 invitingFriend = null
                                 jamSystemFilePicker.launch(arrayOf("video/*"))
                             },
@@ -659,19 +922,33 @@ class MainActivity : ComponentActivity() {
                                 JamInviteBus.clear(incomingInvite.inviteId)
                                 jamCoordinator?.acceptFriendInvite(
                                     invite = incomingInvite,
-                                    displayName = "Guest",
+                                    displayName = settings.jamDisplayName,
                                     relayOnly = settings.jamRelayOnly
                                 )
                             },
                             onDecline = {
                                 JamFirebaseMessagingService.dismissInviteNotification(this@MainActivity)
                                 JamInviteBus.clear(incomingInvite.inviteId)
+                                jamCoordinator?.declineFriendInvite(incomingInvite)
                             }
                         )
                     }
                 }
 
                 when (val jp = jamPhase) {
+                    is JamUiPhase.TranscodingLighterCopy -> {
+                        JamModalSheet(
+                            title = "Preparing 720p Copy",
+                            subtitle = "Transcoding lighter H.264 stream",
+                            onDismiss = { jamCoordinator?.cancelLighterCopyTranscode() }
+                        ) {
+                            JamTranscodingProgressContent(
+                                movieTitle = jp.movieTitle,
+                                progressPercent = jp.progressPercent,
+                                onCancel = { jamCoordinator?.cancelLighterCopyTranscode() }
+                            )
+                        }
+                    }
                     is JamUiPhase.CreatingRoom -> {
                         JamModalSheet(title = "Creating Jam", subtitle = "Allocating private room & hashing video", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
                             JamProgressContent("Setting up end-to-end encrypted room…") {
@@ -697,8 +974,50 @@ class MainActivity : ComponentActivity() {
                                         startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
                                     }
                                 },
-                                onEndJam = { jamCoordinator?.leaveOrEndSession() }
+                                onEndJam = { jamCoordinator?.leaveOrEndSession() },
+                                onDismissCopyrightNotice = { jamCoordinator?.dismissHostCopyrightNotice() }
                             )
+                        }
+                    }
+                    is JamUiPhase.JoiningPreview -> {
+                        val autoStart = jp.autoStreamOnWifi && jp.isOnWifi && jp.matchedLocalUri == null && jp.streamSupported && !jp.streamLimitReached
+                        LaunchedEffect(jp, autoStart) {
+                            if (autoStart) {
+                                val pair = jamCoordinator?.startModeBStream()
+                                if (pair != null) {
+                                    startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                }
+                            }
+                        }
+                        if (!autoStart) {
+                            JamModalSheet(
+                                title = "Joining ${jp.hostName}'s jam",
+                                subtitle = "End-to-end encrypted session",
+                                onDismiss = { jamCoordinator?.leaveOrEndSession() }
+                            ) {
+                                JamJoiningPreviewContent(
+                                    preview = jp,
+                                    onWatchLocalCopy = {
+                                        val pair = jamCoordinator?.selectMatchedLocalCopyAndWatch()
+                                        if (pair != null) {
+                                            startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                        }
+                                    },
+                                    onWatchHostStream = { dontAskWifi ->
+                                        if (dontAskWifi && !settings.jamAutoStreamOnWifi) {
+                                            settingsRepository.updateSettings { it.copy(jamAutoStreamOnWifi = true) }
+                                        }
+                                        val pair = jamCoordinator?.startModeBStream()
+                                        if (pair != null) {
+                                            startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                        }
+                                    },
+                                    onChooseAnotherFile = {
+                                        jamCoordinator?.requestManualFilePicker()
+                                    },
+                                    onCancel = { jamCoordinator?.leaveOrEndSession() }
+                                )
+                            }
                         }
                     }
                     is JamUiPhase.NeedsVideoSelection -> {
@@ -751,7 +1070,55 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                    is JamUiPhase.InSession -> {
+                        if (showActiveSessionSheet && jamSession != null) {
+                            JamModalSheet(
+                                title = "Active GX Jam",
+                                subtitle = "A Jam session is currently active",
+                                onDismiss = { showActiveSessionSheet = false }
+                            ) {
+                                GravitPillButton(
+                                    text = "Resume Player",
+                                    onClick = {
+                                        showActiveSessionSheet = false
+                                        val pair = jamCoordinator?.enterPlayerInSession()
+                                        if (pair != null) {
+                                            startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                JamSecurityDetailsContent(
+                                    state = jamSession,
+                                    onToggleControlMode = { mode -> jamCoordinator?.setControlMode(mode) },
+                                    onInviteMore = { jamCoordinator?.inviteMore() },
+                                    onSaveFriend = { peerId -> jamCoordinator?.requestSaveFriend(peerId) },
+                                    onIgnoreFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) },
+                                    onLeaveOrEnd = {
+                                        showActiveSessionSheet = false
+                                        jamCoordinator?.leaveOrEndSession()
+                                    }
+                                )
+                            }
+                        }
+                    }
                     else -> {}
+                }
+
+                val jamSummary = jamCoordinator?.sessionSummary?.collectAsState()?.value
+                if (jamSummary != null) {
+                    JamModalSheet(
+                        title = "Jam Ended",
+                        subtitle = jamSummary.movieTitle,
+                        onDismiss = { jamCoordinator?.dismissSessionSummary() }
+                    ) {
+                        JamEndOfJamSummaryContent(
+                            summary = jamSummary,
+                            onAcceptFriend = { participant -> jamCoordinator?.acceptFriendFromSummary(participant) },
+                            onDone = { jamCoordinator?.dismissSessionSummary() }
+                        )
+                    }
                 }
 
                 inspectedVideo?.let { item ->
@@ -767,6 +1134,15 @@ class MainActivity : ComponentActivity() {
                         sizeBytes = item.sizeBytes,
                         onDismiss = { inspectedVideo = null }
                     )
+                }
+
+                availableLiveUpdate?.let { update ->
+                    if (showLiveUpdateDialog) {
+                        AppUpdateDialog(
+                            update = update,
+                            onDismiss = { showLiveUpdateDialog = false }
+                        )
+                    }
                 }
             }
         }

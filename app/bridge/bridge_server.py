@@ -26,6 +26,8 @@ DIST_DIR = APP_ROOT / "dist"
 def find_apk(explicit: str | None) -> Path:
     candidates = [
         Path(explicit) if explicit else None,
+        DIST_DIR / "GX-Player.apk",
+        APP_ROOT.parent / "GX-Player.apk",
         DIST_DIR / "playx.apk",
         APP_ROOT.parent / "playx.apk",
         APP_ROOT / "app" / "build" / "outputs" / "apk" / "release" / "app-release.apk",
@@ -34,7 +36,7 @@ def find_apk(explicit: str | None) -> Path:
     for path in candidates:
         if path and path.is_file():
             return path.resolve()
-    raise FileNotFoundError("playx.apk not found. Run playx-bridge.ps1 -Build first.")
+    raise FileNotFoundError("GX-Player.apk not found. Run playx-bridge.ps1 -Build first.")
 
 
 def get_lan_ips() -> list[str]:
@@ -85,7 +87,7 @@ def load_manifest(apk_path: Path) -> dict:
         "versionName": str(meta.get("versionName", "1.0.0")),
         "sizeBytes": stat.st_size,
         "sha256": sha,
-        "apkUrl": "/playx.apk",
+        "apkUrl": "/GX-Player.apk",
         "builtAt": meta.get(
             "builtAt",
             datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
@@ -166,11 +168,11 @@ def make_handler(apk_path: Path, port: int, lan_ips: list[str]):
                 self._send_json(200, manifest)
                 return
 
-            if route == "/playx.apk":
+            if route in ("/GX-Player.apk", "/playx.apk"):
                 size = apk_path.stat().st_size
                 self.send_response(200)
                 self.send_header("Content-Type", "application/vnd.android.package-archive")
-                self.send_header("Content-Disposition", 'attachment; filename="playx.apk"')
+                self.send_header("Content-Disposition", 'attachment; filename="GX-Player.apk"')
                 self.send_header("Content-Length", str(size))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -190,9 +192,9 @@ def make_handler(apk_path: Path, port: int, lan_ips: list[str]):
                 host_hdr = self.headers.get("Host") or f"{lan_ips[0]}:{port}"
                 query = urllib.parse.parse_qs(parsed.query)
                 selected_ip = query.get("ip", [None])[0]
-                target_url = f"http://{selected_ip}:{port}/playx.apk" if selected_ip else f"http://{host_hdr}/playx.apk"
+                target_url = f"http://{selected_ip}:{port}/GX-Player.apk" if selected_ip else f"http://{host_hdr}/GX-Player.apk"
                 if target_url.startswith("http://127.0.0.1") or target_url.startswith("http://localhost"):
-                    target_url = f"http://{lan_ips[0]}:{port}/playx.apk"
+                    target_url = f"http://{lan_ips[0]}:{port}/GX-Player.apk"
                 try:
                     qr_svg = render_svg(target_url, 210)
                 except ValueError:
@@ -261,7 +263,7 @@ def make_handler(apk_path: Path, port: int, lan_ips: list[str]):
     <div class="eyebrow">GX Player Update Bridge</div>
     <h1>GX Player v{html.escape(manifest["versionName"])}</h1>
     <div class="muted">Build {manifest["versionCode"]} · {size_mb:.2f} MB · Signed APK</div>
-    <a class="btn" href="/playx.apk">Download &amp; Install GX Player APK</a>
+    <a class="btn" href="/GX-Player.apk">Download &amp; Install GX Player APK</a>
     <div class="row" style="margin-top:14px"><span class="muted">SHA-256</span><span class="mono">{html.escape(manifest["sha256"][:16])}…</span></div>
     <div class="row"><span class="muted">Built</span><span class="mono">{html.escape(manifest["builtAt"])}</span></div>
     <div class="row"><span class="muted">In-App Bridge URL</span><span class="mono">http://{html.escape(lan_ips[0])}:{port}</span></div>
@@ -320,7 +322,7 @@ class ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="GX Player Mobile Update Bridge")
-    parser.add_argument("--apk", help="Path to playx.apk")
+    parser.add_argument("--apk", help="Path to GX-Player.apk")
     parser.add_argument("--port", type=int, default=8765, help="HTTP listen port (default 8765)")
     parser.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
     parser.add_argument("--push", action="store_true", help="Push to connected ADB devices on startup")
@@ -345,7 +347,7 @@ def main() -> int:
     if not args.no_qr:
         try:
             print("\nScan QR with mobile camera to download & install GX Player:\n")
-            print(render_ascii(f"{primary_url}/playx.apk"))
+            print(render_ascii(f"{primary_url}/GX-Player.apk"))
         except Exception:
             pass
 

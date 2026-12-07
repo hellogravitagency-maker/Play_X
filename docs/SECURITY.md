@@ -17,12 +17,19 @@ All cryptography runs in audited Rust crates exposed to Kotlin via UniFFI (`com.
   - `k_guest_to_host`
   - `k_sas` (3 human-readable safety words)
 - **App-Layer AEAD:** `XChaCha20Poly1305` with fresh 24-byte `OsRng` nonces, per-direction keys, and a strictly monotonic 64-bit `seq` bound in AAD. Frames with `seq <= last_accepted_seq` are rejected as replays.
-- **Friend Sessions & Invites (Phase 5):** `snow` (`Noise_KK_25519_ChaChaPoly_SHA256`), `ed25519-dalek`, `x25519-dalek`, `zeroize` (`ZeroizeOnDrop`), Keystore-wrapped seeds, and SQLCipher for local friend storage.
+- **Friend Sessions & Invites:** `snow` (`Noise_KK_25519_ChaChaPoly_SHA256`), `ed25519-dalek`, `x25519-dalek`, `zeroize` (`ZeroizeOnDrop`), Android Keystore-wrapped identity seeds, and SQLCipher for local friend storage (`friends.db`).
+  - Sealed friend invites (`SealedFriendInvitePayload`) carry a `tsMs` timestamp and a fresh 128-bit `nonceHex` inside the Ed25519-signed, X25519-sealed envelope. `FriendInviteValidator` rejects any invite older than **5 minutes** or carrying a previously consumed nonce (`SharedPreferences` replay cache).
+  - Mutual consent is mandatory for adding friends via `"+"` in-session or on the End-of-Jam summary; a one-sided tap writes nothing to `friends.db`.
 
-## 3. Transport & WebRTC Hardening
+## 3. Transport, Mode B Streaming & WebRTC Hardening
 - **Signaling:** SDP offers/answers and ICE candidates travel exclusively inside `JamSessionCrypto` XChaCha20-Poly1305 AEAD frames over the private Supabase Realtime channel `jam:<nameplate>`.
 - **DTLS Fingerprint Verification:** After ICE connects, `WebRtcPeerTransport` verifies the remote DTLS certificate SHA-256 fingerprint from `PeerConnection.getStats()` against the `a=fingerprint:sha-256` attribute inside the AEAD-authenticated SDP, aborting immediately on mismatch.
-- **File Fingerprint Privacy:** Only `SHA-256(fileSize || first 4 MiB || middle 4 MiB || last 4 MiB)` and duration in ms are shared inside the AEAD channel. Local file names and paths are never transmitted.
+- **Hide My IP (Relay Only):** Enabling `"Hide My IP"` forces `PeerConnection.IceTransportsType.RELAY` so peer-to-peer UDP packets never expose device IP addresses to other participants.
+- **Mode B Host-Stream (`gxstream://`) Isolation & Cache:**
+  - Encrypted video chunks (`STREAM_REQ` / `STREAM_DATA`) travel solely over a separate reliable ordered WebRTC `"media"` DataChannel (`JamSessionCrypto` AEAD-encrypted), never over `"ctrl"` and never over Supabase Realtime `RelayTransport`.
+  - Host chunk serving (`readHostVideoChunk` & `JamFileServer`) validates matching `streamId`, non-negative bounded byte offsets, and caps concurrent streaming guests at `4` with fair round-robin queuing and a 4 MiB buffered-amount backpressure watermark.
+  - Guest cache (`JamEncryptedCacheManager`) stores temporary stream segments in an ephemeral 1 GB LRU Media3 `SimpleCache` encrypted via `AesCipherDataSink` / `AesCipherDataSource` with a per-session random 16-byte in-memory AES key. The cache directory is purged on session exit and on app/service startup after crashes.
+- **File & Subtitle Privacy:** File matching uses `SHA-256(fileSize || first 4 MiB || middle 4 MiB || last 4 MiB)` and MediaStore exact-size / ±1 s duration lookup; external subtitles ($\le 2\text{ MB}$) are shared only inside the AEAD channel. Local file paths are never sent to Supabase or peers.
 
 ## 4. Server State & Retention (`app/backend/supabase`)
 - All tables (`jam_nameplates`, `jam_members`, `mailboxes`, `invites`, `jam_rate_limits`) enforce `ENABLE ROW LEVEL SECURITY` with deny-all policies for `anon` and `authenticated`; access is solely via Edge Functions using `service_role`.

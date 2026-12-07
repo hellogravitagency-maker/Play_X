@@ -1,4 +1,4 @@
-//! Player rules recovered from MX Player 3.6.1 (see MECHANICS.md for the method addresses).
+//! Player rules recovered from MX Player 3.6.1 (see docs/MECHANICS.md for the method addresses).
 //! Desktop conversion: one egui point is treated as one Android dp, and a centimetre is
 //! 96 / 2.54 points (Windows' logical 96 dpi).
 

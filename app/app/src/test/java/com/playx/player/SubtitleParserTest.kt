@@ -91,4 +91,21 @@ class SubtitleParserTest {
         val next = SubtitleParser.findAdjacentCueStartMs(cues, 1000L, 0L, +1, subtitleSpeed = 1.25f)
         assertEquals(8000L, next)
     }
+
+    @Test
+    fun `binary search handles large cue lists and overlapping cues`() {
+        val cues = (0 until 2500).map { i ->
+            com.playx.player.model.SubtitleCue(
+                index = i,
+                startMs = i * 4000L + 500L,
+                endMs = i * 4000L + 3000L,
+                text = "Cue #$i"
+            )
+        }
+        assertEquals(null, SubtitleParser.findActiveCue(cues, 100L, 0L))
+        assertEquals(null, SubtitleParser.findActiveCue(cues, 3500L, 0L))
+        assertEquals("Cue #1999", SubtitleParser.findActiveCue(cues, 1999 * 4000L + 1500L, 0L)?.text)
+        assertEquals(2000 * 4000L + 500L, SubtitleParser.findAdjacentCueStartMs(cues, 1999 * 4000L + 3500L, 0L, +1))
+        assertEquals(1999 * 4000L + 500L, SubtitleParser.findAdjacentCueStartMs(cues, 1999 * 4000L + 3500L, 0L, -1))
+    }
 }

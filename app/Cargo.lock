@@ -3138,7 +3138,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "playx"
-version = "1.0.0"
+version = "1.0.4"
 dependencies = [
  "base64",
  "ciborium",
@@ -3146,6 +3146,7 @@ dependencies = [
  "gx_crypto",
  "image",
  "qrcode",
+ "raw-window-handle",
  "rfd",
  "rodio",
  "serde",

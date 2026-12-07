@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -19,8 +20,8 @@ import androidx.compose.ui.unit.sp
 import com.playx.player.model.AppThemeMode
 
 /**
- * PlayX Pro — Pure Monochrome White & Dark Design System (`https://gravit.agency/` × Apple).
- * Strictly achromatic neutral palette (no chromatic accent colors).
+ * GX Player — Apple White & Black Monochrome Design System (`White` & `Black`).
+ * Matches the Windows GX-Player (`ui_kit.rs`) pure monochrome palette with zero gradients.
  */
 @Immutable
 data class GravitPalette(
@@ -45,57 +46,81 @@ data class GravitPalette(
     val trackNeutral: Color,
     val switchOffTrack: Color,
     val switchKnobOn: Color,
-    val switchKnobOff: Color
+    val switchKnobOff: Color,
+    val accentPrimary: Color,
+    val accentCyan: Color,
+    val accentAmber: Color,
+    val accentEmerald: Color,
+    val accentViolet: Color,
+    val accentSky: Color,
+    val accentCoral: Color,
+    val accentWarm: Color
 )
 
 private val GravitLightPalette = GravitPalette(
     isDark = false,
     pitch = Color(0xFF000000),
-    background = Color(0xFFFFFFFF),        // --app-background: #fff
-    surface = Color(0xFFF5F5F7),           // --app-surface: #f5f5f7
-    surfaceHover = Color(0xFFEDEDF0),      // --app-surface-hover: #ededf0
-    surfaceRaised = Color(0xFFFFFFFF),     // --app-surface-raised: #fff
-    glass = Color(0xEBFFFFFF),             // Crisp translucent white glass
-    glassClear = Color(0xD6121214),        // Cinema video overlay pill (legible over bright video)
-    glassOpaque = Color(0xFAFFFFFF),
-    scrim = Color(0x52000000),             // --app-scrim: #00000052
-    specularRim = Color(0x88FFFFFF),
-    border = Color(0xFFD2D2D7),            // --app-border: #d2d2d7
-    borderSubtle = Color(0xFFE8E8ED),      // --app-border-subtle: #e8e8ed
-    textPrimary = Color(0xFF1D1D1F),       // --app-text-primary: #1d1d1f
-    textSecondary = Color(0xFF6E6E73),     // --app-text-secondary: #6e6e73
-    textMuted = Color(0xFF737378),         // --app-text-muted: #737378
-    pillFill = Color(0xFF1D1D1F),          // Solid monochrome CTA fill
-    pillText = Color(0xFFFFFFFF),          // Ink inside primary CTA
-    trackNeutral = Color(0xFFE5E5EA),
-    switchOffTrack = Color(0xFFD2D2D7),
+    background = Color(0xFFFFFFFF),        // Pure White monochrome canvas
+    surface = Color(0xFFF7F7F9),           // Crisp light neutral card (k::card)
+    surfaceHover = Color(0xFFEDEDF1),      // Elevated light neutral (k::card_hi)
+    surfaceRaised = Color(0xFFFFFFFF),     // Active floating pill (k::card_max)
+    glass = Color(0xF6FFFFFF),             // Frosted white dock (k::glass)
+    glassClear = Color(0xE4101012),        // Cinema video overlay HUD glass
+    glassOpaque = Color(0xFFFFFFFF),       // Sheet surface (k::sheet)
+    scrim = Color(0x52000000),
+    specularRim = Color(0x26000000),
+    border = Color(0x26000000),            // rgba(0, 0, 0, 38)
+    borderSubtle = Color(0x12000000),      // rgba(0, 0, 0, 18)
+    textPrimary = Color(0xFF111113),       // rgb(17, 17, 19)
+    textSecondary = Color(0xFF66666C),     // rgb(102, 102, 108)
+    textMuted = Color(0xFF8E8E93),         // rgb(142, 142, 147)
+    pillFill = Color(0xFF000000),          // Pure Black pill CTA
+    pillText = Color(0xFFFFFFFF),
+    trackNeutral = Color(0xFFE5E5EA),      // rgb(229, 229, 234)
+    switchOffTrack = Color(0xFFE5E5EA),
     switchKnobOn = Color(0xFFFFFFFF),
-    switchKnobOff = Color(0xFFFFFFFF)
+    switchKnobOff = Color(0xFFFFFFFF),
+    accentPrimary = Color(0xFF111113),     // Strict achromatic monochrome
+    accentCyan = Color(0xFF111113),
+    accentAmber = Color(0xFF111113),
+    accentEmerald = Color(0xFF111113),
+    accentViolet = Color(0xFF111113),
+    accentSky = Color(0xFF66666C),
+    accentCoral = Color(0xFF111113),
+    accentWarm = Color(0xFF111113)
 )
 
 private val GravitDarkPalette = GravitPalette(
     isDark = true,
     pitch = Color(0xFF000000),
-    background = Color(0xFF000000),        // --app-background: #000
-    surface = Color(0xFF161617),           // --app-surface: #161617
-    surfaceHover = Color(0xFF1D1D1F),      // --app-surface-hover: #1d1d1f
-    surfaceRaised = Color(0xFF262629),     // Active floating pill inside dark tray
-    glass = Color(0xD8161617),             // Frosted obsidian glass
-    glassClear = Color(0xCC0C0C0E),        // Cinema video overlay HUD glass
-    glassOpaque = Color(0xFA161617),
-    scrim = Color(0x8F000000),             // --app-scrim: #0000008f
-    specularRim = Color(0x38FFFFFF),
-    border = Color(0x29FFFFFF),            // --app-border: #ffffff29
-    borderSubtle = Color(0x17FFFFFF),      // --app-border-subtle: #ffffff17
-    textPrimary = Color(0xFFF5F5F7),       // --app-text-primary: #f5f5f7
-    textSecondary = Color(0xFFA1A1A6),     // --app-text-secondary: #a1a1a6
-    textMuted = Color(0xFF8E8E93),         // --app-text-muted: #8e8e93
-    pillFill = Color(0xFFF5F5F7),          // Solid monochrome CTA fill
-    pillText = Color(0xFF000000),          // Ink inside primary CTA
-    trackNeutral = Color(0xFF2C2C2E),
+    background = Color(0xFF000000),        // Pure Pitch Black monochrome canvas
+    surface = Color(0xFF121215),           // Neutral carbon card (k::card)
+    surfaceHover = Color(0xFF1C1C20),      // Elevated carbon card (k::card_hi)
+    surfaceRaised = Color(0xFF28282D),     // Active floating pill (k::card_max)
+    glass = Color(0xF2141416),             // Smoked carbon dock (k::glass)
+    glassClear = Color(0xE4101012),        // Cinema video overlay HUD glass
+    glassOpaque = Color(0xFF141416),       // Sheet surface (k::sheet)
+    scrim = Color(0x94000000),
+    specularRim = Color.Transparent,
+    border = Color(0x1EFFFFFF),            // Subtle dark-mode control outline
+    borderSubtle = Color(0x14FFFFFF),      // Subtle dark-mode hairline divider
+    textPrimary = Color(0xFFF5F5F7),       // rgb(245, 245, 247)
+    textSecondary = Color(0xFFA1A1A6),     // rgb(161, 161, 166)
+    textMuted = Color(0xFF6E6E73),         // rgb(110, 110, 115)
+    pillFill = Color(0xFFFFFFFF),          // Pure White pill CTA
+    pillText = Color(0xFF000000),          // Pure Black ink on active pill
+    trackNeutral = Color(0xFF2C2C2E),      // rgb(44, 44, 46)
     switchOffTrack = Color(0xFF2C2C2E),
     switchKnobOn = Color(0xFF000000),
-    switchKnobOff = Color(0xFFF5F5F7)
+    switchKnobOff = Color(0xFF98989D),     // rgb(152, 152, 157)
+    accentPrimary = Color(0xFFF5F5F7),     // Strict achromatic monochrome
+    accentCyan = Color(0xFFF5F5F7),
+    accentAmber = Color(0xFFF5F5F7),
+    accentEmerald = Color(0xFFF5F5F7),
+    accentViolet = Color(0xFFF5F5F7),
+    accentSky = Color(0xFFA1A1A6),
+    accentCoral = Color(0xFFF5F5F7),
+    accentWarm = Color(0xFFF5F5F7)
 )
 
 val LocalGravitColors = staticCompositionLocalOf { GravitDarkPalette }
@@ -124,16 +149,26 @@ val GravitPillFill: Color @Composable @ReadOnlyComposable get() = LocalGravitCol
 val GravitPillText: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.pillText
 val GravitTrackNeutral: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.trackNeutral
 
-// Strict Achromatic Aliases (no chromatic colors anywhere)
-val GravitIceBlue: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textPrimary
-val GravitIceSoft: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textSecondary
-val GravitEmber: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textPrimary
-val GravitEmberHover: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.pillFill
+// Semantic Monochrome Tokens
+val GravitAccent: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentPrimary
+val GravitCyan: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentCyan
+val GravitAmber: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentAmber
+val GravitEmerald: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentEmerald
+val GravitViolet: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentViolet
+val GravitSky: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentSky
+val GravitCoral: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentCoral
+val GravitWarm: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentWarm
+
+// Semantic & Compatibility Aliases
+val GravitIceBlue: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentCyan
+val GravitIceSoft: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentSky
+val GravitEmber: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentWarm
+val GravitEmberHover: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentPrimary
 val GravitEmberSubtle: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.surfaceHover
-val GravitIndigo: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textSecondary
-val GravitSuccess: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textPrimary
-val GravitWarning: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textSecondary
-val GravitDestructive: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textPrimary
+val GravitIndigo: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentViolet
+val GravitSuccess: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentEmerald
+val GravitWarning: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentAmber
+val GravitDestructive: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentCoral
 
 // Compatibility aliases
 val AppleBlack: Color @Composable @ReadOnlyComposable get() = GravitPitch
@@ -146,12 +181,12 @@ val AppleGlassClear: Color @Composable @ReadOnlyComposable get() = GravitGlassCl
 val AppleGlassOpaque: Color @Composable @ReadOnlyComposable get() = GravitGlassOpaque
 val AppleGlassLight: Color @Composable @ReadOnlyComposable get() = GravitSpecularRim
 val AppleHairline: Color @Composable @ReadOnlyComposable get() = GravitBorderSubtle
-val AppleBlue: Color @Composable @ReadOnlyComposable get() = GravitTextPrimary
-val AppleTeal: Color @Composable @ReadOnlyComposable get() = GravitTextSecondary
-val AppleIndigo: Color @Composable @ReadOnlyComposable get() = GravitTextSecondary
-val AppleGreen: Color @Composable @ReadOnlyComposable get() = GravitTextPrimary
-val AppleAmber: Color @Composable @ReadOnlyComposable get() = GravitTextSecondary
-val AppleRed: Color @Composable @ReadOnlyComposable get() = GravitTextPrimary
+val AppleBlue: Color @Composable @ReadOnlyComposable get() = GravitAccent
+val AppleTeal: Color @Composable @ReadOnlyComposable get() = GravitCyan
+val AppleIndigo: Color @Composable @ReadOnlyComposable get() = GravitViolet
+val AppleGreen: Color @Composable @ReadOnlyComposable get() = GravitEmerald
+val AppleAmber: Color @Composable @ReadOnlyComposable get() = GravitAmber
+val AppleRed: Color @Composable @ReadOnlyComposable get() = GravitCoral
 val TextPrimary: Color @Composable @ReadOnlyComposable get() = GravitTextPrimary
 val TextSecondary: Color @Composable @ReadOnlyComposable get() = GravitTextSecondary
 val TextTertiary: Color @Composable @ReadOnlyComposable get() = GravitTextMuted
@@ -179,7 +214,6 @@ val GravitMonoStyle = TextStyle(
     fontFeatureSettings = "tnum"
 )
 
-@Composable
 private fun buildGravitTypography(palette: GravitPalette): Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -252,39 +286,42 @@ fun PlayXTheme(
         AppThemeMode.DARK -> true
     }
     val palette = if (useDark) GravitDarkPalette else GravitLightPalette
-    val colorScheme = if (useDark) {
-        darkColorScheme(
-            primary = palette.pillFill,
-            onPrimary = palette.pillText,
-            secondary = palette.textSecondary,
-            onSecondary = palette.background,
-            tertiary = palette.textMuted,
-            error = palette.textPrimary,
-            background = palette.background,
-            onBackground = palette.textPrimary,
-            surface = palette.surface,
-            onSurface = palette.textPrimary,
-            surfaceVariant = palette.surfaceHover,
-            onSurfaceVariant = palette.textSecondary,
-            outline = palette.borderSubtle
-        )
-    } else {
-        lightColorScheme(
-            primary = palette.pillFill,
-            onPrimary = palette.pillText,
-            secondary = palette.textSecondary,
-            onSecondary = palette.background,
-            tertiary = palette.textMuted,
-            error = palette.textPrimary,
-            background = palette.background,
-            onBackground = palette.textPrimary,
-            surface = palette.surface,
-            onSurface = palette.textPrimary,
-            surfaceVariant = palette.surfaceHover,
-            onSurfaceVariant = palette.textSecondary,
-            outline = palette.borderSubtle
-        )
+    val colorScheme = remember(palette) {
+        if (useDark) {
+            darkColorScheme(
+                primary = palette.pillFill,
+                onPrimary = palette.pillText,
+                secondary = palette.textSecondary,
+                onSecondary = palette.background,
+                tertiary = palette.textMuted,
+                error = palette.textPrimary,
+                background = palette.background,
+                onBackground = palette.textPrimary,
+                surface = palette.surface,
+                onSurface = palette.textPrimary,
+                surfaceVariant = palette.surfaceHover,
+                onSurfaceVariant = palette.textSecondary,
+                outline = palette.borderSubtle
+            )
+        } else {
+            lightColorScheme(
+                primary = palette.pillFill,
+                onPrimary = palette.pillText,
+                secondary = palette.textSecondary,
+                onSecondary = palette.background,
+                tertiary = palette.textMuted,
+                error = palette.textPrimary,
+                background = palette.background,
+                onBackground = palette.textPrimary,
+                surface = palette.surface,
+                onSurface = palette.textPrimary,
+                surfaceVariant = palette.surfaceHover,
+                onSurfaceVariant = palette.textSecondary,
+                outline = palette.borderSubtle
+            )
+        }
     }
+    val typography = remember(palette) { buildGravitTypography(palette) }
 
     CompositionLocalProvider(
         LocalGravitColors provides palette,
@@ -292,7 +329,7 @@ fun PlayXTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildGravitTypography(palette),
+            typography = typography,
             content = content
         )
     }

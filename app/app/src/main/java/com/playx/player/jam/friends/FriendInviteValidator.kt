@@ -1,0 +1,88 @@
+package com.playx.player.jam.friends
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.playx.player.jam.domain.SealedFriendInvitePayload
+import kotlin.math.abs
+
+/**
+ * Validates decrypted sealed friend Jam invites against freshness (`<= 5 min`),
+ * authenticated Ed25519 sender consistency, and nonce replay protection.
+ */
+object FriendInviteValidator {
+    const val MAX_INVITE_AGE_MS: Long = 5L * 60L * 1000L // 5 minutes
+    private const val NONCE_RETENTION_MS: Long = 10L * 60L * 1000L
+    private const val PREFS_NAME = "gx_jam_invite_nonces"
+
+    interface NonceStore {
+        fun recordIfUnused(key: String, nowMs: Long): Boolean
+    }
+
+    class InMemoryNonceStore : NonceStore {
+        private val seen = LinkedHashMap<String, Long>()
+
+        @Synchronized
+        override fun recordIfUnused(key: String, nowMs: Long): Boolean {
+            prune(nowMs)
+            if (seen.containsKey(key)) return false
+            seen[key] = nowMs
+            return true
+        }
+
+        private fun prune(nowMs: Long) {
+            val iter = seen.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (nowMs - entry.value > NONCE_RETENTION_MS) {
+                    iter.remove()
+                }
+            }
+        }
+    }
+
+    class PrefsNonceStore(context: Context) : NonceStore {
+        private val prefs: SharedPreferences =
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        @Synchronized
+        override fun recordIfUnused(key: String, nowMs: Long): Boolean {
+            val editor = prefs.edit()
+            var changed = false
+            for ((existingKey, value) in prefs.all) {
+                val seenAt = (value as? Long) ?: continue
+                if (nowMs - seenAt > NONCE_RETENTION_MS) {
+                    editor.remove(existingKey)
+                    changed = true
+                }
+            }
+            if (prefs.contains(key)) {
+                if (changed) editor.apply()
+                return false
+            }
+            editor.putLong(key, nowMs)
+            editor.apply()
+            return true
+        }
+    }
+
+    fun validate(
+        payload: SealedFriendInvitePayload,
+        authenticatedInviterEdHex: String,
+        nonceStore: NonceStore,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (payload.nameplate.isBlank() || payload.hostUid.isBlank()) return false
+        val cleanAuthEd = authenticatedInviterEdHex.trim().lowercase()
+        val cleanPayloadEd = payload.hostEdPubHex.trim().lowercase()
+        if (cleanAuthEd.isBlank() || cleanAuthEd != cleanPayloadEd) return false
+
+        if (payload.tsMs <= 0L) return false
+        if (abs(nowMs - payload.tsMs) > MAX_INVITE_AGE_MS) return false
+
+        val cleanNonce = payload.nonceHex.trim().lowercase()
+        if (cleanNonce.length < 16) return false
+
+        val scopedKey = "$cleanAuthEd|$cleanNonce"
+        return nonceStore.recordIfUnused(scopedKey, nowMs)
+    }
+}

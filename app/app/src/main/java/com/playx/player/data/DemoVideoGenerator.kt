@@ -25,8 +25,9 @@ import kotlin.math.sin
 object DemoVideoGenerator {
     private const val OLD_VIDEO_FILE_NAME = "PlayX_Showcase_720p.mp4"
     private const val OLD_VIDEO_FILE_NAME_V2 = "PlayX_Showcase_720p_v2.mp4"
+    private const val OLD_VIDEO_FILE_NAME_V3 = "GXPlayer_Showcase_720p_v3.mp4"
     private const val OLD_SUB_FILE_NAME = "PlayX_Showcase_720p.srt"
-    private const val VIDEO_FILE_NAME = "GXPlayer_Showcase_720p_v3.mp4"
+    private const val VIDEO_FILE_NAME = "GXPlayer_Showcase_720p_v4.mp4"
     private const val SUB_FILE_NAME = "GXPlayer_Showcase_720p.srt"
 
     fun getExistingDemoMedia(context: Context): Pair<File, File>? {
@@ -47,6 +48,7 @@ object DemoVideoGenerator {
         val dir = File(context.filesDir, "samples").apply { mkdirs() }
         File(dir, OLD_VIDEO_FILE_NAME).delete()
         File(dir, OLD_VIDEO_FILE_NAME_V2).delete()
+        File(dir, OLD_VIDEO_FILE_NAME_V3).delete()
         File(dir, OLD_SUB_FILE_NAME).delete()
         val videoFile = File(dir, VIDEO_FILE_NAME)
         val srtFile = File(dir, SUB_FILE_NAME)
@@ -113,13 +115,13 @@ object DemoVideoGenerator {
                 textAlign = Paint.Align.CENTER
             }
             val eyebrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(142, 142, 147)
+                color = Color.rgb(161, 161, 166)
                 textSize = height * 0.024f
                 textAlign = Paint.Align.CENTER
                 letterSpacing = 0.14f
             }
             val reticlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(46, 255, 255, 255)
+                color = Color.argb(56, 255, 255, 255)
                 strokeWidth = 2.5f
                 style = Paint.Style.STROKE
             }
@@ -170,15 +172,22 @@ object DemoVideoGenerator {
     ) {
         val t = frame.toFloat() / fps.toFloat()
         val pulse = ((sin(t * 0.45) + 1.0) * 0.5).toFloat()
-        val v1 = (8 + pulse * 8).toInt()
-        val v2 = (18 - pulse * 6).toInt()
-        val c1 = Color.rgb(v1, v1, v1 + 2)
-        val c2 = Color.rgb(v2, v2, v2 + 3)
+        val v1 = (8 + pulse * 6).toInt()
+        val v2 = (16 - pulse * 4).toInt()
+        val c1 = Color.rgb(v1, v1, v1)
+        val c2 = Color.rgb(v2, v2, v2)
 
         val bgPaint = Paint().apply {
             shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), c1, c2, Shader.TileMode.CLAMP)
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(12, 220, 220, 224)
+        }
+        canvas.drawCircle(w * 0.44f, h * 0.48f, h * 0.28f, glowPaint)
+        glowPaint.color = Color.argb(10, 200, 200, 204)
+        canvas.drawCircle(w * 0.62f, h * 0.58f, h * 0.22f, glowPaint)
 
         // Cinema safe-area corner reticles
         val insetX = w * 0.055f
@@ -199,7 +208,7 @@ object DemoVideoGenerator {
         val startX = (w - barAreaW) / 2f
         val barStep = barAreaW / barCount
         val centerY = h * 0.56f
-        barPaint.color = Color.argb(26, 255, 255, 255)
+        barPaint.color = Color.argb(28, 255, 255, 255)
         canvas.drawLine(startX, centerY, startX + barAreaW, centerY, barPaint)
 
         for (i in 0 until barCount) {
@@ -208,8 +217,8 @@ object DemoVideoGenerator {
             val phase = t * 3.2 + i * 0.36
             val wave = (0.28 + 0.72 * kotlin.math.abs(sin(phase))).toFloat()
             val halfH = wave * envelope * (h * 0.11f)
-            val lum = (115 + (135 * (1f - normDist) * (0.4f + 0.6f * wave))).toInt().coerceIn(95, 248)
-            barPaint.color = Color.argb((120 + 125 * envelope).toInt(), lum, lum, lum)
+            val lum = (120 + (128 * (1f - normDist) * (0.4f + 0.6f * wave))).toInt().coerceIn(95, 248)
+            barPaint.color = Color.argb((120 + 125 * envelope).toInt().coerceIn(0, 255), lum, lum, lum)
             val left = startX + i * barStep + barStep * 0.22f
             val right = startX + (i + 1) * barStep - barStep * 0.22f
             canvas.drawRoundRect(left, centerY - halfH, right, centerY + halfH, 4f, 4f, barPaint)
@@ -217,8 +226,8 @@ object DemoVideoGenerator {
 
         val sec = frame / fps
         val ms = ((frame % fps) * 1000) / fps
-        val timeText = String.format("00:%02d.%03d  ·  FRAME %03d  ·  1280×720", sec, ms, frame)
-        canvas.drawText("GRAVIT × GX PLAYER", w / 2f, h * 0.24f, eyebrowPaint)
+        val timeText = String.format(java.util.Locale.US, "00:%02d.%03d  ·  FRAME %03d  ·  1280×720", sec, ms, frame)
+        canvas.drawText("GX PLAYER  ·  STUDIO REFERENCE", w / 2f, h * 0.24f, eyebrowPaint)
         canvas.drawText("Reference Studio Reel", w / 2f, h * 0.32f, textPaint)
         canvas.drawText(timeText, w / 2f, h * 0.39f, subPaint)
 

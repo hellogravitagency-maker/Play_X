@@ -1,8 +1,8 @@
-//! The built-in showcase clip: pure monochrome GRAVIT × Apple Studio Reference Reel.
+//! The built-in showcase clip: Apple Studio Monochrome Reference Reel.
 
 use crate::subtitles::Cue;
-use crate::ui_kit::{mix, semibold};
-use eframe::egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Painter, Rect, Shape, Stroke};
+use crate::ui_kit::semibold;
+use eframe::egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Stroke};
 
 pub const DURATION: f64 = 60.0;
 pub const WIDTH: f32 = 1280.0;
@@ -21,24 +21,19 @@ const HINTS: [&str; 6] = [
 ];
 
 pub fn paint(p: &Painter, r: Rect, t: f64) {
-    let phase = ((t * 0.16).sin() * 0.5 + 0.5) as f32;
-    let tl = mix(Color32::from_rgb(8, 8, 9), Color32::from_rgb(18, 18, 20), phase);
-    let br = mix(Color32::from_rgb(16, 16, 18), Color32::from_rgb(6, 6, 7), phase);
-    let mid = mix(tl, br, 0.5);
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(r.left_top(), tl);
-    mesh.colored_vertex(r.right_top(), mid);
-    mesh.colored_vertex(r.right_bottom(), br);
-    mesh.colored_vertex(r.left_bottom(), mid);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    p.add(Shape::mesh(mesh));
+    paint_tinted(p, r, t, Color32::WHITE);
+}
+
+pub fn paint_tinted(p: &Painter, r: Rect, t: f64, tint: Color32) {
+    let mc = |c: Color32| crate::app::multiply_color(c, tint);
+    p.rect_filled(r, 0.0, mc(Color32::from_rgb(10, 10, 12)));
 
     let s = r.height() / HEIGHT;
+
     // Cinema safe-area corner reticles
     let inset = r.shrink2(vec2(56.0 * s, 44.0 * s));
     let arm = 22.0 * s;
-    let tick_stroke = Stroke::new(1.4 * s, Color32::from_white_alpha(40));
+    let tick_stroke = Stroke::new(1.4 * s, mc(Color32::from_white_alpha(52)));
     for (cx, sx) in [(inset.left(), 1.0), (inset.right(), -1.0)] {
         for (cy, sy) in [(inset.top(), 1.0), (inset.bottom(), -1.0)] {
             p.line_segment([pos2(cx, cy), pos2(cx + arm * sx, cy)], tick_stroke);
@@ -49,17 +44,17 @@ pub fn paint(p: &Painter, r: Rect, t: f64) {
     let cy_line = r.top() + r.height() * 0.54;
     p.line_segment(
         [pos2(inset.left() + 30.0 * s, cy_line), pos2(inset.right() - 30.0 * s, cy_line)],
-        Stroke::new(1.0 * s, Color32::from_white_alpha(20)),
+        Stroke::new(1.0 * s, mc(Color32::from_white_alpha(22))),
     );
 
-    let ink = Color32::from_rgb(245, 245, 247);
-    let slate = Color32::from_rgb(161, 161, 166);
-    let muted = Color32::from_rgb(122, 122, 128);
+    let ink = mc(Color32::from_rgb(245, 245, 247));
+    let slate = mc(Color32::from_rgb(161, 161, 166));
+    let muted = mc(Color32::from_rgb(110, 110, 115));
 
     p.text(
-        pos2(r.center().x, r.top() + r.height() * 0.23),
+        pos2(r.center().x, r.top() + r.height() * 0.22),
         Align2::CENTER_CENTER,
-        "GRAVIT × GX PLAYER",
+        "GX PLAYER  ·  STUDIO REFERENCE",
         FontId::monospace(12.5 * s),
         slate,
     );
@@ -79,7 +74,7 @@ pub fn paint(p: &Painter, r: Rect, t: f64) {
         muted,
     );
 
-    // Monochrome balanced reference studio waveform bars
+    // Monochrome harmonic waveform bars
     let n = 44;
     let (bw, gap) = (5.5 * s, 8.5 * s);
     let total = n as f32 * bw + (n - 1) as f32 * gap;
@@ -87,10 +82,10 @@ pub fn paint(p: &Painter, r: Rect, t: f64) {
         let norm_dist = ((i as f32 + 0.5) / n as f32 - 0.5).abs() * 2.0;
         let envelope = (1.0 - norm_dist * norm_dist).max(0.15);
         let wave = (0.25 + 0.75 * ((t * 2.8 + i as f64 * 0.34).sin().abs())) as f32;
-        let h = wave * envelope * 94.0 * s;
+        let h = wave * envelope * 96.0 * s;
         let x = r.center().x - total / 2.0 + i as f32 * (bw + gap);
-        let lum = (110.0 + 135.0 * (1.0 - norm_dist) * (0.4 + 0.6 * wave)).round().clamp(90.0, 248.0) as u8;
-        let col = Color32::from_rgba_unmultiplied(lum, lum, lum, (120.0 + 125.0 * envelope) as u8);
+        let alpha = (90.0 + 150.0 * envelope).round().clamp(75.0, 240.0) as u8;
+        let col = mc(Color32::from_rgba_unmultiplied(245, 245, 247, alpha));
         let bar = Rect::from_center_size(pos2(x + bw * 0.5, cy_line), vec2(bw, h.max(6.0 * s)));
         p.rect_filled(bar, 2.5 * s, col);
     }
@@ -105,7 +100,7 @@ pub fn paint(p: &Painter, r: Rect, t: f64) {
     );
 
     let x = r.left() + r.width() * (t / DURATION).clamp(0.0, 1.0) as f32;
-    p.line_segment([pos2(r.left(), r.bottom() - 2.0 * s), pos2(x, r.bottom() - 2.0 * s)], (2.0 * s, ink.gamma_multiply(0.8)));
+    p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - 3.0 * s), pos2(x, r.bottom())), 0.0, ink);
 }
 
 pub fn cues() -> Vec<Cue> {

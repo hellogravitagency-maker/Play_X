@@ -3,6 +3,8 @@ package com.playx.player.jam.net
 import com.playx.player.BuildConfig
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.MemoryCodeVerifierCache
+import io.github.jan.supabase.auth.MemorySessionManager
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.functions.Functions
@@ -13,6 +15,7 @@ import io.github.jan.supabase.realtime.broadcast
 import io.github.jan.supabase.realtime.broadcastFlow
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.realtime
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CoroutineScope
@@ -115,19 +118,32 @@ class JamRoomChannel(
     }
 }
 
-class SupabaseSignaling {
+class SupabaseSignaling(
+    private val supabaseUrl: String = BuildConfig.SUPABASE_URL,
+    private val supabaseKey: String = BuildConfig.SUPABASE_ANON_KEY,
+    private val customHttpEngine: HttpClientEngine? = null,
+    private val useInMemorySession: Boolean = false
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     val isConfigured: Boolean
-        get() = BuildConfig.SUPABASE_URL.isNotBlank() && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()
+        get() = supabaseUrl.isNotBlank() && supabaseKey.isNotBlank()
 
     private val client: SupabaseClient by lazy {
         check(isConfigured) { "Supabase URL/Key not configured" }
         createSupabaseClient(
-            supabaseUrl = BuildConfig.SUPABASE_URL,
-            supabaseKey = BuildConfig.SUPABASE_ANON_KEY
+            supabaseUrl = supabaseUrl,
+            supabaseKey = supabaseKey
         ) {
-            install(Auth)
+            if (customHttpEngine != null) {
+                httpEngine = customHttpEngine
+            }
+            install(Auth) {
+                if (useInMemorySession) {
+                    sessionManager = MemorySessionManager()
+                    codeVerifierCache = MemoryCodeVerifierCache()
+                }
+            }
             install(Functions)
             install(Realtime)
         }

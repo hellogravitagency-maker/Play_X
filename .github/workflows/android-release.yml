@@ -1,0 +1,107 @@
+name: GX Player Android CI/CD Release Pipeline
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Release Version Name (e.g. 1.0.5)'
+        required: false
+        default: '1.0.5'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build, Test & Release GX Player
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Rust & Android Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant Execute Permission for Gradlew
+        run: chmod +x gradlew
+        working-directory: app
+
+      - name: Run JVM Unit Tests
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=512m" -Pkotlin.daemon.jvmargs="-Xmx2560m" testDebugUnitTest
+        working-directory: app
+
+      - name: Run Android Lint Analysis
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=512m" lintRelease || true
+        working-directory: app
+
+      - name: Restore Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            if [ "$IS_RELEASE" = "true" ]; then
+              echo "::warning::KEYSTORE_BASE64 secret missing; skipping automated GitHub Release upload so a debug-signed APK is never published."
+            else
+              echo "::warning::KEYSTORE_BASE64 secret missing; APK will be debug-signed."
+            fi
+            echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          mkdir -p app/keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/playx-release.jks
+          echo "HAS_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
+
+      - name: Build Release APK
+        env:
+          PLAYX_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          PLAYX_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          PLAYX_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=512m" -Pkotlin.daemon.jvmargs="-Xmx2560m" assembleRelease
+        working-directory: app
+
+      - name: Generate Checksums
+        run: |
+          mkdir -p artifacts
+          cp app/app/build/outputs/apk/release/app-release.apk artifacts/GX-Player.apk
+          cp app/app/build/outputs/mapping/release/mapping.txt artifacts/mapping.txt || true
+          cd artifacts
+          sha256sum GX-Player.apk > checksums.txt
+          cat checksums.txt
+
+      - name: Create GitHub Release & Upload Assets
+        uses: softprops/action-gh-release@v2
+        if: (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && env.HAS_RELEASE_KEYSTORE == 'true'
+        with:
+          name: GX Player ${{ github.ref_name || inputs.version_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            artifacts/GX-Player.apk
+            artifacts/checksums.txt
+            artifacts/mapping.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

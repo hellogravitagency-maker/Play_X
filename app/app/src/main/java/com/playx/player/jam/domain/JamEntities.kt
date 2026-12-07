@@ -91,6 +91,12 @@ data class JamInviteCodeInfo(
     val remainingSec: Int = 600
 )
 
+data class JamSessionSummary(
+    val movieTitle: String = "",
+    val endReason: String = "",
+    val participants: List<JamParticipant> = emptyList()
+)
+
 data class JamSessionState(
     val active: Boolean = false,
     val isHost: Boolean = false,
@@ -110,5 +116,10 @@ data class JamSessionState(
     val activeInvite: JamInviteCodeInfo? = null,
     val remoteStreamMeta: StreamMetaPayload? = null,
     val streamProgressBytes: Long = 0L,
-    val modeBStreamActive: Boolean = false
+    val modeBStreamActive: Boolean = false,
+    val hostDisplayName: String = "Host",
+    val bandwidthWarning: String? = null,
+    val readinessLabel: String? = null,
+    val showCopyrightNotice: Boolean = false,
+    val inviteStatusNotice: String? = null
 )

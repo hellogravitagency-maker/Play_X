@@ -12,7 +12,7 @@ pub struct NormalizedCode {
 }
 
 pub fn encode_crockford_base32(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity((bytes.len() * 8 + 4) / 5);
+    let mut out = String::with_capacity((bytes.len() * 8).div_ceil(5));
     let mut buffer: u16 = 0;
     let mut bits_left: u8 = 0;
     for &b in bytes {
@@ -52,6 +52,12 @@ pub fn generate_code_secret() -> String {
     let mut raw = [0u8; 5]; // 40 bits -> exactly 8 Crockford Base32 chars
     OsRng.fill_bytes(&mut raw);
     encode_crockford_base32(&raw)
+}
+
+pub fn generate_nonce_hex() -> String {
+    let mut raw = [0u8; 16];
+    OsRng.fill_bytes(&mut raw);
+    raw.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[uniffi::export]

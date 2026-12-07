@@ -150,14 +150,51 @@ pub enum HomeViewTab {
     AllVideos,
     Favorites,
     Recent,
+    WatchTogether,
     Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LibraryCategory {
+    #[default]
+    All,
+    Watching,
+    Recent,
+    Favorites,
+    Hd4k,
+    Subtitled,
+    LongForm,
+}
+
+impl LibraryCategory {
+    pub const ALL: [LibraryCategory; 7] = [
+        LibraryCategory::All,
+        LibraryCategory::Watching,
+        LibraryCategory::Recent,
+        LibraryCategory::Favorites,
+        LibraryCategory::Hd4k,
+        LibraryCategory::Subtitled,
+        LibraryCategory::LongForm,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LibraryCategory::All => "All",
+            LibraryCategory::Watching => "Watching",
+            LibraryCategory::Recent => "Recent",
+            LibraryCategory::Favorites => "Favorites",
+            LibraryCategory::Hd4k => "4K / HD",
+            LibraryCategory::Subtitled => "Subtitles",
+            LibraryCategory::LongForm => "10m+",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ThemeMode {
-    #[default]
     System,
     White,
+    #[default]
     Dark,
 }
 
@@ -168,7 +205,7 @@ impl ThemeMode {
         match self {
             ThemeMode::System => "System",
             ThemeMode::White => "White",
-            ThemeMode::Dark => "Dark",
+            ThemeMode::Dark => "Black",
         }
     }
 }
@@ -194,6 +231,8 @@ pub struct Settings {
     pub sub_scale: f32,
     pub sub_bottom: f32,
     pub sub_background: bool,
+    #[serde(default)]
+    pub sub_borderless_v1: bool,
     pub sub_color: [u8; 3],
     pub sub_border: f32,
     pub sub_alignment: u8,
@@ -202,6 +241,16 @@ pub struct Settings {
     pub eq_preset: String,
     pub bass_boost: f32,
     pub night_mode: bool,
+    #[serde(default)]
+    pub night_filter_enabled: bool,
+    #[serde(default = "default_night_filter_strength")]
+    pub night_filter_strength: f32,
+    #[serde(default)]
+    pub show_remaining_time: bool,
+    #[serde(default = "default_user_agent")]
+    pub http_user_agent: String,
+    #[serde(default = "default_true")]
+    pub sub_fade_out: bool,
     pub audio_fade_in: bool,
     pub dialogue_boost: bool,
     pub spatial_audio: bool,
@@ -243,6 +292,30 @@ pub struct Settings {
     pub jam_relay_only: bool,
     #[serde(default)]
     pub jam_host_stream: bool,
+    #[serde(default = "default_jam_display_name")]
+    pub jam_display_name: String,
+    #[serde(default)]
+    pub jam_default_host_only: bool,
+    #[serde(default = "default_true")]
+    pub jam_show_reactions: bool,
+    #[serde(default = "default_true")]
+    pub jam_show_hud_chip: bool,
+}
+
+pub fn default_jam_display_name() -> String {
+    "Desktop".into()
+}
+
+pub fn default_night_filter_strength() -> f32 {
+    0.28
+}
+
+pub fn default_user_agent() -> String {
+    format!("GXPlayer/{} (Windows)", env!("CARGO_PKG_VERSION"))
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -258,7 +331,8 @@ impl Default for Settings {
             brightness_level: m::BRIGHTNESS_STEPS as f32,
             sub_scale: m::subtitle_scale(10.0),
             sub_bottom: 0.0,
-            sub_background: true,
+            sub_background: false,
+            sub_borderless_v1: true,
             sub_color: [255, 255, 255],
             sub_border: m::subtitle_border(10.0),
             sub_alignment: 3,
@@ -267,6 +341,11 @@ impl Default for Settings {
             eq_preset: "Flat".into(),
             bass_boost: 0.0,
             night_mode: false,
+            night_filter_enabled: false,
+            night_filter_strength: default_night_filter_strength(),
+            show_remaining_time: false,
+            http_user_agent: default_user_agent(),
+            sub_fade_out: true,
             audio_fade_in: true,
             dialogue_boost: false,
             spatial_audio: false,
@@ -300,9 +379,13 @@ impl Default for Settings {
             home_display_mode: VideoDisplayMode::Standard,
             home_folders_first: true,
             home_view: HomeViewTab::Explorer,
-            theme_mode: ThemeMode::System,
+            theme_mode: ThemeMode::Dark,
             jam_relay_only: false,
             jam_host_stream: false,
+            jam_display_name: default_jam_display_name(),
+            jam_default_host_only: false,
+            jam_show_reactions: true,
+            jam_show_hud_chip: true,
         }
     }
 }
@@ -342,13 +425,22 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        std::fs::read(file())
+        let mut s: Self = std::fs::read(file())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if !s.sub_borderless_v1 {
+            s.sub_background = false;
+            s.sub_borderless_v1 = true;
+            s.save();
+        }
+        s
     }
 
     pub fn save(&self) {
+        if cfg!(test) {
+            return;
+        }
         let path = file();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -372,5 +464,25 @@ impl Settings {
         };
         self.save();
         added
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_android_parity_defaults() {
+        let s = Settings::default();
+        assert!(!s.night_filter_enabled);
+        assert!((s.night_filter_strength - 0.28).abs() < 1e-5);
+        assert!(s.sub_fade_out);
+        assert!(!s.show_remaining_time);
+        assert!(!s.http_user_agent.trim().is_empty());
+        assert_eq!(LibraryCategory::ALL.len(), 7);
+        assert_eq!(s.jam_display_name, "Desktop");
+        assert!(s.jam_show_reactions);
+        assert!(s.jam_show_hud_chip);
+        assert!(!s.jam_default_host_only);
     }
 }

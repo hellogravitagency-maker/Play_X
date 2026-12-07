@@ -2,6 +2,7 @@ package com.playx.player.jam.domain
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.cbor.ByteString
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
@@ -25,6 +26,8 @@ enum class JamFrameType {
     STREAM_META,
     STREAM_REQ,
     STREAM_DATA,
+    STREAM_READY,
+    SUBTITLE_SHARE,
     BYE
 }
 
@@ -34,13 +37,14 @@ enum class JamControlMode {
     HOST_ONLY
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class JamFrame(
     val v: Int = 1,
     val seq: Long,
     val type: JamFrameType,
     val sentAt: Long,
-    val payload: ByteArray = ByteArray(0)
+    @ByteString val payload: ByteArray = ByteArray(0)
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -157,7 +161,9 @@ data class SealedFriendInvitePayload(
     val hostEdPubHex: String,
     val hostXPubHex: String,
     val hostName: String,
-    val videoTitle: String = ""
+    val videoTitle: String = "",
+    val tsMs: Long = 0L,
+    val nonceHex: String = ""
 )
 
 @Serializable
@@ -167,7 +173,25 @@ data class StreamMetaPayload(
     val chunkSizeBytes: Int = 65_536,
     val mimeType: String = "video/mp4",
     val durationMs: Long = 0L,
-    val titleHint: String = ""
+    val titleHint: String = "",
+    val resolutionLabel: String = "",
+    val bitrateBps: Long = 0L,
+    val posterWebpB64: String = "",
+    val streamLimitReached: Boolean = false
+)
+
+@Serializable
+data class StreamReadyPayload(
+    val streamId: String,
+    val bufferedBytes: Long,
+    val bufferedMs: Long,
+    val ready: Boolean
+)
+
+@Serializable
+data class SubtitleSharePayload(
+    val fileName: String,
+    val content: String
 )
 
 @Serializable
@@ -177,11 +201,12 @@ data class StreamChunkReqPayload(
     val lengthBytes: Int = 65_536
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class StreamChunkDataPayload(
     val streamId: String,
     val offsetBytes: Long,
-    val data: ByteArray,
+    @ByteString val data: ByteArray,
     val eof: Boolean = false
 )
 

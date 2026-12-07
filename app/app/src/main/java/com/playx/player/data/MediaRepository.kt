@@ -5,16 +5,24 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.JsonReader
+import android.util.JsonWriter
 import com.playx.player.model.ExplorerSubfolder
 import com.playx.player.model.SortOrder
 import com.playx.player.model.StorageVolumeSummary
 import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 
 /**
  * Queries local device videos via MediaStore and direct readable storage traversal,
@@ -32,6 +40,8 @@ class MediaRepository(
     )
     private val snapshotFile: File
         get() = File(context.cacheDir, "library_cache_v1.json")
+    @Volatile
+    private var lastSnapshotSignature: Long = 0L
 
     suspend fun loadCachedSnapshot(
         sortOrder: SortOrder = SortOrder.DATE,
@@ -41,31 +51,68 @@ class MediaRepository(
         if (!file.exists() || file.length() <= 2L) return@withContext emptyList()
         val resumeMap = settingsRepository.getAllResumePositions()
         val parsed = runCatching {
-            val arr = JSONArray(file.readText())
-            val out = ArrayList<VideoItem>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val uriStr = o.getString("u")
-                val subStr = o.optString("sub", "")
-                out.add(
-                    VideoItem(
-                        id = o.getLong("id"),
-                        title = o.getString("t"),
-                        displayName = o.getString("dn"),
-                        uri = Uri.parse(uriStr),
-                        folderName = o.getString("fn"),
-                        folderPath = o.getString("fp"),
-                        durationMs = o.optLong("dur", 0L),
-                        sizeBytes = o.optLong("sz", 0L),
-                        width = o.optInt("w", 0),
-                        height = o.optInt("h", 0),
-                        dateModifiedSec = o.optLong("dm", 0L),
-                        mimeType = o.optString("mt", "video/mp4"),
-                        subtitleUri = if (subStr.isNotEmpty()) Uri.parse(subStr) else null,
-                        resumePositionMs = resumeMap[uriStr] ?: 0L,
-                        isBuiltInSample = o.optBoolean("smp", false)
-                    )
-                )
+            val out = ArrayList<VideoItem>(128)
+            JsonReader(BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8), 16 * 1024)).use { reader ->
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    var id = 0L
+                    var title = ""
+                    var displayName = ""
+                    var uriStr = ""
+                    var folderName = ""
+                    var folderPath = ""
+                    var durationMs = 0L
+                    var sizeBytes = 0L
+                    var width = 0
+                    var height = 0
+                    var dateModifiedSec = 0L
+                    var mimeType = "video/mp4"
+                    var subStr = ""
+                    var isSample = false
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "id" -> id = reader.nextLong()
+                            "t" -> title = reader.nextString()
+                            "dn" -> displayName = reader.nextString()
+                            "u" -> uriStr = reader.nextString()
+                            "fn" -> folderName = reader.nextString()
+                            "fp" -> folderPath = reader.nextString()
+                            "dur" -> durationMs = reader.nextLong()
+                            "sz" -> sizeBytes = reader.nextLong()
+                            "w" -> width = reader.nextInt()
+                            "h" -> height = reader.nextInt()
+                            "dm" -> dateModifiedSec = reader.nextLong()
+                            "mt" -> mimeType = reader.nextString()
+                            "sub" -> subStr = reader.nextString()
+                            "smp" -> isSample = reader.nextBoolean()
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    if (uriStr.isNotEmpty()) {
+                        out.add(
+                            VideoItem(
+                                id = id,
+                                title = title,
+                                displayName = displayName,
+                                uri = Uri.parse(uriStr),
+                                folderName = folderName,
+                                folderPath = folderPath,
+                                durationMs = durationMs,
+                                sizeBytes = sizeBytes,
+                                width = width,
+                                height = height,
+                                dateModifiedSec = dateModifiedSec,
+                                mimeType = mimeType,
+                                subtitleUri = if (subStr.isNotEmpty()) Uri.parse(subStr) else null,
+                                resumePositionMs = resumeMap[uriStr] ?: 0L,
+                                isBuiltInSample = isSample
+                            )
+                        )
+                    }
+                }
+                reader.endArray()
             }
             out
         }.getOrDefault(emptyList())
@@ -275,7 +322,7 @@ class MediaRepository(
         return false
     }
 
-    private fun sortVideos(
+    fun sortVideos(
         items: List<VideoItem>,
         sortOrder: SortOrder,
         sortReversed: Boolean
@@ -313,34 +360,52 @@ class MediaRepository(
         return items.sortedWith(effective)
     }
 
+    private fun computeSnapshotSignature(items: List<VideoItem>, cap: Int): Long {
+        var sig = cap.toLong() * 31L
+        for (i in 0 until cap) {
+            val v = items[i]
+            sig = sig * 31L + v.id
+            sig = sig * 31L + v.dateModifiedSec
+            sig = sig * 31L + v.sizeBytes
+            sig = sig * 31L + (v.subtitleUri?.hashCode()?.toLong() ?: 0L)
+        }
+        return sig
+    }
+
     private fun saveSnapshotAsyncSafe(items: List<VideoItem>) {
         runCatching {
-            val arr = JSONArray()
-            val cap = items.size.coerceAtMost(800)
-            for (i in 0 until cap) {
-                val v = items[i]
-                arr.put(
-                    JSONObject().apply {
-                        put("id", v.id)
-                        put("t", v.title)
-                        put("dn", v.displayName)
-                        put("u", v.uri.toString())
-                        put("fn", v.folderName)
-                        put("fp", v.folderPath)
-                        put("dur", v.durationMs)
-                        put("sz", v.sizeBytes)
-                        put("w", v.width)
-                        put("h", v.height)
-                        put("dm", v.dateModifiedSec)
-                        put("mt", v.mimeType)
-                        if (v.subtitleUri != null) put("sub", v.subtitleUri.toString())
-                        if (v.isBuiltInSample) put("smp", true)
-                    }
-                )
-            }
+            val cap = items.size.coerceAtMost(2000)
+            val sig = computeSnapshotSignature(items, cap)
+            if (sig == lastSnapshotSignature && snapshotFile.exists()) return
             val tmp = File(context.cacheDir, "library_cache_v1.json.tmp")
-            tmp.writeText(arr.toString())
-            tmp.renameTo(snapshotFile)
+            JsonWriter(BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8), 16 * 1024)).use { writer ->
+                writer.beginArray()
+                for (i in 0 until cap) {
+                    val v = items[i]
+                    writer.beginObject()
+                    writer.name("id").value(v.id)
+                    writer.name("t").value(v.title)
+                    writer.name("dn").value(v.displayName)
+                    writer.name("u").value(v.uri.toString())
+                    writer.name("fn").value(v.folderName)
+                    writer.name("fp").value(v.folderPath)
+                    writer.name("dur").value(v.durationMs)
+                    writer.name("sz").value(v.sizeBytes)
+                    writer.name("w").value(v.width)
+                    writer.name("h").value(v.height)
+                    writer.name("dm").value(v.dateModifiedSec)
+                    writer.name("mt").value(v.mimeType)
+                    if (v.subtitleUri != null) writer.name("sub").value(v.subtitleUri.toString())
+                    if (v.isBuiltInSample) writer.name("smp").value(true)
+                    writer.endObject()
+                }
+                writer.endArray()
+            }
+            if (!tmp.renameTo(snapshotFile)) {
+                tmp.copyTo(snapshotFile, overwrite = true)
+                tmp.delete()
+            }
+            lastSnapshotSignature = sig
         }
     }
 
@@ -388,17 +453,21 @@ class MediaRepository(
             if (child.isDirectory) {
                 val lower = name.lowercase()
                 if (lower == "android" && dir.parentFile?.parentFile == null) continue
-                if (depth > 0 && lower != "cache" && lower != "thumbnails") {
+                if (depth > 0 && lower != "cache" && lower != "thumbnails" && lower != "lost+found") {
                     walkDirectory(child, depth - 1, showHiddenFiles, seenPaths, resumeMap, out)
                 }
-            } else if (child.isFile && child.extension.lowercase() in videoExtensions) {
+            } else {
+                val dotIdx = name.lastIndexOf('.')
+                if (dotIdx <= 0 || dotIdx == name.length - 1) continue
+                val ext = name.substring(dotIdx + 1).lowercase()
+                if (ext !in videoExtensions || !child.isFile) continue
                 val key = normalizePath(child)
                 if (seenPaths.add(key)) {
                     if (subMap == null) {
                         subMap = buildSubtitleMap(children)
                     }
                     val uri = Uri.fromFile(child)
-                    val base = child.nameWithoutExtension
+                    val base = name.substring(0, dotIdx)
                     out.add(
                         VideoItem(
                             id = key.hashCode().toLong(),
@@ -454,12 +523,29 @@ class MediaRepository(
                 }
             }
         }
+        val nowSec = System.currentTimeMillis() / 1000L
         val folders = grouped.map { (key, list) ->
             val first = list.firstOrNull()
+            var totalDur = 0L
+            var totalSize = 0L
+            var latestMod = 0L
+            var hasNew = false
+            for (v in list) {
+                totalDur += v.durationMs
+                totalSize += v.sizeBytes
+                if (v.dateModifiedSec > latestMod) latestMod = v.dateModifiedSec
+                if (!hasNew && v.resumePositionMs <= 1000L && (nowSec - v.dateModifiedSec) in 0L..(7L * 86_400L)) {
+                    hasNew = true
+                }
+            }
             VideoFolder(
                 name = first?.folderName ?: File(key).name.ifBlank { key },
                 path = first?.folderPath ?: key,
-                videos = list
+                videos = list,
+                totalDurationMs = totalDur,
+                totalSizeBytes = totalSize,
+                latestModifiedSec = latestMod,
+                hasNew = hasNew
             )
         }
         val comparator = when (sortOrder) {

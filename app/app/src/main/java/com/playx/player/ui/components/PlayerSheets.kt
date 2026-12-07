@@ -83,6 +83,7 @@ import com.playx.player.model.VideoBookmark
 import com.playx.player.ui.theme.GravitBorder
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
+import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
@@ -104,17 +105,17 @@ private fun GravitModalSheet(
     onDismiss: () -> Unit,
     title: String,
     subtitle: String,
-    eyebrow: String = "GX PLAYER · INSPECTOR",
+    eyebrow: String? = null,
     trailing: @Composable (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GravitVoid,
+        containerColor = GravitGlassOpaque,
         contentColor = GravitTextPrimary,
         scrimColor = GravitScrim,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { AppleSheetDragHandle() }
     ) {
@@ -125,19 +126,19 @@ private fun GravitModalSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp)
         ) {
-            Text(eyebrow, style = GravitMonoStyle, fontSize = 10.5.sp, color = GravitTextMuted)
-            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp),
+                    .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.headlineSmall)
-                    Spacer(Modifier.height(2.dp))
-                    Text(subtitle, style = MaterialTheme.typography.labelMedium, color = GravitTextSecondary)
+                    if (subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(subtitle, style = MaterialTheme.typography.labelMedium, color = GravitTextSecondary)
+                    }
                 }
                 if (trailing != null) {
                     Spacer(Modifier.width(12.dp))
@@ -220,7 +221,6 @@ fun AudioEqualizerSheet(
                 GravitChip(
                     label = preset.name,
                     selected = eqState.selectedPreset == preset.name,
-                    emberDot = eqState.selectedPreset == preset.name,
                     onClick = { onSelectPreset(preset) }
                 )
             }
@@ -244,10 +244,11 @@ fun AudioEqualizerSheet(
                     val freqHz = eqState.centerFreqsHz.getOrElse(idx) { 1000 }
                     val freqLabel = when {
                         freqHz >= 1000 && freqHz % 1000 == 0 -> "${freqHz / 1000} kHz"
-                        freqHz >= 1000 -> String.format("%.1f kHz", freqHz / 1000f)
+                        freqHz >= 1000 -> String.format(java.util.Locale.US, "%.1f kHz", freqHz / 1000f)
                         else -> "$freqHz Hz"
                     }
                     val db = levelMb / 100f
+                    val bandCol = if (eqState.enabled) GravitTextPrimary else GravitTextMuted
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -257,10 +258,12 @@ fun AudioEqualizerSheet(
                             value = levelMb.toFloat(),
                             onValueChange = { onBandLevelChange(idx, it.roundToInt().toShort()) },
                             valueRange = eqState.minBandLevelMb.toFloat()..eqState.maxBandLevelMb.toFloat(),
+                            activeStart = bandCol,
+                            activeEnd = bandCol,
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                         )
                         Text(
-                            String.format("%+.1f dB", db),
+                            String.format(java.util.Locale.US, "%+.1f dB", db),
                             style = GravitMotion.TabularStyle,
                             modifier = Modifier.width(62.dp),
                             fontSize = 12.sp,
@@ -275,10 +278,11 @@ fun AudioEqualizerSheet(
         SectionHeader("Loudness, Bass & Virtualizer")
         GravitBentoCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                val isBoost = eqState.softwareBoostPercent > 100
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Loudness & Software Boost", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        if (eqState.softwareBoostPercent > 100) "${eqState.softwareBoostPercent}% (+${(eqState.softwareBoostPercent - 100) * 15 / 100} dB)" else "${eqState.softwareBoostPercent}%",
+                        if (isBoost) "${eqState.softwareBoostPercent}% (+${(eqState.softwareBoostPercent - 100) * 15 / 100} dB)" else "${eqState.softwareBoostPercent}%",
                         style = GravitMotion.TabularStyle,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -288,7 +292,9 @@ fun AudioEqualizerSheet(
                 GravitSlider(
                     value = eqState.softwareBoostPercent.toFloat(),
                     onValueChange = { onSoftwareBoostChange(it.roundToInt()) },
-                    valueRange = 0f..200f
+                    valueRange = 0f..200f,
+                    activeStart = GravitTextPrimary,
+                    activeEnd = GravitTextPrimary
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -298,7 +304,9 @@ fun AudioEqualizerSheet(
                 GravitSlider(
                     value = eqState.bassBoostStrength.toFloat(),
                     onValueChange = { onBassBoostChange(it.roundToInt()) },
-                    valueRange = 0f..1000f
+                    valueRange = 0f..1000f,
+                    activeStart = GravitTextPrimary,
+                    activeEnd = GravitTextPrimary
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -308,7 +316,9 @@ fun AudioEqualizerSheet(
                 GravitSlider(
                     value = eqState.virtualizerStrength.toFloat(),
                     onValueChange = { onVirtualizerChange(it.roundToInt()) },
-                    valueRange = 0f..1000f
+                    valueRange = 0f..1000f,
+                    activeStart = GravitTextPrimary,
+                    activeEnd = GravitTextPrimary
                 )
             }
         }
@@ -362,7 +372,7 @@ fun AudioEqualizerSheet(
         }
 
         Spacer(Modifier.height(16.dp))
-        SectionHeader("Audio Sync (${String.format("%+d ms", audioDelayMs)})")
+        SectionHeader("Audio Sync (${String.format(java.util.Locale.US, "%+d ms", audioDelayMs)})")
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -380,7 +390,7 @@ fun AudioEqualizerSheet(
 }
 
 @Composable
-private fun EqResponseCurve(
+internal fun EqResponseCurve(
     bandLevelsMb: List<Short>,
     minLevelMb: Short,
     maxLevelMb: Short,
@@ -412,8 +422,9 @@ private fun EqResponseCurve(
     }
 
     val midLineColor = GravitBorderSubtle
-    val barColor = (if (enabled) GravitTextPrimary else GravitTextMuted).copy(alpha = if (enabled) 0.12f else 0.06f)
-    val curveAccent = if (enabled) GravitTextPrimary else GravitTextMuted
+    val mutedColor = GravitTextMuted
+    val curveStroke = if (enabled) GravitTextPrimary else mutedColor
+    val curveAccent = if (enabled) GravitTextPrimary else mutedColor
     val pointCore = GravitTitanium
 
     Canvas(
@@ -429,7 +440,7 @@ private fun EqResponseCurve(
             end = Offset(size.width, midY),
             strokeWidth = 1.dp.toPx()
         )
-        // Subtle animated harmonic spectrum bars behind the curve
+        // Monochrome animated spectrum bars behind the curve
         val barCount = 24
         val barSpacing = size.width / (barCount + 1)
         for (b in 0 until barCount) {
@@ -443,8 +454,9 @@ private fun EqResponseCurve(
             val hNorm = (0.14f + bandGain * 0.65f + ripple).coerceIn(0.08f, 0.92f)
             val bh = size.height * hNorm * 0.68f
             val bx = barSpacing * (b + 0.5f)
+            val barTint = if (enabled) curveStroke.copy(alpha = 0.16f) else mutedColor.copy(alpha = 0.08f)
             drawRoundRect(
-                color = barColor,
+                color = barTint,
                 topLeft = Offset(bx, size.height - bh),
                 size = Size(3.dp.toPx(), bh),
                 cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
@@ -477,15 +489,16 @@ private fun EqResponseCurve(
         }
         drawPath(
             path = fillPath,
-            brush = Brush.verticalGradient(listOf(curveAccent.copy(alpha = 0.16f), Color.Transparent))
+            brush = Brush.verticalGradient(listOf(curveAccent.copy(alpha = 0.18f), Color.Transparent))
         )
         drawPath(
             path = strokePath,
-            color = curveAccent,
+            color = curveStroke,
             style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
         )
         points.forEach { pt ->
-            drawCircle(color = curveAccent, radius = 4.2.dp.toPx(), center = pt)
+            val nodeCol = if (enabled) curveStroke else mutedColor
+            drawCircle(color = nodeCol, radius = 4.5.dp.toPx(), center = pt)
             drawCircle(color = pointCore, radius = 2.0.dp.toPx(), center = pt)
         }
     }
@@ -516,9 +529,8 @@ fun SubtitleSettingsSheet(
 
     GravitModalSheet(
         onDismiss = onDismiss,
-        eyebrow = "SUBTITLE WORKSPACE · 13 FORMATS",
-        title = "Subtitles & Transcript",
-        subtitle = if (hasLoadedSubtitle) "$cueCount cues active · SRT, VTT, ASS, SUB, SMI" else "Pinch subtitles on video to resize (16–60 sp)"
+        title = "Subtitles",
+        subtitle = if (hasLoadedSubtitle) "$cueCount cues loaded" else "Tracks, sync & text style"
     ) {
         Spacer(Modifier.height(10.dp))
         GravitSegmentedPill(
@@ -634,7 +646,7 @@ fun SubtitleSettingsSheet(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                SectionHeader("Synchronization (${String.format("%+.1f s", syncOffsetMs / 1000f)})")
+                SectionHeader("Synchronization (${String.format(java.util.Locale.US, "%+.1f s", syncOffsetMs / 1000f)})")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -649,7 +661,7 @@ fun SubtitleSettingsSheet(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                SectionHeader("Subtitle Speed (${String.format("%.1f%%", subtitleSpeed * 100f)})")
+                SectionHeader("Subtitle Speed (${String.format(java.util.Locale.US, "%.1f%%", subtitleSpeed * 100f)})")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -694,7 +706,7 @@ fun SubtitleSettingsSheet(
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Scale Multiplier", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(String.format("%.2fx", subStyle.scale), style = GravitMotion.TabularStyle, color = GravitTextPrimary)
+                            Text(String.format(java.util.Locale.US, "%.2fx", subStyle.scale), style = GravitMotion.TabularStyle, color = GravitTextPrimary)
                         }
                         GravitSlider(
                             value = subStyle.scale.coerceIn(0.5f, 3.0f),
@@ -809,9 +821,8 @@ fun AdvancedToolsSheet(
     var activeTab by remember { mutableIntStateOf(0) }
     GravitModalSheet(
         onDismiss = onDismiss,
-        eyebrow = "PLAYER SETTINGS",
-        title = "Playback, Picture & Controls",
-        subtitle = "Cleanly organized engine, display, and gesture preferences"
+        title = "Player Options",
+        subtitle = "Playback, picture & gestures"
     ) {
         Spacer(Modifier.height(10.dp))
         GravitSegmentedPill(
@@ -829,7 +840,6 @@ fun AdvancedToolsSheet(
                         GravitChip(
                             label = mode.label,
                             selected = decoderMode == mode,
-                            emberDot = decoderMode == mode,
                             onClick = { onSelectDecoder(mode) },
                             modifier = Modifier.weight(1f)
                         )
@@ -865,14 +875,12 @@ fun AdvancedToolsSheet(
                     GravitChip(
                         label = abLoop.pointAMs?.let { "A ${formatTimeMs(it)}" } ?: "Set Point A",
                         selected = abLoop.pointAMs != null,
-                        emberDot = abLoop.pointAMs != null,
                         onClick = { onSetPointA(currentPositionMs) },
                         modifier = Modifier.weight(1f)
                     )
                     GravitChip(
                         label = abLoop.pointBMs?.let { "B ${formatTimeMs(it)}" } ?: "Set Point B",
                         selected = abLoop.pointBMs != null,
-                        emberDot = abLoop.pointBMs != null,
                         onClick = { onSetPointB(currentPositionMs) },
                         modifier = Modifier.weight(1f)
                     )
@@ -955,9 +963,9 @@ fun AdvancedToolsSheet(
                         }
                         if (settings.nightModeEnabled) {
                             GravitSlider(
-                                value = settings.nightModeStrength,
-                                onValueChange = { v -> onUpdateSettings { it.copy(nightModeStrength = v) } },
-                                valueRange = 0.08f..0.60f
+                                value = settings.nightModeStrength.coerceIn(0.05f, 0.65f),
+                                onValueChange = { v -> onUpdateSettings { it.copy(nightModeStrength = v.coerceIn(0.05f, 0.65f)) } },
+                                valueRange = 0.05f..0.65f
                             )
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
@@ -981,7 +989,7 @@ fun AdvancedToolsSheet(
                         HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Auto-Hide Delay (${String.format("%.1f s", settings.autoHideDelayMs / 1000.0)})",
+                            "Auto-Hide Delay (${String.format(java.util.Locale.US, "%.1f s", settings.autoHideDelayMs / 1000.0)})",
                             fontSize = 13.sp,
                             color = GravitTextPrimary
                         )
@@ -999,23 +1007,23 @@ fun AdvancedToolsSheet(
                 }
 
                 val gestureGroups = listOf(
-                    "Navigation & Scrubbing" to listOf(
-                        GestureFlags.SEEK to "Horizontal Scrub Seek (10s/cm)",
-                        GestureFlags.BRIGHTNESS to "Brightness Swipe (Gamma 1.8)",
-                        GestureFlags.VOLUME to "Volume Swipe + 200% Boost",
+                    "Navigation & Touch" to listOf(
+                        GestureFlags.SEEK to "Horizontal Scrub Seek",
+                        GestureFlags.BRIGHTNESS to "Left-Side Brightness",
+                        GestureFlags.VOLUME to "Right-Side Volume",
                         GestureFlags.DOUBLE_TAP_FF_RW to "Double-Tap Left/Right Seek",
                         GestureFlags.DOUBLE_TAP_PLAY_PAUSE to "Double-Tap Center Play/Pause"
                     ),
                     "Speed & Zoom" to listOf(
-                        GestureFlags.LONG_PRESS_FAST_SPEED to "Hold Screen for 2.0x Speed + Slide",
-                        GestureFlags.PLAYBACK_SPEED to "Two-Finger Speed Control",
-                        GestureFlags.ZOOM_PAN to "Pinch Zoom & Rubber-Band Pan",
-                        GestureFlags.DOUBLE_TAP_ZOOM to "Double-Tap 2.0x Zoom"
+                        GestureFlags.LONG_PRESS_FAST_SPEED to "Hold Screen for Fast Speed",
+                        GestureFlags.PLAYBACK_SPEED to "Two-Finger Vertical Speed",
+                        GestureFlags.ZOOM_PAN to "Pinch to Zoom & Pan",
+                        GestureFlags.DOUBLE_TAP_ZOOM to "Double-Tap to Zoom"
                     ),
                     "Subtitle Gestures" to listOf(
-                        GestureFlags.SUBTITLE_SCROLL to "Swipe Subtitle Cue Jump (0.6 cm)",
-                        GestureFlags.SUBTITLE_ZOOM to "Pinch Subtitle Size (16–60 sp)",
-                        GestureFlags.SUBTITLE_UP_DOWN to "Press & Drag Subtitle Position"
+                        GestureFlags.SUBTITLE_SCROLL to "Swipe Subtitles to Jump Cue",
+                        GestureFlags.SUBTITLE_ZOOM to "Pinch Subtitles to Resize",
+                        GestureFlags.SUBTITLE_UP_DOWN to "Drag Subtitle Position"
                     )
                 )
                 gestureGroups.forEach { (groupTitle, items) ->
@@ -1055,7 +1063,6 @@ private fun SectionHeader(title: String) {
 private fun GravitChip(
     label: String,
     selected: Boolean,
-    emberDot: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1064,6 +1071,7 @@ private fun GravitChip(
             .height(34.dp)
             .clip(CircleShape)
             .background(if (selected) GravitPillFill else GravitTitanium)
+            .border(0.75.dp, if (selected) Color.Transparent else GravitBorderSubtle, CircleShape)
             .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1106,7 +1114,7 @@ fun formatTimeMs(ms: Long): String {
     val h = totalSec / 3600L
     val m = (totalSec % 3600L) / 60L
     val s = totalSec % 60L
-    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
+    return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s) else String.format(java.util.Locale.US, "%02d:%02d", m, s)
 }
 
 @Composable
@@ -1137,7 +1145,6 @@ fun PlaylistAndBookmarksSheet(
             GravitChip(
                 label = "+ Mark ${formatTimeMs(currentPositionMs)}",
                 selected = true,
-                emberDot = true,
                 onClick = onAddBookmark
             )
         }
@@ -1272,7 +1279,7 @@ fun MediaPropertiesSheet(
 
         val sizeText = if (sizeBytes > 0L) {
             val mb = sizeBytes / (1024.0 * 1024.0)
-            if (mb >= 1024.0) String.format("%.2f GB", mb / 1024.0) else String.format("%.1f MB", mb)
+            if (mb >= 1024.0) String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0) else String.format(java.util.Locale.US, "%.1f MB", mb)
         } else {
             "Stream / Unknown"
         }

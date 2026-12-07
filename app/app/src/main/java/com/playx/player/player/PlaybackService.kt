@@ -4,21 +4,26 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -28,7 +33,9 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.playx.player.R
 import com.playx.player.jam.net.JamSessionCoordinator
+import com.playx.player.jam.player.JamEncryptedCacheManager
 import com.playx.player.jam.player.JamForwardingPlayer
+import com.playx.player.jam.player.JamTranscoder
 import com.playx.player.jam.player.Media3JamPlaybackPort
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.StereoMode
@@ -110,8 +117,11 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var jamWatchingCount: Int? = null
     private var currentDecoderMode: DecoderMode = DecoderMode.HW
+    private var currentJamLoadControl: Boolean = false
     private val stereoProcessor = StereoModeAudioProcessor()
     private var configuredUserAgent: String = "GXPlayer/2.0 (Android)"
+    private var hostWifiLock: WifiManager.WifiLock? = null
+    private var hostWakeLock: PowerManager.WakeLock? = null
 
     val jamCoordinator: JamSessionCoordinator by lazy {
         JamSessionCoordinator(applicationContext).apply {
@@ -119,11 +129,48 @@ class PlaybackService : MediaSessionService() {
             attachPlaybackHooks(
                 port = Media3JamPlaybackPort { underlyingExoPlayer },
                 onNotificationCountChanged = { count -> updateJamNotificationCount(count) },
-                onSessionEnded = { detachJamWrapper() }
+                onHostServingLocksChanged = { active ->
+                    if (active) acquireJamServingLocks() else releaseJamServingLocks()
+                },
+                onSessionEnded = {
+                    releaseJamServingLocks()
+                    detachJamWrapper()
+                }
             )
-            // Keep request lambdas wired via attachJamWrapper when session activates
             val _unused = reqs
         }
+    }
+
+    @Suppress("DEPRECATION")
+    fun acquireJamServingLocks() {
+        runCatching {
+            if (hostWifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                hostWifiLock = wm?.createWifiLock(mode, "GXPlayer:JamHostWifi")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (hostWifiLock?.isHeld == false) hostWifiLock?.acquire()
+        }
+        runCatching {
+            if (hostWakeLock == null) {
+                val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                hostWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GXPlayer:JamHostWake")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (hostWakeLock?.isHeld == false) hostWakeLock?.acquire(4L * 60L * 60L * 1000L)
+        }
+    }
+
+    fun releaseJamServingLocks() {
+        runCatching { if (hostWifiLock?.isHeld == true) hostWifiLock?.release() }
+        runCatching { if (hostWakeLock?.isHeld == true) hostWakeLock?.release() }
     }
 
     val exoPlayer: ExoPlayer?
@@ -156,8 +203,13 @@ class PlaybackService : MediaSessionService() {
         jamWatchingCount = null
         val exo = underlyingExoPlayer
         jamForwardingPlayer = null
-        if (exo != null && mediaSession?.player !== exo) {
-            mediaSession?.setPlayer(exo)
+        if (exo != null) {
+            if (exo.playbackParameters.speed != 1.0f) {
+                exo.playbackParameters = PlaybackParameters(1.0f)
+            }
+            if (mediaSession?.player !== exo) {
+                mediaSession?.setPlayer(exo)
+            }
         }
         mediaSession?.let { onUpdateNotification(it, false) }
     }
@@ -203,11 +255,9 @@ class PlaybackService : MediaSessionService() {
             }
         }
         setMediaNotificationProvider(notificationProvider)
-        initSession(currentDecoderMode)
     }
 
     private fun ensurePlaybackNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
@@ -219,9 +269,9 @@ class PlaybackService : MediaSessionService() {
         nm.createNotificationChannel(channel)
     }
 
-    fun ensurePlayer(decoderMode: DecoderMode): ExoPlayer {
+    fun ensurePlayer(decoderMode: DecoderMode, jamLoadControl: Boolean = currentJamLoadControl): ExoPlayer {
         val existing = exoPlayer
-        if (existing != null && currentDecoderMode == decoderMode) {
+        if (existing != null && currentDecoderMode == decoderMode && currentJamLoadControl == jamLoadControl) {
             return existing
         }
         val wasPlaying = existing?.playWhenReady == true
@@ -238,7 +288,8 @@ class PlaybackService : MediaSessionService() {
         jamForwardingPlayer = null
 
         currentDecoderMode = decoderMode
-        val player = initSession(decoderMode)
+        currentJamLoadControl = jamLoadControl
+        val player = initSession(decoderMode, jamLoadControl)
         if (item != null) {
             player.setMediaItem(item)
             player.prepare()
@@ -252,7 +303,7 @@ class PlaybackService : MediaSessionService() {
         return player
     }
 
-    private fun initSession(mode: DecoderMode): ExoPlayer {
+    private fun initSession(mode: DecoderMode, jamLoadControl: Boolean = false): ExoPlayer {
         val extMode = when (mode) {
             DecoderMode.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             DecoderMode.HW, DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
@@ -276,8 +327,31 @@ class PlaybackService : MediaSessionService() {
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
+        val loadControl: LoadControl = if (jamLoadControl) {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 30_000,
+                    /* maxBufferMs = */ 120_000,
+                    /* bufferForPlaybackMs = */ 5_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 8_000
+                )
+                .setBackBuffer(10_000, true)
+                .build()
+        } else {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 15_000,
+                    /* maxBufferMs = */ 50_000,
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                )
+                .setBackBuffer(10_000, true)
+                .build()
+        }
+
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -297,10 +371,18 @@ class PlaybackService : MediaSessionService() {
         if (intent?.action == ACTION_LOCAL_BIND) {
             return binder
         }
+        if (mediaSession == null) {
+            initSession(currentDecoderMode, currentJamLoadControl)
+        }
         return super.onBind(intent)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        if (mediaSession == null) {
+            initSession(currentDecoderMode, currentJamLoadControl)
+        }
+        return mediaSession
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
@@ -310,6 +392,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        releaseJamServingLocks()
         jamForwardingPlayer = null
         mediaSession?.run {
             release()

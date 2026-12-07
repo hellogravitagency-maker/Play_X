@@ -4,12 +4,12 @@ resolver = "2"
 
 [package]
 name = "playx"
-version = "1.0.0"
+version = "1.0.4"
 edition = "2021"
 description = "GX Player - desktop video player with the gesture, speed, subtitle and audio rules recovered from MX Player"
 
 [[bin]]
-name = "gx-player"
+name = "GX-Player"
 path = "src/main.rs"
 
 [dependencies]
@@ -29,6 +29,9 @@ tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
 
 # Video frames are converted every frame, so keep dependencies fast even in debug builds.
 [profile.dev]

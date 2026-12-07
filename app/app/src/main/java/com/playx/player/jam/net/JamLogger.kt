@@ -32,15 +32,18 @@ object JamLogger {
     }
 
     fun d(message: String) {
-        Log.d(TAG, sanitize(message))
+        val safeMsg = sanitize(message)
+        runCatching { Log.d(TAG, safeMsg) }
     }
 
     fun w(message: String, error: Throwable? = null) {
         val safeMsg = sanitize(message)
-        if (error != null) {
-            Log.w(TAG, "$safeMsg (${error::class.java.simpleName})")
-        } else {
-            Log.w(TAG, safeMsg)
+        runCatching {
+            if (error != null) {
+                Log.w(TAG, "$safeMsg (${error::class.java.simpleName})")
+            } else {
+                Log.w(TAG, safeMsg)
+            }
         }
     }
 }

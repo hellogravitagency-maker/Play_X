@@ -8,7 +8,7 @@
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use gx_crypto::channel::{JamRole, JamSessionCrypto};
-use gx_crypto::code::{generate_code_secret, normalize_code};
+use gx_crypto::code::{generate_code_secret, generate_nonce_hex, normalize_code};
 use gx_crypto::identity::{
     compute_friend_id, compute_mailbox_id, compute_safety_number, generate_identity, open_invite,
     seal_invite, sign_ed25519, IdentityKeypair,
@@ -31,10 +31,55 @@ pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
+pub const MAX_STREAM_GUESTS: usize = 4;
+const MAX_INVITE_AGE_MS: i64 = 5 * 60 * 1000;
+const NONCE_RETENTION_MS: i64 = 10 * 60 * 1000;
+
+pub fn extract_jam_code_input(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let payload = trimmed.rsplit_once('#').map(|(_, tail)| tail).unwrap_or(trimmed);
+    payload
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(12)
+        .collect::<String>()
+        .to_ascii_uppercase()
+}
+
+pub fn validate_sealed_friend_invite(
+    payload: &SealedFriendInvitePayload,
+    authenticated_ed_hex: &str,
+    seen_nonces: &mut HashMap<String, i64>,
+    now_ms: i64,
+) -> bool {
+    seen_nonces.retain(|_, seen_at| now_ms - *seen_at <= NONCE_RETENTION_MS);
+    if payload.nameplate.trim().is_empty() || payload.host_uid.trim().is_empty() {
+        return false;
+    }
+    let clean_auth = authenticated_ed_hex.trim().to_ascii_lowercase();
+    let clean_payload_ed = payload.host_ed_pub_hex.trim().to_ascii_lowercase();
+    if clean_auth.is_empty() || clean_auth != clean_payload_ed {
+        return false;
+    }
+    if payload.ts_ms <= 0 || (now_ms - payload.ts_ms).abs() > MAX_INVITE_AGE_MS {
+        return false;
+    }
+    let clean_nonce = payload.nonce_hex.trim().to_ascii_lowercase();
+    if clean_nonce.len() < 16 {
+        return false;
+    }
+    let key = format!("{clean_auth}|{clean_nonce}");
+    if seen_nonces.contains_key(&key) {
+        return false;
+    }
+    seen_nonces.insert(key, now_ms);
+    true
+}
+
 mod cbor_bytes {
     use super::*;
 
-    pub fn serialize<S: Serializer>(bytes: &Vec<u8>, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
         s.serialize_bytes(bytes)
     }
 
@@ -53,8 +98,11 @@ mod cbor_bytes {
             }
             fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut out = Vec::new();
-                while let Some(b) = seq.next_element::<u8>()? {
-                    out.push(b);
+                while let Some(v) = seq.next_element::<i64>()? {
+                    if !(-128..=255).contains(&v) {
+                        return Err(serde::de::Error::custom("byte value out of range"));
+                    }
+                    out.push(v as u8);
                 }
                 Ok(out)
             }
@@ -115,7 +163,7 @@ pub fn sanitize_log(msg: &str) -> String {
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(non_camel_case_types)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum JamFrameType {
     HELLO,
     FILE_FP,
@@ -132,28 +180,39 @@ pub enum JamFrameType {
     REACT,
     FRIEND_SAVE,
     STREAM_META,
+    STREAM_READY,
+    SUBTITLE_SHARE,
     STREAM_REQ,
     STREAM_DATA,
     BYE,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[allow(non_camel_case_types)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum JamControlMode {
     #[default]
     EVERYONE,
     HOST_ONLY,
 }
 
+fn default_frame_v() -> i32 {
+    1
+}
+
+fn default_chunk_size() -> i32 {
+    STREAM_CHUNK_BYTES as i32
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct JamFrame {
+    #[serde(default = "default_frame_v")]
     pub v: i32,
     pub seq: i64,
     #[serde(rename = "type")]
     pub frame_type: JamFrameType,
     pub sent_at: i64,
-    #[serde(with = "cbor_bytes")]
+    #[serde(default, with = "cbor_bytes")]
     pub payload: Vec<u8>,
 }
 
@@ -277,6 +336,10 @@ pub struct SealedFriendInvitePayload {
     pub host_name: String,
     #[serde(default)]
     pub video_title: String,
+    #[serde(default)]
+    pub ts_ms: i64,
+    #[serde(default)]
+    pub nonce_hex: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -284,6 +347,7 @@ pub struct SealedFriendInvitePayload {
 pub struct StreamMetaPayload {
     pub stream_id: String,
     pub file_size_bytes: i64,
+    #[serde(default = "default_chunk_size")]
     pub chunk_size_bytes: i32,
     #[serde(default)]
     pub mime_type: String,
@@ -291,6 +355,33 @@ pub struct StreamMetaPayload {
     pub duration_ms: i64,
     #[serde(default)]
     pub title_hint: String,
+    #[serde(default)]
+    pub resolution_label: String,
+    #[serde(default)]
+    pub bitrate_bps: i64,
+    #[serde(default)]
+    pub poster_webp_b64: String,
+    #[serde(default)]
+    pub stream_limit_reached: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamReadyPayload {
+    #[serde(default)]
+    pub stream_id: String,
+    #[serde(default)]
+    pub buffered_bytes: i64,
+    #[serde(default)]
+    pub buffered_ms: i64,
+    pub ready: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleSharePayload {
+    pub file_name: String,
+    pub content: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -298,6 +389,7 @@ pub struct StreamMetaPayload {
 pub struct StreamChunkReqPayload {
     pub stream_id: String,
     pub offset_bytes: i64,
+    #[serde(default = "default_chunk_size")]
     pub length_bytes: i32,
 }
 
@@ -308,6 +400,7 @@ pub struct StreamChunkDataPayload {
     pub offset_bytes: i64,
     #[serde(with = "cbor_bytes")]
     pub data: Vec<u8>,
+    #[serde(default)]
     pub eof: bool,
 }
 
@@ -326,6 +419,7 @@ pub fn decode_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, Stri
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)]
 pub enum FileMatchResult {
     Unset,
     MatchExact,
@@ -338,33 +432,44 @@ pub fn compute_file_fingerprint(path: &Path, duration_ms: i64) -> Result<FileFin
     let mut f = File::open(path).map_err(|e| format!("Cannot open file: {e}"))?;
     let size = f.metadata().map_err(|e| format!("Metadata error: {e}"))?.len();
     let mut hasher = Sha256::new();
-    hasher.update(size.to_le_bytes());
+    hasher.update(size.to_be_bytes());
 
     let mut buf = vec![0u8; SLICE];
-    let offsets: [u64; 3] = if size <= SLICE as u64 {
-        [0, 0, 0]
+    if size <= (SLICE * 3) as u64 {
+        let mut remaining = size;
+        while remaining > 0 {
+            let to_read = (remaining as usize).min(SLICE);
+            let mut total = 0usize;
+            while total < to_read {
+                let n = f.read(&mut buf[total..to_read]).map_err(|e| format!("Read error: {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                total += n;
+            }
+            if total == 0 {
+                break;
+            }
+            hasher.update(&buf[..total]);
+            remaining -= total as u64;
+        }
     } else {
-        [
+        let offsets: [u64; 3] = [
             0,
             (size / 2).saturating_sub((SLICE / 2) as u64),
             size.saturating_sub(SLICE as u64),
-        ]
-    };
-
-    for off in offsets {
-        f.seek(SeekFrom::Start(off)).map_err(|e| format!("Seek error: {e}"))?;
-        let to_read = ((size - off) as usize).min(SLICE);
-        let mut total = 0usize;
-        while total < to_read {
-            let n = f.read(&mut buf[total..to_read]).map_err(|e| format!("Read error: {e}"))?;
-            if n == 0 {
-                break;
+        ];
+        for off in offsets {
+            f.seek(SeekFrom::Start(off)).map_err(|e| format!("Seek error: {e}"))?;
+            let mut total = 0usize;
+            while total < SLICE {
+                let n = f.read(&mut buf[total..SLICE]).map_err(|e| format!("Read error: {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                total += n;
             }
-            total += n;
-        }
-        hasher.update(&buf[..total]);
-        if size <= SLICE as u64 {
-            break;
+            hasher.update(&buf[..total]);
         }
     }
 
@@ -401,7 +506,7 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 
 pub fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
     let clean = hex.trim();
-    if clean.len() % 2 != 0 {
+    if !clean.len().is_multiple_of(2) {
         return Err("Invalid hex length".into());
     }
     let mut out = Vec::with_capacity(clean.len() / 2);
@@ -690,6 +795,7 @@ pub struct JamParticipantView {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct JamChatItem {
     pub id: String,
     pub sender_name: String,
@@ -698,6 +804,7 @@ pub struct JamChatItem {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct JamFloatingReactionItem {
     pub id: i64,
     pub sender_name: String,
@@ -706,6 +813,7 @@ pub struct JamFloatingReactionItem {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct PendingInviteView {
     pub invite_id: String,
     pub friend_name: String,
@@ -733,6 +841,7 @@ pub struct JamUiSnapshot {
     pub active: bool,
     pub is_host: bool,
     pub phase: JamPhaseView,
+    #[allow(dead_code)]
     pub nameplate: String,
     pub formatted_code: String,
     pub deep_link: String,
@@ -817,6 +926,7 @@ pub enum JamCmd {
     SendChat(String),
     SendReaction(String),
     SaveFriend(String),
+    SyncFriends(Vec<DesktopFriend>),
     CheckPendingInvites,
     Leave,
 }
@@ -954,6 +1064,7 @@ impl DesktopJamController {
             self.friends.push(friend);
         }
         save_friends(&self.friends);
+        self.send(JamCmd::SyncFriends(self.friends.clone()));
     }
 
     pub fn rename_friend(&mut self, friend_id: &str, name: &str) {
@@ -964,6 +1075,7 @@ impl DesktopJamController {
         if let Some(f) = self.friends.iter_mut().find(|x| x.friend_id == friend_id) {
             f.display_name = clean.chars().take(32).collect();
             save_friends(&self.friends);
+            self.send(JamCmd::SyncFriends(self.friends.clone()));
         }
     }
 
@@ -971,6 +1083,7 @@ impl DesktopJamController {
         if let Some(f) = self.friends.iter_mut().find(|x| x.friend_id == friend_id) {
             f.verified = !f.verified;
             save_friends(&self.friends);
+            self.send(JamCmd::SyncFriends(self.friends.clone()));
         }
     }
 
@@ -978,12 +1091,14 @@ impl DesktopJamController {
         if let Some(f) = self.friends.iter_mut().find(|x| x.friend_id == friend_id) {
             f.blocked = !f.blocked;
             save_friends(&self.friends);
+            self.send(JamCmd::SyncFriends(self.friends.clone()));
         }
     }
 
     pub fn remove_friend(&mut self, friend_id: &str) {
         self.friends.retain(|x| x.friend_id != friend_id);
         save_friends(&self.friends);
+        self.send(JamCmd::SyncFriends(self.friends.clone()));
     }
 }
 
@@ -1064,6 +1179,7 @@ struct WorkerState {
     local_video_path: Option<PathBuf>,
     local_fp: Option<FileFingerprintPayload>,
     remote_host_fp: Option<FileFingerprintPayload>,
+    relay_only: bool,
     host_stream_enabled: bool,
     remote_stream_meta: Option<StreamMetaPayload>,
     stream_temp_path: Option<PathBuf>,
@@ -1080,9 +1196,11 @@ struct WorkerState {
     pending_host_pakes: HashMap<String, (String, Spake2Session)>,
     channel_secrets: HashMap<String, String>,
     expected_noise_friends: HashMap<String, DesktopFriend>,
+    known_friends: HashMap<String, DesktopFriend>,
     guest_pake: Option<Spake2Session>,
     guest_noise: Option<NoiseKkSession>,
     peer_cryptos: HashMap<String, Arc<JamSessionCrypto>>,
+    peer_topics: HashMap<String, String>,
     participants: Vec<JamParticipantView>,
     local_friend_saves: HashSet<String>,
     peer_friend_saves: HashMap<String, FriendSavePayload>,
@@ -1102,11 +1220,16 @@ struct WorkerState {
     follower_scheduled_play_at: Option<Instant>,
     follower_pos_ms: i64,
     follower_drift_ms: i64,
+    last_applied_playing: Option<bool>,
+    last_applied_rate: Option<f32>,
+    local_buffering: bool,
     buffering_peers: HashMap<String, Instant>,
     paused_by_buffering: bool,
     resume_after_buffer: bool,
     seen_chats: HashSet<String>,
     seen_reactions: HashSet<i64>,
+    streaming_guests: HashSet<String>,
+    seen_invite_nonces: HashMap<String, i64>,
     start_epoch: Instant,
 }
 
@@ -1124,6 +1247,7 @@ impl WorkerState {
         }
         let url = format!("{}/auth/v1/signup", self.base_url.trim_end_matches('/'));
         let resp = ureq::post(&url)
+            .timeout(Duration::from_secs(6))
             .set("apikey", &self.anon_key)
             .set("Content-Type", "application/json")
             .send_string("{}")
@@ -1157,6 +1281,7 @@ impl WorkerState {
     fn invoke_fn_raw(&self, fn_name: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
         let url = format!("{}/functions/v1/{fn_name}", self.base_url.trim_end_matches('/'));
         let resp = ureq::post(&url)
+            .timeout(Duration::from_secs(6))
             .set("apikey", &self.anon_key)
             .set("Authorization", &format!("Bearer {}", self.access_token))
             .set("Content-Type", "application/json")
@@ -1235,7 +1360,7 @@ impl WorkerState {
         let txt = val.to_string();
         let mut retries = 0;
         loop {
-            match ws.send(WsMessage::Text(txt.clone().into())) {
+            match ws.send(WsMessage::Text(txt.clone())) {
                 Ok(()) => return Ok(()),
                 Err(tungstenite::Error::Io(ref e)) if e.kind() == std::io::ErrorKind::WouldBlock && retries < 20 => {
                     retries += 1;
@@ -1254,14 +1379,25 @@ impl WorkerState {
                 self.send_encrypted_to(&p, &frame);
             }
             if self.is_host {
-                let np = self.nameplate.clone();
                 let pkt = SignalingPacket {
                     kind: "HOST_BYE".into(),
                     from_uid: self.local_uid.clone(),
                     to_uid: String::new(),
                     data_b64: String::new(),
                 };
-                self.broadcast_sig(&np, &pkt);
+                let topics: Vec<String> = self
+                    .joined_topics
+                    .iter()
+                    .filter_map(|t| t.strip_prefix("realtime:jam:").map(|s| s.to_string()))
+                    .collect();
+                if topics.is_empty() && !self.nameplate.is_empty() {
+                    let np = self.nameplate.clone();
+                    self.broadcast_sig(&np, &pkt);
+                } else {
+                    for np in topics {
+                        self.broadcast_sig(&np, &pkt);
+                    }
+                }
             }
         }
         if let Some(mut ws) = self.ws.take() {
@@ -1273,7 +1409,7 @@ impl WorkerState {
                     "payload": {},
                     "ref": self.ws_ref.to_string()
                 });
-                let _ = ws.send(WsMessage::Text(leave.to_string().into()));
+                let _ = ws.send(WsMessage::Text(leave.to_string()));
             }
             let _ = ws.close(None);
         }
@@ -1292,6 +1428,10 @@ impl WorkerState {
         self.remote_host_fp = None;
         self.remote_stream_meta = None;
         self.stream_file = None;
+        if let Some(p) = self.stream_temp_path.take() {
+            let _ = std::fs::remove_file(p);
+        }
+        self.streaming_guests.clear();
         self.stream_written_bytes = 0;
         self.stream_next_offset = 0;
         self.stream_ready_emitted = false;
@@ -1301,6 +1441,7 @@ impl WorkerState {
         self.guest_pake = None;
         self.guest_noise = None;
         self.peer_cryptos.clear();
+        self.peer_topics.clear();
         self.participants.clear();
         self.local_friend_saves.clear();
         self.peer_friend_saves.clear();
@@ -1309,6 +1450,9 @@ impl WorkerState {
         self.last_known_host_state = None;
         self.scheduled_play_at = None;
         self.follower_scheduled_play_at = None;
+        self.last_applied_playing = None;
+        self.last_applied_rate = None;
+        self.local_buffering = false;
         self.buffering_peers.clear();
         self.paused_by_buffering = false;
         self.resume_after_buffer = false;
@@ -1336,13 +1480,15 @@ impl WorkerState {
             deep_link,
             expires_at: self.expires_at,
             safety_words: self.safety_words.clone(),
-            connection_label: "E2EE XChaCha20-Poly1305 · Realtime Relay".into(),
+            connection_label: if self.relay_only {
+                "E2EE XChaCha20-Poly1305 · Relay Only".into()
+            } else {
+                "E2EE XChaCha20-Poly1305 · Realtime Relay".into()
+            },
             control_mode: self.control_mode,
             waiting_for: self.waiting_for.clone(),
             drift_ms: if self.is_host { 0 } else { self.follower_drift_ms },
-            rtt_ms: if self.is_host {
-                0
-            } else if self.clock_sync.best_rtt_ms == i64::MAX {
+            rtt_ms: if self.is_host || self.clock_sync.best_rtt_ms == i64::MAX {
                 0
             } else {
                 self.clock_sync.best_rtt_ms
@@ -1374,7 +1520,11 @@ impl WorkerState {
             to_uid: peer_id.to_string(),
             data_b64: B64.encode(enc),
         };
-        let np = self.nameplate.clone();
+        let np = self
+            .peer_topics
+            .get(peer_id)
+            .cloned()
+            .unwrap_or_else(|| self.nameplate.clone());
         self.broadcast_sig(&np, &pkt);
     }
 
@@ -1438,6 +1588,13 @@ impl WorkerState {
         if self.is_host && self.host_stream_enabled {
             if let (Some(path), Some(fp)) = (&self.local_video_path, &self.local_fp) {
                 let title = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let bitrate_bps = if fp.duration_ms > 0 && fp.size_bytes > 0 {
+                    (fp.size_bytes * 8 * 1000) / fp.duration_ms
+                } else {
+                    0
+                };
+                let limit_reached = self.streaming_guests.len() >= MAX_STREAM_GUESTS
+                    && !self.streaming_guests.contains(peer_id);
                 let meta = StreamMetaPayload {
                     stream_id: self.nameplate.clone(),
                     file_size_bytes: fp.size_bytes,
@@ -1445,6 +1602,10 @@ impl WorkerState {
                     mime_type: "video/mp4".into(),
                     duration_ms: fp.duration_ms,
                     title_hint: title,
+                    resolution_label: "HD".into(),
+                    bitrate_bps,
+                    poster_webp_b64: String::new(),
+                    stream_limit_reached: limit_reached,
                 };
                 if let Ok(p) = encode_cbor(&meta) {
                     let f = self.make_frame(JamFrameType::STREAM_META, p);
@@ -1453,9 +1614,37 @@ impl WorkerState {
             }
         }
     }
+
+    fn refresh_safety_words(&mut self) {
+        if self.peer_cryptos.is_empty() {
+            self.safety_words.clear();
+        } else if self.peer_cryptos.len() == 1 || self.safety_words.is_empty() {
+            if let Some(c) = self.peer_cryptos.values().next() {
+                self.safety_words = c.safety_words();
+            }
+        }
+    }
+
+    fn emit_apply_playing(&mut self, tx: &Sender<JamEvent>, playing: bool) {
+        if self.last_applied_playing != Some(playing) {
+            self.last_applied_playing = Some(playing);
+            let _ = tx.send(if playing { JamEvent::ApplyPlay } else { JamEvent::ApplyPause });
+        }
+    }
+
+    fn emit_apply_rate(&mut self, tx: &Sender<JamEvent>, rate: f32) {
+        if self.last_applied_rate.is_none_or(|prev| (prev - rate).abs() > 0.003) {
+            self.last_applied_rate = Some(rate);
+            let _ = tx.send(JamEvent::ApplyRate(rate));
+        }
+    }
 }
 
 fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Sender<JamEvent>) {
+    let initial_friends: HashMap<String, DesktopFriend> = load_friends()
+        .into_iter()
+        .map(|f| (f.ed_pub_hex.to_ascii_lowercase(), f))
+        .collect();
     let mut st = WorkerState {
         base_url: supabase_url(),
         anon_key: supabase_anon_key(),
@@ -1477,6 +1666,7 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         local_video_path: None,
         local_fp: None,
         remote_host_fp: None,
+        relay_only: false,
         host_stream_enabled: false,
         remote_stream_meta: None,
         stream_temp_path: None,
@@ -1491,9 +1681,11 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         pending_host_pakes: HashMap::new(),
         channel_secrets: HashMap::new(),
         expected_noise_friends: HashMap::new(),
+        known_friends: initial_friends,
         guest_pake: None,
         guest_noise: None,
         peer_cryptos: HashMap::new(),
+        peer_topics: HashMap::new(),
         participants: Vec::new(),
         local_friend_saves: HashSet::new(),
         peer_friend_saves: HashMap::new(),
@@ -1512,17 +1704,34 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         follower_scheduled_play_at: None,
         follower_pos_ms: 0,
         follower_drift_ms: 0,
+        last_applied_playing: None,
+        last_applied_rate: None,
+        local_buffering: false,
         buffering_peers: HashMap::new(),
         paused_by_buffering: false,
         resume_after_buffer: false,
         seen_chats: HashSet::new(),
         seen_reactions: HashSet::new(),
+        streaming_guests: HashSet::new(),
+        seen_invite_nonces: HashMap::new(),
         start_epoch: Instant::now(),
     };
 
+    let mut startup_mailbox_done = false;
+    let mut last_invite_poll = Instant::now();
     loop {
         while let Ok(cmd) = cmd_rx.try_recv() {
             handle_cmd(&mut st, cmd, &evt_tx);
+        }
+        if !st.base_url.is_empty() && !st.anon_key.is_empty() && !st.active {
+            if !startup_mailbox_done && st.start_epoch.elapsed() >= Duration::from_millis(250) {
+                startup_mailbox_done = true;
+                poll_pending_invites(&mut st, &evt_tx);
+                last_invite_poll = Instant::now();
+            } else if last_invite_poll.elapsed() >= Duration::from_secs(15) {
+                last_invite_poll = Instant::now();
+                poll_pending_invites(&mut st, &evt_tx);
+            }
         }
         pump_ws(&mut st, &evt_tx);
         tick_engine(&mut st, &evt_tx);
@@ -1536,11 +1745,12 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             display_name,
             video_path,
             duration_ms,
-            relay_only: _,
+            relay_only,
             host_stream_enabled,
         } => {
             st.reset_session(false);
             st.is_host = true;
+            st.relay_only = relay_only;
             st.local_name = if display_name.trim().is_empty() { "Host".into() } else { display_name };
             st.local_video_path = video_path.clone();
             st.host_stream_enabled = host_stream_enabled;
@@ -1614,6 +1824,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
+                let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
                 let payload = encode_cbor(&SealedFriendInvitePayload {
                     nameplate: st.nameplate.clone(),
                     host_uid: st.local_uid.clone(),
@@ -1621,6 +1832,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     host_x_pub_hex: st.identity.x_pub_hex.clone(),
                     host_name: st.local_name.clone(),
                     video_title: title,
+                    ts_ms: now_ms,
+                    nonce_hex: generate_nonce_hex(),
                 })?;
                 let friend_x = hex_decode(&friend.x_pub_hex)?;
                 let sealed = seal_invite(kp.ed_priv, friend_x, payload).map_err(|e| format!("{e:?}"))?;
@@ -1655,9 +1868,10 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         JamCmd::JoinCode {
             raw_code,
             display_name,
-            relay_only: _,
+            relay_only,
         } => {
-            let parsed = match normalize_code(raw_code) {
+            let extracted = extract_jam_code_input(&raw_code);
+            let parsed = match normalize_code(extracted) {
                 Ok(p) => p,
                 Err(_) => {
                     st.active = true;
@@ -1668,6 +1882,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             };
             st.reset_session(false);
             st.is_host = false;
+            st.relay_only = relay_only;
             st.local_name = if display_name.trim().is_empty() { "Guest".into() } else { display_name };
             st.nameplate = parsed.nameplate.clone();
             st.secret = parsed.secret.clone();
@@ -1756,16 +1971,12 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             if let Ok(fp) = compute_file_fingerprint(&path, duration_ms) {
                 st.local_video_path = Some(path);
                 st.local_fp = Some(fp.clone());
-                let res = st
-                    .remote_host_fp
-                    .as_ref()
-                    .map(|h| compare_fingerprints(&fp, h))
-                    .unwrap_or(FileMatchResult::MatchExact);
-                let diff = st
-                    .remote_host_fp
-                    .as_ref()
-                    .map(|h| (fp.duration_ms - h.duration_ms).abs())
-                    .unwrap_or(0);
+                st.last_applied_playing = None;
+                st.last_applied_rate = None;
+                let (res, diff) = match st.remote_host_fp.as_ref() {
+                    Some(h) => (compare_fingerprints(&fp, h), (fp.duration_ms - h.duration_ms).abs()),
+                    None => (FileMatchResult::Unset, 0),
+                };
                 st.phase = JamPhaseView::FileCheckReady(res, diff);
                 if let Ok(p) = encode_cbor(&fp) {
                     let f = st.make_frame(JamFrameType::FILE_FP, p);
@@ -1777,7 +1988,27 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         }
         JamCmd::StartModeBStream => {
             let Some(meta) = st.remote_stream_meta.clone() else { return };
-            let temp_path = std::env::temp_dir().join(format!("gx_jam_stream_{}.mp4", meta.stream_id));
+            if meta.stream_limit_reached {
+                st.phase = JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
+                st.emit_snapshot(tx);
+                return;
+            }
+            st.stream_file = None;
+            if let Some(prev) = st.stream_temp_path.take() {
+                let _ = std::fs::remove_file(prev);
+            }
+            let ext = Path::new(&meta.title_hint)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| "mp4".to_string());
+            let clean_id: String = meta
+                .stream_id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            let temp_path = std::env::temp_dir().join(format!("gx_jam_stream_{clean_id}.{ext}"));
             if let Ok(f) = File::create(&temp_path) {
                 st.stream_temp_path = Some(temp_path);
                 st.stream_file = Some(f);
@@ -1790,6 +2021,20 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         }
         JamCmd::EnterPlayer => {
             st.phase = JamPhaseView::InSession;
+            st.last_applied_playing = None;
+            st.last_applied_rate = None;
+            if !st.is_host {
+                if let Some(state) = st.last_known_host_state.clone() {
+                    let expected = DriftController::expected_position_ms(&state, st.clock_sync.local_to_host_ms(st.now_ms()));
+                    if expected > 0 {
+                        let _ = tx.send(JamEvent::ApplySeek(expected));
+                    }
+                    let want_play =
+                        state.playing && state.waiting_for_name.is_none() && st.follower_scheduled_play_at.is_none();
+                    st.emit_apply_playing(tx, want_play);
+                    st.emit_apply_rate(tx, state.rate);
+                }
+            }
             st.emit_snapshot(tx);
         }
         JamCmd::SetControlMode(mode) => {
@@ -1853,7 +2098,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
         }
         JamCmd::LocalBuffering(buf) => {
-            if !st.is_host && st.active {
+            if !st.is_host && st.active && st.local_buffering != buf {
+                st.local_buffering = buf;
                 let ty = if buf { JamFrameType::BUFFERING } else { JamFrameType::READY };
                 let f = st.make_frame(ty, Vec::new());
                 let h = st.host_uid.clone();
@@ -1938,6 +2184,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
             if let Some(peer_req) = st.peer_friend_saves.get(&peer_id).cloned() {
                 if let Some(f) = make_desktop_friend(&peer_req) {
+                    st.known_friends.insert(f.ed_pub_hex.to_ascii_lowercase(), f.clone());
                     let _ = tx.send(JamEvent::FriendSaved(f));
                     update_participant_friend_status(st, &peer_id, FriendSaveStatus::MutualSaved);
                 }
@@ -1946,35 +2193,68 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
             st.emit_snapshot(tx);
         }
-        JamCmd::CheckPendingInvites => {
-            if st.ensure_signed_in().is_ok() {
-                if let Ok(val) = st.invoke_fn_raw("fetch-invite", serde_json::json!({})) {
-                    if let Ok(wrap) = serde_json::from_value::<FetchInviteWrap>(val) {
-                        if let Some(item) = wrap.invite {
-                            if let (Ok(kp), Ok(sealed)) = (st.identity.to_keypair(), B64.decode(&item.ciphertext)) {
-                                if let Ok(opened) = open_invite(kp.x_priv, sealed) {
-                                    if let Ok(payload) = decode_cbor::<SealedFriendInvitePayload>(&opened.payload) {
-                                        let _ = tx.send(JamEvent::PendingInvite(PendingInviteView {
-                                            invite_id: item.invite_id,
-                                            friend_name: payload.host_name,
-                                            nameplate: payload.nameplate,
-                                            host_uid: payload.host_uid,
-                                            host_x_pub_hex: payload.host_x_pub_hex,
-                                            video_title: payload.video_title,
-                                            received_at: Instant::now(),
-                                        }));
-                                    }
-                                }
+        JamCmd::SyncFriends(friends) => {
+            st.known_friends = friends
+                .into_iter()
+                .map(|f| (f.ed_pub_hex.to_ascii_lowercase(), f))
+                .collect();
+            for p in &mut st.participants {
+                if !p.ed_pub_hex.is_empty() {
+                    let key = p.ed_pub_hex.to_ascii_lowercase();
+                    if let Some(f) = st.known_friends.get(&key) {
+                        if !f.blocked {
+                            p.friend_save = FriendSaveStatus::MutualSaved;
+                            if !f.display_name.trim().is_empty() {
+                                p.display_name = f.display_name.clone();
                             }
                         }
+                    } else if p.friend_save == FriendSaveStatus::MutualSaved {
+                        p.friend_save = FriendSaveStatus::None;
                     }
                 }
             }
+            st.emit_snapshot(tx);
+        }
+        JamCmd::CheckPendingInvites => {
+            poll_pending_invites(st, tx);
         }
         JamCmd::Leave => {
             st.reset_session(true);
             st.emit_snapshot(tx);
         }
+    }
+}
+
+fn poll_pending_invites(st: &mut WorkerState, tx: &Sender<JamEvent>) {
+    if st.ensure_signed_in().is_err() {
+        return;
+    }
+    let Ok(val) = st.invoke_fn_raw("fetch-invite", serde_json::json!({})) else { return };
+    let Ok(wrap) = serde_json::from_value::<FetchInviteWrap>(val) else { return };
+    let Some(item) = wrap.invite else { return };
+    let (Ok(kp), Ok(sealed)) = (st.identity.to_keypair(), B64.decode(&item.ciphertext)) else { return };
+    let Ok(opened) = open_invite(kp.x_priv, sealed) else { return };
+    let Ok(payload) = decode_cbor::<SealedFriendInvitePayload>(&opened.payload) else { return };
+    let auth_ed_hex: String = opened.inviter_ed_pub.iter().map(|b| format!("{b:02x}")).collect();
+    let known = st.known_friends.get(&auth_ed_hex);
+    if known.is_some_and(|f| f.blocked) {
+        return;
+    }
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    if validate_sealed_friend_invite(&payload, &auth_ed_hex, &mut st.seen_invite_nonces, now_ms) {
+        let friend_name = known
+            .map(|f| f.display_name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(payload.host_name);
+        let _ = tx.send(JamEvent::PendingInvite(PendingInviteView {
+            invite_id: item.invite_id,
+            friend_name,
+            nameplate: payload.nameplate,
+            host_uid: payload.host_uid,
+            host_x_pub_hex: payload.host_x_pub_hex,
+            video_title: payload.video_title,
+            received_at: Instant::now(),
+        }));
     }
 }
 
@@ -2110,14 +2390,14 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 let Ok(mac) = B64.decode(&pkt.data_b64) else { return };
                 match pake.verify_peer_confirmation(mac) {
                     Ok(crypto) => {
-                        if st.safety_words.is_empty() {
-                            st.safety_words = crypto.safety_words();
-                        }
                         st.peer_cryptos.insert(pkt.from_uid.clone(), crypto);
+                        st.peer_topics.insert(pkt.from_uid.clone(), np.to_string());
+                        st.refresh_safety_words();
                         st.send_hello_and_fp(&pkt.from_uid);
                         st.emit_snapshot(tx);
                     }
                     Err(_) => {
+                        let _ = st.invoke_fn_raw("report-failure", serde_json::json!({ "nameplate": np }));
                         let _ = tx.send(JamEvent::Toast("Someone tried a wrong Jam code".into()));
                     }
                 }
@@ -2136,10 +2416,9 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 }
                 let Ok(msg2) = noise.write_handshake_message() else { return };
                 let Ok(crypto) = noise.finish() else { return };
-                if st.safety_words.is_empty() {
-                    st.safety_words = crypto.safety_words();
-                }
                 st.peer_cryptos.insert(pkt.from_uid.clone(), crypto);
+                st.peer_topics.insert(pkt.from_uid.clone(), np.to_string());
+                st.refresh_safety_words();
                 st.broadcast_sig(
                     np,
                     &SignalingPacket {
@@ -2188,9 +2467,10 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 let Ok(mac) = B64.decode(&pkt.data_b64) else { return };
                 match pake.verify_peer_confirmation(mac) {
                     Ok(crypto) => {
-                        st.safety_words = crypto.safety_words();
                         let h = st.host_uid.clone();
                         st.peer_cryptos.insert(h.clone(), crypto);
+                        st.peer_topics.insert(h.clone(), np.to_string());
+                        st.refresh_safety_words();
                         st.phase = JamPhaseView::NeedsVideo;
                         st.send_hello_and_fp(&h);
                         st.emit_snapshot(tx);
@@ -2213,9 +2493,10 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                     return;
                 }
                 if let Ok(crypto) = noise.finish() {
-                    st.safety_words = crypto.safety_words();
                     let h = st.host_uid.clone();
                     st.peer_cryptos.insert(h.clone(), crypto);
+                    st.peer_topics.insert(h.clone(), np.to_string());
+                    st.refresh_safety_words();
                     st.phase = JamPhaseView::NeedsVideo;
                     st.send_hello_and_fp(&h);
                     st.emit_snapshot(tx);
@@ -2243,20 +2524,39 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
     match frame.frame_type {
         JamFrameType::HELLO => {
             if let Ok(hello) = decode_cbor::<HelloPayload>(&frame.payload) {
+                let ed_key = hello.ed_pub_hex.to_ascii_lowercase();
+                let known = st.known_friends.get(&ed_key).filter(|f| !f.blocked).cloned();
+                let resolved_name = known
+                    .as_ref()
+                    .map(|f| f.display_name.clone())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or(hello.display_name);
+                let resolved_friend_save = if known.is_some() {
+                    FriendSaveStatus::MutualSaved
+                } else if st.peer_friend_saves.contains_key(peer_id) {
+                    FriendSaveStatus::PeerRequested
+                } else if st.local_friend_saves.contains(peer_id) {
+                    FriendSaveStatus::LocalRequested
+                } else {
+                    FriendSaveStatus::None
+                };
                 if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
-                    p.display_name = hello.display_name;
+                    p.display_name = resolved_name;
                     p.ed_pub_hex = hello.ed_pub_hex;
                     p.x_pub_hex = hello.x_pub_hex;
+                    if p.friend_save == FriendSaveStatus::None || resolved_friend_save == FriendSaveStatus::MutualSaved {
+                        p.friend_save = resolved_friend_save;
+                    }
                 } else if !st.is_host || st.participants.len() < MAX_PARTICIPANTS {
                     st.participants.push(JamParticipantView {
                         id: peer_id.to_string(),
-                        display_name: hello.display_name,
+                        display_name: resolved_name,
                         is_host: !st.is_host,
                         file_matched: false,
                         is_buffering: false,
                         ed_pub_hex: hello.ed_pub_hex,
                         x_pub_hex: hello.x_pub_hex,
-                        friend_save: FriendSaveStatus::None,
+                        friend_save: resolved_friend_save,
                     });
                     if st.is_host && !st.control_manually_set && st.participants.len() >= 3 {
                         st.control_mode = JamControlMode::HOST_ONLY;
@@ -2275,7 +2575,7 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                     if let Some(local) = &st.local_fp {
                         let res = compare_fingerprints(local, &fp);
                         let diff = (local.duration_ms - fp.duration_ms).abs();
-                        if matches!(st.phase, JamPhaseView::FileCheckReady(_, _)) {
+                        if matches!(st.phase, JamPhaseView::FileCheckReady(_, _) | JamPhaseView::NeedsVideo) {
                             st.phase = JamPhaseView::FileCheckReady(res, diff);
                         }
                     }
@@ -2347,22 +2647,24 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                         let _ = tx.send(JamEvent::ApplySeek(state.position_ms));
                         if delta > 0 {
                             st.follower_scheduled_play_at = Some(Instant::now() + Duration::from_millis(delta as u64));
-                            let _ = tx.send(JamEvent::ApplyPause);
+                            st.emit_apply_playing(tx, false);
                         } else {
                             st.follower_scheduled_play_at = None;
-                            let _ = tx.send(JamEvent::ApplyPlay);
+                            st.emit_apply_playing(tx, true);
                         }
                     }
                 } else if !state.playing || state.waiting_for_name.is_some() {
                     st.follower_scheduled_play_at = None;
-                    let _ = tx.send(JamEvent::ApplyPause);
+                    st.emit_apply_playing(tx, false);
                     let expected = DriftController::expected_position_ms(&state, st.clock_sync.local_to_host_ms(st.now_ms()));
                     if (st.follower_pos_ms - expected).abs() > 150 {
                         let _ = tx.send(JamEvent::ApplySeek(expected));
                     }
-                } else if !st.clock_sync.is_synced {
-                    let _ = tx.send(JamEvent::ApplyRate(state.rate));
-                    let _ = tx.send(JamEvent::ApplyPlay);
+                } else {
+                    if !st.clock_sync.is_synced {
+                        st.emit_apply_rate(tx, state.rate);
+                    }
+                    st.emit_apply_playing(tx, true);
                 }
                 st.last_known_host_state = Some(state);
                 st.emit_snapshot(tx);
@@ -2487,11 +2789,32 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
         }
         JamFrameType::STREAM_REQ if st.is_host && st.host_stream_enabled => {
             if let Ok(req) = decode_cbor::<StreamChunkReqPayload>(&frame.payload) {
+                if req.stream_id != st.nameplate || req.offset_bytes < 0 || req.length_bytes <= 0 {
+                    return;
+                }
+                if !st.streaming_guests.contains(peer_id) {
+                    if st.streaming_guests.len() >= MAX_STREAM_GUESTS {
+                        if let Ok(p) = encode_cbor(&StreamReadyPayload {
+                            stream_id: req.stream_id,
+                            buffered_bytes: 0,
+                            buffered_ms: 0,
+                            ready: false,
+                        }) {
+                            let f = st.make_frame(JamFrameType::STREAM_READY, p);
+                            st.send_encrypted_to(peer_id, &f);
+                        }
+                        return;
+                    }
+                    st.streaming_guests.insert(peer_id.to_string());
+                }
                 if let Some(path) = &st.local_video_path {
                     if let Ok(mut file) = File::open(path) {
                         let total_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-                        let off = req.offset_bytes.max(0) as u64;
-                        let req_len = (req.length_bytes.max(1) as usize).min(STREAM_CHUNK_BYTES);
+                        let off = req.offset_bytes as u64;
+                        if off >= total_len {
+                            return;
+                        }
+                        let req_len = (req.length_bytes as usize).min(STREAM_CHUNK_BYTES);
                         if file.seek(SeekFrom::Start(off)).is_ok() {
                             let mut buf = vec![0u8; req_len];
                             let n = file.read(&mut buf).unwrap_or(0);
@@ -2511,31 +2834,54 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 }
             }
         }
+        JamFrameType::STREAM_READY => {
+            if !st.is_host {
+                if let Ok(ready) = decode_cbor::<StreamReadyPayload>(&frame.payload) {
+                    if !ready.ready && st.stream_temp_path.is_some() {
+                        st.reset_session(false);
+                        st.phase = JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
+                        st.emit_snapshot(tx);
+                    }
+                }
+            }
+        }
         JamFrameType::STREAM_DATA if !st.is_host => {
             if let Ok(chunk) = decode_cbor::<StreamChunkDataPayload>(&frame.payload) {
                 if let Some(file) = st.stream_file.as_mut() {
                     if file.seek(SeekFrom::Start(chunk.offset_bytes.max(0) as u64)).is_ok() {
                         let _ = file.write_all(&chunk.data);
+                        let _ = file.flush();
                         st.stream_written_bytes = st.stream_written_bytes.max(chunk.offset_bytes.max(0) as u64 + chunk.data.len() as u64);
                         st.stream_next_offset = st.stream_written_bytes;
                     }
                 }
-                if !st.stream_ready_emitted && (chunk.eof || st.stream_written_bytes >= 512 * 1024) {
-                    st.stream_ready_emitted = true;
-                    if let Some(p) = &st.stream_temp_path {
-                        let title = st
-                            .remote_stream_meta
-                            .as_ref()
-                            .map(|m| m.title_hint.clone())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| "Host Stream (Mode B)".into());
-                        let _ = tx.send(JamEvent::ModeBStreamReady(p.clone(), title));
-                    }
-                }
-                if !chunk.eof {
-                    request_next_stream_chunk(st, &chunk.stream_id);
-                } else {
+                if chunk.eof {
+                    // Close the temp file handle before notifying the player so ffprobe/ffmpeg sees the complete container.
                     st.stream_file = None;
+                    if !st.stream_ready_emitted {
+                        st.stream_ready_emitted = true;
+                        if let Ok(p) = encode_cbor(&StreamReadyPayload {
+                            stream_id: chunk.stream_id.clone(),
+                            buffered_bytes: st.stream_written_bytes as i64,
+                            buffered_ms: 10_000,
+                            ready: true,
+                        }) {
+                            let f = st.make_frame(JamFrameType::STREAM_READY, p);
+                            let host = st.host_uid.clone();
+                            st.send_encrypted_to(&host, &f);
+                        }
+                        if let Some(p) = &st.stream_temp_path {
+                            let title = st
+                                .remote_stream_meta
+                                .as_ref()
+                                .map(|m| m.title_hint.clone())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| "Host Stream (Mode B)".into());
+                            let _ = tx.send(JamEvent::ModeBStreamReady(p.clone(), title));
+                        }
+                    }
+                } else {
+                    request_next_stream_chunk(st, &chunk.stream_id);
                 }
                 st.emit_snapshot(tx);
             }
@@ -2547,8 +2893,10 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 st.emit_snapshot(tx);
             } else {
                 st.peer_cryptos.remove(peer_id);
+                st.streaming_guests.remove(peer_id);
                 st.participants.retain(|p| p.id != peer_id);
                 st.buffering_peers.remove(peer_id);
+                st.refresh_safety_words();
                 st.broadcast_host_state(None, st.host_pos_ms, st.host_playing);
                 st.emit_snapshot(tx);
             }
@@ -2622,7 +2970,7 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
         if let Some(at) = st.follower_scheduled_play_at {
             if Instant::now() >= at {
                 st.follower_scheduled_play_at = None;
-                let _ = tx.send(JamEvent::ApplyPlay);
+                st.emit_apply_playing(tx, true);
             }
         }
         if let Some(state) = st.last_known_host_state.clone() {
@@ -2631,16 +2979,16 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
                 match st.drift_ctrl.evaluate(&state, host_now, st.follower_pos_ms) {
                     DriftCorrection::None { drift_ms, nominal_rate } => {
                         st.follower_drift_ms = drift_ms;
-                        let _ = tx.send(JamEvent::ApplyRate(nominal_rate));
+                        st.emit_apply_rate(tx, nominal_rate);
                     }
                     DriftCorrection::RateNudge { drift_ms, target_rate } => {
                         st.follower_drift_ms = drift_ms;
-                        let _ = tx.send(JamEvent::ApplyRate(target_rate));
+                        st.emit_apply_rate(tx, target_rate);
                     }
                     DriftCorrection::HardSeek { drift_ms, target_pos_ms, nominal_rate } => {
                         st.follower_drift_ms = drift_ms;
                         let _ = tx.send(JamEvent::ApplySeek(target_pos_ms));
-                        let _ = tx.send(JamEvent::ApplyRate(nominal_rate));
+                        st.emit_apply_rate(tx, nominal_rate);
                     }
                 }
             }
@@ -2722,17 +3070,643 @@ mod tests {
 
     #[test]
     fn desktop_fingerprint_and_log_redaction() {
+        let payload = b"hello-gx-jam-desktop";
         let tmp = std::env::temp_dir().join("gx_jam_fp_unit_test.bin");
-        std::fs::write(&tmp, b"hello-gx-jam-desktop").unwrap();
+        std::fs::write(&tmp, payload).unwrap();
         let fp1 = compute_file_fingerprint(&tmp, 120_000).unwrap();
         let fp2 = compute_file_fingerprint(&tmp, 120_000).unwrap();
         let _ = std::fs::remove_file(&tmp);
 
-        assert_eq!(fp1.sha256_hex.len(), 64);
+        let mut expected_hasher = Sha256::new();
+        expected_hasher.update((payload.len() as u64).to_be_bytes());
+        expected_hasher.update(payload);
+        let expected_hex = hex_encode(&expected_hasher.finalize());
+        assert_eq!(fp1.sha256_hex, expected_hex);
+        assert_eq!(fp1.size_bytes, payload.len() as i64);
         assert_eq!(compare_fingerprints(&fp1, &fp2), FileMatchResult::MatchExact);
 
         let redacted = sanitize_log("SDP candidate a=fingerprint secret=ABC");
         assert!(!redacted.contains("ABC"));
         assert!(!redacted.contains("SDP"));
+    }
+
+    fn make_test_worker(is_host: bool) -> WorkerState {
+        WorkerState {
+            base_url: String::new(),
+            anon_key: String::new(),
+            identity: StoredIdentity {
+                ed_pub_hex: "aa".repeat(32),
+                ed_priv_hex: "bb".repeat(32),
+                x_pub_hex: "cc".repeat(32),
+                x_priv_hex: "dd".repeat(32),
+            },
+            access_token: String::new(),
+            local_uid: if is_host { "host-1".into() } else { "guest-1".into() },
+            active: true,
+            is_host,
+            phase: if is_host { JamPhaseView::HostingLobby } else { JamPhaseView::NeedsVideo },
+            local_name: "Tester".into(),
+            nameplate: "1234".into(),
+            secret: "ABCD1234".into(),
+            host_uid: "host-1".into(),
+            expires_at: None,
+            safety_words: Vec::new(),
+            control_mode: JamControlMode::EVERYONE,
+            control_manually_set: false,
+            waiting_for: None,
+            local_video_path: None,
+            local_fp: None,
+            remote_host_fp: None,
+            relay_only: false,
+            host_stream_enabled: false,
+            remote_stream_meta: None,
+            stream_temp_path: None,
+            stream_file: None,
+            stream_written_bytes: 0,
+            stream_next_offset: 0,
+            stream_ready_emitted: false,
+            ws: None,
+            ws_ref: 0,
+            last_ws_hb: Instant::now(),
+            joined_topics: Vec::new(),
+            pending_host_pakes: HashMap::new(),
+            channel_secrets: HashMap::new(),
+            expected_noise_friends: HashMap::new(),
+            known_friends: HashMap::new(),
+            guest_pake: None,
+            guest_noise: None,
+            peer_cryptos: HashMap::new(),
+            peer_topics: HashMap::new(),
+            participants: Vec::new(),
+            local_friend_saves: HashSet::new(),
+            peer_friend_saves: HashMap::new(),
+            clock_sync: ClockSync::default(),
+            drift_ctrl: DriftController::default(),
+            last_known_host_state: None,
+            host_playing: false,
+            host_pos_ms: 0,
+            host_rate: 1.0,
+            state_seq: 0,
+            out_seq: 0,
+            last_heartbeat: Instant::now(),
+            last_ping_tick: Instant::now(),
+            scheduled_play_at: None,
+            scheduled_play_pos: 0,
+            follower_scheduled_play_at: None,
+            follower_pos_ms: 0,
+            follower_drift_ms: 0,
+            last_applied_playing: None,
+            last_applied_rate: None,
+            local_buffering: false,
+            buffering_peers: HashMap::new(),
+            paused_by_buffering: false,
+            resume_after_buffer: false,
+            seen_chats: HashSet::new(),
+            seen_reactions: HashSet::new(),
+            streaming_guests: HashSet::new(),
+            seen_invite_nonces: HashMap::new(),
+            start_epoch: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn guest_select_video_stays_unset_until_host_fp_arrives() {
+        let tmp = std::env::temp_dir().join("gx_jam_guest_pending_fp.bin");
+        std::fs::write(&tmp, b"guest-video-bytes").unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut st = make_test_worker(false);
+
+        handle_cmd(
+            &mut st,
+            JamCmd::SelectGuestVideo {
+                path: tmp.clone(),
+                duration_ms: 10_000,
+            },
+            &tx,
+        );
+        let _ = std::fs::remove_file(&tmp);
+
+        assert!(matches!(st.phase, JamPhaseView::FileCheckReady(FileMatchResult::Unset, 0)));
+        assert!(st.local_fp.is_some());
+
+        let mismatch_fp = FileFingerprintPayload {
+            sha256_hex: "00".repeat(32),
+            size_bytes: 999,
+            duration_ms: 90_000,
+        };
+        let frame = JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::FILE_FP,
+            sent_at: 100,
+            payload: encode_cbor(&mismatch_fp).unwrap(),
+        };
+        handle_decrypted_frame(&mut st, "host-1", &encode_cbor(&frame).unwrap(), &tx);
+        assert!(matches!(
+            st.phase,
+            JamPhaseView::FileCheckReady(FileMatchResult::MismatchBlocked, 80_000)
+        ));
+
+        let exact_fp = st.local_fp.clone().unwrap();
+        let frame_ok = JamFrame {
+            v: 1,
+            seq: 2,
+            frame_type: JamFrameType::FILE_FP,
+            sent_at: 101,
+            payload: encode_cbor(&exact_fp).unwrap(),
+        };
+        handle_decrypted_frame(&mut st, "host-1", &encode_cbor(&frame_ok).unwrap(), &tx);
+        assert!(matches!(
+            st.phase,
+            JamPhaseView::FileCheckReady(FileMatchResult::MatchExact, 0)
+        ));
+    }
+
+    #[test]
+    fn host_safety_words_update_across_sequential_peers_and_bye() {
+        let derive_pair = |np: &str, sec: &str| {
+            let h = Spake2Session::new(np.into(), sec.into(), JamRole::Host).unwrap();
+            let g = Spake2Session::new(np.into(), sec.into(), JamRole::Guest).unwrap();
+            let h_msg = h.outbound_message().unwrap();
+            let g_msg = g.outbound_message().unwrap();
+            let h_mac = h.process_peer_message(g_msg).unwrap();
+            let g_mac = g.process_peer_message(h_msg).unwrap();
+            (h.verify_peer_confirmation(g_mac).unwrap(), g.verify_peer_confirmation(h_mac).unwrap())
+        };
+
+        let (c1, _) = derive_pair("1111", "AAAA2222");
+        let (c2, _) = derive_pair("2222", "BBBB3333");
+        let w1 = c1.safety_words();
+        let w2 = c2.safety_words();
+        assert_ne!(w1, w2);
+
+        let (tx, _rx) = mpsc::channel();
+        let mut host = make_test_worker(true);
+        host.peer_cryptos.insert("guest-1".into(), c1);
+        host.refresh_safety_words();
+        assert_eq!(host.safety_words, w1);
+
+        let bye = JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::BYE,
+            sent_at: 10,
+            payload: Vec::new(),
+        };
+        handle_decrypted_frame(&mut host, "guest-1", &encode_cbor(&bye).unwrap(), &tx);
+        assert!(host.safety_words.is_empty());
+
+        host.peer_cryptos.insert("guest-2".into(), c2);
+        host.refresh_safety_words();
+        assert_eq!(host.safety_words, w2);
+    }
+
+    #[test]
+    fn follower_deduplicates_apply_rate_and_pause_events() {
+        let (tx, rx) = mpsc::channel();
+        let mut st = make_test_worker(false);
+        let h = Spake2Session::new("1234".into(), "ABCD1234".into(), JamRole::Host).unwrap();
+        let g = Spake2Session::new("1234".into(), "ABCD1234".into(), JamRole::Guest).unwrap();
+        let h_msg = h.outbound_message().unwrap();
+        let g_msg = g.outbound_message().unwrap();
+        let h_mac = h.process_peer_message(g_msg).unwrap();
+        let _ = g.process_peer_message(h_msg).unwrap();
+        let crypto = g.verify_peer_confirmation(h_mac).unwrap();
+        st.peer_cryptos.insert("host-1".into(), crypto);
+        st.clock_sync.is_synced = true;
+        st.follower_pos_ms = 5_000;
+
+        let state = RoomStatePayload {
+            playing: false,
+            position_ms: 5_000,
+            rate: 1.0,
+            host_time_ms: st.now_ms(),
+            scheduled_start_host_ms: None,
+            control_mode: JamControlMode::EVERYONE,
+            waiting_for_name: None,
+            state_seq: 1,
+            participants: Vec::new(),
+        };
+        for seq in 1..=3 {
+            let mut s = state.clone();
+            s.state_seq = seq;
+            let frame = JamFrame {
+                v: 1,
+                seq,
+                frame_type: JamFrameType::STATE,
+                sent_at: 100 + seq,
+                payload: encode_cbor(&s).unwrap(),
+            };
+            handle_decrypted_frame(&mut st, "host-1", &encode_cbor(&frame).unwrap(), &tx);
+        }
+
+        for _ in 0..5 {
+            tick_engine(&mut st, &tx);
+        }
+
+        let evs: Vec<JamEvent> = rx.try_iter().collect();
+        let pause_count = evs.iter().filter(|e| matches!(e, JamEvent::ApplyPause)).count();
+        let rate_count = evs.iter().filter(|e| matches!(e, JamEvent::ApplyRate(_))).count();
+        assert_eq!(pause_count, 1, "Expected deduplicated ApplyPause, got {pause_count}");
+        assert_eq!(rate_count, 1, "Expected deduplicated ApplyRate, got {rate_count}");
+    }
+
+    #[test]
+    fn decodes_kotlin_cbor_signed_byte_array_and_omitted_defaults() {
+        // Real captured CBOR frame emitted by Android kotlinx.serialization.cbor
+        // (omits default `v=1` and encodes `payload` as indefinite array of signed `i8` bytes).
+        let hex = "bf6373657119023e64747970656553544154456673656e7441741a03e24576677061796c6f61649f384018671870186c186118791869186e18672b186a1870186f1873186918741869186f186e184d1873001864187218611874186525183f387f0000186a1868186f1873187418541869186d1865184d1873181a03381d18451876186818731874186118741865185318651871181902183e186c187018611872187418691863186918701861186e18741873386038401862186918641878182418621839183118631836186518351836182d1835183518651864182d1834183018311861182d1838183618621834182d183118371839186118631865183218611832186218391838186b1864186918731870186c18611879184e1861186d186518641848186f187318741866186918731848186f187318742a186b18661869186c1865184d1861187418631868186518642a202020ffff";
+        let raw = hex_decode(hex).unwrap();
+        let frame: JamFrame = decode_cbor(&raw).unwrap();
+        assert_eq!(frame.v, 1);
+        assert_eq!(frame.frame_type, JamFrameType::STATE);
+        let state: RoomStatePayload = decode_cbor(&frame.payload).unwrap();
+        assert_eq!(state.participants.len(), 1);
+        assert_eq!(state.participants[0].display_name, "Host");
+        assert!(state.participants[0].is_host);
+    }
+
+    #[test]
+    #[ignore = "Requires live Supabase credentials and internet access"]
+    fn live_supabase_two_desktop_e2ee_roundtrip() {
+        assert!(DesktopJamController::is_configured(), "Supabase URL/anonKey must be configured");
+        let tmp = std::env::temp_dir().join("gx_jam_live_roundtrip.bin");
+        std::fs::write(&tmp, vec![0x5Au8; 64 * 1024]).unwrap();
+
+        let mut host = DesktopJamController::new();
+        let mut guest = DesktopJamController::new();
+
+        host.send(JamCmd::StartHost {
+            display_name: "WinHost".into(),
+            video_path: Some(tmp.clone()),
+            duration_ms: 15_000,
+            relay_only: false,
+            host_stream_enabled: true,
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut code = String::new();
+        while Instant::now() < deadline {
+            host.poll_events();
+            if matches!(host.snap.phase, JamPhaseView::HostingLobby) && !host.snap.formatted_code.is_empty() {
+                code = host.snap.formatted_code.clone();
+                break;
+            }
+            if let JamPhaseView::Error(e) = &host.snap.phase {
+                panic!("Host failed: {e}");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!code.is_empty(), "Host did not receive invite code from Supabase");
+
+        guest.send(JamCmd::JoinCode {
+            raw_code: code.clone(),
+            display_name: "WinGuest".into(),
+            relay_only: false,
+        });
+
+        let mut connected = false;
+        let join_deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < join_deadline {
+            host.poll_events();
+            guest.poll_events();
+            if let JamPhaseView::Error(e) = &guest.snap.phase {
+                panic!("Guest failed: {e}");
+            }
+            if matches!(
+                guest.snap.phase,
+                JamPhaseView::NeedsVideo | JamPhaseView::FileCheckReady(_, _) | JamPhaseView::InSession
+            ) && !guest.snap.safety_words.is_empty()
+                && !host.snap.safety_words.is_empty()
+            {
+                connected = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(connected, "Guest failed SPAKE2/E2EE handshake: {:?}", guest.snap.phase);
+        assert_eq!(host.snap.safety_words, guest.snap.safety_words);
+
+        guest.send(JamCmd::SelectGuestVideo {
+            path: tmp.clone(),
+            duration_ms: 15_000,
+        });
+        host.send(JamCmd::EnterPlayer);
+        guest.send(JamCmd::EnterPlayer);
+        guest.send(JamCmd::SendChat("Hello over E2EE!".into()));
+
+        let mut got_chat = false;
+        let chat_deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < chat_deadline {
+            host.poll_events();
+            guest.poll_events();
+            if host.chat.iter().any(|c| c.text == "Hello over E2EE!") {
+                got_chat = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(got_chat, "Host did not receive encrypted CBOR chat from guest");
+
+        host.send(JamCmd::Leave);
+        guest.send(JamCmd::Leave);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    #[ignore = "Requires live room code in GX_LIVE_JAM_CODE"]
+    fn live_supabase_join_external_code() {
+        let code = std::env::var("GX_LIVE_JAM_CODE").expect("GX_LIVE_JAM_CODE env var required");
+        assert!(DesktopJamController::is_configured(), "Supabase URL/anonKey must be configured");
+        let mut guest = DesktopJamController::new();
+        guest.send(JamCmd::JoinCode {
+            raw_code: code,
+            display_name: "WinDesktop".into(),
+            relay_only: false,
+        });
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let mut joined = false;
+        while Instant::now() < deadline {
+            guest.poll_events();
+            if let JamPhaseView::Error(e) = &guest.snap.phase {
+                panic!("External join failed: {e}");
+            }
+            if !guest.snap.safety_words.is_empty()
+                && matches!(
+                    guest.snap.phase,
+                    JamPhaseView::NeedsVideo | JamPhaseView::FileCheckReady(_, _) | JamPhaseView::InSession
+                )
+                && !guest.snap.participants.is_empty()
+            {
+                joined = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(joined, "Timed out waiting for SPAKE2/E2EE handshake with external host: {:?}", guest.snap.phase);
+        guest.send(JamCmd::SendChat("WinDesktop joined Android Jam!".into()));
+        thread::sleep(Duration::from_millis(800));
+        guest.poll_events();
+        guest.send(JamCmd::Leave);
+        thread::sleep(Duration::from_millis(300));
+    }
+
+    #[test]
+    fn stream_meta_ready_subtitle_cbor_roundtrip() {
+        let meta = StreamMetaPayload {
+            stream_id: "4821".into(),
+            file_size_bytes: 1_800_000_000,
+            chunk_size_bytes: 65_536,
+            mime_type: "video/mp4".into(),
+            duration_ms: 5_400_000,
+            title_hint: "Movie.mp4".into(),
+            resolution_label: "1080p".into(),
+            bitrate_bps: 2_500_000,
+            poster_webp_b64: String::new(),
+            stream_limit_reached: true,
+        };
+        let meta_dec: StreamMetaPayload = decode_cbor(&encode_cbor(&meta).unwrap()).unwrap();
+        assert_eq!(meta_dec.resolution_label, "1080p");
+        assert!(meta_dec.stream_limit_reached);
+
+        let ready = StreamReadyPayload {
+            stream_id: "4821".into(),
+            buffered_bytes: 2_097_152,
+            buffered_ms: 10_000,
+            ready: true,
+        };
+        let frame = JamFrame {
+            v: 1,
+            seq: 9,
+            frame_type: JamFrameType::STREAM_READY,
+            sent_at: 1234,
+            payload: encode_cbor(&ready).unwrap(),
+        };
+        let frame_dec: JamFrame = decode_cbor(&encode_cbor(&frame).unwrap()).unwrap();
+        assert_eq!(frame_dec.frame_type, JamFrameType::STREAM_READY);
+        let ready_dec: StreamReadyPayload = decode_cbor(&frame_dec.payload).unwrap();
+        assert!(ready_dec.ready);
+
+        let sub = SubtitleSharePayload {
+            file_name: "en.srt".into(),
+            content: "1\n00:00:01,000 --> 00:00:03,000\nHello".into(),
+        };
+        let sub_frame = JamFrame {
+            v: 1,
+            seq: 10,
+            frame_type: JamFrameType::SUBTITLE_SHARE,
+            sent_at: 1235,
+            payload: encode_cbor(&sub).unwrap(),
+        };
+        let sub_dec: SubtitleSharePayload =
+            decode_cbor(&decode_cbor::<JamFrame>(&encode_cbor(&sub_frame).unwrap()).unwrap().payload).unwrap();
+        assert_eq!(sub_dec.file_name, "en.srt");
+    }
+
+    #[test]
+    fn sealed_invite_freshness_and_replay_validation() {
+        let mut seen = HashMap::new();
+        let now = 1_750_000_000_000i64;
+        let ed_hex = "aa".repeat(32);
+        let fresh = SealedFriendInvitePayload {
+            nameplate: "9921".into(),
+            host_uid: "host-1".into(),
+            host_ed_pub_hex: ed_hex.clone(),
+            host_x_pub_hex: "bb".repeat(32),
+            host_name: "Ravi".into(),
+            video_title: "Film.mkv".into(),
+            ts_ms: now - 30_000,
+            nonce_hex: generate_nonce_hex(),
+        };
+        let rt: SealedFriendInvitePayload = decode_cbor(&encode_cbor(&fresh).unwrap()).unwrap();
+        assert!(validate_sealed_friend_invite(&rt, &ed_hex, &mut seen, now));
+        // Replayed nonce rejected
+        assert!(!validate_sealed_friend_invite(&rt, &ed_hex, &mut seen, now + 1_000));
+        // Stale invite rejected
+        let mut stale = fresh.clone();
+        stale.ts_ms = now - MAX_INVITE_AGE_MS - 1_000;
+        stale.nonce_hex = generate_nonce_hex();
+        assert!(!validate_sealed_friend_invite(&stale, &ed_hex, &mut seen, now));
+        // Wrong Ed25519 key rejected
+        let mut spoofed = fresh;
+        spoofed.nonce_hex = generate_nonce_hex();
+        assert!(!validate_sealed_friend_invite(&spoofed, &"cc".repeat(32), &mut seen, now));
+    }
+
+    #[test]
+    fn extracts_code_from_deep_link_and_share_text() {
+        assert_eq!(extract_jam_code_input("6286-RZRA-1KNK"), "6286RZRA1KNK");
+        assert_eq!(extract_jam_code_input("gxplayer://jam#6286-RZRA-1KNK"), "6286RZRA1KNK");
+        assert_eq!(
+            extract_jam_code_input("Join my GX Jam: 6286 · RZRA · 1KNK\ngxplayer://jam#6286-RZRA-1KNK"),
+            "6286RZRA1KNK"
+        );
+        let parsed = normalize_code(extract_jam_code_input("gxplayer://jam#6286-rzra-1knk")).unwrap();
+        assert_eq!(parsed.nameplate, "6286");
+        assert_eq!(parsed.secret, "RZRA1KNK");
+    }
+
+    #[test]
+    fn mode_b_stream_chunk_transfer_and_guest_limit() {
+        let mut host = make_test_worker(true);
+        host.host_stream_enabled = true;
+        host.nameplate = "7744".into();
+        let src = std::env::temp_dir().join("gx_jam_mode_b_src_test.mkv");
+        let payload = vec![0xABu8; STREAM_CHUNK_BYTES + 1234];
+        std::fs::write(&src, &payload).unwrap();
+        host.local_video_path = Some(src.clone());
+
+        let (tx, rx) = mpsc::channel();
+        // Enforce MAX_STREAM_GUESTS = 4
+        for i in 1..=MAX_STREAM_GUESTS {
+            let gid = format!("g-{i}");
+            let req = encode_cbor(&StreamChunkReqPayload {
+                stream_id: "7744".into(),
+                offset_bytes: 0,
+                length_bytes: 64,
+            })
+            .unwrap();
+            let f = JamFrame {
+                v: 1,
+                seq: i as i64,
+                frame_type: JamFrameType::STREAM_REQ,
+                sent_at: 100,
+                payload: req,
+            };
+            handle_decrypted_frame(&mut host, &gid, &encode_cbor(&f).unwrap(), &tx);
+            assert!(host.streaming_guests.contains(&gid));
+        }
+        assert_eq!(host.streaming_guests.len(), MAX_STREAM_GUESTS);
+
+        // 5th guest must not be admitted
+        let req5 = encode_cbor(&StreamChunkReqPayload {
+            stream_id: "7744".into(),
+            offset_bytes: 0,
+            length_bytes: 64,
+        })
+        .unwrap();
+        let f5 = JamFrame {
+            v: 1,
+            seq: 5,
+            frame_type: JamFrameType::STREAM_REQ,
+            sent_at: 105,
+            payload: req5,
+        };
+        handle_decrypted_frame(&mut host, "g-5", &encode_cbor(&f5).unwrap(), &tx);
+        assert!(!host.streaming_guests.contains("g-5"));
+
+        // Guest Mode B chunk assembly preserves extension, writes full file, and cleans up on Leave
+        let mut guest = make_test_worker(false);
+        guest.nameplate = "7744".into();
+        let meta = StreamMetaPayload {
+            stream_id: "7744".into(),
+            file_size_bytes: payload.len() as i64,
+            chunk_size_bytes: STREAM_CHUNK_BYTES as i32,
+            mime_type: "video/x-matroska".into(),
+            duration_ms: 5_000,
+            title_hint: "Sample.mkv".into(),
+            resolution_label: "1080p".into(),
+            bitrate_bps: 1_000_000,
+            poster_webp_b64: String::new(),
+            stream_limit_reached: false,
+        };
+        let meta_frame = JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::STREAM_META,
+            sent_at: 10,
+            payload: encode_cbor(&meta).unwrap(),
+        };
+        handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&meta_frame).unwrap(), &tx);
+        handle_cmd(&mut guest, JamCmd::StartModeBStream, &tx);
+
+        let temp_path = guest.stream_temp_path.clone().expect("temp stream path created");
+        assert_eq!(temp_path.extension().and_then(|e| e.to_str()), Some("mkv"));
+
+        // Deliver chunk 1 (non-EOF) -> should NOT emit ModeBStreamReady yet
+        let chunk1 = StreamChunkDataPayload {
+            stream_id: "7744".into(),
+            offset_bytes: 0,
+            data: payload[..STREAM_CHUNK_BYTES].to_vec(),
+            eof: false,
+        };
+        let cf1 = JamFrame {
+            v: 1,
+            seq: 2,
+            frame_type: JamFrameType::STREAM_DATA,
+            sent_at: 11,
+            payload: encode_cbor(&chunk1).unwrap(),
+        };
+        handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&cf1).unwrap(), &tx);
+        let evs_mid: Vec<JamEvent> = rx.try_iter().collect();
+        assert!(!evs_mid.iter().any(|e| matches!(e, JamEvent::ModeBStreamReady(_, _))));
+
+        // Deliver chunk 2 (EOF) -> closes file and emits ModeBStreamReady with complete bytes
+        let chunk2 = StreamChunkDataPayload {
+            stream_id: "7744".into(),
+            offset_bytes: STREAM_CHUNK_BYTES as i64,
+            data: payload[STREAM_CHUNK_BYTES..].to_vec(),
+            eof: true,
+        };
+        let cf2 = JamFrame {
+            v: 1,
+            seq: 3,
+            frame_type: JamFrameType::STREAM_DATA,
+            sent_at: 12,
+            payload: encode_cbor(&chunk2).unwrap(),
+        };
+        handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&cf2).unwrap(), &tx);
+        let evs_end: Vec<JamEvent> = rx.try_iter().collect();
+        let ready_ev = evs_end.iter().find_map(|e| match e {
+            JamEvent::ModeBStreamReady(p, t) => Some((p.clone(), t.clone())),
+            _ => None,
+        });
+        let (out_path, title) = ready_ev.expect("ModeBStreamReady emitted at EOF");
+        assert_eq!(title, "Sample.mkv");
+        assert_eq!(std::fs::read(&out_path).unwrap(), payload);
+
+        guest.reset_session(false);
+        assert!(guest.stream_temp_path.is_none());
+        assert!(!temp_path.exists());
+        let _ = std::fs::remove_file(&src);
+    }
+
+    #[test]
+    fn local_buffering_deduplicates_state_frames() {
+        let mut guest = make_test_worker(false);
+        let (tx, _rx) = mpsc::channel();
+        assert!(!guest.local_buffering);
+        handle_cmd(&mut guest, JamCmd::LocalBuffering(false), &tx);
+        assert_eq!(guest.out_seq, 0);
+        handle_cmd(&mut guest, JamCmd::LocalBuffering(true), &tx);
+        assert!(guest.local_buffering);
+        assert_eq!(guest.out_seq, 1);
+        handle_cmd(&mut guest, JamCmd::LocalBuffering(true), &tx);
+        assert_eq!(guest.out_seq, 1);
+        handle_cmd(&mut guest, JamCmd::LocalBuffering(false), &tx);
+        assert!(!guest.local_buffering);
+        assert_eq!(guest.out_seq, 2);
+    }
+
+    #[test]
+    fn enter_player_seeks_to_host_expected_position() {
+        let mut guest = make_test_worker(false);
+        let (tx, rx) = mpsc::channel();
+        guest.last_known_host_state = Some(RoomStatePayload {
+            playing: false,
+            position_ms: 125_000,
+            rate: 1.5,
+            host_time_ms: 1_000,
+            scheduled_start_host_ms: None,
+            control_mode: JamControlMode::EVERYONE,
+            waiting_for_name: None,
+            state_seq: 4,
+            participants: Vec::new(),
+        });
+        handle_cmd(&mut guest, JamCmd::EnterPlayer, &tx);
+        let evs: Vec<JamEvent> = rx.try_iter().collect();
+        assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplySeek(125_000))));
+        assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyPause)));
+        assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyRate(r) if (*r - 1.5).abs() < 0.01)));
     }
 }

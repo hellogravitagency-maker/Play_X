@@ -89,6 +89,14 @@ class RelayTransport(
         tracker.markTransportConnected(peerId, kind)
     }
 
+    fun forceRelayFallback(peerId: String): Boolean {
+        fallbackJobs.remove(peerId)?.cancel()
+        connectedFlags[peerId] = false
+        tracker.triggerRelayFallback(peerId)
+        JamLogger.d("Peer $peerId switched to E2EE Realtime relay after ICE disconnect")
+        return true
+    }
+
     fun isPeerRelayed(peerId: String): Boolean = tracker.isRelayed(peerId)
 
     fun overallConnectionKind(relayOnlyPref: Boolean): JamConnectionKind =
