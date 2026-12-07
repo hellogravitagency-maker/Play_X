@@ -295,27 +295,29 @@ fun GravitMeshBackground(modifier: Modifier = Modifier) {
     )
 }
 
+@Composable
+fun gravitSheetCardFill(): Color = if (GravitIsDark) GravitTitanium else GravitVoid
+
 /**
- * Clean flat monochrome Bento Card matching Windows `ui_kit.rs::bento_frame`.
+ * Clean flat tonal surface matching Apple / minimal mobile UI restraint.
  */
 @Composable
 fun GravitBentoCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 18.dp,
     fillColor: Color = GravitTitanium,
-    borderColor: Color = GravitBorderSubtle,
+    borderColor: Color = Color.Transparent,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val effectiveBorder = if (GravitIsDark && borderColor == GravitBorderSubtle) Color.Transparent else borderColor
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(fillColor)
             .then(
-                if (effectiveBorder.alpha > 0.005f) {
-                    Modifier.border(0.85.dp, effectiveBorder, shape)
+                if (borderColor.alpha > 0.005f) {
+                    Modifier.border(0.75.dp, borderColor, shape)
                 } else {
                     Modifier
                 }
@@ -374,9 +376,8 @@ fun GravitPillButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val bg = if (primary) GravitPillFill else GravitTitanium
+    val bg = if (primary) GravitPillFill else GravitElevated
     val fg = if (primary) GravitPillText else GravitTextPrimary
-    val border = if (primary || GravitIsDark) Color.Transparent else GravitBorderSubtle
     val _unusedAccent = accentColor
 
     Row(
@@ -384,7 +385,6 @@ fun GravitPillButton(
             .height(42.dp)
             .clip(CircleShape)
             .background(bg)
-            .then(if (border.alpha > 0.005f) Modifier.border(0.85.dp, border, CircleShape) else Modifier)
             .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -432,15 +432,13 @@ fun GravitSegmentedPill(
     icons: List<ImageVector>? = null
 ) {
     val reduceMotion = rememberReduceMotion()
+    val trackBg = if (GravitIsDark) GravitTitanium else GravitElevated
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(38.dp)
             .clip(CircleShape)
-            .background(GravitTitanium)
-            .then(
-                if (!GravitIsDark) Modifier.border(0.75.dp, GravitBorderSubtle, CircleShape) else Modifier
-            )
+            .background(trackBg)
             .padding(3.dp)
     ) {
         val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
@@ -454,11 +452,11 @@ fun GravitSegmentedPill(
                 .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                 .width(tabWidth)
                 .fillMaxHeight()
+                .then(
+                    if (!GravitIsDark) Modifier.shadow(1.5.dp, CircleShape, ambientColor = Color(0x12000000), spotColor = Color(0x16000000)) else Modifier
+                )
                 .clip(CircleShape)
                 .background(GravitElevatedHigh)
-                .then(
-                    if (!GravitIsDark) Modifier.border(0.7.dp, GravitBorderSubtle, CircleShape) else Modifier
-                )
         )
         Row(modifier = Modifier.fillMaxSize()) {
             tabs.forEachIndexed { idx, label ->
@@ -571,11 +569,10 @@ fun GravitMonochromeSwitch(
     val _unusedAccent = accentColor
     Box(
         modifier = modifier
-            .width(48.dp)
-            .height(28.dp)
+            .width(46.dp)
+            .height(26.dp)
             .clip(CircleShape)
             .background(track)
-            .then(if (!checked) Modifier.border(0.75.dp, palette.border, CircleShape) else Modifier)
             .clickable { onCheckedChange(!checked) }
             .padding(3.dp),
         contentAlignment = Alignment.CenterStart
@@ -583,7 +580,7 @@ fun GravitMonochromeSwitch(
         Box(
             modifier = Modifier
                 .offset { IntOffset(knobOffset.roundToPx(), 0) }
-                .size(22.dp)
+                .size(20.dp)
                 .shadow(1.5.dp, CircleShape)
                 .clip(CircleShape)
                 .background(knob)
@@ -726,12 +723,12 @@ fun GravitSlider(
     val activeColor = GravitTextPrimary
     val inactiveColor = GravitTrackNeutral
     val thumbFill = Color.White
-    val thumbStroke = if (isDark) Color(0x66FFFFFF) else Color(0xFF111216)
+    val thumbStroke = if (isDark) Color(0x33FFFFFF) else Color(0x28000000)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(30.dp)
             .pointerInput(valueRange, steps) {
                 detectTapGestures { offset ->
                     latestOnChange(mapX(offset.x, size.width.toFloat()))
@@ -745,7 +742,7 @@ fun GravitSlider(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        val thumbSize = 18.dp
+        val thumbSize = 16.dp
         val travelWidth = (maxWidth - thumbSize).coerceAtLeast(1.dp)
 
         Box(
@@ -768,10 +765,10 @@ fun GravitSlider(
             modifier = Modifier
                 .offset(x = travelWidth * rawFraction)
                 .size(thumbSize)
-                .shadow(2.dp, CircleShape)
+                .shadow(2.5.dp, CircleShape)
                 .clip(CircleShape)
                 .background(thumbFill)
-                .border(1.35.dp, thumbStroke, CircleShape)
+                .border(0.75.dp, thumbStroke, CircleShape)
         )
     }
 }
@@ -806,7 +803,7 @@ fun GravitBrandBadge(
 }
 
 /**
- * Sleek theme-matched glass squircle icon well matching Windows `paint_icon_tile`.
+ * Flat minimal tonal icon container (zero borders, gradients, or shadows).
  */
 @Composable
 fun GravitIconTile(
@@ -814,29 +811,16 @@ fun GravitIconTile(
     tint: Color,
     modifier: Modifier = Modifier,
     tileSize: Dp = 36.dp,
-    cornerRadius: Dp = 9.dp,
+    cornerRadius: Dp = 10.dp,
     iconSize: Dp = 18.dp
 ) {
     val _unusedTint = tint
-    val isDark = GravitIsDark
     val shape = RoundedCornerShape(cornerRadius)
-    val bgBrush = if (isDark) {
-        Brush.verticalGradient(listOf(Color(0xFF23232A), Color(0xFF151519)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEEEF3)))
-    }
-    val rimBrush = if (isDark) {
-        Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x10FFFFFF)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0x22000000), Color(0x14000000)))
-    }
     Box(
         modifier = modifier
             .size(tileSize)
-            .then(if (!isDark) Modifier.shadow(1.5.dp, shape, ambientColor = Color(0x18000000), spotColor = Color(0x18000000)) else Modifier)
             .clip(shape)
-            .background(bgBrush)
-            .border(0.85.dp, rimBrush, shape),
+            .background(GravitElevated),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -856,7 +840,7 @@ fun GravitBadgePill(
     text: String,
     backgroundColor: Color,
     contentColor: Color,
-    borderColor: Color = contentColor.copy(alpha = 0.35f),
+    borderColor: Color = Color.Transparent,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -866,13 +850,13 @@ fun GravitBadgePill(
             .then(
                 if (borderColor.alpha > 0.005f) Modifier.border(0.7.dp, borderColor, CircleShape) else Modifier
             )
-            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
             color = contentColor,
             maxLines = 1
         )

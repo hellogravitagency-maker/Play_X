@@ -14,11 +14,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import java.util.Locale
+import javax.net.ssl.SSLException
 
 data class UpdateInfo(
     val versionCode: Long = 0L,
@@ -32,12 +45,44 @@ data class UpdateInfo(
     val sha256: String = ""
 )
 
+sealed class UpdateDownloadResult {
+    data class Success(val file: File) : UpdateDownloadResult()
+    data class Failure(val message: String, val allowBrowserFallback: Boolean = true) : UpdateDownloadResult()
+}
+
+private enum class ApkVerificationResult {
+    VALID,
+    INVALID_ARCHIVE,
+    PACKAGE_MISMATCH,
+    DOWNGRADE_REJECTED,
+    SIGNATURE_MISMATCH
+}
+
+private class HttpStatusException(val statusCode: Int, message: String) : IOException(message)
+
 object AppUpdateManager {
 
     private const val TAG = "PlayXUpdateManager"
     private const val PREFS_NAME = "playx_ota_updates"
     private const val KEY_LAST_CHECK = "last_check_timestamp"
+    private const val KEY_DISMISSED_CODE = "dismissed_version_code"
+    private const val KEY_DISMISSED_NAME = "dismissed_version_name"
+    private const val KEY_CACHED_VERSION_CODE = "cached_update_code"
+    private const val KEY_CACHED_VERSION_NAME = "cached_update_name"
+    private const val KEY_CACHED_TITLE = "cached_update_title"
+    private const val KEY_CACHED_NOTES = "cached_update_notes"
+    private const val KEY_CACHED_URL = "cached_update_url"
+    private const val KEY_CACHED_SIZE = "cached_update_size"
+    private const val KEY_CACHED_SHA = "cached_update_sha"
+    private const val KEY_CACHED_PUBLISHED = "cached_update_published"
+    private const val KEY_CACHED_MANDATORY = "cached_update_mandatory"
     private const val CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
+    private const val MIN_VALID_APK_BYTES = 1_000_000L
+
+    private val jsonParser = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
 
     var githubOwner: String = "hellogravitagency-maker"
     var githubRepo: String = "Play_X"
@@ -45,7 +90,7 @@ object AppUpdateManager {
     /**
      * The entry URL must be a release asset of OUR repo. Host-only checks would
      * accept any github.com/raw.githubusercontent.com path from any account.
-     * Redirect hops are still checked by host in [downloadApk].
+     * Redirect hops are still checked by host in [downloadApkDetailed].
      */
     fun isOwnReleaseAsset(url: String?): Boolean {
         val prefix = "https://github.com/$githubOwner/$githubRepo/releases/download/"
@@ -77,10 +122,10 @@ object AppUpdateManager {
             versionCode = installedCode,
             versionName = installedName,
             releaseTitle = "GX Player v$installedName",
-            releaseNotes = "• Apple White & Black pure monochrome design system\n" +
-                "• 5-tab Player Inspector with 5-band EQ curve, Virtualizer & live subtitle transcript\n" +
-                "• Ambient edge fog lighting & multiplicative eye-comfort warm filter\n" +
-                "• Frame-step controls (-1f / +1f), Up Next card & GX Jam E2EE Watch Together",
+            releaseNotes = "• Clean monochrome redesign across library, folders, settings, and sheets\n" +
+                "• GX Jam direct streaming, mid-Jam video switching, and per-viewer playback control\n" +
+                "• 5-tab Player Inspector with 5-band EQ, ambient edge fog, and warm eye-comfort filter\n" +
+                "• Verified HTTPS GitHub OTA updates with SHA-256 and signing verification",
             downloadUrl = "https://github.com/$githubOwner/$githubRepo/releases/tag/v$installedName"
         )
     }
@@ -96,61 +141,70 @@ object AppUpdateManager {
     }
 
     suspend fun checkForUpdates(currentVersion: String): Result<UpdateInfo?> =
-        checkForUpdates(null, currentVersion)
+        checkForUpdates(context = null, currentVersion = currentVersion, forceCheck = false)
 
-    private fun JSONObject.safeOptString(key: String, fallback: String = ""): String {
-        if (isNull(key)) return fallback
-        val value = optString(key, fallback).trim()
-        return if (value.isEmpty() || value.equals("null", ignoreCase = true)) fallback else value
-    }
-
-    /**
-     * Checks for updates using a 3-tier fallback strategy:
-     * 1. Global Edge CDN (jsDelivr).
-     * 2. Direct raw version.json from GitHub with cache-busting headers/query.
-     * 3. Official GitHub Releases API (releases/latest).
-     */
     suspend fun checkForUpdates(
         context: Context? = null,
-        currentVersion: String = "1.0.0"
+        currentVersion: String = "1.0.0",
+        forceCheck: Boolean = false
     ): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
-        val cleanCurrent = currentVersion.removePrefix("v").trim()
+        val cleanCurrent = currentVersion.removePrefix("v").removePrefix("V").trim()
         val currentCode = context?.let { getInstalledVersionCode(it) } ?: -1L
         val timestamp = System.currentTimeMillis()
+        var hadManifestResponse = false
+        var lastError: Exception? = null
 
-        // Strategy 1: Global Edge CDN (jsDelivr)
-        try {
-            currentCoroutineContext().ensureActive()
-            val cdnUrl = "https://cdn.jsdelivr.net/gh/$githubOwner/$githubRepo@main/version.json?t=$timestamp"
-            val cdnOutcome = fetchVersionFromJson(cdnUrl, cleanCurrent, currentCode)
-            if (cdnOutcome != null) {
-                Log.d(TAG, "Checked via jsDelivr CDN: update=${cdnOutcome.update?.versionName ?: "up-to-date"}")
-                context?.let { recordUpdateCheck(it) }
-                return@withContext Result.success(cdnOutcome.update)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.d(TAG, "jsDelivr CDN check failed, trying raw GitHub: ${e.message}")
-        }
-
-        // Strategy 2: Direct raw version.json from GitHub
+        // Strategy 1: Direct raw version.json from GitHub (bypasses jsDelivr's long edge cache).
         try {
             currentCoroutineContext().ensureActive()
             val rawUrl = "https://raw.githubusercontent.com/$githubOwner/$githubRepo/main/version.json?t=$timestamp"
             val rawOutcome = fetchVersionFromJson(rawUrl, cleanCurrent, currentCode)
             if (rawOutcome != null) {
-                Log.d(TAG, "Checked via raw GitHub: update=${rawOutcome.update?.versionName ?: "up-to-date"}")
-                context?.let { recordUpdateCheck(it) }
-                return@withContext Result.success(rawOutcome.update)
+                hadManifestResponse = true
+                if (rawOutcome.update != null) {
+                    Log.d(TAG, "Checked via raw GitHub: update=${rawOutcome.update.versionName}")
+                    context?.let { onCheckSucceeded(it, rawOutcome.update) }
+                    return@withContext Result.success(rawOutcome.update)
+                }
+                if (!forceCheck) {
+                    Log.d(TAG, "Checked via raw GitHub: up-to-date")
+                    context?.let { onCheckSucceeded(it, null) }
+                    return@withContext Result.success(null)
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.d(TAG, "Raw version.json not available, falling back to GitHub Releases API: ${e.message}")
+            lastError = e
+            Log.d(TAG, "Raw version.json check failed: ${e.message}")
         }
 
-        // Strategy 3: GitHub Releases API
+        // Strategy 2: Global Edge CDN (jsDelivr) fallback when raw GitHub is unreachable.
+        var cdnReturnedNull = false
+        if (!hadManifestResponse) {
+            try {
+                currentCoroutineContext().ensureActive()
+                val cdnUrl = "https://cdn.jsdelivr.net/gh/$githubOwner/$githubRepo@main/version.json?t=$timestamp"
+                val cdnOutcome = fetchVersionFromJson(cdnUrl, cleanCurrent, currentCode)
+                if (cdnOutcome != null) {
+                    hadManifestResponse = true
+                    if (cdnOutcome.update != null) {
+                        Log.d(TAG, "Checked via jsDelivr CDN: update=${cdnOutcome.update.versionName}")
+                        context?.let { onCheckSucceeded(it, cdnOutcome.update) }
+                        return@withContext Result.success(cdnOutcome.update)
+                    }
+                    // Do not short-circuit on a CDN "no update" because @main edge caches can lag behind releases.
+                    cdnReturnedNull = true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                Log.d(TAG, "jsDelivr CDN check failed: ${e.message}")
+            }
+        }
+
+        // Strategy 3: Authoritative GitHub Releases API (always consulted on manual forceCheck or stale CDN uncertainty).
         var connection: HttpURLConnection? = null
         try {
             currentCoroutineContext().ensureActive()
@@ -161,73 +215,82 @@ object AppUpdateManager {
                 readTimeoutMs = 10000,
                 headers = mapOf(
                     "Accept" to "application/vnd.github.v3+json",
-                    "User-Agent" to "GXPlayer-Android-Updater"
+                    "User-Agent" to "GXPlayer-Android-Updater",
+                    "Cache-Control" to "no-cache"
                 ),
-                allowCdnRedirects = false
+                allowCdnRedirects = false,
+                useCaches = false
             )
 
             val responseCode = connection.responseCode
-            if (responseCode == 404) {
+            if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
                 Log.d(TAG, "No GitHub releases found yet for $githubOwner/$githubRepo")
+                context?.let { onCheckSucceeded(it, null) }
                 return@withContext Result.success(null)
             }
-            if (responseCode != 200) {
-                return@withContext Result.failure(Exception("GitHub API error: HTTP $responseCode"))
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                if (hadManifestResponse && !cdnReturnedNull) {
+                    context?.let { onCheckSucceeded(it, null) }
+                    return@withContext Result.success(null)
+                }
+                if (hadManifestResponse && responseCode == HttpURLConnection.HTTP_FORBIDDEN) {
+                    context?.let { recordUpdateCheck(it) }
+                    return@withContext Result.success(null)
+                }
+                return@withContext Result.failure(
+                    HttpStatusException(responseCode, "GitHub API error: HTTP $responseCode")
+                )
             }
 
             val responseBody = connection.inputStream.use { NetworkSecurity.readBoundedText(it) }
-            val json = JSONObject(responseBody)
-
-            val rawTagName = json.safeOptString("tag_name")
-            val releaseTitle = json.safeOptString("name", rawTagName)
-            val releaseNotes = json.safeOptString("body", "No changelog provided.")
-            val publishedAt = json.safeOptString("published_at")
-            val remoteVersion = rawTagName.removePrefix("v").trim()
-
-            var apkDownloadUrl = ""
-            var apkSize = 0L
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.safeOptString("name")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        val candidateUrl = asset.safeOptString("browser_download_url")
-                        if (isOwnReleaseAsset(candidateUrl)) {
-                            apkDownloadUrl = candidateUrl
-                            apkSize = asset.optLong("size", 0L)
-                            break
-                        }
-                    }
-                }
-            }
-
-            context?.let { recordUpdateCheck(it) }
-            if (isNewerVersion(remoteVersion, cleanCurrent) && isOwnReleaseAsset(apkDownloadUrl)) {
-                val updateInfo = UpdateInfo(
-                    versionName = remoteVersion,
-                    releaseTitle = releaseTitle,
-                    releaseNotes = releaseNotes,
-                    downloadUrl = apkDownloadUrl,
-                    apkSize = apkSize,
-                    publishedAt = publishedAt,
-                    isMandatory = false
-                )
-                Result.success(updateInfo)
-            } else {
-                Result.success(null)
-            }
+            val releaseUpdate = parseGitHubReleaseJson(responseBody, cleanCurrent, currentCode)
+            context?.let { onCheckSucceeded(it, releaseUpdate) }
+            Result.success(releaseUpdate)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Update check failed: ${e.message}", e)
-            Result.failure(e)
+            if (hadManifestResponse) {
+                Log.d(TAG, "Releases fallback failed after clean manifest check: ${e.message}")
+                context?.let { recordUpdateCheck(it) }
+                return@withContext Result.success(null)
+            }
+            val finalErr = lastError ?: e
+            Log.e(TAG, "Update check failed: ${finalErr.message}", finalErr)
+            Result.failure(finalErr)
         } finally {
             connection?.disconnect()
         }
     }
 
+    private fun onCheckSucceeded(context: Context, update: UpdateInfo?) {
+        recordUpdateCheck(context)
+        if (update != null) {
+            saveCachedAvailableUpdate(context, update)
+        } else {
+            clearCachedAvailableUpdate(context)
+        }
+    }
+
     internal data class JsonCheckOutcome(val update: UpdateInfo?)
+
+    private fun JsonObject.safeString(key: String, fallback: String = ""): String {
+        val element = this[key] ?: return fallback
+        if (element is JsonNull) return fallback
+        val value = runCatching { element.jsonPrimitive.contentOrNull }.getOrNull()?.trim().orEmpty()
+        return if (value.isEmpty() || value.equals("null", ignoreCase = true)) fallback else value
+    }
+
+    private fun JsonObject.safeLong(key: String, fallback: Long = 0L): Long {
+        val element = this[key] ?: return fallback
+        if (element is JsonNull) return fallback
+        return runCatching { element.jsonPrimitive.longOrNull }.getOrNull() ?: fallback
+    }
+
+    private fun JsonObject.safeBoolean(key: String, fallback: Boolean = false): Boolean {
+        val element = this[key] ?: return fallback
+        if (element is JsonNull) return fallback
+        return runCatching { element.jsonPrimitive.booleanOrNull }.getOrNull() ?: fallback
+    }
 
     private fun openTrustedUpdateConnection(
         startUrl: String,
@@ -283,7 +346,7 @@ object AppUpdateManager {
                 throw e
             }
         }
-        throw Exception("Too many redirects")
+        throw IOException("Too many redirects")
     }
 
     private fun fetchVersionFromJson(
@@ -305,7 +368,10 @@ object AppUpdateManager {
         )
 
         try {
-            if (connection.responseCode != 200) return null
+            val status = connection.responseCode
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw HttpStatusException(status, "Manifest request returned HTTP $status")
+            }
             val response = connection.inputStream.use { NetworkSecurity.readBoundedText(it) }
             return parseVersionJson(response, currentVersion, currentCode)
         } finally {
@@ -318,22 +384,23 @@ object AppUpdateManager {
         currentVersion: String,
         currentCode: Long = -1L
     ): JsonCheckOutcome {
-        val json = JSONObject(response)
+        val json = jsonParser.parseToJsonElement(response).jsonObject
 
-        val remoteVersion = json.safeOptString("versionName").removePrefix("v").trim()
-        val remoteCode = json.optLong("versionCode", 0L)
-        val title = json.safeOptString("releaseTitle", "GX Player v$remoteVersion Update")
-        val notes = json.safeOptString("releaseNotes", "Bug fixes and performance improvements.")
-        val downloadUrl = json.safeOptString("downloadUrl")
-        val size = json.optLong("apkSize", 0L)
-        val mandatory = json.optBoolean("mandatory", false)
-        val sha256 = json.safeOptString("sha256").lowercase()
-        val publishedAt = json.safeOptString("publishedAt")
+        val remoteVersion = json.safeString("versionName").removePrefix("v").removePrefix("V").trim()
+        val remoteCode = json.safeLong("versionCode", 0L)
+        val title = json.safeString("releaseTitle", "GX Player v$remoteVersion Update")
+        val notes = json.safeString("releaseNotes", "Bug fixes and performance improvements.")
+        val downloadUrl = json.safeString("downloadUrl")
+        val size = json.safeLong("apkSize", 0L)
+        val mandatory = json.safeBoolean("mandatory", false)
+        val sha256 = json.safeString("sha256").lowercase(Locale.US)
+        val publishedAt = json.safeString("publishedAt")
 
         val isCodeNewer = currentCode > 0L && remoteCode > currentCode
         val isNameNewer = isNewerVersion(remoteVersion, currentVersion)
+        val codeNotDowngrade = currentCode <= 0L || remoteCode <= 0L || remoteCode >= currentCode
 
-        val update = if ((isCodeNewer || isNameNewer) && isOwnReleaseAsset(downloadUrl)) {
+        val update = if ((isCodeNewer || isNameNewer) && codeNotDowngrade && isOwnReleaseAsset(downloadUrl)) {
             UpdateInfo(
                 versionCode = remoteCode,
                 versionName = remoteVersion,
@@ -351,22 +418,122 @@ object AppUpdateManager {
         return JsonCheckOutcome(update)
     }
 
-    /**
-     * Downloads the APK file into private internal cache (`cacheDir/updates/GX-Player.apk`) with
-     * strict HTTPS host verification on every redirect and package/signature validation.
-     */
+    internal fun parseGitHubReleaseJson(
+        responseBody: String,
+        cleanCurrent: String,
+        currentCode: Long = -1L
+    ): UpdateInfo? {
+        val json = jsonParser.parseToJsonElement(responseBody).jsonObject
+        val rawTagName = json.safeString("tag_name")
+        val releaseTitle = json.safeString("name", rawTagName)
+        val releaseNotes = json.safeString("body", "Bug fixes and performance improvements.")
+        val publishedAt = json.safeString("published_at")
+        val remoteVersion = rawTagName.removePrefix("v").removePrefix("V").trim()
+
+        var apkDownloadUrl = ""
+        var apkSize = 0L
+        val assets = runCatching { json["assets"]?.jsonArray }.getOrNull()
+        if (assets != null) {
+            for (element in assets) {
+                val asset = runCatching { element.jsonObject }.getOrNull() ?: continue
+                val name = asset.safeString("name")
+                if (!name.endsWith(".apk", ignoreCase = true)) continue
+                val candidateUrl = asset.safeString("browser_download_url")
+                if (!isOwnReleaseAsset(candidateUrl)) continue
+                val candidateSize = asset.safeLong("size", 0L)
+                if (name.equals("GX-Player.apk", ignoreCase = true)) {
+                    apkDownloadUrl = candidateUrl
+                    apkSize = candidateSize
+                    break
+                }
+                if (apkDownloadUrl.isEmpty()) {
+                    apkDownloadUrl = candidateUrl
+                    apkSize = candidateSize
+                }
+            }
+        }
+
+        if (!isNewerVersion(remoteVersion, cleanCurrent) || !isOwnReleaseAsset(apkDownloadUrl)) {
+            return null
+        }
+        val parsedCode = Regex("""Build\s+(\d+)""", RegexOption.IGNORE_CASE)
+            .find(releaseTitle)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        if (currentCode > 0L && parsedCode in 1 until currentCode) {
+            return null
+        }
+
+        return UpdateInfo(
+            versionCode = parsedCode,
+            versionName = remoteVersion,
+            releaseTitle = releaseTitle.ifBlank { "GX Player v$remoteVersion" },
+            releaseNotes = releaseNotes,
+            downloadUrl = apkDownloadUrl,
+            apkSize = apkSize,
+            publishedAt = publishedAt,
+            isMandatory = false
+        )
+    }
+
     suspend fun downloadApk(
         context: Context,
         downloadUrl: String,
         expectedSha256: String = "",
         onProgress: (Float) -> Unit
-    ): File? = withContext(Dispatchers.IO) {
+    ): File? {
+        val result = downloadApkDetailed(
+            context = context,
+            downloadUrl = downloadUrl,
+            expectedSha256 = expectedSha256
+        ) { downloaded, total ->
+            if (total > 0L) {
+                onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+            }
+        }
+        return (result as? UpdateDownloadResult.Success)?.file
+    }
+
+    /**
+     * Downloads (or reuses a verified cached copy of) the APK file into private internal cache
+     * (`cacheDir/updates/GX-Player.apk`) with strict HTTPS host verification on every redirect
+     * and package/version/signature validation.
+     */
+    suspend fun downloadApkDetailed(
+        context: Context,
+        downloadUrl: String,
+        expectedSha256: String = "",
+        expectedVersionCode: Long = 0L,
+        expectedSizeBytes: Long = 0L,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): UpdateDownloadResult = withContext(Dispatchers.IO) {
         if (!isOwnReleaseAsset(downloadUrl)) {
             Log.e(TAG, "Blocked untrusted OTA download URL")
-            return@withContext null
+            return@withContext UpdateDownloadResult.Failure(
+                message = "Update source is not an official GX Player release.",
+                allowBrowserFallback = false
+            )
         }
 
         val appContext = context.applicationContext
+        val updatesDir = File(appContext.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+        val destinationFile = File(updatesDir, "GX-Player.apk")
+        val normalizedExpectedSha = expectedSha256.trim().lowercase(Locale.US)
+
+        // Reuse an already-downloaded verified installer if it unmistakably matches this update.
+        if (destinationFile.exists() && destinationFile.length() > MIN_VALID_APK_BYTES) {
+            val cachedSize = destinationFile.length()
+            val shaMatches = normalizedExpectedSha.isNotEmpty() &&
+                NetworkSecurity.sha256Hex(destinationFile).equals(normalizedExpectedSha, ignoreCase = true)
+            val versionMatches = expectedVersionCode > 0L &&
+                getArchiveVersionCode(appContext, destinationFile) == expectedVersionCode
+            if ((shaMatches || (normalizedExpectedSha.isEmpty() && versionMatches)) &&
+                verifyApkArchiveDetailed(appContext, destinationFile, expectedVersionCode) == ApkVerificationResult.VALID
+            ) {
+                val total = if (expectedSizeBytes > 0L) expectedSizeBytes else cachedSize
+                withContext(Dispatchers.Main) { onProgress(cachedSize, total) }
+                return@withContext UpdateDownloadResult.Success(destinationFile)
+            }
+        }
+
         var finalConnection: HttpURLConnection? = null
         var tempFile: File? = null
         try {
@@ -375,6 +542,7 @@ object AppUpdateManager {
             val maxRedirects = 6
 
             while (redirectCount < maxRedirects) {
+                currentCoroutineContext().ensureActive()
                 if (!NetworkSecurity.isTrustedUpdateUrl(currentUrl, allowCdnRedirects = true)) {
                     throw SecurityException("Blocked untrusted redirect host or non-HTTPS scheme")
                 }
@@ -417,7 +585,7 @@ object AppUpdateManager {
                         break
                     } else {
                         conn.disconnect()
-                        throw Exception("HTTP Error: $status")
+                        throw HttpStatusException(status, "Download failed with HTTP $status")
                     }
                 } catch (e: Exception) {
                     if (finalConnection !== conn) conn.disconnect()
@@ -425,13 +593,17 @@ object AppUpdateManager {
                 }
             }
 
-            val conn = finalConnection ?: throw Exception("Failed to follow download redirects")
-            val totalSize = conn.contentLengthLong
-            val updatesDir = File(appContext.cacheDir, "updates").apply { if (!exists()) mkdirs() }
-            val destinationFile = File(updatesDir, "GX-Player.apk")
+            val conn = finalConnection ?: throw IOException("Failed to follow download redirects")
+            val contentLen = conn.contentLengthLong
+            val effectiveTotal = when {
+                contentLen > 0L -> contentLen
+                expectedSizeBytes > 0L -> expectedSizeBytes
+                else -> -1L
+            }
             val stagingFile = File(updatesDir, "GX-Player.apk.tmp").also { tempFile = it }
             if (stagingFile.exists()) stagingFile.delete()
 
+            var lastReportAt = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(stagingFile).use { output ->
                     val buffer = ByteArray(32768)
@@ -442,51 +614,100 @@ object AppUpdateManager {
                         currentCoroutineContext().ensureActive()
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
-                        if (totalSize > 0L) {
-                            val progress = (totalRead.toFloat() / totalSize.toFloat()).coerceIn(0f, 1f)
-                            onProgress(progress)
+                        val now = System.currentTimeMillis()
+                        if (now - lastReportAt >= 65L) {
+                            lastReportAt = now
+                            withContext(Dispatchers.Main) {
+                                onProgress(totalRead, effectiveTotal)
+                            }
                         }
                     }
                     output.flush()
+                    withContext(Dispatchers.Main) {
+                        onProgress(totalRead, if (effectiveTotal > 0L) effectiveTotal else totalRead)
+                    }
                 }
             }
 
-            val isValidSize = stagingFile.exists() && stagingFile.length() > 1_000_000L
-            val isShaValid = expectedSha256.isBlank() ||
-                NetworkSecurity.sha256Hex(stagingFile).equals(expectedSha256.trim(), ignoreCase = true)
-            val isPackageValid = isValidSize && isShaValid && verifyApkArchive(appContext, stagingFile)
-
-            if (isPackageValid) {
-                if (destinationFile.exists()) destinationFile.delete()
-                if (!stagingFile.renameTo(destinationFile)) {
-                    stagingFile.copyTo(destinationFile, overwrite = true)
-                    stagingFile.delete()
-                }
-                onProgress(1f)
-                destinationFile
-            } else {
+            if (!stagingFile.exists() || stagingFile.length() <= MIN_VALID_APK_BYTES) {
                 val len = stagingFile.length()
                 stagingFile.delete()
-                Log.e(TAG, "Downloaded APK rejected (size=$len, shaOk=$isShaValid, pkgOk=$isPackageValid)")
-                null
+                Log.e(TAG, "Downloaded APK too small (size=$len)")
+                return@withContext UpdateDownloadResult.Failure("Downloaded installer was incomplete.")
             }
+
+            if (normalizedExpectedSha.isNotEmpty() &&
+                !NetworkSecurity.sha256Hex(stagingFile).equals(normalizedExpectedSha, ignoreCase = true)
+            ) {
+                stagingFile.delete()
+                Log.e(TAG, "Downloaded APK rejected due to SHA-256 mismatch")
+                return@withContext UpdateDownloadResult.Failure(
+                    "Integrity check (SHA-256) failed. Try again or download directly."
+                )
+            }
+
+            val verification = verifyApkArchiveDetailed(appContext, stagingFile, expectedVersionCode)
+            if (verification != ApkVerificationResult.VALID) {
+                stagingFile.delete()
+                val msg = when (verification) {
+                    ApkVerificationResult.SIGNATURE_MISMATCH ->
+                        "Installer signature does not match this app."
+                    ApkVerificationResult.DOWNGRADE_REJECTED ->
+                        "Update build is older than your installed version."
+                    ApkVerificationResult.PACKAGE_MISMATCH ->
+                        "Downloaded package ID does not match GX Player."
+                    ApkVerificationResult.INVALID_ARCHIVE,
+                    ApkVerificationResult.VALID ->
+                        "Downloaded installer package is corrupted."
+                }
+                Log.e(TAG, "Downloaded APK rejected ($verification)")
+                return@withContext UpdateDownloadResult.Failure(msg)
+            }
+
+            if (destinationFile.exists()) destinationFile.delete()
+            if (!stagingFile.renameTo(destinationFile)) {
+                stagingFile.copyTo(destinationFile, overwrite = true)
+                stagingFile.delete()
+            }
+            UpdateDownloadResult.Success(destinationFile)
         } catch (e: CancellationException) {
             tempFile?.let { if (it.exists()) it.delete() }
             throw e
         } catch (e: Exception) {
             tempFile?.let { if (it.exists()) it.delete() }
             Log.e(TAG, "Download failed: ${e.message}", e)
-            null
+            UpdateDownloadResult.Failure(describeCheckError(e, isDownload = true))
         } finally {
             finalConnection?.disconnect()
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun getArchiveVersionCode(context: Context, apkFile: File): Long {
+        return try {
+            val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0L)
+                )
+            } else {
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            } ?: return -1L
+            PackageInfoCompat.getLongVersionCode(archiveInfo)
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
     /**
-     * Verifies the downloaded file is a signed APK matching this app's package name and certificate.
+     * Verifies the downloaded file is a signed APK matching this app's package name, version order, and certificate.
      */
     @Suppress("DEPRECATION")
-    private fun verifyApkArchive(context: Context, apkFile: File): Boolean {
+    private fun verifyApkArchiveDetailed(
+        context: Context,
+        apkFile: File,
+        expectedVersionCode: Long = 0L
+    ): ApkVerificationResult {
         return try {
             val pm = context.packageManager
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -494,23 +715,37 @@ object AppUpdateManager {
             } else {
                 PackageManager.GET_SIGNATURES
             }
-            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return false
-            if (archiveInfo.packageName != context.packageName) return false
+            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+                ?: return ApkVerificationResult.INVALID_ARCHIVE
+            if (archiveInfo.packageName != context.packageName) {
+                return ApkVerificationResult.PACKAGE_MISMATCH
+            }
 
             val installed = pm.getPackageInfo(context.packageName, flags)
+            val installedCode = PackageInfoCompat.getLongVersionCode(installed)
+            val archiveCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+            val minAcceptedCode = if (expectedVersionCode > installedCode) expectedVersionCode else installedCode
+            if (archiveCode < installedCode || (expectedVersionCode > 0L && archiveCode < minAcceptedCode)) {
+                return ApkVerificationResult.DOWNGRADE_REJECTED
+            }
+
             val (archiveCerts, installedCerts) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val a = archiveInfo.signingInfo ?: return false
-                val i = installed.signingInfo ?: return false
+                val a = archiveInfo.signingInfo ?: return ApkVerificationResult.SIGNATURE_MISMATCH
+                val i = installed.signingInfo ?: return ApkVerificationResult.SIGNATURE_MISMATCH
                 val history = i.signingCertificateHistory?.toList() ?: emptyList()
                 val current = i.apkContentsSigners?.toList() ?: emptyList()
                 (a.apkContentsSigners?.toList() ?: emptyList()) to (history + current)
             } else {
                 (archiveInfo.signatures?.toList() ?: emptyList()) to (installed.signatures?.toList() ?: emptyList())
             }
-            archiveCerts.isNotEmpty() && archiveCerts.any { it in installedCerts }
+            if (archiveCerts.isNotEmpty() && archiveCerts.any { it in installedCerts }) {
+                ApkVerificationResult.VALID
+            } else {
+                ApkVerificationResult.SIGNATURE_MISMATCH
+            }
         } catch (e: Exception) {
             Log.e(TAG, "APK verification error: ${e.message}")
-            false
+            ApkVerificationResult.INVALID_ARCHIVE
         }
     }
 
@@ -535,8 +770,8 @@ object AppUpdateManager {
     /**
      * Launches the Android PackageInstaller via FileProvider to install the downloaded APK.
      */
-    fun installApk(context: Context, apkFile: File) {
-        try {
+    fun installApk(context: Context, apkFile: File): Boolean {
+        return try {
             val uri: Uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -550,9 +785,11 @@ object AppUpdateManager {
                 putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
             }
             context.startActivity(installIntent)
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch package installer: ${e.message}", e)
             openBrowserDownload(context, "https://github.com/$githubOwner/$githubRepo/releases/latest")
+            false
         }
     }
 
@@ -580,6 +817,111 @@ object AppUpdateManager {
     fun recordUpdateCheck(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+    }
+
+    fun markVersionDismissed(context: Context, update: UpdateInfo) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putLong(KEY_DISMISSED_CODE, update.versionCode)
+            .putString(KEY_DISMISSED_NAME, update.versionName.trim())
+            .apply()
+    }
+
+    fun isVersionDismissed(context: Context, update: UpdateInfo): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val dismissedCode = prefs.getLong(KEY_DISMISSED_CODE, 0L)
+        val dismissedName = prefs.getString(KEY_DISMISSED_NAME, "").orEmpty().trim()
+        return when {
+            update.versionCode > 0L && dismissedCode > 0L -> update.versionCode == dismissedCode
+            update.versionName.isNotBlank() && dismissedName.isNotBlank() ->
+                update.versionName.trim().equals(dismissedName, ignoreCase = true)
+            else -> false
+        }
+    }
+
+    private fun saveCachedAvailableUpdate(context: Context, update: UpdateInfo) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putLong(KEY_CACHED_VERSION_CODE, update.versionCode)
+            .putString(KEY_CACHED_VERSION_NAME, update.versionName)
+            .putString(KEY_CACHED_TITLE, update.releaseTitle)
+            .putString(KEY_CACHED_NOTES, update.releaseNotes)
+            .putString(KEY_CACHED_URL, update.downloadUrl)
+            .putLong(KEY_CACHED_SIZE, update.apkSize)
+            .putString(KEY_CACHED_SHA, update.sha256)
+            .putString(KEY_CACHED_PUBLISHED, update.publishedAt)
+            .putBoolean(KEY_CACHED_MANDATORY, update.isMandatory)
+            .apply()
+    }
+
+    fun clearCachedAvailableUpdate(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_CACHED_VERSION_CODE)
+            .remove(KEY_CACHED_VERSION_NAME)
+            .remove(KEY_CACHED_TITLE)
+            .remove(KEY_CACHED_NOTES)
+            .remove(KEY_CACHED_URL)
+            .remove(KEY_CACHED_SIZE)
+            .remove(KEY_CACHED_SHA)
+            .remove(KEY_CACHED_PUBLISHED)
+            .remove(KEY_CACHED_MANDATORY)
+            .apply()
+    }
+
+    fun getCachedAvailableUpdate(context: Context): UpdateInfo? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val versionName = prefs.getString(KEY_CACHED_VERSION_NAME, "").orEmpty().trim()
+        val downloadUrl = prefs.getString(KEY_CACHED_URL, "").orEmpty().trim()
+        if (versionName.isBlank() || !isOwnReleaseAsset(downloadUrl)) return null
+
+        val cachedCode = prefs.getLong(KEY_CACHED_VERSION_CODE, 0L)
+        val installedCode = getInstalledVersionCode(context)
+        val installedName = getInstalledVersionName(context).removePrefix("v").removePrefix("V").trim()
+        val isStillNewer = (cachedCode > 0L && cachedCode > installedCode) ||
+            (isNewerVersion(versionName, installedName) && (cachedCode <= 0L || cachedCode >= installedCode))
+        if (!isStillNewer) {
+            clearCachedAvailableUpdate(context)
+            return null
+        }
+
+        return UpdateInfo(
+            versionCode = cachedCode,
+            versionName = versionName,
+            releaseTitle = prefs.getString(KEY_CACHED_TITLE, "GX Player v$versionName").orEmpty(),
+            releaseNotes = prefs.getString(KEY_CACHED_NOTES, "Bug fixes and performance improvements.").orEmpty(),
+            downloadUrl = downloadUrl,
+            apkSize = prefs.getLong(KEY_CACHED_SIZE, 0L),
+            publishedAt = prefs.getString(KEY_CACHED_PUBLISHED, "").orEmpty(),
+            isMandatory = prefs.getBoolean(KEY_CACHED_MANDATORY, false),
+            sha256 = prefs.getString(KEY_CACHED_SHA, "").orEmpty()
+        )
+    }
+
+    fun describeCheckError(error: Throwable?, isDownload: Boolean = false): String {
+        return when (error) {
+            is UnknownHostException -> "No internet connection."
+            is SocketTimeoutException -> if (isDownload) "Download timed out. Try again." else "Update check timed out."
+            is SSLException -> "Secure TLS connection failed."
+            is SecurityException -> "Blocked untrusted update source."
+            is HttpStatusException -> when (error.statusCode) {
+                HttpURLConnection.HTTP_FORBIDDEN -> "GitHub rate limit reached. Try again later."
+                HttpURLConnection.HTTP_NOT_FOUND -> if (isDownload) "Installer asset not found on GitHub." else "Release manifest not found."
+                in 500..599 -> "GitHub servers are temporarily unavailable."
+                else -> "Server returned HTTP ${error.statusCode}."
+            }
+            else -> if (isDownload) {
+                "Couldn't finish download. Check connection or download directly."
+            } else {
+                "Unable to check updates right now."
+            }
+        }
+    }
+
+    fun formatByteCount(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val mb = bytes / (1024.0 * 1024.0)
+        return String.format(Locale.US, "%.1f MB", mb)
     }
 
     /**

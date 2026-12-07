@@ -163,9 +163,10 @@ fun JamPlayerOverlayHud(
                         }
                     }
                     Text(
-                        text = "JAM · ${sessionState.participants.size}",
+                        text = "Jam · ${sessionState.participants.size}",
                         style = GravitMonoStyle,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
                         color = Color(0xFFF5F5F7)
                     )
                 }
@@ -262,9 +263,10 @@ fun JamPlayerOverlayHud(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = if (unreadChatCount > 0) "CHAT ($unreadChatCount)" else "CHAT",
+                        text = if (unreadChatCount > 0) "Chat ($unreadChatCount)" else "Chat",
                         style = GravitMonoStyle,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
                         color = Color(0xFFF5F5F7)
                     )
                 }
@@ -578,9 +580,9 @@ fun JamChatPanelContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("GX JAM · E2EE CHAT", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text("Watch Together", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = GravitTextMuted)
                 Text(
-                    "$participantCount watching · ephemeral",
+                    "$participantCount watching · encrypted",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = GravitTextPrimary

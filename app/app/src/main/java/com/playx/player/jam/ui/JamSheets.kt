@@ -96,9 +96,12 @@ import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitPillButton
 import com.playx.player.ui.components.formatTimeMs
+import com.playx.player.ui.components.gravitSheetCardFill
 import com.playx.player.ui.theme.GravitBorder
 import com.playx.player.ui.theme.GravitBorderSubtle
+import com.playx.player.ui.theme.GravitCodeStyle
 import com.playx.player.ui.theme.GravitElevated
+import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
@@ -118,63 +121,6 @@ fun extractJamCodeFromDeepLinkOrText(raw: String): String {
         .take(12)
 }
 
-@Composable
-fun HomeJamSectionCard(
-    onStartJam: () -> Unit,
-    onJoinJam: () -> Unit,
-    onOpenFriends: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    GravitBentoCard(modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GravitIconTile(
-                    icon = Icons.Default.Group,
-                    tint = GravitTextPrimary,
-                    tileSize = 38.dp,
-                    cornerRadius = 11.dp,
-                    iconSize = 20.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("GX JAM · E2EE WATCH TOGETHER", style = GravitMonoStyle, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
-                    Spacer(Modifier.height(2.dp))
-                    Text("Watch local videos in sync", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
-                }
-                Icon(Icons.Default.Lock, contentDescription = "End-to-end encrypted", tint = GravitTextPrimary, modifier = Modifier.size(16.dp))
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GravitPillButton(
-                    text = "Start",
-                    icon = Icons.Default.PlayArrow,
-                    onClick = onStartJam,
-                    modifier = Modifier.weight(1f)
-                )
-                GravitPillButton(
-                    text = "Join",
-                    icon = Icons.Default.Link,
-                    primary = false,
-                    onClick = onJoinJam,
-                    modifier = Modifier.weight(1f)
-                )
-                GravitPillButton(
-                    text = "Friends",
-                    primary = false,
-                    onClick = onOpenFriends,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JamModalSheet(
@@ -186,10 +132,10 @@ fun JamModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GravitVoid,
+        containerColor = GravitGlassOpaque,
         contentColor = GravitTextPrimary,
         scrimColor = GravitScrim,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { AppleSheetDragHandle() }
     ) {
@@ -198,13 +144,13 @@ fun JamModalSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            Text("GX JAM · E2EE", style = GravitMonoStyle, fontSize = 10.5.sp, color = GravitTextMuted)
-            Spacer(Modifier.height(4.dp))
             Text(title, style = MaterialTheme.typography.headlineSmall, color = GravitTextPrimary)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, fontSize = 13.sp, color = GravitTextSecondary)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, fontSize = 13.sp, color = GravitTextSecondary)
+            }
             Spacer(Modifier.height(16.dp))
             content()
             Spacer(Modifier.height(20.dp))
@@ -230,7 +176,7 @@ fun JamHostLobbySheetContent(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (sessionState.showCopyrightNotice) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -261,7 +207,7 @@ fun JamHostLobbySheetContent(
 
         val bwWarn = sessionState.bandwidthWarning
         if (!bwWarn.isNullOrBlank()) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -275,7 +221,7 @@ fun JamHostLobbySheetContent(
 
         val readyLbl = sessionState.readinessLabel
         if (!readyLbl.isNullOrBlank()) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -289,7 +235,7 @@ fun JamHostLobbySheetContent(
 
         val invStatus = sessionState.inviteStatusNotice
         if (!invStatus.isNullOrBlank()) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -302,7 +248,7 @@ fun JamHostLobbySheetContent(
         }
 
         if (phase.wrongCodeNotice) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -314,14 +260,14 @@ fun JamHostLobbySheetContent(
             }
         }
 
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = phase.formattedCode,
-                    style = GravitMonoStyle,
+                    style = GravitCodeStyle,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.6.sp,
@@ -329,9 +275,9 @@ fun JamHostLobbySheetContent(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "EXPIRES IN %02d:%02d".format(mins, secs),
+                    text = "Expires in %02d:%02d".format(mins, secs),
                     style = GravitMonoStyle,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = GravitTextMuted
                 )
                 Spacer(Modifier.height(14.dp))
@@ -370,13 +316,13 @@ fun JamHostLobbySheetContent(
         }
 
         Spacer(Modifier.height(14.dp))
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    "PARTICIPANTS (${sessionState.participants.size})",
-                    style = GravitMonoStyle,
-                    fontSize = 10.5.sp,
-                    color = GravitTextMuted
+                    "Participants (${sessionState.participants.size})",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GravitTextSecondary
                 )
                 Spacer(Modifier.height(8.dp))
                 sessionState.participants.forEachIndexed { idx, p ->
@@ -474,7 +420,7 @@ fun JamJoinSheetContent(
             return
         }
 
-        Text("YOUR NAME (ENCRYPTED)", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+        Text("Your name", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = displayName,
@@ -490,7 +436,7 @@ fun JamJoinSheetContent(
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(14.dp))
-        Text("12-CHARACTER JAM CODE", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+        Text("12-character code", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
         Spacer(Modifier.height(8.dp))
 
         // Segmented paste-aware 4-4-4 code display + hidden BasicTextField input
@@ -516,13 +462,12 @@ fun JamJoinSheetContent(
                                 .weight(1f)
                                 .height(54.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(GravitTitanium)
-                                .border(0.75.dp, GravitBorder, RoundedCornerShape(14.dp)),
+                                .background(GravitElevated),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = seg,
-                                style = GravitMonoStyle,
+                                style = GravitCodeStyle,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = GravitTextPrimary
@@ -600,7 +545,7 @@ fun JamJoiningPreviewContent(
     val canStream = preview.streamSupported && !preview.streamLimitReached
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (posterBitmap != null) {
                     Image(
@@ -636,7 +581,7 @@ fun JamJoiningPreviewContent(
         Spacer(Modifier.height(12.dp))
 
         if (preview.matchedLocalUri != null) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Check, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(18.dp))
@@ -664,7 +609,7 @@ fun JamJoiningPreviewContent(
             }
             Spacer(Modifier.height(14.dp))
         } else {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (preview.streamLimitReached) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -777,7 +722,7 @@ fun JamGuestVideoPickerContent(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (showLighterCopyOption) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -814,7 +759,7 @@ fun JamGuestVideoPickerContent(
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(12.dp))
-        Text("LIBRARY VIDEOS", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+        Text("Library videos", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
         Spacer(Modifier.height(6.dp))
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
@@ -825,8 +770,7 @@ fun JamGuestVideoPickerContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(GravitTitanium)
-                        .border(0.6.dp, GravitBorderSubtle, RoundedCornerShape(14.dp))
+                        .background(GravitElevated)
                         .clickable {
                             if (onPickVideoWithOptions != null) {
                                 onPickVideoWithOptions(v, makeLighterCopy)
@@ -858,7 +802,7 @@ fun JamFileCheckContent(
     onPickAnotherFile: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(phase.selectedTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
                 when (phase.matchResult) {
@@ -924,16 +868,16 @@ fun JamSecurityDetailsContent(
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val invNotice = state.inviteStatusNotice
         if (!invNotice.isNullOrBlank()) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.WarningAmber, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(16.dp))
                     Text(invNotice, fontSize = 13.sp, color = GravitTextPrimary)
                 }
             }
         }
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("VERIFIED E2EE CONNECTION", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text("Verified connection", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                 val connLabel = when (state.connectionKind) {
                     JamConnectionKind.DIRECT -> "Direct Peer-to-Peer (XChaCha20-Poly1305 + DTLS)"
                     JamConnectionKind.TURN -> if (state.relayOnly) {
@@ -962,9 +906,9 @@ fun JamSecurityDetailsContent(
         }
 
         if (state.isHost) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("PLAYBACK CONTROL", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                    Text("Playback control", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GravitPillButton(
                             text = "Everyone",
@@ -1013,24 +957,24 @@ fun JamSecurityDetailsContent(
                 if (showInviteCard && invite != null) {
                     val mins = invite.remainingSec / 60
                     val secs = invite.remainingSec % 60
-                    GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+                    GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("INVITE MORE · UP TO 8 PEOPLE", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                            Text("Invite more · up to 8 people", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                             Text(
                                 text = invite.formattedCode,
-                                style = GravitMonoStyle,
+                                style = GravitCodeStyle,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = GravitTextPrimary
                             )
                             Text(
-                                text = "EXPIRES IN %02d:%02d".format(mins, secs),
+                                text = "Expires in %02d:%02d".format(mins, secs),
                                 style = GravitMonoStyle,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
                                 color = GravitTextMuted
                             )
                             JamQrCodeCard(content = invite.deepLinkUri)
@@ -1066,9 +1010,9 @@ fun JamSecurityDetailsContent(
             }
         }
 
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Text("PARTICIPANTS (${state.participants.size}/8)", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text("Participants (${state.participants.size}/8)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                 Spacer(Modifier.height(8.dp))
                 state.participants.forEach { p ->
                     Row(
@@ -1185,7 +1129,7 @@ fun JamErrorContent(
 ) {
     val context = LocalContext.current
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = GravitTextPrimary)
                 Text(error.message, fontSize = 14.sp, color = GravitTextPrimary)
@@ -1227,7 +1171,7 @@ fun JamStartFromMovieSheetContent(
     var makeLighterCopy by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1255,13 +1199,13 @@ fun JamStartFromMovieSheetContent(
         )
 
         if (activeFriends.isNotEmpty()) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "INVITE FRIENDS DIRECTLY (UP TO 7)",
-                        style = GravitMonoStyle,
-                        fontSize = 10.sp,
-                        color = GravitTextMuted
+                        "Invite friends directly (up to 7)",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = GravitTextSecondary
                     )
                     Text(
                         "Send a 1-tap encrypted invite for \"$movieTitle\" with no code needed.",
@@ -1341,13 +1285,13 @@ fun JamEndOfJamSummaryContent(
             fontSize = 13.sp,
             color = GravitTextSecondary
         )
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "PEOPLE IN THIS JAM",
-                    style = GravitMonoStyle,
-                    fontSize = 10.sp,
-                    color = GravitTextMuted
+                    "People in this Jam",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GravitTextSecondary
                 )
                 summary.participants.forEachIndexed { idx, p ->
                     Row(
@@ -1399,7 +1343,7 @@ fun JamTranscodingProgressContent(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = movieTitle,

@@ -147,7 +147,9 @@ fun SettingsScreen(
     onAddCustomFolder: (String) -> Unit = {},
     onRemoveCustomFolder: (String) -> Unit = {},
     onToggleGestureFlag: (Int) -> Unit,
-    onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit
+    onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
+    availableUpdate: UpdateInfo? = null,
+    onUpdateFound: (UpdateInfo?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -177,62 +179,50 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Minimal top navigation bar
+            // Clean top navigation bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .height(54.dp)
+                    .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier
+                        .height(36.dp)
                         .clip(CircleShape)
-                        .background(GravitTitanium)
-                        .then(
-                            if (!isDark) {
-                                Modifier.border(0.85.dp, GravitBorderSubtle, CircleShape)
-                            } else {
-                                Modifier
-                            }
-                        )
                         .gravitPressScale(pressedScale = 0.95f, enableHaptic = true) {
                             if (activePage != null) activePage = null else onBack()
                         }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
                         tint = GravitTextPrimary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (activePage != null) "Settings" else "Library",
                         color = GravitTextPrimary,
-                        fontSize = 13.5.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
 
                 Row(
                     modifier = Modifier
+                        .height(34.dp)
                         .clip(CircleShape)
                         .background(GravitTitanium)
-                        .then(
-                            if (!isDark) {
-                                Modifier.border(0.85.dp, GravitBorderSubtle, CircleShape)
-                            } else {
-                                Modifier
-                            }
-                        )
                         .gravitPressScale(pressedScale = 0.95f, enableHaptic = true) {
                             val next = if (isDark) AppThemeMode.WHITE else AppThemeMode.DARK
                             onUpdateSettings { it.copy(themeMode = next) }
                         }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -240,11 +230,11 @@ fun SettingsScreen(
                         imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
                         contentDescription = "Switch Theme",
                         tint = GravitTextPrimary,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = if (isDark) "White" else "Black",
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = GravitTextPrimary
                     )
@@ -276,16 +266,25 @@ fun SettingsScreen(
                         installedCode = installedCode,
                         checkingOta = checkingOta,
                         otaStatus = otaStatus,
+                        availableUpdate = availableUpdate,
                         onOpenPage = { activePage = it },
                         onShowCurrentUpdate = { showCurrentUpdate = true },
+                        onInstallAvailableUpdate = {
+                            if (availableUpdate != null) otaUpdate = availableUpdate
+                        },
                         onCheckUpdates = {
                             if (!checkingOta) {
                                 checkingOta = true
                                 otaStatus = "Checking for updates..."
                                 scope.launch {
-                                    val result = AppUpdateManager.checkForUpdates(context, installedName)
+                                    val result = AppUpdateManager.checkForUpdates(
+                                        context = context,
+                                        currentVersion = installedName,
+                                        forceCheck = true
+                                    )
                                     checkingOta = false
                                     result.onSuccess { found ->
+                                        onUpdateFound(found)
                                         if (found != null) {
                                             otaStatus = "Update available: v${found.versionName}"
                                             otaUpdate = found
@@ -297,11 +296,12 @@ fun SettingsScreen(
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                         }
-                                    }.onFailure {
-                                        otaStatus = "Unable to check updates"
+                                    }.onFailure { err ->
+                                        val msg = AppUpdateManager.describeCheckError(err)
+                                        otaStatus = msg
                                         Toast.makeText(
                                             context,
-                                            "Unable to check updates right now",
+                                            msg,
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -345,6 +345,7 @@ fun SettingsScreen(
     otaUpdate?.let { found ->
         AppUpdateDialog(
             update = found,
+            onPostpone = { AppUpdateManager.markVersionDismissed(context, found) },
             onDismiss = { otaUpdate = null }
         )
     }
@@ -366,8 +367,10 @@ private fun SettingsOverviewContent(
     installedCode: Long,
     checkingOta: Boolean,
     otaStatus: String?,
+    availableUpdate: UpdateInfo?,
     onOpenPage: (SettingsPage) -> Unit,
     onShowCurrentUpdate: () -> Unit,
+    onInstallAvailableUpdate: () -> Unit,
     onCheckUpdates: () -> Unit
 ) {
     val activeGesturesCount = remember(settings.gestureFlags) {
@@ -377,62 +380,17 @@ private fun SettingsOverviewContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            GravitTwoToneTitle(
-                primary = "Settings",
-                secondary = "Preferences & playback",
+            Text(
+                text = "Settings",
                 fontSize = 28.sp,
-                lineHeight = 32.sp
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.6).sp,
+                color = GravitTextPrimary
             )
-        }
-
-        item {
-            GravitBentoCard(cornerRadius = 14.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    GravitBrandBadge(size = 40.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "GX Player v$installedName · ${settings.themeMode.label} Theme",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = GravitTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "$totalVideos ${if (totalVideos == 1) "video" else "videos"} · ${volumes.size} ${if (volumes.size == 1) "location" else "locations"} · ${settings.defaultDecoderMode.label}",
-                            style = GravitMonoStyle,
-                            fontSize = 11.sp,
-                            color = GravitTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GravitElevated)
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = settings.libraryViewMode.label,
-                            style = GravitMonoStyle,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = GravitTextPrimary
-                        )
-                    }
-                }
-            }
         }
 
         item {
@@ -472,7 +430,7 @@ private fun SettingsOverviewContent(
         }
 
         item {
-            SettingsGroup(title = "Library & Privacy") {
+            SettingsGroup(title = "Library & Sync") {
                 SettingsNavRow(
                     icon = gravitThemedIcon(Icons.Rounded.FolderOpen, Icons.Outlined.FolderOpen),
                     iconTint = GravitTextPrimary,
@@ -493,15 +451,20 @@ private fun SettingsOverviewContent(
 
         item {
             SettingsGroup(title = "App") {
+                val updateReady = availableUpdate != null && !checkingOta
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = !checkingOta, onClick = onCheckUpdates)
+                        .gravitPressScale(pressedScale = 0.985f, enableHaptic = true) {
+                            if (!checkingOta) {
+                                if (updateReady) onInstallAvailableUpdate() else onCheckUpdates()
+                            }
+                        }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SettingsRowIcon(gravitThemedIcon(Icons.Rounded.SystemUpdate, Icons.Outlined.SystemUpdate), GravitTextPrimary)
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Software Update",
@@ -510,43 +473,30 @@ private fun SettingsOverviewContent(
                             color = GravitTextPrimary
                         )
                         Text(
-                            text = otaStatus ?: "Version $installedName ($installedCode)",
+                            text = availableUpdate?.let { "Update available: v${it.versionName}" } ?: otaStatus ?: "Version $installedName",
+                            style = GravitMonoStyle,
                             fontSize = 12.5.sp,
                             color = GravitTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(GravitElevated)
-                            .border(0.75.dp, GravitBorder, CircleShape)
-                            .clickable(onClick = onShowCurrentUpdate)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .background(if (updateReady) GravitPillFill else GravitElevated)
+                            .padding(horizontal = 13.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = "Show",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = GravitTextPrimary
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GravitPillFill)
-                            .alpha(if (checkingOta) 0.6f else 1f)
-                            .clickable(enabled = !checkingOta, onClick = onCheckUpdates)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (checkingOta) "Checking…" else "Check",
+                            text = when {
+                                checkingOta -> "Checking…"
+                                updateReady -> "Update"
+                                else -> "Check"
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = GravitPillText
+                            color = if (updateReady) GravitPillText else GravitTextPrimary
                         )
                     }
                 }
@@ -557,6 +507,26 @@ private fun SettingsOverviewContent(
                     title = "About GX Player",
                     subtitle = "v$installedName · Build $installedCode",
                     onClick = { onOpenPage(SettingsPage.ABOUT) }
+                )
+            }
+        }
+
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Release Notes",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = GravitTextMuted,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onShowCurrentUpdate)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
         }
@@ -580,7 +550,9 @@ private fun SettingsDetailPage(
     onAddCustomFolder: (String) -> Unit,
     onRemoveCustomFolder: (String) -> Unit,
     onToggleGestureFlag: (Int) -> Unit,
-    onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit
+    onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
+    availableUpdate: UpdateInfo? = null,
+    onUpdateFound: (UpdateInfo?) -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1373,12 +1345,10 @@ private fun SettingsGroup(
 ) {
     Column {
         Text(
-            text = title.uppercase(),
-            style = GravitMonoStyle,
-            fontSize = 11.sp,
+            text = title,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-            color = GravitTextMuted,
+            color = GravitTextSecondary,
             modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
         )
         GravitBentoCard {
@@ -1416,7 +1386,7 @@ private fun SettingsNavRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsRowIcon(icon, iconTint)
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -1426,6 +1396,7 @@ private fun SettingsNavRow(
             )
             Text(
                 text = subtitle,
+                style = GravitMonoStyle,
                 fontSize = 12.5.sp,
                 color = GravitTextSecondary,
                 maxLines = 1,
@@ -1502,12 +1473,12 @@ private fun SettingsOptionChip(
 ) {
     val reduceMotion = rememberReduceMotion()
     val bgColor by animateColorAsState(
-        targetValue = if (selected) GravitPillFill else GravitVoid,
+        targetValue = if (selected) GravitPillFill else GravitElevated,
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
         label = "settingsChipBg"
     )
     val textColor by animateColorAsState(
-        targetValue = if (selected) GravitPillText else GravitTextSecondary,
+        targetValue = if (selected) GravitPillText else GravitTextPrimary,
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
         label = "settingsChipText"
     )
@@ -1516,7 +1487,6 @@ private fun SettingsOptionChip(
             .height(36.dp)
             .clip(CircleShape)
             .background(bgColor)
-            .border(0.75.dp, if (selected) Color.Transparent else GravitBorder, CircleShape)
             .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center

@@ -227,17 +227,17 @@ fun PlayerSideSettingsPanel(
                 .padding(end = 12.dp, top = 12.dp, bottom = 12.dp)
         ) {
             val currentTab = activeTab ?: PlayerSideTab.CONTROLS
-            val panelShape = RoundedCornerShape(20.dp)
-            val panelFill = if (isDark) Color(0xF5111114) else GravitGlassOpaque
-            val panelBorder = if (isDark) Color(0x1EFFFFFF) else GravitBorder
+            val panelShape = RoundedCornerShape(22.dp)
+            val panelFill = if (isDark) Color(0xF5141417) else GravitGlassOpaque
+            val panelBorder = if (isDark) Color(0x14FFFFFF) else GravitBorderSubtle
 
             Column(
                 modifier = Modifier
-                    .widthIn(min = 292.dp, max = 356.dp)
+                    .widthIn(min = 296.dp, max = 358.dp)
                     .heightIn(max = 520.dp)
                     .clip(panelShape)
                     .background(panelFill)
-                    .border(0.8.dp, panelBorder, panelShape)
+                    .border(0.75.dp, panelBorder, panelShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -245,18 +245,17 @@ fun PlayerSideSettingsPanel(
                     )
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                // Header: Inspector label + Theme Toggle + Close
+                // Header: Options label + Theme Toggle + Close
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "INSPECTOR",
-                        style = GravitMonoStyle,
-                        fontSize = 10.5.sp,
+                        text = "Options",
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = GravitTextMuted
+                        color = GravitTextPrimary
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -264,10 +263,9 @@ fun PlayerSideSettingsPanel(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
-                                .background(GravitTitanium)
-                                .border(0.6.dp, GravitBorderSubtle, CircleShape)
+                                .background(GravitElevated)
                                 .clickable(onClick = onToggleTheme),
                             contentAlignment = Alignment.Center
                         ) {
@@ -275,15 +273,14 @@ fun PlayerSideSettingsPanel(
                                 imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
                                 contentDescription = if (isDark) "Switch to White Theme" else "Switch to Black Theme",
                                 tint = GravitTextPrimary,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
-                                .background(GravitTitanium)
-                                .border(0.6.dp, GravitBorderSubtle, CircleShape)
+                                .background(GravitElevated)
                                 .clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
                         ) {
@@ -297,14 +294,14 @@ fun PlayerSideSettingsPanel(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
                 // 5-Tab Segmented Row (Play · Audio · Subs · More · Queue)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(CircleShape)
-                        .background(GravitTitanium)
+                        .background(GravitElevated)
                         .padding(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1081,8 +1078,7 @@ private fun SideChip(
         modifier = modifier
             .height(29.dp)
             .clip(CircleShape)
-            .background(if (selected) GravitPillFill else GravitTitanium)
-            .then(if (!selected) Modifier.border(0.6.dp, GravitBorderSubtle, CircleShape) else Modifier)
+            .background(if (selected) GravitPillFill else GravitElevated)
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp),
         contentAlignment = Alignment.Center

@@ -88,6 +88,10 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -182,13 +186,13 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-private val CinemaGlass = Color(0xE4101012)
-private val CinemaPillCapsule = Color(0xC8121216)
-private val CinemaChipFill = Color(0xFF242426)
-private val CinemaBorder = Color(0x1EFFFFFF)
-private val CinemaBorderSubtle = Color(0x14FFFFFF)
+private val CinemaGlass = Color(0xCC121216)
+private val CinemaPillCapsule = Color(0x9E121216)
+private val CinemaChipFill = Color(0xFF242429)
+private val CinemaBorder = Color(0x18FFFFFF)
+private val CinemaBorderSubtle = Color(0x10FFFFFF)
 private val CinemaInk = Color(0xFFF5F5F7)
-private val CinemaInkMuted = Color(0xFFA1A1A6)
+private val CinemaInkMuted = Color(0xFFA0A0A8)
 
 private enum class ActiveGestureMode {
     NONE, SEEK, BRIGHTNESS, VOLUME, SPEED_2F, ZOOM_PAN, LONG_PRESS_2X
@@ -625,7 +629,7 @@ fun PlayerScreen(
                             Spacer(Modifier.height(14.dp))
                             Text(title, color = CinemaInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(3.dp))
-                            Text("AUDIO-ONLY MODE", style = GravitMonoStyle, color = CinemaInkMuted, fontSize = 11.5.sp)
+                            Text("Audio only", color = CinemaInkMuted, fontSize = 12.sp)
                         }
                     }
                 } else if (settings.ambientGlowEnabled && !isInPipMode) {
@@ -1254,9 +1258,9 @@ fun PlayerScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            "BUFFERING",
-                            style = GravitMonoStyle,
-                            fontSize = 11.sp,
+                            "Buffering…",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
                             color = CinemaInk
                         )
                     }
@@ -1553,12 +1557,12 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(CinemaPillCapsule)
-                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                                .padding(horizontal = 5.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             GravitHudIconButton(
-                                icon = Icons.Default.NightsStay,
+                                icon = if (settings.nightModeEnabled) Icons.Default.NightsStay else Icons.Outlined.NightsStay,
                                 contentDescription = "Eye Comfort Mode",
                                 onClick = {
                                     showSpeedPicker = false
@@ -1571,7 +1575,7 @@ fun PlayerScreen(
                                 iconTint = if (settings.nightModeEnabled) Color.Black else CinemaInk
                             )
                             GravitHudIconButton(
-                                icon = Icons.Default.ClosedCaption,
+                                icon = Icons.Outlined.ClosedCaption,
                                 contentDescription = "Subtitles",
                                 onClick = {
                                     showSpeedPicker = false
@@ -1594,7 +1598,7 @@ fun PlayerScreen(
                             )
                             if (jamAvailable) {
                                 GravitHudIconButton(
-                                    icon = Icons.Default.Groups,
+                                    icon = Icons.Outlined.Group,
                                     contentDescription = "Watch Together",
                                     onClick = {
                                         showSpeedPicker = false
@@ -1606,7 +1610,7 @@ fun PlayerScreen(
                                 )
                             }
                             GravitHudIconButton(
-                                icon = Icons.Default.Settings,
+                                icon = Icons.Outlined.Settings,
                                 contentDescription = "Settings",
                                 onClick = {
                                     showSpeedPicker = false
@@ -2368,8 +2372,7 @@ private fun GravitHudPill(
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (active) CinemaInk else Color.White.copy(alpha = 0.14f))
-            .border(0.6.dp, if (active) CinemaInk else CinemaBorderSubtle, CircleShape)
+            .background(if (active) CinemaInk else Color.White.copy(alpha = 0.12f))
             .gravitPressScale(pressedScale = 0.93f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = horizontalPadding, vertical = 5.5.dp)
     ) {
@@ -2398,8 +2401,7 @@ private fun GravitHudLongPressPill(
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (active) CinemaInk else Color.White.copy(alpha = 0.14f))
-            .border(0.6.dp, if (active) CinemaInk else CinemaBorderSubtle, CircleShape)
+            .background(if (active) CinemaInk else Color.White.copy(alpha = 0.12f))
             .pointerInput(onClick, onLongClick) {
                 detectTapGestures(
                     onTap = {

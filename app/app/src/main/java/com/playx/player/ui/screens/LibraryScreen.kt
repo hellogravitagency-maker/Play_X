@@ -11,10 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +28,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -51,6 +51,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -62,7 +63,6 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.HighQuality
@@ -72,26 +72,22 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
@@ -103,12 +99,10 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
@@ -151,8 +145,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -163,15 +155,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.playx.player.BuildConfig
-import com.playx.player.jam.ui.HomeJamSectionCard
 import com.playx.player.model.ExplorerSubfolder
 import com.playx.player.model.LibraryCategory
 import com.playx.player.model.LibraryDisplayMode
@@ -182,13 +173,14 @@ import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
 import com.playx.player.ui.components.AppleSheetDragHandle
 import com.playx.player.ui.components.AppleVideoThumbnail
-import com.playx.player.ui.components.GravitBadgePill
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitBrandBadge
 import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMeshBackground
+import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitMotion
 import com.playx.player.ui.components.GravitPillButton
+import com.playx.player.ui.components.GravitSegmentedPill
 import com.playx.player.ui.components.GravitSkeletonRow
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.gravitPressScale
@@ -227,8 +219,7 @@ private enum class LibraryTab(
 ) {
     FOLDERS("Folders", Icons.Rounded.Folder, Icons.Outlined.Folder),
     VIDEOS("Videos", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
-    EXPLORER("Explore", Icons.Rounded.Explore, Icons.Outlined.Explore),
-    FAVORITES("Favorites", Icons.Rounded.Star, Icons.Outlined.StarBorder)
+    EXPLORER("Explore", Icons.Rounded.Explore, Icons.Outlined.Explore)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -284,7 +275,7 @@ fun LibraryScreen(
     var selectedFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showViewArrangeSheet by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showJamSheet by remember { mutableStateOf(false) }
@@ -294,6 +285,7 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val nowSec = remember(videos) { System.currentTimeMillis() / 1000L }
     var showSkeleton by remember { mutableStateOf(false) }
+
     LaunchedEffect(isLoading, videos.isEmpty()) {
         if (isLoading && videos.isEmpty()) {
             delay(140L)
@@ -345,10 +337,9 @@ fun LibraryScreen(
         }
     }
 
-    val filteredVideos = remember(categoryFilteredVideos, searchQuery, selectedFolder, selectedVolumeRoot, selectedTab, favoriteUris, videos) {
+    val filteredVideos = remember(categoryFilteredVideos, searchQuery, selectedFolder, selectedVolumeRoot) {
         val base = when {
             selectedFolder != null -> selectedFolder!!.videos
-            selectedTab == LibraryTab.FAVORITES -> videos.filter { it.uri.toString() in favoriteUris }
             selectedVolumeRoot != null -> categoryFilteredVideos.filter { it.folderPath.startsWith(selectedVolumeRoot!!) }
             else -> categoryFilteredVideos
         }
@@ -378,17 +369,11 @@ fun LibraryScreen(
             if (last != null) listOf(last) + inProgress.filterNot { it.uri.toString() == lastPlayedUri } else inProgress
         }
     }
+
     val recentlyAdded = remember(videos) {
         videos.sortedByDescending { it.dateModifiedSec }.take(10)
     }
 
-    val continueTarget = remember(videos, continueWatching, lastPlayedUri) {
-        val lastInProgress = lastPlayedUri?.let { u -> continueWatching.firstOrNull { it.uri.toString() == u } }
-        lastInProgress
-            ?: continueWatching.firstOrNull()
-            ?: lastPlayedUri?.let { u -> videos.firstOrNull { it.uri.toString() == u } }
-            ?: videos.firstOrNull()
-    }
     val filteredVideosTotalSize = remember(filteredVideos) {
         filteredVideos.sumOf { it.sizeBytes }
     }
@@ -417,942 +402,638 @@ fun LibraryScreen(
                         .background(GravitVoid)
                         .statusBarsPadding()
                 ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (selectedFolder != null) {
-                        GravitNavBackChip(
-                            label = if (selectedTab == LibraryTab.FOLDERS) "Folders" else selectedFolder!!.name,
-                            onClick = { selectedFolder = null }
-                        )
-                    } else if (explorerPath != null && selectedTab == LibraryTab.EXPLORER) {
-                        val cur = explorerPath!!.trimEnd('/')
-                        val isVolRoot = volumes.any { it.rootPath.trimEnd('/') == cur }
-                        GravitNavBackChip(
-                            label = if (isVolRoot) "Explore" else "Up",
-                            onClick = {
-                                explorerPath = if (isVolRoot) null else cur.substringBeforeLast('/', "").ifBlank { null }
-                            }
-                        )
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.gravitPressScale(pressedScale = 0.94f, enableHaptic = true) {
-                                selectedTab = LibraryTab.FOLDERS
-                                selectedFolder = null
-                                explorerPath = null
-                                selectedCategory = LibraryCategory.ALL
-                                scope.launch { listState.animateScrollToItem(0) }
-                            }
-                        ) {
-                            GravitBrandBadge(size = 26.dp)
-                            Text(
-                                text = "GX Player",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.4).sp,
-                                color = GravitTextPrimary
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GravitTitanium)
-                            .then(
-                                if (!GravitIsDark) Modifier.border(0.85.dp, GravitBorderSubtle, CircleShape) else Modifier
-                            )
-                            .padding(horizontal = 4.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        GravitNavIconButton(
-                            icon = if (showSearch) Icons.Default.Close else gravitThemedIcon(Icons.Rounded.Search, Icons.Outlined.Search),
-                            contentDescription = if (showSearch) "Close Search" else "Search",
-                            active = showSearch,
-                            size = 32.dp,
-                            iconSize = 17.dp,
-                            animateMorph = true,
-                            onClick = {
-                                showSearch = !showSearch
-                                if (!showSearch) searchQuery = ""
-                            }
-                        )
-
-                        GravitNavIconButton(
-                            icon = gravitThemedIcon(Icons.Rounded.Add, Icons.Outlined.Add, forceFilled = showActionsSheet),
-                            contentDescription = "Open or Create",
-                            active = showActionsSheet,
-                            size = 32.dp,
-                            iconSize = 18.dp,
-                            onClick = { showActionsSheet = true }
-                        )
-
-                        if (jamAvailable) {
-                            GravitNavIconButton(
-                                icon = gravitThemedIcon(Icons.Rounded.Group, Icons.Outlined.Group, forceFilled = showJamSheet),
-                                contentDescription = "Watch Together",
-                                active = showJamSheet,
-                                size = 32.dp,
-                                iconSize = 17.dp,
-                                onClick = { showJamSheet = true }
-                            )
-                        }
-
-                        GravitNavIconButton(
-                            icon = if (isDarkTheme) {
-                                gravitThemedIcon(Icons.Rounded.LightMode, Icons.Outlined.LightMode)
-                            } else {
-                                gravitThemedIcon(Icons.Rounded.DarkMode, Icons.Outlined.DarkMode)
-                            },
-                            contentDescription = if (isDarkTheme) "Switch to White Theme" else "Switch to Black Theme",
-                            size = 32.dp,
-                            iconSize = 16.dp,
-                            onClick = onToggleTheme
-                        )
-
-                        GravitNavIconButton(
-                            icon = gravitThemedIcon(Icons.Rounded.Settings, Icons.Outlined.Settings),
-                            contentDescription = "Settings",
-                            size = 32.dp,
-                            iconSize = 17.dp,
-                            onClick = onOpenTunerSettings
-                        )
-                    }
-                }
-                if (listState.canScrollBackward && !GravitIsDark) {
-                    HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding() + 4.dp,
-                    bottom = innerPadding.calculateBottomPadding() + 148.dp
-                )
-            ) {
-                val showCategoryRow = selectedFolder == null && selectedTab == LibraryTab.VIDEOS
-
-                if (showCategoryRow) {
-                    item(key = "videos_context_hdr") {
-                        val vidWord = if (filteredVideos.size == 1) "video" else "videos"
-                        val sub = if (selectedCategory == LibraryCategory.ALL) {
-                            "${filteredVideos.size} $vidWord · ${formatSize(filteredVideosTotalSize)}"
-                        } else {
-                            "${selectedCategory.label} · ${filteredVideos.size} $vidWord"
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "Videos",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.4).sp,
-                                color = GravitTextPrimary
-                            )
-                            Text(
-                                text = sub,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 12.5.sp,
-                                color = GravitTextSecondary
-                            )
-                        }
-                    }
-                }
-
-                // 1. Unified Context / Filter Bar + View & Sort Menu
-                item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = if (showCategoryRow) 0.dp else 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
+                            .height(54.dp)
+                            .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (showCategoryRow) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(LibraryCategory.entries, key = { it.name }) { cat ->
-                                        val catSel = selectedCategory == cat
-                                        val catIcon = when (cat) {
-                                            LibraryCategory.ALL -> gravitThemedIcon(Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, catSel)
-                                            LibraryCategory.WATCHING -> gravitThemedIcon(Icons.Rounded.PlayArrow, Icons.Outlined.PlayArrow, catSel)
-                                            LibraryCategory.RECENT -> gravitThemedIcon(Icons.Rounded.LocalFireDepartment, Icons.Outlined.LocalFireDepartment, catSel)
-                                            LibraryCategory.FAVORITES -> gravitThemedIcon(Icons.Rounded.Star, Icons.Outlined.StarBorder, catSel)
-                                            LibraryCategory.UHD_HD -> gravitThemedIcon(Icons.Rounded.HighQuality, Icons.Outlined.HighQuality, catSel)
-                                            LibraryCategory.SUBTITLED -> gravitThemedIcon(Icons.Rounded.ClosedCaption, Icons.Outlined.ClosedCaption, catSel)
-                                            LibraryCategory.LONG_FORM -> gravitThemedIcon(Icons.Rounded.Schedule, Icons.Outlined.Schedule, catSel)
-                                        }
-                                        GravitFilterChip(
-                                            label = if (cat == LibraryCategory.WATCHING && continueWatching.isNotEmpty()) {
-                                                "${cat.label} (${continueWatching.size})"
-                                            } else cat.label,
-                                            selected = catSel,
-                                            icon = catIcon
-                                        ) {
-                                            selectedCategory = cat
-                                        }
-                                    }
+                        if (selectedFolder != null) {
+                            CleanNavBackButton(
+                                label = "Folders",
+                                onClick = { selectedFolder = null }
+                            )
+                        } else if (explorerPath != null && selectedTab == LibraryTab.EXPLORER) {
+                            val cur = explorerPath!!.trimEnd('/')
+                            val isVolRoot = volumes.any { it.rootPath.trimEnd('/') == cur }
+                            CleanNavBackButton(
+                                label = if (isVolRoot) "Explore" else "Up",
+                                onClick = {
+                                    explorerPath = if (isVolRoot) null else cur.substringBeforeLast('/', "").ifBlank { null }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .width(20.dp)
-                                        .height(36.dp)
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                modifier = Modifier.gravitPressScale(pressedScale = 0.95f, enableHaptic = true) {
+                                    selectedFolder = null
+                                    explorerPath = null
+                                    selectedCategory = LibraryCategory.ALL
+                                    scope.launch { listState.animateScrollToItem(0) }
+                                }
+                            ) {
+                                GravitBrandBadge(size = 26.dp)
+                                Text(
+                                    text = "GX Player",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.4).sp,
+                                    color = GravitTextPrimary
                                 )
                             }
-                        } else {
-                            val folderWord = if (filteredFolders.size == 1) "folder" else "folders"
-                            val videoWord = if (videos.size == 1) "video" else "videos"
-                            val contextTitle = when {
-                                selectedFolder != null -> selectedFolder!!.name
-                                selectedTab == LibraryTab.EXPLORER && explorerPath != null -> {
-                                    explorerPath!!.trimEnd('/').substringAfterLast('/').ifBlank { "Storage" }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CleanHeaderIconButton(
+                                icon = if (showSearch) Icons.Default.Close else gravitThemedIcon(Icons.Rounded.Search, Icons.Outlined.Search),
+                                contentDescription = if (showSearch) "Close Search" else "Search",
+                                active = showSearch,
+                                animateMorph = true,
+                                onClick = {
+                                    showSearch = !showSearch
+                                    if (!showSearch) searchQuery = ""
                                 }
-                                selectedTab == LibraryTab.EXPLORER -> "Explore"
-                                selectedTab == LibraryTab.FAVORITES -> "Favorites"
-                                else -> "Folders"
+                            )
+                            CleanHeaderIconButton(
+                                icon = gravitThemedIcon(Icons.Rounded.Add, Icons.Outlined.Add, forceFilled = showActionsSheet),
+                                contentDescription = "Open or Create",
+                                active = showActionsSheet,
+                                onClick = { showActionsSheet = true }
+                            )
+                            if (jamAvailable) {
+                                CleanHeaderIconButton(
+                                    icon = gravitThemedIcon(Icons.Rounded.Group, Icons.Outlined.Group, forceFilled = showJamSheet),
+                                    contentDescription = "Watch Together",
+                                    active = showJamSheet,
+                                    onClick = { showJamSheet = true }
+                                )
                             }
-                            val contextMeta = when {
-                                selectedFolder != null -> "${selectedFolder!!.videos.size} ${if (selectedFolder!!.videos.size == 1) "video" else "videos"}"
-                                selectedTab == LibraryTab.EXPLORER && explorerPath != null -> explorerPath!!
-                                selectedTab == LibraryTab.EXPLORER -> "${volumes.size} ${if (volumes.size == 1) "location" else "locations"} · ${videos.size} $videoWord"
-                                selectedTab == LibraryTab.FAVORITES -> "${filteredVideos.size} starred"
-                                else -> "${filteredFolders.size} $folderWord · ${videos.size} $videoWord"
+                            CleanHeaderIconButton(
+                                icon = gravitThemedIcon(Icons.Rounded.Settings, Icons.Outlined.Settings),
+                                contentDescription = "Settings",
+                                onClick = onOpenTunerSettings
+                            )
+                        }
+                    }
+                    if (listState.canScrollBackward) {
+                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = innerPadding.calculateTopPadding() + 4.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 112.dp
+                    )
+                ) {
+                    val showCategoryRow = selectedFolder == null && selectedTab == LibraryTab.VIDEOS
+
+                    // Page Header (Title + Meta + View/Arrange + Optional Play All)
+                    item(key = "context_header") {
+                        val folderWord = if (filteredFolders.size == 1) "folder" else "folders"
+                        val videoWord = if (videos.size == 1) "video" else "videos"
+                        val vidFilteredWord = if (filteredVideos.size == 1) "video" else "videos"
+                        val contextTitle = when {
+                            selectedFolder != null -> selectedFolder!!.name
+                            selectedTab == LibraryTab.EXPLORER && explorerPath != null -> {
+                                explorerPath!!.trimEnd('/').substringAfterLast('/').ifBlank { "Storage" }
                             }
+                            selectedTab == LibraryTab.EXPLORER -> "Explore"
+                            selectedTab == LibraryTab.VIDEOS -> "Videos"
+                            else -> "Folders"
+                        }
+                        val contextMeta = when {
+                            selectedFolder != null -> "${selectedFolder!!.videos.size} ${if (selectedFolder!!.videos.size == 1) "video" else "videos"} · ${formatSize(selectedFolder!!.totalSizeBytes)}"
+                            selectedTab == LibraryTab.EXPLORER && explorerPath != null -> explorerPath!!
+                            selectedTab == LibraryTab.EXPLORER -> "${volumes.size} ${if (volumes.size == 1) "location" else "locations"} · ${videos.size} $videoWord"
+                            selectedTab == LibraryTab.VIDEOS -> if (selectedCategory == LibraryCategory.ALL) {
+                                "${filteredVideos.size} $vidFilteredWord · ${formatSize(filteredVideosTotalSize)}"
+                            } else {
+                                "${selectedCategory.label} · ${filteredVideos.size} $vidFilteredWord"
+                            }
+                            else -> "${filteredFolders.size} $folderWord · ${videos.size} $videoWord"
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = contextTitle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    fontSize = 22.sp,
+                                    fontSize = 26.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = (-0.4).sp,
+                                    letterSpacing = (-0.6).sp,
                                     color = GravitTextPrimary
                                 )
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = contextMeta,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    style = GravitMonoStyle,
                                     fontSize = 12.5.sp,
                                     color = GravitTextSecondary
                                 )
                             }
-                        }
 
-                        val folderVideosToPlay = when {
-                            selectedFolder != null -> selectedFolder!!.videos
-                            selectedTab == LibraryTab.EXPLORER && explorerPath != null -> explorerContents?.second.orEmpty()
-                            else -> emptyList()
-                        }
-                        if (folderVideosToPlay.isNotEmpty()) {
-                            Spacer(Modifier.width(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(CircleShape)
-                                    .background(GravitPillFill)
-                                    .gravitPressScale(pressedScale = 0.94f, enableHaptic = true) {
-                                        onPlayFolder(folderVideosToPlay)
-                                    }
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitPillText, modifier = Modifier.size(15.dp))
-                                Text("Play", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GravitPillText)
+                            val folderVideosToPlay = when {
+                                selectedFolder != null -> selectedFolder!!.videos
+                                selectedTab == LibraryTab.EXPLORER && explorerPath != null -> explorerContents?.second.orEmpty()
+                                else -> emptyList()
+                            }
+                            if (folderVideosToPlay.isNotEmpty()) {
+                                Spacer(Modifier.width(8.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(CircleShape)
+                                        .background(GravitPillFill)
+                                        .gravitPressScale(pressedScale = 0.94f, enableHaptic = true) {
+                                            onPlayFolder(folderVideosToPlay)
+                                        }
+                                        .padding(horizontal = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitPillText, modifier = Modifier.size(15.dp))
+                                    Text("Play", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitPillText)
+                                }
                             }
                             Spacer(Modifier.width(8.dp))
-                        } else {
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Box {
+                            val filterActive = selectedVolumeRoot != null || selectedFolder != null
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(if (showSortMenu || selectedVolumeRoot != null || selectedFolder != null) GravitPillFill else GravitElevated)
-                                    .border(0.6.dp, GravitBorderSubtle, CircleShape)
+                                    .background(if (showViewArrangeSheet || filterActive) GravitPillFill else GravitTitanium)
                                     .gravitPressScale(pressedScale = 0.90f, enableHaptic = true) {
-                                        showSortMenu = true
+                                        showViewArrangeSheet = true
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Tune,
                                     contentDescription = "View & Arrange",
-                                    tint = if (showSortMenu || selectedVolumeRoot != null || selectedFolder != null) GravitPillText else GravitTextPrimary,
+                                    tint = if (showViewArrangeSheet || filterActive) GravitPillText else GravitTextPrimary,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
-                            DropdownMenu(
-                                expanded = showSortMenu,
-                                onDismissRequest = { showSortMenu = false },
-                                shape = RoundedCornerShape(20.dp),
-                                containerColor = GravitElevated,
-                                modifier = Modifier.width(304.dp)
+                        }
+                    }
+
+                    // Category Filter Strip on Videos Tab
+                    if (showCategoryRow) {
+                        item(key = "videos_categories") {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, bottom = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(11.dp)
-                                ) {
-                                    // 1. View Mode (Density / Detail level)
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            text = "Density",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = GravitTextMuted
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(CircleShape)
-                                                .background(GravitTitanium)
-                                                .padding(3.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            LibraryDisplayMode.entries.forEach { dMode ->
-                                                val selected = displayMode == dMode
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clip(CircleShape)
-                                                        .background(if (selected) GravitPillFill else Color.Transparent)
-                                                        .clickable { onChangeDisplayMode(dMode) }
-                                                        .padding(vertical = 6.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = dMode.label,
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (selected) GravitPillText else GravitTextPrimary,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-                                        }
+                                val orderedCategories = listOf(
+                                    LibraryCategory.ALL,
+                                    LibraryCategory.WATCHING,
+                                    LibraryCategory.FAVORITES,
+                                    LibraryCategory.RECENT,
+                                    LibraryCategory.UHD_HD,
+                                    LibraryCategory.SUBTITLED,
+                                    LibraryCategory.LONG_FORM
+                                )
+                                items(orderedCategories, key = { it.name }) { cat ->
+                                    val catSel = selectedCategory == cat
+                                    val catIcon = when (cat) {
+                                        LibraryCategory.ALL -> gravitThemedIcon(Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, catSel)
+                                        LibraryCategory.WATCHING -> gravitThemedIcon(Icons.Rounded.PlayArrow, Icons.Outlined.PlayArrow, catSel)
+                                        LibraryCategory.RECENT -> gravitThemedIcon(Icons.Rounded.LocalFireDepartment, Icons.Outlined.LocalFireDepartment, catSel)
+                                        LibraryCategory.FAVORITES -> gravitThemedIcon(Icons.Rounded.Star, Icons.Outlined.StarBorder, catSel)
+                                        LibraryCategory.UHD_HD -> gravitThemedIcon(Icons.Rounded.HighQuality, Icons.Outlined.HighQuality, catSel)
+                                        LibraryCategory.SUBTITLED -> gravitThemedIcon(Icons.Rounded.ClosedCaption, Icons.Outlined.ClosedCaption, catSel)
+                                        LibraryCategory.LONG_FORM -> gravitThemedIcon(Icons.Rounded.Schedule, Icons.Outlined.Schedule, catSel)
                                     }
-
-                                    // 2. Layout Selector (List · Details · Grid · Flex)
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            text = "Layout",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = GravitTextMuted
-                                        )
-                                        val modes = listOf(
-                                            Triple(LibraryViewMode.LIST, Icons.Default.ViewAgenda, "List"),
-                                            Triple(LibraryViewMode.DETAILS, Icons.Default.TableRows, "Details"),
-                                            Triple(LibraryViewMode.GRID, Icons.Default.GridView, "Grid"),
-                                            Triple(LibraryViewMode.FLEX, Icons.Default.Dashboard, "Flex")
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(CircleShape)
-                                                .background(GravitTitanium)
-                                                .padding(3.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            modes.forEach { (mode, icon, label) ->
-                                                val selected = viewMode == mode
-                                                Row(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clip(CircleShape)
-                                                        .background(if (selected) GravitPillFill else Color.Transparent)
-                                                        .clickable {
-                                                            onChangeViewMode(mode)
-                                                            showSortMenu = false
-                                                        }
-                                                        .padding(vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = icon,
-                                                        contentDescription = label,
-                                                        tint = if (selected) GravitPillText else GravitTextPrimary,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    Spacer(Modifier.width(3.dp))
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (selected) GravitPillText else GravitTextPrimary,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-
-                                    // 3. Sort Grid + Direction Flip Pill
-                                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "Sort by",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = GravitTextMuted
-                                            )
-                                            val (asc, desc) = sortOrder.directionLabels()
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(GravitTitanium)
-                                                    .border(0.6.dp, GravitBorderSubtle, CircleShape)
-                                                    .clickable { onToggleSortDirection() }
-                                                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.SwapVert,
-                                                    contentDescription = null,
-                                                    tint = GravitTextPrimary,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Text(
-                                                    text = if (sortReversed) desc else asc,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = GravitTextPrimary
-                                                )
-                                            }
-                                        }
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            SortOrder.entries.forEach { order ->
-                                                val active = order == sortOrder
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(if (active) GravitPillFill else GravitTitanium)
-                                                        .clickable { onChangeSort(order) }
-                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = order.label,
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (active) GravitPillText else GravitTextPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // 4. Optional Folder Scope (when multiple folders exist)
-                                    if (folders.size > 1) {
-                                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = "Folder",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = GravitTextMuted
-                                            )
-                                            FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                val allActive = selectedFolder == null
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(if (allActive) GravitPillFill else GravitTitanium)
-                                                        .clickable {
-                                                            selectedFolder = null
-                                                            showSortMenu = false
-                                                        }
-                                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "All",
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (allActive) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (allActive) GravitPillText else GravitTextPrimary
-                                                    )
-                                                }
-                                                folders.take(8).forEach { folder ->
-                                                    val fSelected = selectedFolder?.path == folder.path
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .background(if (fSelected) GravitPillFill else GravitTitanium)
-                                                            .clickable {
-                                                                selectedFolder = folder
-                                                                showSortMenu = false
-                                                            }
-                                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "${folder.name} (${folder.videos.size})",
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = if (fSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                            color = if (fSelected) GravitPillText else GravitTextPrimary
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // 5. Storage Scope (when multiple volumes exist)
-                                    if (volumes.size > 1) {
-                                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = "Storage",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = GravitTextMuted
-                                            )
-                                            FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                val allActive = selectedVolumeRoot == null
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(if (allActive) GravitPillFill else GravitTitanium)
-                                                        .clickable {
-                                                            selectedVolumeRoot = null
-                                                            showSortMenu = false
-                                                        }
-                                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "All",
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (allActive) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (allActive) GravitPillText else GravitTextPrimary
-                                                    )
-                                                }
-                                                volumes.forEach { vol ->
-                                                    val volSelected = selectedVolumeRoot == vol.rootPath
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .background(if (volSelected) GravitPillFill else GravitTitanium)
-                                                            .clickable {
-                                                                selectedVolumeRoot = vol.rootPath
-                                                                showSortMenu = false
-                                                            }
-                                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "${vol.label} (${vol.videoCount})",
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = if (volSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                            color = if (volSelected) GravitPillText else GravitTextPrimary
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-
-                                    // 6. Folders First · + New Folder · Refresh
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    GravitFilterChip(
+                                        label = if (cat == LibraryCategory.WATCHING && continueWatching.isNotEmpty()) {
+                                            "${cat.label} (${continueWatching.size})"
+                                        } else cat.label,
+                                        selected = catSel,
+                                        icon = catIcon
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(if (foldersFirst) GravitPillFill else GravitTitanium)
-                                                .clickable { onToggleFoldersFirst() }
-                                                .padding(horizontal = 9.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = if (foldersFirst) "✓ Folders" else "Folders",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (foldersFirst) GravitPillText else GravitTextPrimary
-                                            )
-                                        }
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(CircleShape)
-                                                .background(GravitTitanium)
-                                                .border(0.6.dp, GravitBorderSubtle, CircleShape)
-                                                .clickable {
-                                                    showSortMenu = false
-                                                    showNewFolderDialog = true
-                                                }
-                                                .padding(horizontal = 9.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.CreateNewFolder,
-                                                contentDescription = null,
-                                                tint = GravitTextPrimary,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = "New Folder",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = GravitTextPrimary,
-                                                maxLines = 1
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(GravitTitanium)
-                                                .border(0.6.dp, GravitBorderSubtle, CircleShape)
-                                                .clickable {
-                                                    onRefresh()
-                                                    showSortMenu = false
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = "Refresh",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = GravitTextPrimary
-                                            )
-                                        }
+                                        selectedCategory = cat
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // Explorer Breadcrumbs when navigating subdirectories
-                if (selectedTab == LibraryTab.EXPLORER && explorerPath != null && selectedFolder == null) {
-                    item(key = "explorer_breadcrumbs") {
-                        val cur = explorerPath!!.trimEnd('/')
-                        val matchingVol = volumes.firstOrNull { cur.startsWith(it.rootPath.trimEnd('/')) }
-                        val rootPath = matchingVol?.rootPath?.trimEnd('/') ?: ""
-                        val rel = if (rootPath.isNotEmpty() && cur.startsWith(rootPath)) {
-                            cur.removePrefix(rootPath).trim('/')
-                        } else {
-                            cur.trim('/')
-                        }
-                        val segments = rel.split('/').filter { it.isNotBlank() }
-                        val crumbs = buildList {
-                            add("Explore" to null)
-                            if (matchingVol != null) {
-                                add(matchingVol.label to matchingVol.rootPath)
+                    // Explorer Breadcrumbs when navigating subdirectories
+                    if (selectedTab == LibraryTab.EXPLORER && explorerPath != null && selectedFolder == null) {
+                        item(key = "explorer_breadcrumbs") {
+                            val cur = explorerPath!!.trimEnd('/')
+                            val matchingVol = volumes.firstOrNull { cur.startsWith(it.rootPath.trimEnd('/')) }
+                            val rootPath = matchingVol?.rootPath?.trimEnd('/') ?: ""
+                            val rel = if (rootPath.isNotEmpty() && cur.startsWith(rootPath)) {
+                                cur.removePrefix(rootPath).trim('/')
+                            } else {
+                                cur.trim('/')
                             }
-                            var acc = rootPath
-                            segments.forEach { seg ->
-                                acc = if (acc.isEmpty()) "/$seg" else "$acc/$seg"
-                                add(seg to acc)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            crumbs.forEachIndexed { idx, (label, path) ->
-                                val isCurrent = idx == crumbs.lastIndex
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (isCurrent) GravitPillFill else GravitTitanium)
-                                        .then(if (!isCurrent) Modifier.border(0.6.dp, GravitBorderSubtle, CircleShape) else Modifier)
-                                        .clickable { explorerPath = path }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isCurrent) GravitPillText else GravitTextSecondary,
-                                        maxLines = 1
-                                    )
+                            val segments = rel.split('/').filter { it.isNotBlank() }
+                            val crumbs = buildList {
+                                add("Explore" to null)
+                                if (matchingVol != null) {
+                                    add(matchingVol.label to matchingVol.rootPath)
+                                }
+                                var acc = rootPath
+                                segments.forEach { seg ->
+                                    acc = if (acc.isEmpty()) "/$seg" else "$acc/$seg"
+                                    add(seg to acc)
                                 }
                             }
-                        }
-                    }
-                }
-
-                // Expandable Search Bar
-                item {
-                    AnimatedVisibility(
-                        visible = showSearch,
-                        enter = if (reduceMotion) fadeIn(snap()) else expandVertically(GravitMotion.uiSpring()) + fadeIn(GravitMotion.uiSpring()),
-                        exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically(GravitMotion.uiSpring()) + fadeOut(GravitMotion.uiSpring())
-                    ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search videos, folders, or paths", color = GravitTextMuted) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GravitTextSecondary, modifier = Modifier.size(18.dp)) },
-                            trailingIcon = if (searchQuery.isNotEmpty()) {
-                                {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(GravitElevated)
-                                            .clickable { searchQuery = "" },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Clear search",
-                                            tint = GravitTextSecondary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            } else null,
-                            singleLine = true,
-                            shape = CircleShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = GravitTitanium,
-                                unfocusedContainerColor = GravitTitanium,
-                                focusedBorderColor = GravitTextPrimary,
-                                unfocusedBorderColor = GravitBorderSubtle,
-                                focusedTextColor = GravitTextPrimary,
-                                unfocusedTextColor = GravitTextPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-
-                // Live OTA Update Banner on Home
-                if (availableUpdateVersion != null && selectedFolder == null && explorerPath == null && searchQuery.isBlank()) {
-                    item(key = "home_update_ready") {
-                        GravitBentoCard(
-                            cornerRadius = 14.dp,
-                            modifier = Modifier
-                                .padding(horizontal = 20.dp, vertical = 6.dp)
-                                .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onOpenAvailableUpdate)
-                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                crumbs.forEachIndexed { idx, (label, path) ->
+                                    val isCurrent = idx == crumbs.lastIndex
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isCurrent) GravitPillFill else GravitTitanium)
+                                            .clickable { explorerPath = path }
+                                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isCurrent) GravitPillText else GravitTextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Expandable Search Bar
+                    item(key = "search_bar") {
+                        AnimatedVisibility(
+                            visible = showSearch,
+                            enter = if (reduceMotion) fadeIn(snap()) else expandVertically(GravitMotion.uiSpring()) + fadeIn(GravitMotion.uiSpring()),
+                            exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically(GravitMotion.uiSpring()) + fadeOut(GravitMotion.uiSpring())
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search videos or folders", color = GravitTextMuted, fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GravitTextSecondary, modifier = Modifier.size(18.dp)) },
+                                trailingIcon = if (searchQuery.isNotEmpty()) {
+                                    {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(GravitElevated)
+                                                .clickable { searchQuery = "" },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Clear search",
+                                                tint = GravitTextSecondary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                } else null,
+                                singleLine = true,
+                                shape = CircleShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = GravitTitanium,
+                                    unfocusedContainerColor = GravitTitanium,
+                                    focusedBorderColor = GravitBorder,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedTextColor = GravitTextPrimary,
+                                    unfocusedTextColor = GravitTextPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    // Slim Live OTA Update Strip
+                    if (availableUpdateVersion != null && selectedFolder == null && explorerPath == null && searchQuery.isBlank()) {
+                        item(key = "home_update_ready") {
+                            GravitBentoCard(
+                                cornerRadius = 16.dp,
+                                modifier = Modifier
+                                    .padding(horizontal = 20.dp, vertical = 5.dp)
+                                    .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onOpenAvailableUpdate)
                             ) {
                                 Row(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    GravitIconTile(
-                                        icon = Icons.Outlined.SystemUpdate,
-                                        tint = GravitTextPrimary,
-                                        tileSize = 34.dp,
-                                        cornerRadius = 9.dp,
-                                        iconSize = 17.dp
-                                    )
-                                    Column {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        GravitIconTile(
+                                            icon = Icons.Outlined.SystemUpdate,
+                                            tint = GravitTextPrimary,
+                                            tileSize = 34.dp,
+                                            cornerRadius = 10.dp,
+                                            iconSize = 18.dp
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Update available",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = GravitTextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "GX Player v$availableUpdateVersion",
+                                                style = GravitMonoStyle,
+                                                fontSize = 12.sp,
+                                                color = GravitTextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(GravitPillFill)
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
                                         Text(
-                                            text = "GX Player v$availableUpdateVersion Ready",
-                                            fontSize = 13.5.sp,
+                                            text = "Update",
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            color = GravitPillText
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+
+                    // Clean Storage Permission Banner
+                    if (!hasStoragePermission) {
+                        item(key = "permission_banner") {
+                            GravitBentoCard(
+                                cornerRadius = 16.dp,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Allow video access",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.5.sp,
                                             color = GravitTextPrimary
                                         )
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = "Tap to view release notes & install",
-                                            fontSize = 11.5.sp,
+                                            "Scan local folders and subtitles.",
+                                            fontSize = 12.5.sp,
                                             color = GravitTextSecondary
                                         )
                                     }
-                                }
-                                GravitBadgePill(
-                                    text = "Update",
-                                    backgroundColor = GravitPillFill,
-                                    contentColor = GravitPillText,
-                                    borderColor = Color.Transparent
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Storage Permission Banner
-                if (!hasStoragePermission) {
-                    item {
-                        GravitBentoCard(
-                            borderColor = GravitBorder,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Media Access Required", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = GravitTextPrimary)
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        "Grant video storage permission to index local folders.",
-                                        fontSize = 12.5.sp,
-                                        color = GravitTextSecondary
+                                    Spacer(Modifier.width(12.dp))
+                                    GravitPillButton(
+                                        text = "Allow",
+                                        primary = true,
+                                        modifier = Modifier.height(36.dp),
+                                        onClick = onRequestPermission
                                     )
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                GravitPillButton(text = "Allow", primary = true, onClick = onRequestPermission)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+
+                    val atExplorerHome = selectedTab == LibraryTab.EXPLORER && explorerPath == null && selectedFolder == null && searchQuery.isBlank()
+                    val atVideosHome = selectedTab == LibraryTab.VIDEOS && selectedFolder == null && searchQuery.isBlank() && selectedCategory == LibraryCategory.ALL
+
+                    // Continue Watching Shelf (Videos Home — only when in-progress items exist)
+                    if (continueWatching.isNotEmpty() && atVideosHome) {
+                        item(key = "continue_watching_shelf") {
+                            Spacer(Modifier.height(10.dp))
+                            SectionTitleRow("Continue Watching", "${continueWatching.size}")
+                            Spacer(Modifier.height(10.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(continueWatching, key = { "cw_${it.id}_${it.uri}" }) { video ->
+                                    GravitContinueCard(video = video, onClick = { onPlayVideo(video) })
+                                }
+                            }
+                            Spacer(Modifier.height(18.dp))
+                        }
+                    }
+
+                    // Loading Skeleton State
+                    if (showSkeleton && isLoading && videos.isEmpty()) {
+                        item(key = "skeleton_loader") {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                repeat(4) { GravitSkeletonRow() }
                             }
                         }
                     }
-                }
 
-                val atExplorerHome = selectedTab == LibraryTab.EXPLORER && explorerPath == null && selectedFolder == null && searchQuery.isBlank()
-                val atVideosHome = selectedTab == LibraryTab.VIDEOS && selectedFolder == null && searchQuery.isBlank() && selectedCategory == LibraryCategory.ALL
-                val atAnyHome = selectedFolder == null && explorerPath == null && searchQuery.isBlank() && selectedCategory == LibraryCategory.ALL
-
-                // Hero Spotlight Card on Home
-                val spotlightVideo = continueWatching.firstOrNull() ?: recentlyAdded.firstOrNull()
-                if ((atExplorerHome || atVideosHome) && spotlightVideo != null) {
-                    item(key = "home_spotlight") {
-                        GravitSpotlightCard(
-                            video = spotlightVideo,
-                            isResume = continueWatching.isNotEmpty() && spotlightVideo.id == continueWatching.firstOrNull()?.id,
-                            onPlay = { onPlayVideo(spotlightVideo) },
-                            onOpenStream = { showStreamDialog = true }
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-
-                if (jamAvailable && atAnyHome) {
-                    item(key = "home_jam_section") {
-                        HomeJamSectionCard(
-                            onStartJam = onStartJam,
-                            onJoinJam = onJoinJam,
-                            onOpenFriends = onOpenJamFriends,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-
-                // Continue Watching Shelf (Videos Home)
-                if (continueWatching.isNotEmpty() && atVideosHome) {
-                    item {
-                        Spacer(Modifier.height(8.dp))
-                        SectionTitleRow("Continue Watching", "${continueWatching.size} in progress", accentDot = true)
-                        Spacer(Modifier.height(10.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(continueWatching, key = { "cw_${it.id}_${it.uri}" }) { video ->
-                                GravitContinueCard(video = video, onClick = { onPlayVideo(video) })
-                            }
-                        }
-                        Spacer(Modifier.height(18.dp))
-                    }
-                }
-
-                // Recently Added Shelf (Explore Home)
-                if (recentlyAdded.isNotEmpty() && atExplorerHome) {
-                    item {
-                        Spacer(Modifier.height(6.dp))
-                        SectionTitleRow("Recently Added", "${recentlyAdded.size} latest")
-                        Spacer(Modifier.height(10.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(recentlyAdded, key = { "rec_${it.id}_${it.uri}" }) { video ->
-                                GravitCompactReelCard(
-                                    video = video,
-                                    isFavorite = video.uri.toString() in favoriteUris,
-                                    onClick = { onPlayVideo(video) },
-                                    onToggleFavorite = { onToggleFavorite(video) }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(20.dp))
-                    }
-                }
-
-                // Loading Skeleton State (debounced so instant cached opens don't flicker)
-                if (showSkeleton && isLoading && videos.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            repeat(4) { GravitSkeletonRow() }
-                        }
-                    }
-                }
-
-                // Main Workspace Content (Folders / Videos / Explore) — fully virtualized in LazyColumn
-                val curExplorerPath = explorerPath
-                if (selectedTab == LibraryTab.EXPLORER && selectedFolder == null) {
-                    val contents = if (curExplorerPath == null) null else explorerContents
-                    if (curExplorerPath == null || contents == null) {
-                        if (searchQuery.isNotBlank()) {
-                            if (filteredVideos.isEmpty() && !isLoading) {
-                                item(key = "exp_empty_search") {
-                                    GravitEmptyStateCard(
-                                        title = "No Matches",
-                                        subtitle = "No videos matched \"$searchQuery\"."
+                    // Main Workspace Content (Folders / Videos / Explore)
+                    val curExplorerPath = explorerPath
+                    if (selectedTab == LibraryTab.EXPLORER && selectedFolder == null) {
+                        val contents = if (curExplorerPath == null) null else explorerContents
+                        if (curExplorerPath == null || contents == null) {
+                            if (searchQuery.isNotBlank()) {
+                                if (filteredVideos.isEmpty() && !isLoading) {
+                                    item(key = "exp_empty_search") {
+                                        GravitEmptyStateCard(
+                                            title = "No matches",
+                                            subtitle = "No videos matched \"$searchQuery\"."
+                                        )
+                                    }
+                                } else {
+                                    lazyVideoCollectionItems(
+                                        keyPrefix = "exp_search",
+                                        videos = filteredVideos,
+                                        gridPairs = filteredVideoGridPairs,
+                                        flexGroups = filteredVideoFlexGroups,
+                                        viewMode = viewMode,
+                                        displayMode = displayMode,
+                                        favoriteUris = favoriteUris,
+                                        onPlayVideo = onPlayVideo,
+                                        onToggleFavorite = onToggleFavorite,
+                                        onShareVideo = onShareVideo,
+                                        onShowVideoInfo = onShowVideoInfo,
+                                        onDeleteVideo = onDeleteVideo
                                     )
                                 }
                             } else {
+                                if (volumes.isNotEmpty()) {
+                                    item(key = "exp_storage_hdr") {
+                                        Spacer(Modifier.height(10.dp))
+                                        SectionTitleRow("Storage", "${volumes.size}")
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                    itemsIndexed(
+                                        items = volumes,
+                                        key = { _, vol -> "vol_${vol.rootPath}" },
+                                        contentType = { _, _ -> "drive_card" }
+                                    ) { idx, vol ->
+                                        val share = if (videos.isNotEmpty()) {
+                                            (vol.videoCount.toFloat() / videos.size.toFloat()).coerceIn(0.04f, 1f)
+                                        } else 0f
+                                        Box(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = if (idx < volumes.lastIndex) 8.dp else 0.dp)) {
+                                            GravitDriveCard(
+                                                tag = if (vol.rootPath.contains("emulated", ignoreCase = true)) "Internal" else "External",
+                                                title = vol.label,
+                                                meta = "${vol.folderCount} ${if (vol.folderCount == 1) "folder" else "folders"} · ${vol.videoCount} ${if (vol.videoCount == 1) "video" else "videos"} · ${formatSize(vol.totalSizeBytes)}",
+                                                share = share,
+                                                hasNew = vol.hasNew,
+                                                onClick = { explorerPath = vol.rootPath }
+                                            )
+                                        }
+                                    }
+                                    item(key = "exp_storage_sp") { Spacer(Modifier.height(20.dp)) }
+                                }
+
+                                item(key = "exp_open_media") {
+                                    Column {
+                                        SectionTitleRow("Open Media", "Files & streams")
+                                        Spacer(Modifier.height(8.dp))
+                                        GravitBentoCard(modifier = Modifier.padding(horizontal = 20.dp)) {
+                                            GravitActionRow(
+                                                icon = Icons.Default.FolderOpen,
+                                                title = "Open Local File",
+                                                subtitle = "Browse device storage or SD card",
+                                                onClick = onOpenSystemFile
+                                            )
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 66.dp),
+                                                thickness = 0.5.dp,
+                                                color = GravitBorderSubtle
+                                            )
+                                            GravitActionRow(
+                                                icon = Icons.Default.Link,
+                                                title = "Network Stream",
+                                                subtitle = if (recentStreams.isNotEmpty()) "${recentStreams.size} recent stream(s)" else "Play MP4, HLS, or DASH URL",
+                                                onClick = { showStreamDialog = true }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (recentlyAdded.isNotEmpty() && atExplorerHome) {
+                                    item(key = "exp_recent_shelf") {
+                                        Spacer(Modifier.height(22.dp))
+                                        SectionTitleRow("Recently Added", "${recentlyAdded.size}")
+                                        Spacer(Modifier.height(10.dp))
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 20.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            items(recentlyAdded, key = { "rec_${it.id}_${it.uri}" }) { video ->
+                                                GravitCompactReelCard(
+                                                    video = video,
+                                                    onClick = { onPlayVideo(video) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            val (subfolders, directVideos) = contents
+                            if (subfolders.isEmpty() && directVideos.isEmpty()) {
+                                item(key = "exp_empty_dir") {
+                                    GravitEmptyStateCard(
+                                        title = "Nothing here",
+                                        subtitle = "No matching videos or subfolders in this directory."
+                                    )
+                                }
+                            }
+                            if (foldersFirst && subfolders.isNotEmpty()) {
+                                item(key = "exp_sub_top_hdr") {
+                                    Spacer(Modifier.height(8.dp))
+                                    SectionTitleRow("Folders", "${subfolders.size}")
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                itemsIndexed(
+                                    items = subfolders,
+                                    key = { _, sf -> "exp_sub_${sf.path}" },
+                                    contentType = { _, _ -> "dir_row" }
+                                ) { idx, sf ->
+                                    BentoListRowContainer(index = idx, count = subfolders.size) {
+                                        GravitDirectoryRow(
+                                            title = sf.name,
+                                            subtitle = "${sf.videoCount} ${if (sf.videoCount == 1) "video" else "videos"} · ${formatSize(sf.totalSizeBytes)}",
+                                            hasNew = sf.hasNew,
+                                            onClick = { explorerPath = sf.path }
+                                        )
+                                        if (idx < subfolders.lastIndex) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 66.dp),
+                                                thickness = 0.5.dp,
+                                                color = GravitBorderSubtle
+                                            )
+                                        }
+                                    }
+                                }
+                                item(key = "exp_sub_top_sp") { Spacer(Modifier.height(18.dp)) }
+                            }
+                            if (directVideos.isNotEmpty()) {
+                                item(key = "exp_vid_hdr") {
+                                    SectionTitleRow("Videos", "${directVideos.size}")
+                                    Spacer(Modifier.height(8.dp))
+                                }
                                 lazyVideoCollectionItems(
-                                    keyPrefix = "exp_search",
-                                    videos = filteredVideos,
-                                    gridPairs = filteredVideoGridPairs,
-                                    flexGroups = filteredVideoFlexGroups,
+                                    keyPrefix = "exp_vid",
+                                    videos = directVideos,
+                                    gridPairs = explorerGridPairs,
+                                    flexGroups = explorerFlexGroups,
                                     viewMode = viewMode,
                                     displayMode = displayMode,
                                     favoriteUris = favoriteUris,
@@ -1362,287 +1043,185 @@ fun LibraryScreen(
                                     onShowVideoInfo = onShowVideoInfo,
                                     onDeleteVideo = onDeleteVideo
                                 )
+                                item(key = "exp_vid_sp") { Spacer(Modifier.height(16.dp)) }
                             }
-                        } else {
-                            if (volumes.isNotEmpty()) {
-                                item(key = "exp_storage_hdr") {
-                                    SectionTitleRow("Storage", "${volumes.size} ${if (volumes.size == 1) "location" else "locations"}")
+                            if (!foldersFirst && subfolders.isNotEmpty()) {
+                                item(key = "exp_sub_bot_hdr") {
+                                    SectionTitleRow("Folders", "${subfolders.size}")
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 itemsIndexed(
-                                    items = volumes,
-                                    key = { _, vol -> "vol_${vol.rootPath}" },
-                                    contentType = { _, _ -> "drive_card" }
-                                ) { idx, vol ->
-                                    val share = if (videos.isNotEmpty()) {
-                                        (vol.videoCount.toFloat() / videos.size.toFloat()).coerceIn(0.04f, 1f)
-                                    } else 0f
-                                    Box(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = if (idx < volumes.lastIndex) 8.dp else 0.dp)) {
-                                        GravitDriveCard(
-                                            tag = if (vol.rootPath.contains("emulated", ignoreCase = true)) "INT" else "EXT",
-                                            title = vol.label,
-                                            meta = "${vol.folderCount} ${if (vol.folderCount == 1) "folder" else "folders"} · ${vol.videoCount} ${if (vol.videoCount == 1) "video" else "videos"} · ${formatSize(vol.totalSizeBytes)}",
-                                            share = share,
-                                            hasNew = vol.hasNew,
-                                            onClick = { explorerPath = vol.rootPath }
+                                    items = subfolders,
+                                    key = { _, sf -> "exp_sub_b_${sf.path}" },
+                                    contentType = { _, _ -> "dir_row" }
+                                ) { idx, sf ->
+                                    BentoListRowContainer(index = idx, count = subfolders.size) {
+                                        GravitDirectoryRow(
+                                            title = sf.name,
+                                            subtitle = "${sf.videoCount} ${if (sf.videoCount == 1) "video" else "videos"} · ${formatSize(sf.totalSizeBytes)}",
+                                            hasNew = sf.hasNew,
+                                            onClick = { explorerPath = sf.path }
                                         )
+                                        if (idx < subfolders.lastIndex) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 66.dp),
+                                                thickness = 0.5.dp,
+                                                color = GravitBorderSubtle
+                                            )
+                                        }
                                     }
                                 }
-                                item(key = "exp_storage_sp") { Spacer(Modifier.height(20.dp)) }
                             }
-
-                            item(key = "exp_open_media") {
-                                Column {
-                                    SectionTitleRow("Open Media", "External & streams")
-                                    Spacer(Modifier.height(8.dp))
-                                    GravitBentoCard(modifier = Modifier.padding(horizontal = 20.dp)) {
-                                        GravitActionRow(
-                                            icon = Icons.Default.FolderOpen,
-                                            iconTint = GravitTextPrimary,
-                                            title = "Open Local File",
-                                            subtitle = "Pick any video from device or SD card",
-                                            onClick = onOpenSystemFile
-                                        )
+                        }
+                    } else if (selectedTab == LibraryTab.FOLDERS && selectedFolder == null) {
+                        if (filteredFolders.isEmpty() && !isLoading) {
+                            item(key = "folders_empty") {
+                                Spacer(Modifier.height(10.dp))
+                                GravitEmptyStateCard(
+                                    title = "No folders found",
+                                    subtitle = "Open a local file or allow media access to browse folders."
+                                )
+                            }
+                        } else if (filteredFolders.isNotEmpty()) {
+                            item(key = "folders_top_sp") { Spacer(Modifier.height(8.dp)) }
+                            itemsIndexed(
+                                items = filteredFolders,
+                                key = { _, folder -> "folder_${folder.path}" },
+                                contentType = { _, _ -> "dir_row" }
+                            ) { idx, folder ->
+                                BentoListRowContainer(index = idx, count = filteredFolders.size) {
+                                    GravitDirectoryRow(
+                                        title = folder.name,
+                                        subtitle = "${folder.videos.size} ${if (folder.videos.size == 1) "video" else "videos"} · ${formatSize(folder.totalSizeBytes)}",
+                                        hasNew = folder.hasNew,
+                                        onClick = { selectedFolder = folder }
+                                    )
+                                    if (idx < filteredFolders.lastIndex) {
                                         HorizontalDivider(
                                             modifier = Modifier.padding(start = 66.dp),
                                             thickness = 0.5.dp,
                                             color = GravitBorderSubtle
                                         )
-                                        GravitActionRow(
-                                            icon = Icons.Default.Link,
-                                            iconTint = GravitTextPrimary,
-                                            title = "Network Stream",
-                                            subtitle = if (recentStreams.isNotEmpty()) "${recentStreams.size} recent stream(s)" else "Play MP4, HLS, or DASH URL",
-                                            onClick = { showStreamDialog = true }
-                                        )
                                     }
                                 }
                             }
                         }
-                    } else {
-                        val (subfolders, directVideos) = contents
-                        if (subfolders.isEmpty() && directVideos.isEmpty()) {
-                            item(key = "exp_empty_dir") {
-                                GravitEmptyStateCard(
-                                    title = "Nothing Here",
-                                    subtitle = "No matching videos or subfolders in this directory."
-                                )
-                            }
-                        }
-                        if (foldersFirst && subfolders.isNotEmpty()) {
-                            item(key = "exp_sub_top_hdr") {
-                                SectionTitleRow("Folders", "${subfolders.size}")
-                                Spacer(Modifier.height(6.dp))
-                            }
-                            itemsIndexed(
-                                items = subfolders,
-                                key = { _, sf -> "exp_sub_${sf.path}" },
-                                contentType = { _, _ -> "dir_row" }
-                            ) { _, sf ->
-                                Box(
-                                    modifier = Modifier.padding(
-                                        start = 20.dp,
-                                        end = 20.dp,
-                                        bottom = 4.dp
-                                    )
-                                ) {
-                                    GravitBentoCard(cornerRadius = 12.dp) {
-                                        GravitDirectoryRow(
-                                            title = sf.name,
-                                            subtitle = "${sf.videoCount} ${if (sf.videoCount == 1) "video" else "videos"}  ·  ${formatSize(sf.totalSizeBytes)}",
-                                            hasNew = sf.hasNew,
-                                            onClick = { explorerPath = sf.path }
-                                        )
-                                    }
-                                }
-                            }
-                            item(key = "exp_sub_top_sp") { Spacer(Modifier.height(14.dp)) }
-                        }
-                        if (directVideos.isNotEmpty()) {
-                            item(key = "exp_vid_hdr") {
-                                SectionTitleRow("Videos", "${directVideos.size}")
-                                Spacer(Modifier.height(6.dp))
-                            }
-                            lazyVideoCollectionItems(
-                                keyPrefix = "exp_vid",
-                                videos = directVideos,
-                                gridPairs = explorerGridPairs,
-                                flexGroups = explorerFlexGroups,
-                                viewMode = viewMode,
-                                displayMode = displayMode,
-                                favoriteUris = favoriteUris,
-                                onPlayVideo = onPlayVideo,
-                                onToggleFavorite = onToggleFavorite,
-                                onShareVideo = onShareVideo,
-                                onShowVideoInfo = onShowVideoInfo,
-                                onDeleteVideo = onDeleteVideo
-                            )
-                            item(key = "exp_vid_sp") { Spacer(Modifier.height(14.dp)) }
-                        }
-                        if (!foldersFirst && subfolders.isNotEmpty()) {
-                            item(key = "exp_sub_bot_hdr") {
-                                SectionTitleRow("Folders", "${subfolders.size}")
-                                Spacer(Modifier.height(6.dp))
-                            }
-                            itemsIndexed(
-                                items = subfolders,
-                                key = { _, sf -> "exp_sub_b_${sf.path}" },
-                                contentType = { _, _ -> "dir_row" }
-                            ) { _, sf ->
-                                Box(
-                                    modifier = Modifier.padding(
-                                        start = 20.dp,
-                                        end = 20.dp,
-                                        bottom = 4.dp
-                                    )
-                                ) {
-                                    GravitBentoCard(cornerRadius = 12.dp) {
-                                        GravitDirectoryRow(
-                                            title = sf.name,
-                                            subtitle = "${sf.videoCount} ${if (sf.videoCount == 1) "video" else "videos"}  ·  ${formatSize(sf.totalSizeBytes)}",
-                                            hasNew = sf.hasNew,
-                                            onClick = { explorerPath = sf.path }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if (selectedTab == LibraryTab.FOLDERS && selectedFolder == null) {
-                    if (filteredFolders.isEmpty() && !isLoading) {
-                        item(key = "folders_empty") {
+                    } else if (filteredVideos.isEmpty() && !isLoading) {
+                        item(key = "videos_empty") {
+                            Spacer(Modifier.height(10.dp))
                             GravitEmptyStateCard(
-                                title = "No Folders Found",
-                                subtitle = "Open a local file or allow media access to browse folders."
-                            )
-                        }
-                    } else if (filteredFolders.isNotEmpty()) {
-                        itemsIndexed(
-                            items = filteredFolders,
-                            key = { _, folder -> "folder_${folder.path}" },
-                            contentType = { _, _ -> "dir_row" }
-                        ) { _, folder ->
-                            Box(
-                                modifier = Modifier.padding(
-                                    start = 20.dp,
-                                    end = 20.dp,
-                                    bottom = 4.dp
-                                )
-                            ) {
-                                GravitBentoCard(cornerRadius = 12.dp) {
-                                    GravitDirectoryRow(
-                                        title = folder.name,
-                                        subtitle = "${folder.videos.size} ${if (folder.videos.size == 1) "video" else "videos"}  ·  ${formatSize(folder.totalSizeBytes)}",
-                                        hasNew = folder.hasNew,
-                                        onClick = { selectedFolder = folder }
-                                    )
+                                title = when {
+                                    selectedCategory == LibraryCategory.FAVORITES -> "No favorites yet"
+                                    selectedCategory == LibraryCategory.WATCHING -> "Nothing in progress"
+                                    else -> "No matching videos"
+                                },
+                                subtitle = when {
+                                    selectedCategory == LibraryCategory.FAVORITES -> "Star any video from the list or menu to keep it pinned here."
+                                    selectedCategory == LibraryCategory.WATCHING -> "Videos you start watching will appear here with saved progress."
+                                    else -> "Try clearing your search, switching filters, or opening a video file."
                                 }
-                            }
-                        }
-                    }
-                } else if (filteredVideos.isEmpty() && !isLoading) {
-                    item(key = "videos_empty") {
-                        GravitEmptyStateCard(
-                            title = when {
-                                selectedTab == LibraryTab.FAVORITES || selectedCategory == LibraryCategory.FAVORITES -> "No Favorites Yet"
-                                selectedCategory == LibraryCategory.WATCHING -> "Nothing In Progress"
-                                else -> "No Matching Videos"
-                            },
-                            subtitle = when {
-                                selectedTab == LibraryTab.FAVORITES || selectedCategory == LibraryCategory.FAVORITES -> "Star any video from the library or menu to keep it pinned here."
-                                selectedCategory == LibraryCategory.WATCHING -> "Videos you start watching will appear here with your saved progress."
-                                else -> "Try clearing your search, switching categories, or opening a video file."
-                            }
-                        )
-                    }
-                } else if (filteredVideos.isNotEmpty()) {
-                    if (selectedTab == LibraryTab.VIDEOS && selectedFolder == null) {
-                        item(key = "videos_hdr") {
-                            val sectionTitle = if (selectedCategory == LibraryCategory.ALL) "All Videos" else selectedCategory.label
-                            SectionTitleRow(
-                                title = sectionTitle,
-                                meta = "${filteredVideos.size} · ${formatSize(filteredVideosTotalSize)}"
                             )
-                            Spacer(Modifier.height(8.dp))
                         }
-                    }
-                    lazyVideoCollectionItems(
-                        keyPrefix = when {
-                            selectedFolder != null -> "fld_${selectedFolder!!.path}"
-                            selectedTab == LibraryTab.FAVORITES -> "fav"
-                            else -> "lib_${selectedCategory.name}"
-                        },
-                        videos = filteredVideos,
-                        gridPairs = filteredVideoGridPairs,
-                        flexGroups = filteredVideoFlexGroups,
-                        viewMode = viewMode,
-                        displayMode = displayMode,
-                        favoriteUris = favoriteUris,
-                        onPlayVideo = onPlayVideo,
-                        onToggleFavorite = onToggleFavorite,
-                        onShareVideo = onShareVideo,
-                        onShowVideoInfo = onShowVideoInfo,
-                        onDeleteVideo = onDeleteVideo
-                    )
-                }
-            }
-
-            // Soft multi-stop bottom fade scrim behind floating nav dock for crisp legibility
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(124.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.42f to GravitVoid.copy(alpha = 0.25f),
-                            0.78f to GravitVoid.copy(alpha = 0.62f),
-                            1.0f to GravitVoid.copy(alpha = 0.84f)
+                    } else if (filteredVideos.isNotEmpty()) {
+                        if (selectedTab == LibraryTab.VIDEOS && selectedFolder == null) {
+                            item(key = "videos_hdr") {
+                                val sectionTitle = if (selectedCategory == LibraryCategory.ALL) "All Videos" else selectedCategory.label
+                                SectionTitleRow(
+                                    title = sectionTitle,
+                                    meta = "${filteredVideos.size} · ${formatSize(filteredVideosTotalSize)}"
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        } else if (selectedFolder != null) {
+                            item(key = "folder_videos_sp") { Spacer(Modifier.height(8.dp)) }
+                        }
+                        lazyVideoCollectionItems(
+                            keyPrefix = when {
+                                selectedFolder != null -> "fld_${selectedFolder!!.path}"
+                                else -> "lib_${selectedCategory.name}"
+                            },
+                            videos = filteredVideos,
+                            gridPairs = filteredVideoGridPairs,
+                            flexGroups = filteredVideoFlexGroups,
+                            viewMode = viewMode,
+                            displayMode = displayMode,
+                            favoriteUris = favoriteUris,
+                            onPlayVideo = onPlayVideo,
+                            onToggleFavorite = onToggleFavorite,
+                            onShareVideo = onShareVideo,
+                            onShowVideoInfo = onShowVideoInfo,
+                            onDeleteVideo = onDeleteVideo
                         )
-                    )
-            )
-
-            // Simple Compact Floating Continue / Play Button above Floating Nav
-            AnimatedVisibility(
-                visible = continueTarget != null && !showSortMenu,
-                enter = if (reduceMotion) fadeIn(snap()) else scaleIn(initialScale = 0.86f, animationSpec = GravitMotion.microSpring()) + fadeIn(GravitMotion.uiSpring()),
-                exit = if (reduceMotion) fadeOut(snap()) else scaleOut(targetScale = 0.86f, animationSpec = GravitMotion.microSpring()) + fadeOut(GravitMotion.uiSpring()),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = 86.dp)
-            ) {
-                continueTarget?.let { target ->
-                    GravitFloatingContinueFab(
-                        video = target,
-                        onClick = { onPlayVideo(target) }
-                    )
-                }
-            }
-
-            // Floating Bottom Navigation Dock (Folders · Videos · Explorer)
-            GravitFloatingBottomNav(
-                selectedTab = selectedTab,
-                reduceMotion = reduceMotion,
-                onSelectTab = { tab ->
-                    if (selectedTab == tab) {
-                        if (tab == LibraryTab.EXPLORER) explorerPath = null
-                        if (tab == LibraryTab.FOLDERS) selectedFolder = null
-                        scope.launch { listState.animateScrollToItem(0) }
-                    } else {
-                        selectedTab = tab
-                        selectedFolder = null
-                        if (tab != LibraryTab.EXPLORER) explorerPath = null
                     }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
-            )
+                }
+
+                // Soft Bottom Scrim Behind Floating 3-Tab Dock
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.55f to GravitVoid.copy(alpha = 0.52f),
+                                1.0f to GravitVoid.copy(alpha = 0.92f)
+                            )
+                        )
+                )
+
+                // Clean 3-Tab Floating Navigation Dock (Folders · Videos · Explore)
+                GravitFloatingBottomNav(
+                    selectedTab = selectedTab,
+                    reduceMotion = reduceMotion,
+                    onSelectTab = { tab ->
+                        if (selectedTab == tab) {
+                            if (tab == LibraryTab.EXPLORER) explorerPath = null
+                            if (tab == LibraryTab.FOLDERS) selectedFolder = null
+                            scope.launch { listState.animateScrollToItem(0) }
+                        } else {
+                            selectedTab = tab
+                            selectedFolder = null
+                            if (tab != LibraryTab.EXPLORER) explorerPath = null
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 14.dp)
+                )
+            }
         }
     }
+
+    if (showViewArrangeSheet) {
+        ViewAndArrangeSheet(
+            viewMode = viewMode,
+            displayMode = displayMode,
+            sortOrder = sortOrder,
+            sortReversed = sortReversed,
+            foldersFirst = foldersFirst,
+            folders = folders,
+            volumes = volumes,
+            selectedFolder = selectedFolder,
+            selectedVolumeRoot = selectedVolumeRoot,
+            onChangeViewMode = onChangeViewMode,
+            onChangeDisplayMode = onChangeDisplayMode,
+            onChangeSort = onChangeSort,
+            onToggleSortDirection = onToggleSortDirection,
+            onToggleFoldersFirst = onToggleFoldersFirst,
+            onSelectFolder = { selectedFolder = it },
+            onSelectVolumeRoot = { selectedVolumeRoot = it },
+            onNewFolder = {
+                showViewArrangeSheet = false
+                showNewFolderDialog = true
+            },
+            onRefresh = {
+                onRefresh()
+                showViewArrangeSheet = false
+            },
+            onDismiss = { showViewArrangeSheet = false }
+        )
     }
 
     if (showStreamDialog) {
@@ -1652,8 +1231,8 @@ fun LibraryScreen(
         var uaText by remember { mutableStateOf(httpUserAgent) }
         AlertDialog(
             onDismissRequest = { showStreamDialog = false },
-            containerColor = GravitTitanium,
-            shape = RoundedCornerShape(26.dp),
+            containerColor = GravitGlassOpaque,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Network Stream", style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Column {
@@ -1696,12 +1275,12 @@ fun LibraryScreen(
                                         .clickable { urlText = prevUrl }
                                         .padding(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
-                                        Text(
-                                            prevUrl.substringAfterLast('/').ifBlank { prevUrl },
-                                            fontSize = 12.sp,
-                                            color = GravitTextPrimary,
-                                            maxLines = 1
-                                        )
+                                    Text(
+                                        prevUrl.substringAfterLast('/').ifBlank { prevUrl },
+                                        fontSize = 12.sp,
+                                        color = GravitTextPrimary,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -1738,8 +1317,8 @@ fun LibraryScreen(
         val parentLabel = targetParent?.trimEnd('/')?.substringAfterLast('/')?.ifBlank { "Device Storage" } ?: "App Movies Library"
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            containerColor = GravitTitanium,
-            shape = RoundedCornerShape(26.dp),
+            containerColor = GravitGlassOpaque,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("New Folder", style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Column {
@@ -1833,6 +1412,255 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ViewAndArrangeSheet(
+    viewMode: LibraryViewMode,
+    displayMode: LibraryDisplayMode,
+    sortOrder: SortOrder,
+    sortReversed: Boolean,
+    foldersFirst: Boolean,
+    folders: List<VideoFolder>,
+    volumes: List<StorageVolumeSummary>,
+    selectedFolder: VideoFolder?,
+    selectedVolumeRoot: String?,
+    onChangeViewMode: (LibraryViewMode) -> Unit,
+    onChangeDisplayMode: (LibraryDisplayMode) -> Unit,
+    onChangeSort: (SortOrder) -> Unit,
+    onToggleSortDirection: () -> Unit,
+    onToggleFoldersFirst: () -> Unit,
+    onSelectFolder: (VideoFolder?) -> Unit,
+    onSelectVolumeRoot: (String?) -> Unit,
+    onNewFolder: () -> Unit,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = GravitGlassOpaque,
+        contentColor = GravitTextPrimary,
+        scrimColor = GravitScrim,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        contentWindowInsets = { WindowInsets.safeDrawing },
+        dragHandle = { AppleSheetDragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("View & Arrange", style = MaterialTheme.typography.headlineSmall, color = GravitTextPrimary)
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(GravitElevated)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = GravitTextSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            // Layout
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Layout", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                val layoutEntries = listOf(
+                    LibraryViewMode.LIST to "List",
+                    LibraryViewMode.DETAILS to "Details",
+                    LibraryViewMode.GRID to "Grid",
+                    LibraryViewMode.FLEX to "Flex"
+                )
+                val layoutIcons = listOf(
+                    Icons.Default.ViewAgenda,
+                    Icons.Default.TableRows,
+                    Icons.Default.GridView,
+                    Icons.Default.Dashboard
+                )
+                GravitSegmentedPill(
+                    tabs = layoutEntries.map { it.second },
+                    icons = layoutIcons,
+                    selectedIndex = layoutEntries.indexOfFirst { it.first == viewMode }.coerceAtLeast(0),
+                    onSelect = { idx -> onChangeViewMode(layoutEntries[idx].first) }
+                )
+            }
+
+            // Density
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Density", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                val densityEntries = LibraryDisplayMode.entries
+                GravitSegmentedPill(
+                    tabs = densityEntries.map { it.label },
+                    selectedIndex = densityEntries.indexOf(displayMode).coerceAtLeast(0),
+                    onSelect = { idx -> onChangeDisplayMode(densityEntries[idx]) }
+                )
+            }
+
+            // Sort
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sort By", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                    val (asc, desc) = sortOrder.directionLabels()
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(GravitElevated)
+                            .clickable(onClick = onToggleSortDirection)
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.SwapVert, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = if (sortReversed) desc else asc,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = GravitTextPrimary
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SortOrder.entries.forEach { order ->
+                        val active = order == sortOrder
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) GravitPillFill else GravitElevated)
+                                .clickable { onChangeSort(order) }
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = order.label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) GravitPillText else GravitTextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Optional Folder & Storage filters
+            if (folders.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Folder", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val allActive = selectedFolder == null
+                        SheetFilterPill("All", allActive) {
+                            onSelectFolder(null)
+                            onDismiss()
+                        }
+                        folders.take(8).forEach { folder ->
+                            SheetFilterPill("${folder.name} (${folder.videos.size})", selectedFolder?.path == folder.path) {
+                                onSelectFolder(folder)
+                                onDismiss()
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (volumes.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Storage", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SheetFilterPill("All", selectedVolumeRoot == null) {
+                            onSelectVolumeRoot(null)
+                            onDismiss()
+                        }
+                        volumes.forEach { vol ->
+                            SheetFilterPill("${vol.label} (${vol.videoCount})", selectedVolumeRoot == vol.rootPath) {
+                                onSelectVolumeRoot(vol.rootPath)
+                                onDismiss()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Options & Actions
+            GravitBentoCard(fillColor = if (GravitIsDark) GravitTitanium else GravitVoid) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleFoldersFirst() }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Show folders first", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = GravitTextPrimary)
+                    GravitMonochromeSwitch(checked = foldersFirst, onCheckedChange = { onToggleFoldersFirst() })
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GravitPillButton(
+                    text = "New Folder",
+                    icon = Icons.Default.CreateNewFolder,
+                    primary = false,
+                    onClick = onNewFolder,
+                    modifier = Modifier.weight(1f)
+                )
+                GravitPillButton(
+                    text = "Refresh",
+                    icon = Icons.Default.Refresh,
+                    primary = true,
+                    onClick = onRefresh,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) GravitPillFill else GravitElevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) GravitPillText else GravitTextPrimary
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuickActionsSheet(
@@ -1846,98 +1674,72 @@ private fun QuickActionsSheet(
     onToggleTheme: () -> Unit,
     onDismiss: () -> Unit
 ) {
-        ModalBottomSheet(
-            onDismissRequest = onDismiss,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = GravitGlassOpaque,
-            contentColor = GravitTextPrimary,
-            scrimColor = GravitScrim,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            contentWindowInsets = { WindowInsets.safeDrawing },
-            dragHandle = { AppleSheetDragHandle() }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = GravitGlassOpaque,
+        contentColor = GravitTextPrimary,
+        scrimColor = GravitScrim,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        contentWindowInsets = { WindowInsets.safeDrawing },
+        dragHandle = { AppleSheetDragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Quick Actions", style = MaterialTheme.typography.headlineSmall, color = GravitTextPrimary)
-                GravitBentoCard {
+            Text("Quick Actions", style = MaterialTheme.typography.headlineSmall, color = GravitTextPrimary)
+            GravitBentoCard(fillColor = if (GravitIsDark) GravitTitanium else GravitVoid) {
+                GravitActionRow(
+                    icon = Icons.Default.FolderOpen,
+                    title = "Open Local File",
+                    subtitle = "Browse device storage or SD card",
+                    onClick = onOpenFile
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                GravitActionRow(
+                    icon = Icons.Default.Link,
+                    title = "Network Stream",
+                    subtitle = "Play an MP4, HLS, or DASH URL",
+                    onClick = onOpenStream
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                GravitActionRow(
+                    icon = Icons.Default.CreateNewFolder,
+                    title = "New Folder",
+                    subtitle = "Create a folder in your library",
+                    onClick = onNewFolder
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                GravitActionRow(
+                    icon = Icons.Default.AutoAwesome,
+                    title = "Demo Reel",
+                    subtitle = "Play built-in 720p Reference Studio Reel",
+                    onClick = onPlayDemoReel
+                )
+                if (jamAvailable) {
+                    HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
                     GravitActionRow(
-                        icon = Icons.Default.FolderOpen,
-                        iconTint = GravitTextPrimary,
-                        title = "Open Local File",
-                        subtitle = "Browse device storage or SD card",
-                        onClick = onOpenFile
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 66.dp),
-                        thickness = 0.5.dp,
-                        color = GravitBorderSubtle
-                    )
-                    GravitActionRow(
-                        icon = Icons.Default.Link,
-                        iconTint = GravitTextPrimary,
-                        title = "Network Stream",
-                        subtitle = "Play an MP4, HLS, or DASH URL",
-                        onClick = onOpenStream
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 66.dp),
-                        thickness = 0.5.dp,
-                        color = GravitBorderSubtle
-                    )
-                    GravitActionRow(
-                        icon = Icons.Default.CreateNewFolder,
-                        iconTint = GravitTextPrimary,
-                        title = "New Folder",
-                        subtitle = "Create a folder in your library",
-                        onClick = onNewFolder
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 66.dp),
-                        thickness = 0.5.dp,
-                        color = GravitBorderSubtle
-                    )
-                    GravitActionRow(
-                        icon = Icons.Default.AutoAwesome,
-                        iconTint = GravitTextPrimary,
-                        title = "Demo Reel",
-                        subtitle = "Play built-in 720p Reference Studio Reel",
-                        onClick = onPlayDemoReel
-                    )
-                    if (jamAvailable) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 66.dp),
-                            thickness = 0.5.dp,
-                            color = GravitBorderSubtle
-                        )
-                        GravitActionRow(
-                            icon = Icons.Outlined.Group,
-                            iconTint = GravitTextPrimary,
-                            title = "Watch Together",
-                            subtitle = "Start, join, or manage encrypted Jam rooms",
-                            onClick = onOpenJam
-                        )
-                    }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 66.dp),
-                        thickness = 0.5.dp,
-                        color = GravitBorderSubtle
-                    )
-                    GravitActionRow(
-                        icon = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                        iconTint = GravitTextPrimary,
-                        title = if (isDarkTheme) "Switch to White Theme" else "Switch to Black Theme",
-                        subtitle = "Toggle White or Black monochrome theme",
-                        onClick = onToggleTheme
+                        icon = Icons.Outlined.Group,
+                        title = "Watch Together",
+                        subtitle = "Start, join, or manage encrypted Jam rooms",
+                        onClick = onOpenJam
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                GravitActionRow(
+                    icon = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                    title = if (isDarkTheme) "Switch to White Theme" else "Switch to Black Theme",
+                    subtitle = "Change light or dark appearance",
+                    onClick = onToggleTheme
+                )
             }
+            Spacer(Modifier.height(10.dp))
         }
+    }
 }
 
 @Composable
@@ -1945,7 +1747,6 @@ private fun GravitActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    iconTint: Color = GravitTextPrimary,
     onClick: () -> Unit
 ) {
     Row(
@@ -1957,17 +1758,17 @@ private fun GravitActionRow(
     ) {
         GravitIconTile(
             icon = icon,
-            tint = iconTint,
-            tileSize = 40.dp,
-            cornerRadius = 11.dp,
+            tint = GravitTextPrimary,
+            tileSize = 38.dp,
+            cornerRadius = 10.dp,
             iconSize = 19.dp
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = GravitTextPrimary)
             Text(subtitle, fontSize = 12.sp, color = GravitTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GravitTextMuted, modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GravitTextMuted, modifier = Modifier.size(19.dp))
     }
 }
 
@@ -1985,7 +1786,7 @@ private fun JamLauncherSheet(
         containerColor = GravitGlassOpaque,
         contentColor = GravitTextPrimary,
         scrimColor = GravitScrim,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { AppleSheetDragHandle() }
     ) {
@@ -2002,47 +1803,36 @@ private fun JamLauncherSheet(
                 fontSize = 13.sp,
                 color = GravitTextSecondary
             )
-            GravitBentoCard {
+            GravitBentoCard(fillColor = if (GravitIsDark) GravitTitanium else GravitVoid) {
                 GravitActionRow(
                     icon = Icons.Default.PlayArrow,
-                    iconTint = GravitTextPrimary,
                     title = "Start Session",
                     subtitle = "Host a synced room from a local video",
                     onClick = onStartJam
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 66.dp),
-                    thickness = 0.5.dp,
-                    color = GravitBorderSubtle
-                )
+                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
                 GravitActionRow(
                     icon = Icons.Default.Link,
-                    iconTint = GravitTextPrimary,
                     title = "Join with Code or QR",
                     subtitle = "Enter a 12-character invite code",
                     onClick = onJoinJam
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 66.dp),
-                    thickness = 0.5.dp,
-                    color = GravitBorderSubtle
-                )
+                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
                 GravitActionRow(
                     icon = Icons.Outlined.Group,
-                    iconTint = GravitTextPrimary,
                     title = "Friends",
                     subtitle = "Verified peers & encrypted invites",
                     onClick = onOpenFriends
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
 
-private val BentoShapeSingle = RoundedCornerShape(20.dp)
-private val BentoShapeTop = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-private val BentoShapeBottom = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+private val BentoShapeSingle = RoundedCornerShape(18.dp)
+private val BentoShapeTop = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+private val BentoShapeBottom = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
 
 @Composable
 private fun BentoListRowContainer(
@@ -2083,23 +1873,28 @@ private fun LazyListScope.lazyVideoCollectionItems(
 ) {
     when (viewMode) {
         LibraryViewMode.LIST -> {
-            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 4.dp else 6.dp
-            items(
+            itemsIndexed(
                 items = videos,
-                key = { "${keyPrefix}_l_${it.id}_${it.uri}" },
-                contentType = { "video_list" }
-            ) { video ->
-                Box(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = spacing)) {
-                    GravitBentoCard(cornerRadius = 12.dp) {
-                        GravitVideoRow(
-                            video = video,
-                            isFavorite = video.uri.toString() in favoriteUris,
-                            displayMode = displayMode,
-                            onClick = { onPlayVideo(video) },
-                            onToggleFavorite = { onToggleFavorite(video) },
-                            onShare = { onShareVideo(video) },
-                            onShowInfo = { onShowVideoInfo(video) },
-                            onDelete = { onDeleteVideo(video) }
+                key = { _, it -> "${keyPrefix}_l_${it.id}_${it.uri}" },
+                contentType = { _, _ -> "video_list" }
+            ) { idx, video ->
+                BentoListRowContainer(index = idx, count = videos.size) {
+                    GravitVideoRow(
+                        video = video,
+                        isFavorite = video.uri.toString() in favoriteUris,
+                        displayMode = displayMode,
+                        onClick = { onPlayVideo(video) },
+                        onToggleFavorite = { onToggleFavorite(video) },
+                        onShare = { onShareVideo(video) },
+                        onShowInfo = { onShowVideoInfo(video) },
+                        onDelete = { onDeleteVideo(video) }
+                    )
+                    if (idx < videos.lastIndex) {
+                        val thumbOffset = if (displayMode == LibraryDisplayMode.COMPACT) 104.dp else 118.dp
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = thumbOffset),
+                            thickness = 0.5.dp,
+                            color = GravitBorderSubtle
                         )
                     }
                 }
@@ -2107,7 +1902,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
         }
 
         LibraryViewMode.DETAILS -> {
-            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 7.dp else 10.dp
+            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 8.dp else 10.dp
             items(
                 items = videos,
                 key = { "${keyPrefix}_d_${it.id}_${it.uri}" },
@@ -2129,7 +1924,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
         }
 
         LibraryViewMode.GRID -> {
-            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 9.dp else 12.dp
+            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 10.dp else 12.dp
             itemsIndexed(
                 items = gridPairs,
                 key = { _, pair -> "${keyPrefix}_g_${pair[0].id}_${pair[0].uri}" },
@@ -2163,7 +1958,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
         }
 
         LibraryViewMode.FLEX -> {
-            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 9.dp else 12.dp
+            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 10.dp else 12.dp
             itemsIndexed(
                 items = flexGroups,
                 key = { _, group -> "${keyPrefix}_f_${group[0].id}_${group[0].uri}" },
@@ -2187,8 +1982,8 @@ private fun LazyListScope.lazyVideoCollectionItems(
                         onDelete = { onDeleteVideo(hero) }
                     )
                     if (group.size > 1) {
-                        val leftWeight = if (groupIdx % 2 == 0) 1.28f else 1f
-                        val rightWeight = if (groupIdx % 2 == 0) 1f else 1.28f
+                        val leftWeight = if (groupIdx % 2 == 0) 1.25f else 1f
+                        val rightWeight = if (groupIdx % 2 == 0) 1f else 1.25f
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(spacing)
@@ -2232,225 +2027,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
 }
 
 @Composable
-private fun GravitSpotlightCard(
-    video: VideoItem,
-    isResume: Boolean,
-    onPlay: () -> Unit,
-    onOpenStream: () -> Unit
-) {
-    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
-    val progress = if (hasProgress) {
-        (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.05f, 1f)
-    } else 0f
-    val remainingMs = (video.durationMs - video.resumePositionMs).coerceAtLeast(0L)
-    val badgeText = if (isResume) "CONTINUE WATCHING" else "FEATURED IN LIBRARY"
-
-    GravitBentoCard(
-        cornerRadius = 16.dp,
-        modifier = Modifier
-            .padding(horizontal = 20.dp)
-            .fillMaxWidth()
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp)
-        ) {
-            val wide = maxWidth >= 520.dp
-            val stageW = if (wide) 224.dp else 98.dp
-            val stageH = if (wide) 126.dp else 58.dp
-
-            @Composable
-            fun StageThumb() {
-                Box(
-                    modifier = Modifier
-                        .width(stageW)
-                        .height(stageH)
-                        .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onPlay)
-                ) {
-                    AppleVideoThumbnail(
-                        uri = video.uri,
-                        shape = RoundedCornerShape(12.dp),
-                        showBorder = false,
-                        iconSize = if (wide) 28.dp else 20.dp,
-                        targetWidth = 640,
-                        targetHeight = 360,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(if (wide) 40.dp else 30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .then(
-                                if (!GravitIsDark) Modifier.border(0.9.dp, Color.White.copy(alpha = 0.58f), CircleShape)
-                                else Modifier
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.PlayArrow,
-                            contentDescription = "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(if (wide) 20.dp else 15.dp)
-                        )
-                    }
-                    if (hasProgress) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.58f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress)
-                                    .fillMaxHeight()
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (wide) 20.dp else 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (!wide) {
-                    StageThumb()
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.4.sp,
-                            color = GravitTextMuted,
-                            maxLines = 1
-                        )
-                        GravitBadgePill(
-                            text = video.resolutionLabel,
-                            backgroundColor = GravitElevated,
-                            contentColor = GravitTextPrimary,
-                            borderColor = GravitBorderSubtle
-                        )
-                    }
-                    Spacer(Modifier.height(if (wide) 6.dp else 3.dp))
-                    Text(
-                        text = video.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = if (wide) 20.sp else 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = GravitTextPrimary
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = if (hasProgress) {
-                            "${formatTimeMs(video.resumePositionMs)} / ${formatTimeMs(video.durationMs)} · ${formatTimeMs(remainingMs)} left"
-                        } else {
-                            "${formatTimeMs(video.durationMs)} · ${video.folderName}"
-                        },
-                        style = GravitMonoStyle,
-                        fontSize = 11.5.sp,
-                        color = GravitTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(if (wide) 12.dp else 8.dp))
-                    if (wide) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            GravitPillButton(
-                                text = if (isResume) "Resume" else "Play Now",
-                                icon = Icons.Default.PlayArrow,
-                                primary = true,
-                                modifier = Modifier.height(36.dp),
-                                onClick = onPlay
-                            )
-                            GravitPillButton(
-                                text = "Stream",
-                                icon = Icons.Default.Link,
-                                primary = false,
-                                modifier = Modifier.height(36.dp),
-                                onClick = onOpenStream
-                            )
-                        }
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(CircleShape)
-                                    .background(GravitPillFill)
-                                    .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onPlay)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitPillText, modifier = Modifier.size(15.dp))
-                                Text(
-                                    text = if (isResume) "Resume" else "Play Now",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = GravitPillText,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(CircleShape)
-                                    .background(GravitElevated)
-                                    .then(
-                                        if (!GravitIsDark) Modifier.border(0.75.dp, GravitBorderSubtle, CircleShape)
-                                        else Modifier
-                                    )
-                                    .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onOpenStream)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Default.Link, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(14.dp))
-                                Text(
-                                    text = "Stream",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = GravitTextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-                if (wide) {
-                    StageThumb()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionTitleRow(title: String, meta: String, accentDot: Boolean = false) {
+private fun SectionTitleRow(title: String, meta: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2458,21 +2035,18 @@ private fun SectionTitleRow(title: String, meta: String, accentDot: Boolean = fa
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            if (accentDot) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(GravitTextPrimary)
-                )
-            }
-            Text(title, style = MaterialTheme.typography.titleMedium)
-        }
-        Text(meta, style = GravitMonoStyle, fontSize = 11.5.sp, color = GravitTextMuted)
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = GravitTextPrimary
+        )
+        Text(
+            text = meta,
+            style = GravitMonoStyle,
+            fontSize = 12.sp,
+            color = GravitTextMuted
+        )
     }
 }
 
@@ -2482,25 +2056,24 @@ private fun GravitEmptyStateCard(title: String, subtitle: String) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 30.dp),
+                .padding(horizontal = 24.dp, vertical = 34.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(GravitElevated)
-                    .border(0.75.dp, GravitBorderSubtle, CircleShape),
+                    .background(GravitElevated),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.VideoLibrary,
                     contentDescription = null,
                     tint = GravitTextSecondary,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -2514,33 +2087,27 @@ private fun GravitEmptyStateCard(title: String, subtitle: String) {
 }
 
 @Composable
-private fun GravitNavIconButton(
+private fun CleanHeaderIconButton(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean = false,
-    size: androidx.compose.ui.unit.Dp = 36.dp,
-    iconSize: androidx.compose.ui.unit.Dp = 18.dp,
     animateMorph: Boolean = false,
-    iconModifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val reduceMotion = rememberReduceMotion()
     val activeProgress by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
-        label = "navBtnProgress"
+        label = "cleanNavBtn"
     )
-    val idleBg = if (GravitIsDark) Color(0x0DFFFFFF) else Color(0x09000000)
-    val bgColor = lerp(idleBg, GravitPillFill, activeProgress)
-    val rimColor = lerp(if (GravitIsDark) Color(0x1EFFFFFF) else Color(0x16000000), Color.Transparent, activeProgress)
+    val bgColor = lerp(Color.Transparent, GravitPillFill, activeProgress)
     val tintColor = lerp(GravitTextPrimary, GravitPillText, activeProgress)
     Box(
         modifier = Modifier
-            .size(size)
+            .size(38.dp)
             .clip(CircleShape)
             .background(bgColor)
-            .border(0.75.dp, rimColor, CircleShape)
-            .gravitPressScale(pressedScale = 0.89f, enableHaptic = true, onClick = onClick),
+            .gravitPressScale(pressedScale = 0.88f, enableHaptic = true, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (animateMorph) {
@@ -2556,13 +2123,13 @@ private fun GravitNavIconButton(
                                 fadeOut(GravitMotion.microSpring()))
                     }
                 },
-                label = "navIconMorph"
+                label = "cleanIconMorph"
             ) { targetIcon ->
                 Icon(
                     imageVector = targetIcon,
                     contentDescription = contentDescription,
                     tint = tintColor,
-                    modifier = iconModifier.size(iconSize)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         } else {
@@ -2570,53 +2137,37 @@ private fun GravitNavIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tintColor,
-                modifier = iconModifier.size(iconSize)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
 }
 
 @Composable
-private fun GravitNavBackChip(
+private fun CleanNavBackButton(
     label: String,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
-            .height(34.dp)
+            .height(36.dp)
             .clip(CircleShape)
-            .background(GravitElevated)
-            .border(0.6.dp, GravitBorder, CircleShape)
             .gravitPressScale(pressedScale = 0.94f, enableHaptic = true, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(end = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = label, tint = GravitTextPrimary, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = GravitTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun GravitVideoProgressBar(
-    progress: Float,
-    rounded: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    val shape = if (rounded) CircleShape else RoundedCornerShape(0.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(3.dp)
-            .clip(shape)
-            .background(GravitTrackNeutral)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .clip(shape)
-                .background(GravitPillFill)
+        Icon(
+            Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = label,
+            tint = GravitTextPrimary,
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            color = GravitTextPrimary,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
@@ -2626,12 +2177,10 @@ private fun GravitContinueCard(video: VideoItem, onClick: () -> Unit) {
     val progress = if (video.durationMs > 0L) {
         (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.05f, 1f)
     } else 0.12f
-    val watchedPct = if (video.durationMs > 0L) {
-        ((video.resumePositionMs.toFloat() / video.durationMs.toFloat()) * 100f).roundToInt().coerceIn(1, 99)
-    } else 0
+    val remainingMs = (video.durationMs - video.resumePositionMs).coerceAtLeast(0L)
 
     GravitBentoCard(
-        cornerRadius = 13.dp,
+        cornerRadius = 15.dp,
         modifier = Modifier
             .width(196.dp)
             .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
@@ -2639,12 +2188,11 @@ private fun GravitContinueCard(video: VideoItem, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 6.dp, top = 6.dp)
-                .height(92.dp)
+                .aspectRatio(16f / 9f)
         ) {
             AppleVideoThumbnail(
                 uri = video.uri,
-                shape = RoundedCornerShape(9.dp),
+                shape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp),
                 showPlayIconOnEmpty = false,
                 showBorder = false,
                 modifier = Modifier.fillMaxSize()
@@ -2652,52 +2200,44 @@ private fun GravitContinueCard(video: VideoItem, onClick: () -> Unit) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(29.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.60f))
-                    .then(
-                        if (!GravitIsDark) Modifier.border(0.85.dp, Color.White.copy(alpha = 0.48f), CircleShape)
-                        else Modifier
-                    ),
+                    .background(Color.Black.copy(alpha = 0.56f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
             }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 5.dp)
                     .height(3.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.58f))
+                    .background(Color.Black.copy(alpha = 0.45f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progress)
                         .fillMaxHeight()
-                        .clip(CircleShape)
                         .background(Color.White)
                 )
             }
         }
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
                 video.title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = GravitTextPrimary
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                "Resume ${formatTimeMs(video.resumePositionMs)} · ${watchedPct}%",
+                "${formatTimeMs(remainingMs)} left",
                 style = GravitMonoStyle,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 color = GravitTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1
             )
         }
     }
@@ -2706,9 +2246,7 @@ private fun GravitContinueCard(video: VideoItem, onClick: () -> Unit) {
 @Composable
 private fun GravitCompactReelCard(
     video: VideoItem,
-    isFavorite: Boolean,
-    onClick: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onClick: () -> Unit
 ) {
     val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
     val progress = if (hasProgress) {
@@ -2716,53 +2254,37 @@ private fun GravitCompactReelCard(
     } else 0f
 
     GravitBentoCard(
-        cornerRadius = 13.dp,
+        cornerRadius = 15.dp,
         modifier = Modifier
-            .width(184.dp)
+            .width(180.dp)
             .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 6.dp, top = 6.dp)
-                .height(92.dp)
+                .aspectRatio(16f / 9f)
         ) {
             AppleVideoThumbnail(
                 uri = video.uri,
-                shape = RoundedCornerShape(9.dp),
+                shape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp),
                 showBorder = false,
                 iconSize = 20.dp,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(29.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.58f))
-                    .then(
-                        if (!GravitIsDark) Modifier.border(0.85.dp, Color.White.copy(alpha = 0.48f), CircleShape)
-                        else Modifier
-                    ),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(5.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .gravitPressScale(pressedScale = 0.85f, enableHaptic = true, onClick = onToggleFavorite),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                    contentDescription = if (isFavorite) "Remove favorite" else "Favorite",
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
+                Text(
+                    formatTimeMs(video.durationMs),
+                    style = GravitMonoStyle,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White
                 )
             }
             if (hasProgress) {
@@ -2770,35 +2292,32 @@ private fun GravitCompactReelCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
                         .height(3.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .background(Color.Black.copy(alpha = 0.45f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress)
                             .fillMaxHeight()
-                            .clip(CircleShape)
                             .background(Color.White)
                     )
                 }
             }
         }
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
                 video.title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = GravitTextPrimary
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                "${formatTimeMs(video.durationMs)} · ${formatSize(video.sizeBytes)}",
+                "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}",
                 style = GravitMonoStyle,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 color = GravitTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2818,40 +2337,30 @@ private fun GravitDriveCard(
 ) {
     val sharePct = (share * 100f).roundToInt().coerceIn(0, 100)
     GravitBentoCard(
-        cornerRadius = 14.dp,
-        modifier = Modifier.gravitPressScale(pressedScale = 0.975f, enableHaptic = true, onClick = onClick)
+        cornerRadius = 18.dp,
+        modifier = Modifier.gravitPressScale(pressedScale = 0.98f, enableHaptic = true, onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(44.dp)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(GravitElevated)
-                        .then(
-                            if (!GravitIsDark) Modifier.border(0.8.dp, GravitBorder, RoundedCornerShape(10.dp))
-                            else Modifier
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Storage, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(13.dp))
-                        Text(tag, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary, lineHeight = 11.sp)
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
+                GravitIconTile(
+                    icon = gravitThemedIcon(Icons.Rounded.Storage, Icons.Outlined.Storage),
+                    tint = GravitTextPrimary,
+                    tileSize = 40.dp,
+                    cornerRadius = 11.dp,
+                    iconSize = 19.dp
+                )
+                Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
                             text = title,
-                            fontSize = 14.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = GravitTextPrimary,
                             maxLines = 1,
@@ -2859,25 +2368,32 @@ private fun GravitDriveCard(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (hasNew) {
-                            GravitBadgePill(
-                                text = "NEW",
-                                backgroundColor = GravitPillFill,
-                                contentColor = GravitPillText,
-                                borderColor = Color.Transparent
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(GravitTextPrimary)
                             )
                         }
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = meta,
-                        fontSize = 11.5.sp,
+                        text = "$tag · $meta",
+                        style = GravitMonoStyle,
+                        fontSize = 12.sp,
                         color = GravitTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = GravitTextMuted,
+                    modifier = Modifier.size(19.dp)
+                )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2901,8 +2417,8 @@ private fun GravitDriveCard(
                 Text(
                     text = "${sharePct}%",
                     style = GravitMonoStyle,
-                    fontSize = 10.5.sp,
-                    color = GravitTextSecondary
+                    fontSize = 11.sp,
+                    color = GravitTextMuted
                 )
             }
         }
@@ -2923,14 +2439,12 @@ private fun GravitFilterChip(
         label = "filterProgress"
     )
     val bgColor = lerp(GravitTitanium, GravitPillFill, selProgress)
-    val borderCol = lerp(GravitBorderSubtle, Color.Transparent, selProgress)
     val textColor = lerp(GravitTextSecondary, GravitPillText, selProgress)
     Row(
         modifier = Modifier
-            .height(34.dp)
+            .height(33.dp)
             .clip(CircleShape)
             .background(bgColor)
-            .border(0.75.dp, borderCol, CircleShape)
             .gravitPressScale(pressedScale = 0.95f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2965,7 +2479,7 @@ private fun GravitDirectoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .gravitPressScale(pressedScale = 0.985f, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         GravitIconTile(
@@ -2976,7 +2490,7 @@ private fun GravitDirectoryRow(
             },
             tint = GravitTextPrimary,
             tileSize = 38.dp,
-            cornerRadius = 9.dp,
+            cornerRadius = 10.dp,
             iconSize = 19.dp
         )
         Spacer(Modifier.width(14.dp))
@@ -2995,18 +2509,25 @@ private fun GravitDirectoryRow(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (hasNew) {
-                    GravitBadgePill(
-                        text = "NEW",
-                        backgroundColor = GravitPillFill,
-                        contentColor = GravitPillText,
-                        borderColor = Color.Transparent
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(GravitTextPrimary)
                     )
                 }
             }
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, fontSize = 12.5.sp, color = GravitTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                subtitle,
+                style = GravitMonoStyle,
+                fontSize = 12.5.sp,
+                color = GravitTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GravitTextMuted, modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GravitTextMuted, modifier = Modifier.size(19.dp))
     }
 }
 
@@ -3032,9 +2553,6 @@ private fun GravitVideoRow(
         ((video.resumePositionMs.toFloat() / video.durationMs.toFloat()) * 100f).roundToInt().coerceIn(1, 99)
     } else 0
     val remainingMs = (video.durationMs - video.resumePositionMs).coerceAtLeast(0L)
-    val formatLabel = formatVideoFormat(video.mimeType, video.displayName)
-    val dateLabel = formatShortDate(video.dateModifiedSec)
-    val dimsLabel = if (video.width > 0 && video.height > 0) "${video.width}×${video.height}" else video.resolutionLabel
 
     Row(
         modifier = Modifier
@@ -3043,19 +2561,19 @@ private fun GravitVideoRow(
             .padding(
                 start = 14.dp,
                 end = 8.dp,
-                top = if (compact) 8.dp else 10.dp,
-                bottom = if (compact) 8.dp else 10.dp
+                top = if (compact) 9.dp else 11.dp,
+                bottom = if (compact) 9.dp else 11.dp
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .width(if (compact) 78.dp else 92.dp)
-                .height(if (compact) 46.dp else 52.dp)
+                .height(if (compact) 46.dp else 54.dp)
         ) {
             AppleVideoThumbnail(
                 uri = video.uri,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 showBorder = false,
                 modifier = Modifier.fillMaxSize()
             )
@@ -3065,14 +2583,14 @@ private fun GravitVideoRow(
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(alpha = 0.76f))
+                        .background(Color.Black.copy(alpha = 0.72f))
                         .padding(horizontal = 4.dp, vertical = 1.5.dp)
                 ) {
                     Text(
                         text = if (hasProgress) "${watchedPct}%" else formatTimeMs(video.durationMs),
-                        style = GravitMotion.TabularStyle,
+                        style = GravitMonoStyle,
                         fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = Color.White
                     )
                 }
@@ -3082,105 +2600,75 @@ private fun GravitVideoRow(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
                         .height(2.5.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .background(Color.Black.copy(alpha = 0.45f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress)
                             .fillMaxHeight()
-                            .clip(CircleShape)
                             .background(Color.White)
                     )
                 }
             }
         }
-        Spacer(Modifier.width(if (compact) 11.dp else 13.dp))
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 video.title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontSize = if (compact) 14.sp else 14.5.sp,
+                fontSize = if (compact) 14.sp else 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = GravitTextPrimary
             )
             if (!clean) {
-                Spacer(Modifier.height(if (compact) 2.dp else 3.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (hasProgress) {
-                        Text(
-                            text = "${formatTimeMs(video.resumePositionMs)} / ${formatTimeMs(video.durationMs)}",
-                            style = GravitMotion.TabularStyle,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = GravitTextPrimary
-                        )
-                        Text("·", fontSize = 11.5.sp, color = GravitTextMuted)
-                        Text(
-                            text = "${formatTimeMs(remainingMs)} left",
-                            style = GravitMotion.TabularStyle,
-                            fontSize = 11.5.sp,
-                            color = GravitTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    val line = if (hasProgress) {
+                        "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
                     } else {
-                        Text(
-                            text = formatTimeMs(video.durationMs),
-                            style = GravitMotion.TabularStyle,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = GravitTextSecondary
-                        )
-                        Text("·", fontSize = 11.5.sp, color = GravitTextMuted)
-                        Text(
-                            text = dateLabel,
-                            fontSize = 11.5.sp,
-                            color = GravitTextMuted
-                        )
+                        "${video.resolutionLabel} · ${formatSize(video.sizeBytes)} · ${formatShortDate(video.dateModifiedSec)}"
                     }
+                    Text(
+                        text = line,
+                        style = GravitMonoStyle,
+                        fontSize = 12.sp,
+                        color = GravitTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                     if (video.subtitleUri != null) {
                         Icon(
                             Icons.Default.ClosedCaption,
                             contentDescription = "Subtitles available",
-                            tint = GravitTextSecondary,
+                            tint = GravitTextMuted,
                             modifier = Modifier.size(13.5.dp)
                         )
                     }
                 }
-                if (!compact) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "$dimsLabel · $formatLabel · ${formatSize(video.sizeBytes)} · ${video.folderName}",
-                        style = GravitMonoStyle,
-                        fontSize = 10.5.sp,
-                        color = GravitTextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .gravitPressScale(pressedScale = 0.88f, enableHaptic = true, onClick = onToggleFavorite),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                    contentDescription = "Favorite",
-                    tint = if (isFavorite) GravitTextPrimary else GravitTextMuted,
-                    modifier = Modifier.size(16.dp)
-                )
+            if (isFavorite) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .gravitPressScale(pressedScale = 0.88f, enableHaptic = true, onClick = onToggleFavorite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "Favorite",
+                        tint = GravitTextPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
             Box {
                 Box(
@@ -3220,144 +2708,111 @@ private fun GravitVideoGridCard(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val reduceMotion = rememberReduceMotion()
     val compact = displayMode == LibraryDisplayMode.COMPACT
     val clean = displayMode == LibraryDisplayMode.CLEAN
-    val progress = if (video.durationMs > 0L && video.resumePositionMs > 1000L) {
+    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
+    val progress = if (hasProgress) {
         (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.04f, 1f)
     } else 0f
 
     GravitBentoCard(
-        cornerRadius = 14.dp,
+        cornerRadius = 16.dp,
         modifier = Modifier.gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                .height(if (compact) 86.dp else 98.dp)
+                .height(if (compact) 94.dp else 108.dp)
         ) {
             AppleVideoThumbnail(
                 uri = video.uri,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                 showBorder = false,
                 iconSize = 24.dp,
                 modifier = Modifier.fillMaxSize()
             )
             if (!clean) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.64f))
-                        .gravitPressScale(pressedScale = 0.88f, enableHaptic = true, onClick = onToggleFavorite),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                        contentDescription = "Favorite",
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xD40E0E11))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(video.resolutionLabel, style = GravitMonoStyle, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                if (isFavorite) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(7.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .gravitPressScale(pressedScale = 0.88f, enableHaptic = true, onClick = onToggleFavorite),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "Favorite",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(6.dp)
+                        .padding(7.dp)
                         .clip(RoundedCornerShape(5.dp))
                         .background(Color.Black.copy(alpha = 0.72f))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
-                    Text(formatTimeMs(video.durationMs), style = GravitMotion.TabularStyle, fontSize = 10.sp, color = Color.White)
+                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 10.sp, color = Color.White)
                 }
             }
-            val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
             if (hasProgress && !clean) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
                         .height(3.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .background(Color.Black.copy(alpha = 0.45f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress)
                             .fillMaxHeight()
-                            .clip(CircleShape)
                             .background(Color.White)
                     )
                 }
             }
         }
-        val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
-        val watchedPct = if (hasProgress) {
-            ((video.resumePositionMs.toFloat() / video.durationMs.toFloat()) * 100f).roundToInt().coerceIn(1, 99)
-        } else 0
         val remainingMs = (video.durationMs - video.resumePositionMs).coerceAtLeast(0L)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 11.dp, end = 2.dp, top = if (compact) 6.dp else 8.dp, bottom = if (compact) 7.dp else 9.dp),
+                .padding(start = 12.dp, end = 4.dp, top = if (compact) 7.dp else 9.dp, bottom = if (compact) 8.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
                 if (!clean) {
                     Spacer(Modifier.height(2.dp))
-                    if (hasProgress) {
-                        Text(
-                            "${formatTimeMs(video.resumePositionMs)} / ${formatTimeMs(video.durationMs)} · ${watchedPct}%",
-                            style = GravitMotion.TabularStyle,
-                            fontSize = 10.8.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = GravitTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel} · ${formatSize(video.sizeBytes)}",
-                            style = GravitMonoStyle,
-                            fontSize = 10.sp,
-                            color = GravitTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Text(
-                            "${video.resolutionLabel} · ${formatSize(video.sizeBytes)} · ${video.folderName}",
-                            style = GravitMonoStyle,
-                            fontSize = 10.5.sp,
-                            color = GravitTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = if (hasProgress) {
+                            "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel}"
+                        } else {
+                            "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
+                        },
+                        style = GravitMonoStyle,
+                        fontSize = 11.sp,
+                        color = GravitTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
             Box {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .clickable { menuOpen = true },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", tint = GravitTextSecondary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", tint = GravitTextSecondary, modifier = Modifier.size(17.dp))
                 }
                 GravitVideoDropdownMenu(
                     expanded = menuOpen,
@@ -3387,7 +2842,6 @@ private fun GravitVideoDetailsCard(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val reduceMotion = rememberReduceMotion()
     val compact = displayMode == LibraryDisplayMode.COMPACT
     val clean = displayMode == LibraryDisplayMode.CLEAN
     val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
@@ -3399,7 +2853,7 @@ private fun GravitVideoDetailsCard(
     val dateLabel = formatShortDate(video.dateModifiedSec)
 
     GravitBentoCard(
-        cornerRadius = 14.dp,
+        cornerRadius = 16.dp,
         modifier = Modifier
             .fillMaxWidth()
             .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
@@ -3409,7 +2863,7 @@ private fun GravitVideoDetailsCard(
                 .fillMaxWidth()
                 .padding(
                     start = if (compact) 10.dp else 12.dp,
-                    end = if (compact) 10.dp else 12.dp,
+                    end = if (compact) 8.dp else 10.dp,
                     top = if (compact) 10.dp else 12.dp,
                     bottom = if (compact) 10.dp else 12.dp
                 ),
@@ -3429,23 +2883,13 @@ private fun GravitVideoDetailsCard(
                 if (!clean) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(5.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xD40E0E11))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    ) {
-                        Text(video.resolutionLabel, style = GravitMonoStyle, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    }
-                    Box(
-                        modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(5.dp)
                             .clip(RoundedCornerShape(5.dp))
                             .background(Color.Black.copy(alpha = 0.72f))
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
-                        Text(formatTimeMs(video.durationMs), style = GravitMotion.TabularStyle, fontSize = 9.5.sp, color = Color.White)
+                        Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 9.5.sp, color = Color.White)
                     }
                 }
                 if (hasProgress && !clean) {
@@ -3453,16 +2897,13 @@ private fun GravitVideoDetailsCard(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(horizontal = 5.dp, vertical = 4.dp)
                             .height(3.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.58f))
+                            .background(Color.Black.copy(alpha = 0.45f))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(progress)
                                 .fillMaxHeight()
-                                .clip(CircleShape)
                                 .background(Color.White)
                         )
                     }
@@ -3483,63 +2924,55 @@ private fun GravitVideoDetailsCard(
                     color = GravitTextPrimary,
                     lineHeight = 18.sp
                 )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = if (hasProgress) {
-                        "${formatTimeMs(video.resumePositionMs)} / ${formatTimeMs(video.durationMs)} (${watchedPct}%) · ${formatTimeMs(remainingMs)} left"
-                    } else {
-                        "${formatTimeMs(video.durationMs)} · ${video.folderName} · $formatLabel · $dateLabel"
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 11.5.sp,
-                    fontWeight = if (hasProgress) FontWeight.Medium else FontWeight.Normal,
-                    color = if (hasProgress) GravitTextPrimary else GravitTextSecondary
-                )
-                if (hasProgress) {
-                    Spacer(Modifier.height(2.dp))
+                if (!clean) {
+                    Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "${video.folderName} · $formatLabel · $dateLabel",
+                        text = if (hasProgress) {
+                            "${formatTimeMs(video.resumePositionMs)} / ${formatTimeMs(video.durationMs)} (${watchedPct}%) · ${formatTimeMs(remainingMs)} left"
+                        } else {
+                            "${video.folderName} · $formatLabel · $dateLabel"
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        fontSize = 11.sp,
-                        color = GravitTextMuted
-                    )
-                }
-                Spacer(Modifier.height(5.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = dimsLabel,
                         style = GravitMonoStyle,
-                        fontSize = 11.sp,
-                        color = GravitTextPrimary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(GravitElevated)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                    Text(
-                        text = formatSize(video.sizeBytes),
-                        style = GravitMonoStyle,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         color = GravitTextSecondary
                     )
-                    if (video.subtitleUri != null) {
-                        Icon(
-                            Icons.Default.ClosedCaption,
-                            contentDescription = "Subtitles available",
-                            tint = GravitTextSecondary,
-                            modifier = Modifier.size(14.dp)
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = dimsLabel,
+                            style = GravitMonoStyle,
+                            fontSize = 11.sp,
+                            color = GravitTextPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(GravitElevated)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
+                        Text(
+                            text = formatSize(video.sizeBytes),
+                            style = GravitMonoStyle,
+                            fontSize = 11.sp,
+                            color = GravitTextSecondary
+                        )
+                        if (video.subtitleUri != null) {
+                            Icon(
+                                Icons.Default.ClosedCaption,
+                                contentDescription = "Subtitles available",
+                                tint = GravitTextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -3594,29 +3027,27 @@ private fun GravitVideoFlexHeroCard(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val reduceMotion = rememberReduceMotion()
     val compact = displayMode == LibraryDisplayMode.COMPACT
     val clean = displayMode == LibraryDisplayMode.CLEAN
-    val progress = if (video.durationMs > 0L && video.resumePositionMs > 1000L) {
+    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
+    val progress = if (hasProgress) {
         (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.04f, 1f)
     } else 0f
 
-    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
     GravitBentoCard(
-        cornerRadius = 14.dp,
+        cornerRadius = 18.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .gravitPressScale(pressedScale = 0.975f, enableHaptic = true, onClick = onClick)
+            .gravitPressScale(pressedScale = 0.98f, enableHaptic = true, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                .height(if (compact) 144.dp else 168.dp)
+                .height(if (compact) 152.dp else 176.dp)
         ) {
             AppleVideoThumbnail(
                 uri = video.uri,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
                 iconSize = 28.dp,
                 showBorder = false,
                 targetWidth = 480,
@@ -3626,55 +3057,13 @@ private fun GravitVideoFlexHeroCard(
             if (!clean) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.64f))
-                        .gravitPressScale(pressedScale = 0.88f, enableHaptic = true, onClick = onToggleFavorite),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                        contentDescription = "Favorite",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (video.subtitleUri != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xD40E0E11))
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                        ) {
-                            Text("CC", style = GravitMonoStyle, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xD40E0E11))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text(video.resolutionLabel, style = GravitMonoStyle, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    }
-                }
-                Box(
-                    modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color.Black.copy(alpha = 0.74f))
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
-                    Text(formatTimeMs(video.durationMs), style = GravitMotion.TabularStyle, fontSize = 10.5.sp, color = Color.White)
+                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 10.5.sp, color = Color.White)
                 }
             }
             if (hasProgress && !clean) {
@@ -3682,29 +3071,23 @@ private fun GravitVideoFlexHeroCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
                         .height(3.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .background(Color.Black.copy(alpha = 0.45f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress)
                             .fillMaxHeight()
-                            .clip(CircleShape)
                             .background(Color.White)
                     )
                 }
             }
         }
-        val watchedPct = if (hasProgress) {
-            ((video.resumePositionMs.toFloat() / video.durationMs.toFloat()) * 100f).roundToInt().coerceIn(1, 99)
-        } else 0
         val remainingMs = (video.durationMs - video.resumePositionMs).coerceAtLeast(0L)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -3716,19 +3099,21 @@ private fun GravitVideoFlexHeroCard(
                     fontWeight = FontWeight.SemiBold,
                     color = GravitTextPrimary
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    if (hasProgress) {
-                        "${formatTimeMs(video.resumePositionMs)} / ${formatTimeMs(video.durationMs)} (${watchedPct}%) · ${formatTimeMs(remainingMs)} left · ${video.folderName}"
-                    } else {
-                        "${video.folderName} · ${formatSize(video.sizeBytes)} · ${formatVideoFormat(video.mimeType, video.displayName)}"
-                    },
-                    style = GravitMonoStyle,
-                    fontSize = 11.sp,
-                    color = if (hasProgress) GravitTextPrimary else GravitTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!clean) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (hasProgress) {
+                            "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel} · ${video.folderName}"
+                        } else {
+                            "${video.resolutionLabel} · ${formatSize(video.sizeBytes)} · ${video.folderName}"
+                        },
+                        style = GravitMonoStyle,
+                        fontSize = 11.5.sp,
+                        color = GravitTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Box {
                 Box(
@@ -3773,7 +3158,7 @@ private fun GravitVideoDropdownMenu(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(16.dp),
         containerColor = GravitGlassOpaque,
-        modifier = Modifier.border(0.75.dp, GravitBorderSubtle, RoundedCornerShape(16.dp))
+        modifier = Modifier.border(0.6.dp, GravitBorderSubtle, RoundedCornerShape(16.dp))
     ) {
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(18.dp)) },
@@ -3813,66 +3198,6 @@ private fun GravitVideoDropdownMenu(
 }
 
 @Composable
-private fun GravitFloatingContinueFab(
-    video: VideoItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val isDark = GravitIsDark
-    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
-    val progress = if (hasProgress) {
-        (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.03f, 0.99f)
-    } else 0f
-
-    val containerColor = GravitPillFill
-    val contentColor = GravitPillText
-    val trackRingColor = contentColor.copy(alpha = 0.22f)
-
-    Box(
-        modifier = modifier
-            .size(52.dp)
-            .shadow(
-                elevation = if (isDark) 16.dp else 10.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.12f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.65f else 0.18f)
-            )
-            .clip(CircleShape)
-            .background(containerColor)
-            .border(0.75.dp, GravitBorder, CircleShape)
-            .gravitPressScale(pressedScale = 0.92f, enableHaptic = true, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        if (hasProgress) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(5.dp)
-            ) {
-                val stroke = 2.2.dp.toPx()
-                drawCircle(
-                    color = trackRingColor,
-                    style = Stroke(width = stroke)
-                )
-                drawArc(
-                    color = contentColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress,
-                    useCenter = false,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round)
-                )
-            }
-        }
-        Icon(
-            imageVector = Icons.Default.PlayArrow,
-            contentDescription = if (hasProgress) "Continue ${video.title}" else "Play ${video.title}",
-            tint = contentColor,
-            modifier = Modifier.size(22.dp)
-        )
-    }
-}
-
-@Composable
 private fun GravitFloatingBottomNav(
     selectedTab: LibraryTab,
     reduceMotion: Boolean,
@@ -3902,18 +3227,16 @@ private fun GravitFloatingBottomNav(
     )
 
     val trayFill = GravitGlass
-    val trayBorderColor = if (isDark) Color.Transparent else GravitBorder
-    val activePillFill = GravitElevatedHigh
-    val activePillBorderColor = if (isDark) Color.Transparent else GravitBorderSubtle
-    val dockShadowElevation = if (isDark) 20.dp else 12.dp
-    val dockAmbientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.08f)
-    val dockSpotColor = Color.Black.copy(alpha = if (isDark) 0.65f else 0.14f)
+    val activePillFill = if (isDark) GravitElevatedHigh else GravitElevated
+    val dockShadowElevation = if (isDark) 18.dp else 10.dp
+    val dockAmbientColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.08f)
+    val dockSpotColor = Color.Black.copy(alpha = if (isDark) 0.60f else 0.12f)
 
     Box(
         modifier = modifier
-            .widthIn(max = 356.dp)
+            .widthIn(max = 286.dp)
             .fillMaxWidth()
-            .height(58.dp)
+            .height(54.dp)
             .shadow(
                 elevation = dockShadowElevation,
                 shape = CircleShape,
@@ -3922,13 +3245,7 @@ private fun GravitFloatingBottomNav(
             )
             .clip(CircleShape)
             .background(trayFill)
-            .then(
-                if (trayBorderColor.alpha > 0f) {
-                    Modifier.border(width = 0.85.dp, color = trayBorderColor, shape = CircleShape)
-                } else {
-                    Modifier
-                }
-            )
+            .border(0.6.dp, GravitBorderSubtle, CircleShape)
             .padding(4.dp)
     ) {
         BoxWithConstraints(
@@ -3967,31 +3284,17 @@ private fun GravitFloatingBottomNav(
         ) {
             val tabWidth = maxWidth / tabs.size
 
-            // Gliding Elevated Pill-in-Tray Indicator
             Box(
                 modifier = Modifier
-                    .offset { androidx.compose.ui.unit.IntOffset((tabWidth * animatedPosition).roundToPx(), 0) }
+                    .offset { IntOffset((tabWidth * animatedPosition).roundToPx(), 0) }
                     .width(tabWidth)
                     .fillMaxHeight()
                     .graphicsLayer {
                         scaleX = dragPillScale
                         scaleY = dragPillScale
                     }
-                    .shadow(
-                        elevation = if (isDark) 6.dp else 4.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.06f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.10f)
-                    )
                     .clip(CircleShape)
                     .background(activePillFill)
-                    .then(
-                        if (activePillBorderColor.alpha > 0f) {
-                            Modifier.border(width = 0.75.dp, color = activePillBorderColor, shape = CircleShape)
-                        } else {
-                            Modifier
-                        }
-                    )
             )
 
             Row(
@@ -4016,7 +3319,7 @@ private fun GravitFloatingBottomNav(
                         label = "bottomNavPress$idx"
                     )
                     val iconScale by animateFloatAsState(
-                        targetValue = if (isActiveVisual && !reduceMotion) 1.06f else 1f,
+                        targetValue = if (isActiveVisual && !reduceMotion) 1.05f else 1f,
                         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
                         label = "bottomNavIconScale$idx"
                     )
@@ -4063,14 +3366,14 @@ private fun GravitFloatingBottomNav(
                                 contentDescription = tab.label,
                                 tint = contentColor,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(19.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
                                     }
                             )
                         }
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(1.5.dp))
                         Text(
                             text = tab.label,
                             fontSize = 11.sp,
@@ -4103,5 +3406,5 @@ private fun formatShortDate(epochSec: Long): String {
 private fun formatSize(bytes: Long): String {
     if (bytes <= 0L) return "Stream"
     val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1024.0) String.format(java.util.Locale.US, "%.1f GB", mb / 1024.0) else String.format(java.util.Locale.US, "%.1f MB", mb)
+    return if (mb >= 1024.0) String.format(Locale.US, "%.1f GB", mb / 1024.0) else String.format(Locale.US, "%.1f MB", mb)
 }

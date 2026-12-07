@@ -248,7 +248,9 @@ class MainActivity : ComponentActivity() {
                 var showActiveSessionSheet by remember { mutableStateOf(false) }
                 var invitingFriend by remember { mutableStateOf<FriendEntity?>(null) }
                 var pendingSystemFileInviteFriend by remember { mutableStateOf<FriendEntity?>(null) }
-                var availableLiveUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+                var availableLiveUpdate by remember {
+                    mutableStateOf(AppUpdateManager.getCachedAvailableUpdate(applicationContext))
+                }
                 var showLiveUpdateDialog by remember { mutableStateOf(false) }
                 var hasCheckedUpdateInSession by remember { mutableStateOf(false) }
                 val jamAvailable = remember { JamCrypto.isAvailable }
@@ -436,7 +438,11 @@ class MainActivity : ComponentActivity() {
                         } else {
                             runCatching {
                                 val installedVer = AppUpdateManager.getInstalledVersionName(applicationContext)
-                                AppUpdateManager.checkForUpdates(applicationContext, installedVer).getOrNull()?.let { update ->
+                                AppUpdateManager.checkForUpdates(
+                                    context = applicationContext,
+                                    currentVersion = installedVer,
+                                    forceCheck = true
+                                ).getOrNull()?.let { update ->
                                     availableLiveUpdate = update
                                     showLiveUpdateDialog = true
                                 }
@@ -472,17 +478,27 @@ class MainActivity : ComponentActivity() {
                             }
                             if (!hasCheckedUpdateInSession) {
                                 hasCheckedUpdateInSession = true
-                                scope.launch {
-                                    runCatching {
-                                        val installedVer = AppUpdateManager.getInstalledVersionName(applicationContext)
-                                        AppUpdateManager.checkForUpdates(applicationContext, installedVer).getOrNull()?.let { update ->
-                                            availableLiveUpdate = update
-                                            showLiveUpdateDialog = true
-                                            UpdateNotificationManager.showUpdateAvailable(
+                                if (AppUpdateManager.shouldCheckAutomatically(applicationContext)) {
+                                    scope.launch {
+                                        runCatching {
+                                            val installedVer = AppUpdateManager.getInstalledVersionName(applicationContext)
+                                            AppUpdateManager.checkForUpdates(
                                                 context = applicationContext,
-                                                versionName = update.versionName,
-                                                releaseNotes = update.releaseTitle
-                                            )
+                                                currentVersion = installedVer,
+                                                forceCheck = false
+                                            ).onSuccess { found ->
+                                                availableLiveUpdate = found
+                                                if (found != null &&
+                                                    (found.isMandatory || !AppUpdateManager.isVersionDismissed(applicationContext, found))
+                                                ) {
+                                                    showLiveUpdateDialog = true
+                                                    UpdateNotificationManager.showUpdateAvailable(
+                                                        context = applicationContext,
+                                                        versionName = found.versionName,
+                                                        releaseNotes = found.releaseTitle
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -568,7 +584,9 @@ class MainActivity : ComponentActivity() {
                                 refreshLibrary()
                             },
                             onToggleGestureFlag = { settingsRepository.toggleGestureFlag(it) },
-                            onUpdateSettings = { settingsRepository.updateSettings(it) }
+                            onUpdateSettings = { settingsRepository.updateSettings(it) },
+                            availableUpdate = availableLiveUpdate,
+                            onUpdateFound = { availableLiveUpdate = it }
                         )
                     } else {
                         LibraryScreen(
@@ -1150,6 +1168,7 @@ class MainActivity : ComponentActivity() {
                     if (showLiveUpdateDialog) {
                         AppUpdateDialog(
                             update = update,
+                            onPostpone = { AppUpdateManager.markVersionDismissed(applicationContext, update) },
                             onDismiss = { showLiveUpdateDialog = false }
                         )
                     }

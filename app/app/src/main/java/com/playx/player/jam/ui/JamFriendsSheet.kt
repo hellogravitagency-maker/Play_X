@@ -55,8 +55,10 @@ import com.playx.player.jam.domain.PendingFriendInvite
 import com.playx.player.jam.friends.FriendEntity
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitPillButton
+import com.playx.player.ui.components.gravitSheetCardFill
 import com.playx.player.ui.theme.GravitBorder
 import com.playx.player.ui.theme.GravitBorderSubtle
+import com.playx.player.ui.theme.GravitCodeStyle
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
@@ -105,7 +107,7 @@ fun JamFriendsSheetContent(
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (myIdentity != null) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -113,10 +115,10 @@ fun JamFriendsSheetContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("MY FRIEND ID", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                            Text("My Friend ID", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
                             Text(
                                 text = myIdentity.friendId,
-                                style = GravitMonoStyle,
+                                style = GravitCodeStyle,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = GravitTextPrimary
@@ -141,7 +143,7 @@ fun JamFriendsSheetContent(
         }
 
         if (friends.isEmpty()) {
-            GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("No saved friends yet", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
                     Text(
@@ -267,12 +269,12 @@ private fun JamFriendDetailView(
             return
         }
 
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("30-DIGIT SAFETY NUMBER", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text("Safety number", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                 Text(
                     text = safetyNumber,
-                    style = GravitMonoStyle,
+                    style = GravitCodeStyle,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = GravitTextPrimary,
@@ -313,9 +315,9 @@ private fun JamFriendDetailView(
             }
         }
 
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("LOCAL NICKNAME", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text("Nickname", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = nameDraft,
@@ -375,9 +377,9 @@ fun JamIncomingInviteContent(
     }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GravitBentoCard(modifier = Modifier.fillMaxWidth()) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("ENCRYPTED NOISE KK INVITE · ${remainingSec}s", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                Text("Verified invite · ${remainingSec}s", style = GravitMonoStyle, fontSize = 12.sp, color = GravitTextSecondary)
                 Text(
                     text = "${invite.friendName} wants to watch together",
                     fontSize = 16.sp,

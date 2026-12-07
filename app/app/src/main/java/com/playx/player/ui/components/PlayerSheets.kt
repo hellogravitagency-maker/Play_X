@@ -115,7 +115,7 @@ private fun GravitModalSheet(
         containerColor = GravitGlassOpaque,
         contentColor = GravitTextPrimary,
         scrimColor = GravitScrim,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { AppleSheetDragHandle() }
     ) {
@@ -124,12 +124,12 @@ private fun GravitModalSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 4.dp)
+                .padding(horizontal = 20.dp, vertical = 6.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -146,14 +146,13 @@ private fun GravitModalSheet(
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(GravitTitanium)
-                            .border(0.75.dp, GravitBorderSubtle, CircleShape)
+                            .background(GravitElevated)
                             .gravitPressScale(pressedScale = 0.9f, enableHaptic = true, onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = GravitTextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = GravitTextSecondary, modifier = Modifier.size(17.dp))
                     }
                 }
             }
@@ -228,7 +227,7 @@ fun AudioEqualizerSheet(
 
         Spacer(Modifier.height(16.dp))
         SectionHeader("Frequency Response (${eqState.selectedPreset})")
-        GravitBentoCard {
+        GravitBentoCard(fillColor = gravitSheetCardFill()) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 EqResponseCurve(
                     bandLevelsMb = eqState.bandLevelsMb,
@@ -276,7 +275,7 @@ fun AudioEqualizerSheet(
 
         Spacer(Modifier.height(16.dp))
         SectionHeader("Loudness, Bass & Virtualizer")
-        GravitBentoCard {
+        GravitBentoCard(fillColor = gravitSheetCardFill()) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 val isBoost = eqState.softwareBoostPercent > 100
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -351,7 +350,7 @@ fun AudioEqualizerSheet(
             }
         }
         Spacer(Modifier.height(10.dp))
-        GravitBentoCard {
+        GravitBentoCard(fillColor = gravitSheetCardFill()) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 GravitToggleRow("Mute Audio", muted, onToggleMute)
                 HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
@@ -1070,8 +1069,7 @@ private fun GravitChip(
         modifier = modifier
             .height(34.dp)
             .clip(CircleShape)
-            .background(if (selected) GravitPillFill else GravitTitanium)
-            .border(0.75.dp, if (selected) Color.Transparent else GravitBorderSubtle, CircleShape)
+            .background(if (selected) GravitPillFill else GravitElevated)
             .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1296,7 +1294,7 @@ fun MediaPropertiesSheet(
             "Source" to sourceUri
         )
 
-        GravitBentoCard {
+        GravitBentoCard(fillColor = gravitSheetCardFill()) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 rows.forEachIndexed { idx, (k, v) ->
                     Row(
