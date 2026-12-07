@@ -79,6 +79,7 @@ import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
+import com.playx.player.ui.theme.GravitProfileColors
 import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
@@ -184,20 +185,31 @@ fun JamPlayerOverlayHud(
                         FriendSaveState.NONE, FriendSaveState.PEER_REQUESTED -> "+"
                     }
                     Box(modifier = Modifier.size(28.dp)) {
+                        val customColorArgb = if (p.avatarColor != 0) p.avatarColor.toLong() and 0xFFFFFFFFL else 0L
+                        val avatarBg = when {
+                            customColorArgb != 0L -> Color(customColorArgb)
+                            p.isHost -> Color(0xFFF5F5F7)
+                            else -> Color(0xFF262629)
+                        }
+                        val avatarFg = when {
+                            customColorArgb != 0L -> GravitProfileColors.contrastInk(Color(customColorArgb))
+                            p.isHost -> Color(0xFF000000)
+                            else -> Color(0xFFF5F5F7)
+                        }
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
                                 .align(Alignment.BottomStart)
                                 .clip(CircleShape)
-                                .background(if (p.isHost) Color(0xFFF5F5F7) else Color(0xFF262629))
-                                .border(1.dp, Color(0xFF0C0C0E), CircleShape),
+                                .background(avatarBg)
+                                .border(1.dp, Color(0xFF000000), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = p.displayName.take(1).uppercase(),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (p.isHost) Color(0xFF000000) else Color(0xFFF5F5F7)
+                                color = avatarFg
                             )
                         }
                         if (showBadge) {

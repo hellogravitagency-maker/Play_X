@@ -1,5 +1,8 @@
 package com.playx.player.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -10,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +21,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +43,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LightMode
@@ -66,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -74,6 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +95,8 @@ import com.playx.player.BuildConfig
 import com.playx.player.data.AppStorageStats
 import com.playx.player.data.SettingsRepository
 import com.playx.player.data.StorageOptimizer
+import com.playx.player.jam.crypto.JamCrypto
+import com.playx.player.jam.crypto.JamIdentityStore
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.GestureFlags
@@ -93,6 +105,7 @@ import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.LockTarget
 import com.playx.player.model.LoopMode
 import com.playx.player.model.PlayerSettings
+import com.playx.player.model.ProfileAvatarStyle
 import com.playx.player.model.ReverbPreset
 import com.playx.player.model.StereoMode
 import com.playx.player.model.StorageVolumeSummary
@@ -104,11 +117,14 @@ import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMeshBackground
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitMotion
+import com.playx.player.ui.components.GravitProfileAvatar
 import com.playx.player.ui.components.GravitSlider
 import com.playx.player.ui.components.GravitTwoToneTitle
 import com.playx.player.ui.components.gravitPressScale
 import com.playx.player.ui.components.gravitThemedIcon
+import com.playx.player.ui.components.profileAvatarIcon
 import com.playx.player.ui.components.rememberReduceMotion
+import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorder
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
@@ -116,6 +132,7 @@ import com.playx.player.ui.theme.GravitIsDark
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
+import com.playx.player.ui.theme.GravitProfileColors
 import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
@@ -123,10 +140,13 @@ import com.playx.player.ui.theme.GravitTitanium
 import com.playx.player.ui.theme.GravitVoid
 import com.playx.player.update.AppUpdateManager
 import com.playx.player.update.UpdateInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private enum class SettingsPage(val title: String) {
+    PROFILE("Profile"),
     APPEARANCE("Appearance"),
     PLAYBACK("Playback & Decoder"),
     AUDIO_SUBS("Audio & Subtitles"),
@@ -157,8 +177,15 @@ fun SettingsScreen(
     val isDark = GravitIsDark
 
     var activePage by remember { mutableStateOf<SettingsPage?>(null) }
-    var uaInput by remember(settings.httpUserAgent) { mutableStateOf(settings.httpUserAgent) }
-    var jamNameInput by remember(settings.jamDisplayName) { mutableStateOf(settings.jamDisplayName) }
+    var uaInput by remember { mutableStateOf(settings.httpUserAgent) }
+    var jamNameInput by remember { mutableStateOf(settings.jamDisplayName) }
+    var profileBioInput by remember { mutableStateOf(settings.profileBio) }
+
+    LaunchedEffect(activePage) {
+        uaInput = settings.httpUserAgent
+        jamNameInput = settings.jamDisplayName
+        profileBioInput = settings.profileBio
+    }
 
     val installedCode = remember { AppUpdateManager.getInstalledVersionCode(context) }
     val installedName = remember { AppUpdateManager.getInstalledVersionName(context) }
@@ -317,6 +344,7 @@ fun SettingsScreen(
                         totalVideos = totalVideos,
                         uaInput = uaInput,
                         jamNameInput = jamNameInput,
+                        profileBioInput = profileBioInput,
                         installedName = installedName,
                         installedCode = installedCode,
                         onUaChange = { next ->
@@ -329,6 +357,12 @@ fun SettingsScreen(
                             jamNameInput = clean
                             onUpdateSettings { cur -> cur.copy(jamDisplayName = clean.trim().ifBlank { "Android" }) }
                         },
+                        onProfileBioChange = { next ->
+                            val clean = next.take(40)
+                            profileBioInput = clean
+                            onUpdateSettings { cur -> cur.copy(profileBio = clean.trim()) }
+                        },
+                        onOpenPage = { activePage = it },
                         onRefreshLibrary = onRefreshLibrary,
                         onClearRecentStreams = onClearRecentStreams,
                         onAddCustomFolder = onAddCustomFolder,
@@ -394,15 +428,88 @@ private fun SettingsOverviewContent(
         }
 
         item {
+            val ringCol = if (settings.accentColorArgb != 0L && settings.accentColorArgb != settings.profileColorArgb) {
+                Color(settings.accentColorArgb)
+            } else null
+            GravitBentoCard(
+                cornerRadius = 20.dp,
+                borderColor = GravitBorderSubtle,
+                modifier = Modifier.gravitPressScale(pressedScale = 0.985f, enableHaptic = true) {
+                    onOpenPage(SettingsPage.PROFILE)
+                }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GravitProfileAvatar(
+                        displayName = settings.jamDisplayName,
+                        avatarStyle = settings.profileAvatarStyle,
+                        colorArgb = settings.profileColorArgb,
+                        size = 52.dp,
+                        ringColor = ringCol
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = settings.jamDisplayName,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        val accentNote = if (settings.accentColorArgb != 0L) {
+                            "${GravitProfileColors.swatchLabel(settings.accentColorArgb)} accent"
+                        } else null
+                        val subtitle = when {
+                            settings.profileBio.isNotBlank() -> settings.profileBio
+                            accentNote != null -> "Profile · $accentNote"
+                            else -> "Profile · Name, avatar & colors"
+                        }
+                        Text(
+                            text = subtitle,
+                            fontSize = 12.5.sp,
+                            color = GravitTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (settings.accentColorArgb != 0L) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(settings.accentColorArgb))
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = GravitTextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        item {
             SettingsGroup(title = "Preferences") {
+                val accentSub = if (settings.accentColorArgb != 0L) {
+                    " · ${GravitProfileColors.swatchLabel(settings.accentColorArgb)}"
+                } else ""
                 SettingsNavRow(
                     icon = gravitThemedIcon(Icons.Rounded.Palette, Icons.Outlined.Palette),
                     iconTint = GravitTextPrimary,
                     title = "Appearance",
-                    subtitle = "${settings.themeMode.label} · ${settings.libraryViewMode.label} · ${settings.displayMode.label}",
+                    subtitle = "${settings.themeMode.label}$accentSub · ${settings.libraryViewMode.label} · ${settings.displayMode.label}",
                     onClick = { onOpenPage(SettingsPage.APPEARANCE) }
                 )
-                SettingsDivider()
+                SettingsDivider(indented = true)
                 SettingsNavRow(
                     icon = gravitThemedIcon(Icons.Rounded.PlayCircle, Icons.Outlined.PlayCircle),
                     iconTint = GravitTextPrimary,
@@ -410,7 +517,7 @@ private fun SettingsOverviewContent(
                     subtitle = "${settings.defaultDecoderMode.label} · ${settings.doubleTapSeekSeconds}s seek · ${String.format(java.util.Locale.US, "%.2gx", settings.longPressFastSpeed)}",
                     onClick = { onOpenPage(SettingsPage.PLAYBACK) }
                 )
-                SettingsDivider()
+                SettingsDivider(indented = true)
                 SettingsNavRow(
                     icon = gravitThemedIcon(Icons.Rounded.GraphicEq, Icons.Outlined.GraphicEq),
                     iconTint = GravitTextPrimary,
@@ -418,7 +525,7 @@ private fun SettingsOverviewContent(
                     subtitle = "${settings.stereoMode.label} · ${settings.subtitleStyle.textSizeSp.roundToInt()} sp captions",
                     onClick = { onOpenPage(SettingsPage.AUDIO_SUBS) }
                 )
-                SettingsDivider()
+                SettingsDivider(indented = true)
                 SettingsNavRow(
                     icon = gravitThemedIcon(Icons.Rounded.TouchApp, Icons.Outlined.TouchApp),
                     iconTint = GravitTextPrimary,
@@ -438,7 +545,7 @@ private fun SettingsOverviewContent(
                     subtitle = "$totalVideos ${if (totalVideos == 1) "video" else "videos"} · ${volumes.size} ${if (volumes.size == 1) "location" else "locations"}",
                     onClick = { onOpenPage(SettingsPage.STORAGE) }
                 )
-                SettingsDivider()
+                SettingsDivider(indented = true)
                 SettingsNavRow(
                     icon = gravitThemedIcon(Icons.Rounded.Lock, Icons.Outlined.Lock),
                     iconTint = GravitTextPrimary,
@@ -500,7 +607,7 @@ private fun SettingsOverviewContent(
                         )
                     }
                 }
-                SettingsDivider()
+                SettingsDivider(indented = true)
                 SettingsNavRow(
                     icon = Icons.Outlined.Info,
                     iconTint = GravitTextPrimary,
@@ -533,6 +640,7 @@ private fun SettingsOverviewContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsDetailPage(
     page: SettingsPage,
@@ -541,10 +649,13 @@ private fun SettingsDetailPage(
     totalVideos: Int,
     uaInput: String,
     jamNameInput: String,
+    profileBioInput: String,
     installedName: String,
     installedCode: Long,
     onUaChange: (String) -> Unit,
     onJamNameChange: (String) -> Unit,
+    onProfileBioChange: (String) -> Unit,
+    onOpenPage: (SettingsPage) -> Unit,
     onRefreshLibrary: () -> Unit,
     onClearRecentStreams: () -> Unit,
     onAddCustomFolder: (String) -> Unit,
@@ -554,6 +665,7 @@ private fun SettingsDetailPage(
     availableUpdate: UpdateInfo? = null,
     onUpdateFound: (UpdateInfo?) -> Unit = {}
 ) {
+    val context = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 36.dp),
@@ -571,6 +683,317 @@ private fun SettingsDetailPage(
         }
 
         when (page) {
+            SettingsPage.PROFILE -> {
+                item {
+                    val friendId by produceState<String?>(initialValue = null) {
+                        value = if (JamCrypto.isAvailable) {
+                            withContext(Dispatchers.IO) {
+                                runCatching { JamIdentityStore(context).getPublicIdentity().friendId }.getOrNull()
+                            }
+                        } else null
+                    }
+                    val ringCol = if (settings.accentColorArgb != 0L && settings.accentColorArgb != settings.profileColorArgb) {
+                        Color(settings.accentColorArgb)
+                    } else null
+                    GravitBentoCard(cornerRadius = 20.dp, borderColor = GravitBorderSubtle) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            GravitProfileAvatar(
+                                displayName = settings.jamDisplayName,
+                                avatarStyle = settings.profileAvatarStyle,
+                                colorArgb = settings.profileColorArgb,
+                                size = 72.dp,
+                                ringColor = ringCol
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = settings.jamDisplayName,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GravitTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = settings.profileBio.ifBlank { "GX Player · Ready to watch" },
+                                fontSize = 13.sp,
+                                color = GravitTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!friendId.isNullOrBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(GravitElevated)
+                                        .clickable {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("Friend ID", friendId))
+                                            Toast.makeText(context, "Friend ID copied", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "ID · $friendId",
+                                        style = GravitMonoStyle,
+                                        fontSize = 11.5.sp,
+                                        color = GravitTextSecondary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy Friend ID",
+                                        tint = GravitTextMuted,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    SettingsGroup(title = "Identity") {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            OutlinedTextField(
+                                value = jamNameInput,
+                                onValueChange = onJamNameChange,
+                                label = { Text("Display Name", fontSize = 12.sp) },
+                                placeholder = { Text("Android", fontSize = 13.sp, color = GravitTextMuted) },
+                                trailingIcon = if (jamNameInput.isNotEmpty()) {
+                                    {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(GravitElevated)
+                                                .clickable { onJamNameChange("") },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear name", tint = GravitTextSecondary, modifier = Modifier.size(13.dp))
+                                        }
+                                    }
+                                } else null,
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = GravitAccent,
+                                    unfocusedBorderColor = GravitBorderSubtle,
+                                    focusedTextColor = GravitTextPrimary,
+                                    unfocusedTextColor = GravitTextPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = profileBioInput,
+                                onValueChange = onProfileBioChange,
+                                label = { Text("Status / Bio", fontSize = 12.sp) },
+                                placeholder = { Text("Optional status (e.g. Cinema Mode)", fontSize = 13.sp, color = GravitTextMuted) },
+                                trailingIcon = if (profileBioInput.isNotEmpty()) {
+                                    {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(GravitElevated)
+                                                .clickable { onProfileBioChange("") },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear status", tint = GravitTextSecondary, modifier = Modifier.size(13.dp))
+                                        }
+                                    }
+                                } else null,
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = GravitAccent,
+                                    unfocusedBorderColor = GravitBorderSubtle,
+                                    focusedTextColor = GravitTextPrimary,
+                                    unfocusedTextColor = GravitTextPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("Cinema Mode", "4K HDR", "Watch Party", "Chill").forEach { preset ->
+                                    val selected = settings.profileBio == preset
+                                    SettingsOptionChip(
+                                        label = preset,
+                                        selected = selected
+                                    ) {
+                                        onProfileBioChange(if (selected) "" else preset)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    SettingsGroup(title = "Avatar & Colors") {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Text("Avatar Style", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ProfileAvatarStyle.entries.forEach { style ->
+                                    SettingsOptionChip(
+                                        label = style.label,
+                                        icon = profileAvatarIcon(style),
+                                        selected = settings.profileAvatarStyle == style
+                                    ) {
+                                        onUpdateSettings { it.copy(profileAvatarStyle = style) }
+                                    }
+                                }
+                            }
+                        }
+                        SettingsDivider()
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Avatar Color", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
+                                Text(
+                                    text = GravitProfileColors.swatchLabel(settings.profileColorArgb),
+                                    style = GravitMonoStyle,
+                                    fontSize = 12.sp,
+                                    color = GravitTextMuted
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            ProfileColorSwatchRow(
+                                selectedArgb = settings.profileColorArgb,
+                                onSelect = { argb ->
+                                    onUpdateSettings { it.copy(profileColorArgb = argb) }
+                                }
+                            )
+                        }
+                        SettingsDivider()
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("App Accent Color", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (settings.profileColorArgb != settings.accentColorArgb) {
+                                        Text(
+                                            text = "Match Avatar",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = GravitAccent,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(GravitElevated)
+                                                .clickable {
+                                                    onUpdateSettings { it.copy(accentColorArgb = it.profileColorArgb) }
+                                                }
+                                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = GravitProfileColors.swatchLabel(settings.accentColorArgb),
+                                        style = GravitMonoStyle,
+                                        fontSize = 12.sp,
+                                        color = GravitTextMuted
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            ProfileColorSwatchRow(
+                                selectedArgb = settings.accentColorArgb,
+                                onSelect = { argb ->
+                                    onUpdateSettings { it.copy(accentColorArgb = argb) }
+                                }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Monochrome keeps pure black & white like Windows. Pick an accent to tint buttons, switches, and progress.",
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = GravitTextMuted
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    SettingsGroup(title = "Theme") {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AppThemeMode.entries.forEach { mode ->
+                                    SettingsOptionChip(
+                                        label = mode.label,
+                                        selected = settings.themeMode == mode,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        onUpdateSettings { it.copy(themeMode = mode) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val isCustomized = settings.jamDisplayName != "Android" ||
+                    settings.profileBio.isNotBlank() ||
+                    settings.profileAvatarStyle != ProfileAvatarStyle.INITIALS ||
+                    settings.profileColorArgb != 0L ||
+                    settings.accentColorArgb != 0L
+                if (isCustomized) {
+                    item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Reset Profile & Colors",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = GravitTextSecondary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(GravitTitanium)
+                                    .clickable {
+                                        onJamNameChange("Android")
+                                        onProfileBioChange("")
+                                        onUpdateSettings {
+                                            it.copy(
+                                                jamDisplayName = "Android",
+                                                profileBio = "",
+                                                profileAvatarStyle = ProfileAvatarStyle.INITIALS,
+                                                profileColorArgb = 0L,
+                                                accentColorArgb = 0L
+                                            )
+                                        }
+                                        Toast.makeText(context, "Profile reset to default", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             SettingsPage.APPEARANCE -> {
                 item {
                     SettingsGroup(title = "Theme & Layout") {
@@ -588,6 +1011,27 @@ private fun SettingsDetailPage(
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Accent Color", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
+                                Text(
+                                    text = GravitProfileColors.swatchLabel(settings.accentColorArgb),
+                                    style = GravitMonoStyle,
+                                    fontSize = 12.sp,
+                                    color = GravitTextMuted
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            ProfileColorSwatchRow(
+                                selectedArgb = settings.accentColorArgb,
+                                onSelect = { argb ->
+                                    onUpdateSettings { it.copy(accentColorArgb = argb) }
+                                }
+                            )
                             Spacer(Modifier.height(14.dp))
                             Text("Library Layout", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
                             Spacer(Modifier.height(8.dp))
@@ -1211,6 +1655,49 @@ private fun SettingsDetailPage(
             SettingsPage.PRIVACY -> {
                 item {
                     SettingsGroup(title = "Identity") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenPage(SettingsPage.PROFILE) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GravitProfileAvatar(
+                                displayName = settings.jamDisplayName,
+                                avatarStyle = settings.profileAvatarStyle,
+                                colorArgb = settings.profileColorArgb,
+                                size = 40.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = settings.jamDisplayName,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = settings.profileBio.ifBlank { "Customize avatar & colors in Profile" },
+                                    fontSize = 12.sp,
+                                    color = GravitTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "Edit",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GravitPillText,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(GravitPillFill)
+                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                            )
+                        }
+                        SettingsDivider()
                         OutlinedTextField(
                             value = jamNameInput,
                             onValueChange = onJamNameChange,
@@ -1351,9 +1838,83 @@ private fun SettingsGroup(
             color = GravitTextSecondary,
             modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
         )
-        GravitBentoCard {
+        GravitBentoCard(borderColor = GravitBorderSubtle) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 content()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileColorSwatchRow(
+    selectedArgb: Long,
+    onSelect: (Long) -> Unit
+) {
+    val isDark = GravitIsDark
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        GravitProfileColors.swatches.forEach { swatch ->
+            val selected = selectedArgb == swatch.argb
+            val isMono = swatch.argb == 0L
+            val swatchFill = if (isMono) {
+                if (isDark) Color(0xFFFFFFFF) else Color(0xFF111114)
+            } else {
+                Color(swatch.argb)
+            }
+            val checkTint = GravitProfileColors.contrastInk(swatchFill)
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (selected) {
+                            Modifier
+                                .border(2.dp, GravitTextPrimary, CircleShape)
+                                .padding(3.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clip(CircleShape)
+                    .background(swatchFill)
+                    .then(
+                        if (!selected) {
+                            Modifier.border(0.75.dp, GravitBorder, CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .gravitPressScale(pressedScale = 0.90f, enableHaptic = true) {
+                        onSelect(swatch.argb)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isMono && !selected) {
+                    Canvas(modifier = Modifier.size(16.dp)) {
+                        drawArc(
+                            color = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF),
+                            startAngle = 90f,
+                            sweepAngle = 180f,
+                            useCenter = true
+                        )
+                        drawCircle(
+                            color = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF),
+                            style = Stroke(width = 1.2.dp.toPx())
+                        )
+                    }
+                } else if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = swatch.label,
+                        tint = checkTint,
+                        modifier = Modifier.size(if (selected) 14.dp else 16.dp)
+                    )
+                }
             }
         }
     }
@@ -1413,11 +1974,11 @@ private fun SettingsNavRow(
 }
 
 @Composable
-private fun SettingsDivider() {
+private fun SettingsDivider(indented: Boolean = false) {
     HorizontalDivider(
         thickness = 0.5.dp,
         color = GravitBorderSubtle,
-        modifier = Modifier.padding(horizontal = 16.dp)
+        modifier = Modifier.padding(start = if (indented) 66.dp else 16.dp, end = 16.dp)
     )
 }
 
@@ -1469,6 +2030,7 @@ private fun SettingsOptionChip(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     onClick: () -> Unit
 ) {
     val reduceMotion = rememberReduceMotion()
@@ -1482,15 +2044,25 @@ private fun SettingsOptionChip(
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
         label = "settingsChipText"
     )
-    Box(
+    Row(
         modifier = modifier
             .height(36.dp)
             .clip(CircleShape)
             .background(bgColor)
             .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = textColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+        }
         Text(
             text = label,
             fontSize = 12.5.sp,

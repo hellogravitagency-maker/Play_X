@@ -101,6 +101,15 @@ class AppUpdateManagerTest {
             "https://evil.example.com/GX-Player.apk"
         )
         assertNull(AppUpdateManager.parseVersionJson(untrustedJson, currentVersion = "1.0.5", currentCode = 6L).update)
+
+        // Upgrade from 1.0.6 (Build 7) to 1.0.7 (Build 8) is accepted
+        val nextReleaseJson = validJson
+            .replace("\"versionCode\": 7", "\"versionCode\": 8")
+            .replace("1.0.6", "1.0.7")
+        val nextUpgrade = AppUpdateManager.parseVersionJson(nextReleaseJson, currentVersion = "1.0.6", currentCode = 7L).update
+        assertNotNull(nextUpgrade)
+        assertEquals(8L, nextUpgrade!!.versionCode)
+        assertEquals("1.0.7", nextUpgrade.versionName)
     }
 
     @Test

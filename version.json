@@ -1,14 +1,14 @@
 {
-  "versionCode": 7,
-  "versionName": "1.0.6",
-  "releaseTitle": "GX Player v1.0.6",
-  "releaseNotes": "• Simple Monochrome UI Redesign: Cleaner dark & white tonal hierarchy, grouped folder/video lists, flat controls, and refined contrast across every screen\n• Streamlined Navigation: Removed the Jam card from Home/Folders, simplified 3-tab navigation (Folders, Videos, Explore), and added a full View & Arrange modal sheet\n• Reliable In-App OTA Updates: Uncached GitHub check with stale-CDN protection, verified installer caching, byte progress with cancel, and automatic resume after install permission\n• Calmer Player & Sheets: Softened cinema HUD overlays, cleaner 5-tab Options panel, and unified Watch Together dialogs",
-  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.6/GX-Player.apk",
+  "versionCode": 8,
+  "versionName": "1.0.7",
+  "releaseTitle": "GX Player v1.0.7",
+  "releaseNotes": "• Pure OLED Black UI: True #000000 black theme matching the Windows desktop player across screens and sheets\n• Cardless Folders & All Videos: Removed enclosing card boxes around Folders and All Videos lists for a cleaner feed\n• Profile Customization: Set display name, bio/status, avatar style, avatar color, and custom app accent in Settings (synced with Watch Together)\n• Mobile OTA Popup Improvements: Hourly background checks and automatic prompt for un-dismissed cached updates",
+  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.7/GX-Player.apk",
   "apkSize": 95958524,
-  "sha256": "24a6a2c661e16be17feb003a4788070a039853078e06104b89c02a74538ed1c5",
-  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.6/GX-Player.exe",
-  "windowsExeSize": 25506423,
-  "windowsSha256": "002d490cf5072ae4e3e86c6f4bf35e9ebf9563320f602d828315b569fd2dc3e7",
+  "sha256": "99ea0cd878035b5356810140a3ffa1eb7b9bdf9c0bae8db500532ea27f5adeb9",
+  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.7/GX-Player.exe",
+  "windowsExeSize": 25506055,
+  "windowsSha256": "8ff1623cfe781a2cc80411c7f9d33a9678bd8ea434416efca88e4c61cf678e04",
   "mandatory": false,
-  "publishedAt": "2026-12-07T21:02:00Z"
+  "publishedAt": "2026-12-07T21:41:00Z"
 }

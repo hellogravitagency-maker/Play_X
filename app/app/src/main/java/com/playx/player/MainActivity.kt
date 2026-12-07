@@ -212,7 +212,8 @@ class MainActivity : ComponentActivity() {
             val settings by settingsRepository.settings.collectAsState()
             PlayXTheme(
                 themeMode = settings.themeMode,
-                reduceMotionOverride = settings.reduceMotion
+                reduceMotionOverride = settings.reduceMotion,
+                accentColorArgb = settings.accentColorArgb
             ) {
                 val isDark = GravitIsDark
                 var appliedBarDark by remember { mutableStateOf(true) }
@@ -248,10 +249,14 @@ class MainActivity : ComponentActivity() {
                 var showActiveSessionSheet by remember { mutableStateOf(false) }
                 var invitingFriend by remember { mutableStateOf<FriendEntity?>(null) }
                 var pendingSystemFileInviteFriend by remember { mutableStateOf<FriendEntity?>(null) }
-                var availableLiveUpdate by remember {
-                    mutableStateOf(AppUpdateManager.getCachedAvailableUpdate(applicationContext))
+                val initialCachedUpdate = remember { AppUpdateManager.getCachedAvailableUpdate(applicationContext) }
+                var availableLiveUpdate by remember { mutableStateOf(initialCachedUpdate) }
+                var showLiveUpdateDialog by remember {
+                    mutableStateOf(
+                        initialCachedUpdate != null &&
+                            (initialCachedUpdate.isMandatory || !AppUpdateManager.isVersionDismissed(applicationContext, initialCachedUpdate))
+                    )
                 }
-                var showLiveUpdateDialog by remember { mutableStateOf(false) }
                 var hasCheckedUpdateInSession by remember { mutableStateOf(false) }
                 val jamAvailable = remember { JamCrypto.isAvailable }
                 val jamCoordinator = playbackService?.jamCoordinator

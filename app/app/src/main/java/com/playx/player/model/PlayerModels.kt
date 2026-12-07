@@ -42,6 +42,15 @@ enum class AppThemeMode(val label: String) {
     DARK("Black")
 }
 
+enum class ProfileAvatarStyle(val label: String) {
+    INITIALS("Initials"),
+    CINEMA("Cinema"),
+    AUDIO("Audio"),
+    STAR("Star"),
+    SPARK("Spark"),
+    BOLT("Bolt")
+}
+
 enum class DecoderMode(val label: String, val description: String) {
     AUTO("AUTO", "Automatic HW with SW fallback"),
     HW("HW", "Hardware MediaCodec decoder"),
@@ -272,6 +281,10 @@ data class PlayerSettings(
     val autoRotateToVideo: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val jamDisplayName: String = "Android",
+    val profileBio: String = "",
+    val profileAvatarStyle: ProfileAvatarStyle = ProfileAvatarStyle.INITIALS,
+    val profileColorArgb: Long = 0L,
+    val accentColorArgb: Long = 0L,
     val jamRelayOnly: Boolean = false,
     val jamHostStreamEnabled: Boolean = true,
     val jamAutoStreamOnWifi: Boolean = false,

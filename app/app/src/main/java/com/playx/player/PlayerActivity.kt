@@ -181,7 +181,8 @@ class PlayerActivity : ComponentActivity() {
             val themeSettings by settingsRepository.settings.collectAsState()
             PlayXTheme(
                 themeMode = themeSettings.themeMode,
-                reduceMotionOverride = themeSettings.reduceMotion
+                reduceMotionOverride = themeSettings.reduceMotion,
+                accentColorArgb = themeSettings.accentColorArgb
             ) {
                 val player = activeExoPlayer
                 if (player == null) {

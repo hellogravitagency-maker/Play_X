@@ -39,6 +39,7 @@ class SessionEngine(
     private val isHost: Boolean,
     private val localParticipantId: String,
     private val localDisplayName: String,
+    private val localAvatarColor: Int = 0,
     private val clock: JamClock,
     private val playback: JamPlaybackPort,
     private val transport: JamTransportPort,
@@ -109,7 +110,7 @@ class SessionEngine(
         participants[localParticipantId] = JamParticipant(
             id = localParticipantId,
             displayName = localDisplayName,
-            avatarColor = 0,
+            avatarColor = localAvatarColor,
             isHost = isHost,
             fileMatched = true
         )

@@ -41,8 +41,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,6 +87,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorder
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
@@ -91,6 +97,7 @@ import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitIsDark
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
+import com.playx.player.ui.theme.GravitProfileColors
 import com.playx.player.ui.theme.GravitRadius
 import com.playx.player.ui.theme.GravitSpecularRim
 import com.playx.player.ui.theme.GravitTrackNeutral
@@ -101,6 +108,7 @@ import com.playx.player.ui.theme.GravitTitanium
 import com.playx.player.ui.theme.GravitVoid
 import com.playx.player.ui.theme.LocalGravitColors
 import com.playx.player.ui.theme.LocalReduceMotionOverride
+import com.playx.player.model.ProfileAvatarStyle
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -296,7 +304,7 @@ fun GravitMeshBackground(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun gravitSheetCardFill(): Color = if (GravitIsDark) GravitTitanium else GravitVoid
+fun gravitSheetCardFill(): Color = if (GravitIsDark) Color(0xFF161619) else GravitVoid
 
 /**
  * Clean flat tonal surface matching Apple / minimal mobile UI restraint.
@@ -720,7 +728,7 @@ fun GravitSlider(
     }
 
     val isDark = GravitIsDark
-    val activeColor = GravitTextPrimary
+    val activeColor = GravitAccent
     val inactiveColor = GravitTrackNeutral
     val thumbFill = Color.White
     val thumbStroke = if (isDark) Color(0x33FFFFFF) else Color(0x28000000)
@@ -860,5 +868,67 @@ fun GravitBadgePill(
             color = contentColor,
             maxLines = 1
         )
+    }
+}
+
+fun profileAvatarIcon(style: ProfileAvatarStyle): ImageVector? = when (style) {
+    ProfileAvatarStyle.INITIALS -> null
+    ProfileAvatarStyle.CINEMA -> Icons.Default.Movie
+    ProfileAvatarStyle.AUDIO -> Icons.Default.Headphones
+    ProfileAvatarStyle.STAR -> Icons.Default.Star
+    ProfileAvatarStyle.SPARK -> Icons.Default.AutoAwesome
+    ProfileAvatarStyle.BOLT -> Icons.Default.Bolt
+}
+
+/**
+ * Clean circular profile avatar rendering initials or a minimal icon in the user's chosen color.
+ */
+@Composable
+fun GravitProfileAvatar(
+    displayName: String,
+    avatarStyle: ProfileAvatarStyle = ProfileAvatarStyle.INITIALS,
+    colorArgb: Long = 0L,
+    size: Dp = 44.dp,
+    ringColor: Color? = null,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (colorArgb == 0L) GravitPillFill else Color(colorArgb)
+    val fgColor = if (colorArgb == 0L) GravitPillText else GravitProfileColors.contrastInk(bgColor)
+    val icon = profileAvatarIcon(avatarStyle)
+    val initials = remember(displayName) { GravitProfileColors.initialsFor(displayName) }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bgColor)
+            .then(
+                if (ringColor != null) {
+                    Modifier.border(1.5.dp, ringColor, CircleShape)
+                } else if (bgColor == GravitVoid || bgColor == Color(0xFF000000)) {
+                    Modifier.border(1.dp, GravitBorder, CircleShape)
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = displayName,
+                tint = fgColor,
+                modifier = Modifier.size(size * 0.48f)
+            )
+        } else {
+            Text(
+                text = initials,
+                fontSize = (size.value * (if (initials.length > 1) 0.36f else 0.42f)).sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
+                color = fgColor,
+                maxLines = 1
+            )
+        }
     }
 }

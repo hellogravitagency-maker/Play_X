@@ -93,35 +93,92 @@ private val GravitLightPalette = GravitPalette(
 private val GravitDarkPalette = GravitPalette(
     isDark = true,
     pitch = Color(0xFF000000),
-    background = Color(0xFF09090B),        // Deep refined obsidian canvas
-    surface = Color(0xFF17171B),           // Matte carbon card (lifts cleanly over canvas & sheets)
-    surfaceHover = Color(0xFF212127),      // Elevated carbon well / icon tile / chip
-    surfaceRaised = Color(0xFF2B2B33),     // Active floating pill
-    glass = Color(0xEB151519),             // Smoked translucent dock
-    glassClear = Color(0xD9121216),        // Cinema video overlay HUD glass
-    glassOpaque = Color(0xFF101013),       // Sheet surface (distinct from #17171B cards)
-    scrim = Color(0x8A000000),
-    specularRim = Color(0x16FFFFFF),
+    background = Color(0xFF000000),        // Pure OLED black matching Windows ui_kit.rs
+    surface = Color(0xFF121215),           // Subtle matte carbon card matching Windows rgb(18,18,21)
+    surfaceHover = Color(0xFF1C1C20),      // Elevated carbon well matching Windows rgb(28,28,32)
+    surfaceRaised = Color(0xFF28282D),     // Active floating pill matching Windows rgb(40,40,45)
+    glass = Color(0xF2121215),             // Frosted dark dock matching Windows glass()
+    glassClear = Color(0xD90E0E11),        // Cinema video overlay HUD glass
+    glassOpaque = Color(0xFF0B0B0D),       // Near-black modal sheet surface
+    scrim = Color(0x99000000),
+    specularRim = Color(0x14FFFFFF),
     border = Color(0x1AFFFFFF),            // Subtle glass rim
-    borderSubtle = Color(0x0FFFFFFF),      // Hairline divider
+    borderSubtle = Color(0x10FFFFFF),      // Hairline divider
     textPrimary = Color(0xFFF5F5F7),
-    textSecondary = Color(0xFF9C9CA4),
-    textMuted = Color(0xFF66666E),
-    pillFill = Color(0xFFF5F5F7),          // Crisp alabaster pill CTA
-    pillText = Color(0xFF09090B),
-    trackNeutral = Color(0xFF28282E),
-    switchOffTrack = Color(0xFF2B2B32),
-    switchKnobOn = Color(0xFF09090B),
-    switchKnobOff = Color(0xFFA0A0A8),
-    accentPrimary = Color(0xFFF5F5F7),
-    accentCyan = Color(0xFFF5F5F7),
-    accentAmber = Color(0xFFF5F5F7),
-    accentEmerald = Color(0xFFF5F5F7),
-    accentViolet = Color(0xFFF5F5F7),
-    accentSky = Color(0xFF9C9CA4),
-    accentCoral = Color(0xFFF5F5F7),
-    accentWarm = Color(0xFFF5F5F7)
+    textSecondary = Color(0xFFA1A1A6),
+    textMuted = Color(0xFF6E6E73),
+    pillFill = Color(0xFFFFFFFF),          // Pure white monochrome CTA matching Windows
+    pillText = Color(0xFF000000),
+    trackNeutral = Color(0xFF2C2C2E),
+    switchOffTrack = Color(0xFF2C2C2E),
+    switchKnobOn = Color(0xFF000000),
+    switchKnobOff = Color(0xFFA1A1A6),
+    accentPrimary = Color(0xFFFFFFFF),
+    accentCyan = Color(0xFFFFFFFF),
+    accentAmber = Color(0xFFFFFFFF),
+    accentEmerald = Color(0xFFFFFFFF),
+    accentViolet = Color(0xFFFFFFFF),
+    accentSky = Color(0xFFA1A1A6),
+    accentCoral = Color(0xFFFFFFFF),
+    accentWarm = Color(0xFFFFFFFF)
 )
+
+@Immutable
+data class GravitColorSwatch(
+    val id: String,
+    val label: String,
+    val argb: Long
+)
+
+object GravitProfileColors {
+    val swatches: List<GravitColorSwatch> = listOf(
+        GravitColorSwatch("mono", "Monochrome", 0L),
+        GravitColorSwatch("silver", "Silver", 0xFFA1A1A6L),
+        GravitColorSwatch("blue", "Blue", 0xFF0A84FFL),
+        GravitColorSwatch("indigo", "Indigo", 0xFF5E5CE6L),
+        GravitColorSwatch("violet", "Violet", 0xFFBF5AF2L),
+        GravitColorSwatch("rose", "Rose", 0xFFFF375FL),
+        GravitColorSwatch("amber", "Amber", 0xFFFF9F0AL),
+        GravitColorSwatch("emerald", "Emerald", 0xFF30D158L),
+        GravitColorSwatch("cyan", "Cyan", 0xFF64D2FFL)
+    )
+
+    fun swatchLabel(argb: Long): String =
+        swatches.firstOrNull { it.argb == argb }?.label ?: "Custom"
+
+    fun contrastInk(bg: Color): Color {
+        val lum = 0.2126f * bg.red + 0.7152f * bg.green + 0.0722f * bg.blue
+        return if (lum > 0.50f) Color(0xFF000000) else Color(0xFFFFFFFF)
+    }
+
+    fun initialsFor(name: String): String {
+        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return when {
+            parts.isEmpty() -> "G"
+            parts.size == 1 -> parts[0].take(2).uppercase()
+            else -> "${parts.first().take(1)}${parts.last().take(1)}".uppercase()
+        }
+    }
+}
+
+private fun applyAccentToPalette(base: GravitPalette, accentColorArgb: Long): GravitPalette {
+    if (accentColorArgb == 0L) return base
+    val rawAccent = Color(accentColorArgb)
+    val accent = if (!base.isDark && rawAccent == Color.White) Color(0xFF111114) else rawAccent
+    val onAccent = GravitProfileColors.contrastInk(accent)
+    return base.copy(
+        pillFill = accent,
+        pillText = onAccent,
+        switchKnobOn = onAccent,
+        accentPrimary = accent,
+        accentCyan = accent,
+        accentAmber = accent,
+        accentEmerald = accent,
+        accentViolet = accent,
+        accentCoral = accent,
+        accentWarm = accent
+    )
+}
 
 val LocalGravitColors = staticCompositionLocalOf { GravitDarkPalette }
 val LocalReduceMotionOverride = staticCompositionLocalOf { false }
@@ -282,6 +339,7 @@ private fun buildGravitTypography(palette: GravitPalette): Typography = Typograp
 fun PlayXTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     reduceMotionOverride: Boolean = false,
+    accentColorArgb: Long = 0L,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -290,7 +348,9 @@ fun PlayXTheme(
         AppThemeMode.WHITE -> false
         AppThemeMode.DARK -> true
     }
-    val palette = if (useDark) GravitDarkPalette else GravitLightPalette
+    val palette = remember(useDark, accentColorArgb) {
+        applyAccentToPalette(if (useDark) GravitDarkPalette else GravitLightPalette, accentColorArgb)
+    }
     val colorScheme = remember(palette) {
         if (useDark) {
             darkColorScheme(

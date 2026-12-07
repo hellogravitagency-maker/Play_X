@@ -1,9 +1,12 @@
 package com.playx.player
 
+import androidx.compose.ui.graphics.Color
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.GestureFlags
 import com.playx.player.model.LibraryCategory
 import com.playx.player.model.PlayerSettings
+import com.playx.player.model.ProfileAvatarStyle
+import com.playx.player.ui.theme.GravitProfileColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -30,6 +33,22 @@ class SettingsAndModelParityTest {
         assertFalse(s.jamDefaultHostOnly)
         assertTrue(s.jamShowReactions)
         assertTrue(s.jamShowHudChip)
+        assertEquals("", s.profileBio)
+        assertEquals(ProfileAvatarStyle.INITIALS, s.profileAvatarStyle)
+        assertEquals(0L, s.profileColorArgb)
+        assertEquals(0L, s.accentColorArgb)
+    }
+
+    @Test
+    fun `profile color helpers compute initials, contrast ink, and labels`() {
+        assertEquals("G", GravitProfileColors.initialsFor("   "))
+        assertEquals("AN", GravitProfileColors.initialsFor("Android"))
+        assertEquals("AM", GravitProfileColors.initialsFor("Alex Mercer"))
+        assertEquals(Color(0xFF000000), GravitProfileColors.contrastInk(Color(0xFFFFFFFF)))
+        assertEquals(Color(0xFFFFFFFF), GravitProfileColors.contrastInk(Color(0xFF000000)))
+        assertEquals("Monochrome", GravitProfileColors.swatchLabel(0L))
+        assertEquals("Blue", GravitProfileColors.swatchLabel(0xFF0A84FFL))
+        assertTrue(GravitProfileColors.swatches.isNotEmpty())
     }
 
     @Test

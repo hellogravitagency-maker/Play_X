@@ -76,7 +76,7 @@ object AppUpdateManager {
     private const val KEY_CACHED_SHA = "cached_update_sha"
     private const val KEY_CACHED_PUBLISHED = "cached_update_published"
     private const val KEY_CACHED_MANDATORY = "cached_update_mandatory"
-    private const val CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
+    private const val CHECK_INTERVAL_MS = 60 * 60 * 1000L
     private const val MIN_VALID_APK_BYTES = 1_000_000L
 
     private val jsonParser = Json {
@@ -122,10 +122,10 @@ object AppUpdateManager {
             versionCode = installedCode,
             versionName = installedName,
             releaseTitle = "GX Player v$installedName",
-            releaseNotes = "• Clean monochrome redesign across library, folders, settings, and sheets\n" +
-                "• GX Jam direct streaming, mid-Jam video switching, and per-viewer playback control\n" +
-                "• 5-tab Player Inspector with 5-band EQ, ambient edge fog, and warm eye-comfort filter\n" +
-                "• Verified HTTPS GitHub OTA updates with SHA-256 and signing verification",
+            releaseNotes = "• Pure OLED #000000 black dark theme matching Windows GX Player\n" +
+                "• Cardless Folders and All Videos lists cleanly on the black canvas\n" +
+                "• Profile customization in Settings (name, bio, avatar styles, colors & app accent)\n" +
+                "• Faster hourly mobile OTA popup checks with SHA-256 and signing verification",
             downloadUrl = "https://github.com/$githubOwner/$githubRepo/releases/tag/v$installedName"
         )
     }

@@ -9,6 +9,7 @@ import com.playx.player.model.GestureFlags
 import com.playx.player.model.LockTarget
 import com.playx.player.model.LoopMode
 import com.playx.player.model.PlayerSettings
+import com.playx.player.model.ProfileAvatarStyle
 import com.playx.player.model.ReverbPreset
 import com.playx.player.model.LibraryDisplayMode
 import com.playx.player.model.LibraryViewMode
@@ -133,6 +134,12 @@ class SettingsRepository(context: Context) {
                 it.name == prefs.getString("theme_mode", AppThemeMode.DARK.name)
             } ?: AppThemeMode.DARK,
             jamDisplayName = prefs.getString("jam_display_name", "Android")?.takeIf { it.isNotBlank() } ?: "Android",
+            profileBio = prefs.getString("profile_bio", "")?.take(40) ?: "",
+            profileAvatarStyle = ProfileAvatarStyle.entries.firstOrNull {
+                it.name == prefs.getString("profile_avatar_style", ProfileAvatarStyle.INITIALS.name)
+            } ?: ProfileAvatarStyle.INITIALS,
+            profileColorArgb = prefs.getLong("profile_color_argb", 0L),
+            accentColorArgb = prefs.getLong("accent_color_argb", 0L),
             jamRelayOnly = prefs.getBoolean("jam_relay_only", false),
             jamHostStreamEnabled = prefs.getBoolean("jam_host_stream_enabled", true),
             jamAutoStreamOnWifi = prefs.getBoolean("jam_auto_stream_on_wifi", false),
@@ -199,6 +206,10 @@ class SettingsRepository(context: Context) {
             putBoolean("auto_rotate_to_video", updated.autoRotateToVideo)
             putString("theme_mode", updated.themeMode.name)
             putString("jam_display_name", updated.jamDisplayName.trim().ifBlank { "Android" })
+            putString("profile_bio", updated.profileBio.trim().take(40))
+            putString("profile_avatar_style", updated.profileAvatarStyle.name)
+            putLong("profile_color_argb", updated.profileColorArgb)
+            putLong("accent_color_argb", updated.accentColorArgb)
             putBoolean("jam_relay_only", updated.jamRelayOnly)
             putBoolean("jam_host_stream_enabled", updated.jamHostStreamEnabled)
             putBoolean("jam_auto_stream_on_wifi", updated.jamAutoStreamOnWifi)

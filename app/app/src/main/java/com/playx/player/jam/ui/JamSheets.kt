@@ -95,6 +95,7 @@ import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitPillButton
+import com.playx.player.ui.components.GravitProfileAvatar
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.gravitSheetCardFill
 import com.playx.player.ui.theme.GravitBorder
@@ -332,17 +333,11 @@ fun JamHostLobbySheetContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier.size(28.dp).clip(CircleShape).background(GravitPillFill),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    p.displayName.take(1).uppercase(),
-                                    color = GravitPillText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            GravitProfileAvatar(
+                                displayName = p.displayName,
+                                colorArgb = if (p.avatarColor != 0) p.avatarColor.toLong() and 0xFFFFFFFFL else 0L,
+                                size = 28.dp
+                            )
                             Text(
                                 if (p.isHost) "${p.displayName} (Host)" else p.displayName,
                                 fontSize = 14.sp,
@@ -1300,12 +1295,11 @@ fun JamEndOfJamSummaryContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier.size(28.dp).clip(CircleShape).background(GravitPillFill),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(p.displayName.take(1).uppercase(), color = GravitPillText, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
+                            GravitProfileAvatar(
+                                displayName = p.displayName,
+                                colorArgb = if (p.avatarColor != 0) p.avatarColor.toLong() and 0xFFFFFFFFL else 0L,
+                                size = 28.dp
+                            )
                             Text(p.displayName, fontSize = 14.sp, color = GravitTextPrimary, fontWeight = FontWeight.Medium)
                         }
                         when (p.friendSaveState) {

@@ -174,6 +174,7 @@ class JamSessionCoordinator(
 
     private var localUid: String = ""
     private var localDisplayName: String = "You"
+    private var localAvatarColor: Int = 0
     private var activeRoom: JamRoomChannel? = null
     private val activeRooms = CopyOnWriteArrayList<JamRoomChannel>()
     private val roomListenJobs = CopyOnWriteArrayList<Job>()
@@ -401,6 +402,7 @@ class JamSessionCoordinator(
         activeRelayOnly = relayOnly
         activeHostStreamEnabled = hostStreamEnabled
         localDisplayName = displayName.ifBlank { "Host" }
+        localAvatarColor = resolveLocalAvatarColor()
         selectedVideoUri = videoUri
         selectedVideoTitle = videoTitle
         _phase.value = JamUiPhase.CreatingRoom
@@ -477,7 +479,7 @@ class JamSessionCoordinator(
                     controlMode = JamControlMode.EVERYONE,
                     fileMatch = JamFileMatchResult.MATCH_EXACT,
                     participants = listOf(
-                        JamParticipant(localUid, localDisplayName, 0, isHost = true, fileMatched = true)
+                        JamParticipant(localUid, localDisplayName, localAvatarColor, isHost = true, fileMatched = true)
                     ),
                     activeInvite = inviteInfo,
                     showCopyrightNotice = showNotice,
@@ -585,6 +587,7 @@ class JamSessionCoordinator(
         isHostRole = false
         activeRelayOnly = relayOnly
         localDisplayName = displayName.ifBlank { "Guest" }
+        localAvatarColor = resolveLocalAvatarColor()
         activeNameplate = parsed.nameplate
         activeSecret = parsed.secret
         _phase.value = JamUiPhase.Connecting
@@ -1066,6 +1069,7 @@ class JamSessionCoordinator(
         activeRelayOnly = relayOnly
         activeHostStreamEnabled = hostStreamEnabled
         localDisplayName = displayName.ifBlank { "Host" }
+        localAvatarColor = resolveLocalAvatarColor()
         selectedVideoUri = videoUri
         selectedVideoTitle = videoTitle
         _phase.value = JamUiPhase.CreatingRoom
@@ -1172,7 +1176,7 @@ class JamSessionCoordinator(
                     controlMode = JamControlMode.EVERYONE,
                     fileMatch = JamFileMatchResult.MATCH_EXACT,
                     participants = listOf(
-                        JamParticipant(localUid, localDisplayName, 0, isHost = true, fileMatched = true)
+                        JamParticipant(localUid, localDisplayName, localAvatarColor, isHost = true, fileMatched = true)
                     ),
                     activeInvite = JamInviteCodeInfo(activeNameplate, formatted, deepLink, alloc.ttlSeconds),
                     showCopyrightNotice = showNotice
@@ -1237,6 +1241,7 @@ class JamSessionCoordinator(
         isHostRole = false
         activeRelayOnly = relayOnly
         localDisplayName = displayName.ifBlank { "Guest" }
+        localAvatarColor = resolveLocalAvatarColor()
         activeNameplate = invite.nameplate
         hostUid = invite.hostUid
         guestPendingHostName = invite.friendName.ifBlank { "Host" }
@@ -1329,6 +1334,7 @@ class JamSessionCoordinator(
             isHost = isHost,
             localParticipantId = localUid,
             localDisplayName = localDisplayName,
+            localAvatarColor = localAvatarColor,
             clock = elapsedClock,
             playback = port,
             transport = transport,
@@ -1727,14 +1733,21 @@ class JamSessionCoordinator(
         }
     }
 
+    private fun resolveLocalAvatarColor(): Int {
+        val prefs = appContext.getSharedPreferences("playx_preferences", android.content.Context.MODE_PRIVATE)
+        val stored = prefs.getLong("profile_color_argb", 0L)
+        return if (stored != 0L) stored.toInt() else 0
+    }
+
     private fun sendHelloAndFingerprint(peerId: String) {
         ensureDirectTransport()?.sendOffersToPeer(peerId)
         val pub = runCatching { friendRepository.getPublicIdentity() }.getOrNull()
+        val effectiveColor = if (localAvatarColor != 0) localAvatarColor else localUid.hashCode()
         val hello = JamCborCodec.encodePayload(
             HelloPayload(
                 participantId = localUid,
                 displayName = localDisplayName,
-                avatarColor = localUid.hashCode(),
+                avatarColor = effectiveColor,
                 edPubHex = pub?.edPubHex.orEmpty(),
                 xPubHex = pub?.xPubHex.orEmpty()
             )
