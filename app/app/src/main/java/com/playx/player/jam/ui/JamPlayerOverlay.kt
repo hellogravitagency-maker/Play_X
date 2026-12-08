@@ -107,6 +107,7 @@ fun JamPlayerOverlayHud(
     onSendReaction: (String) -> Unit = {},
     onSaveFriend: (peerId: String) -> Unit = {},
     onIgnoreFriend: (peerId: String) -> Unit = {},
+    onForceResync: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
@@ -133,11 +134,11 @@ fun JamPlayerOverlayHud(
             GravitGlassSurface(
                 shape = CircleShape,
                 fillColor = Color(0xCC0C0C0E),
-                borderColor = Color(0x38FFFFFF),
+                borderColor = if (sessionState.isHost) Color(0x70FFFFFF) else Color(0x38FFFFFF),
                 modifier = Modifier.clickable(onClick = onOpenSecuritySheet)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -163,12 +164,51 @@ fun JamPlayerOverlayHud(
                             else -> drawCircle(color = Color(0xFFF5F5F7), style = stroke)
                         }
                     }
+                    if (sessionState.isHost) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFFF5F5F7))
+                                .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                        ) {
+                            Text(
+                                text = "HOST",
+                                style = GravitMonoStyle,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF000000)
+                            )
+                        }
+                    }
+                    val rateTag = if (abs(sessionState.roomRate - 1.0f) > 0.03f) {
+                        " · %.2f×".format(sessionState.roomRate).replace(".00×", "×")
+                    } else ""
+                    val stateTag = if (!sessionState.roomPlaying) " · Paused" else ""
+                    val prefix = if (sessionState.isHost) "" else "Jam · "
                     Text(
-                        text = "Jam · ${sessionState.participants.size}",
+                        text = "$prefix${sessionState.participants.size}$rateTag$stateTag",
                         style = GravitMonoStyle,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFFF5F5F7)
+                    )
+                }
+            }
+
+            if (!sessionState.isHost && absDrift > 250L) {
+                GravitGlassSurface(
+                    shape = CircleShape,
+                    fillColor = Color(0xFFF5F5F7),
+                    borderColor = Color(0xFFF5F5F7),
+                    modifier = Modifier.clickable(onClick = onForceResync)
+                ) {
+                    Text(
+                        text = "Sync",
+                        style = GravitMonoStyle,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF000000),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
             }

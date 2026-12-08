@@ -264,6 +264,8 @@ fun LibraryScreen(
     onOpenStreamUrl: (String) -> Unit,
     onOpenTunerSettings: () -> Unit,
     jamAvailable: Boolean = false,
+    jamActive: Boolean = false,
+    jamIsHost: Boolean = false,
     onStartJam: () -> Unit = {},
     onJoinJam: () -> Unit = {},
     onOpenJamFriends: () -> Unit = {}
@@ -468,9 +470,9 @@ fun LibraryScreen(
                             )
                             if (jamAvailable) {
                                 CleanHeaderIconButton(
-                                    icon = gravitThemedIcon(Icons.Rounded.Group, Icons.Outlined.Group, forceFilled = showJamSheet),
+                                    icon = gravitThemedIcon(Icons.Rounded.Group, Icons.Outlined.Group, forceFilled = showJamSheet || jamActive),
                                     contentDescription = "Watch Together",
-                                    active = showJamSheet,
+                                    active = showJamSheet || jamActive,
                                     onClick = { showJamSheet = true }
                                 )
                             }
@@ -1363,6 +1365,8 @@ fun LibraryScreen(
 
     if (showJamSheet && jamAvailable) {
         JamLauncherSheet(
+            jamActive = jamActive,
+            jamIsHost = jamIsHost,
             onStartJam = {
                 showJamSheet = false
                 onStartJam()
@@ -1775,6 +1779,8 @@ private fun GravitActionRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun JamLauncherSheet(
+    jamActive: Boolean = false,
+    jamIsHost: Boolean = false,
     onStartJam: () -> Unit,
     onJoinJam: () -> Unit,
     onOpenFriends: () -> Unit,
@@ -1799,15 +1805,27 @@ private fun JamLauncherSheet(
         ) {
             Text("Watch Together", style = MaterialTheme.typography.headlineSmall, color = GravitTextPrimary)
             Text(
-                text = "Sync local video playback with end-to-end encryption.",
+                text = if (jamActive) {
+                    if (jamIsHost) "You are currently hosting an active Jam room. Tap any video in your library to switch it." else "Connected to an active Watch Together session."
+                } else {
+                    "Sync local video playback with end-to-end encryption."
+                },
                 fontSize = 13.sp,
                 color = GravitTextSecondary
             )
             GravitBentoCard(fillColor = if (GravitIsDark) GravitTitanium else GravitVoid) {
                 GravitActionRow(
                     icon = Icons.Default.PlayArrow,
-                    title = "Start Session",
-                    subtitle = "Host a synced room from a local video",
+                    title = if (jamActive) {
+                        if (jamIsHost) "Manage Hosting Session" else "Active Jam Room"
+                    } else {
+                        "Start Session"
+                    },
+                    subtitle = if (jamActive) {
+                        if (jamIsHost) "Return to player or adjust host room controls" else "Return to synced player or room details"
+                    } else {
+                        "Host a synced room from a local video"
+                    },
                     onClick = onStartJam
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)

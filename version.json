@@ -1,14 +1,14 @@
 {
-  "versionCode": 8,
-  "versionName": "1.0.7",
-  "releaseTitle": "GX Player v1.0.7",
-  "releaseNotes": "• Pure OLED Black UI: True #000000 black theme matching the Windows desktop player across screens and sheets\n• Cardless Folders & All Videos: Removed enclosing card boxes around Folders and All Videos lists for a cleaner feed\n• Profile Customization: Set display name, bio/status, avatar style, avatar color, and custom app accent in Settings (synced with Watch Together)\n• Mobile OTA Popup Improvements: Hourly background checks and automatic prompt for un-dismissed cached updates",
-  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.7/GX-Player.apk",
-  "apkSize": 95958524,
-  "sha256": "99ea0cd878035b5356810140a3ffa1eb7b9bdf9c0bae8db500532ea27f5adeb9",
-  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.7/GX-Player.exe",
-  "windowsExeSize": 25506055,
-  "windowsSha256": "8ff1623cfe781a2cc80411c7f9d33a9678bd8ea434416efca88e4c61cf678e04",
+  "versionCode": 9,
+  "versionName": "1.0.8",
+  "releaseTitle": "GX Player v1.0.8",
+  "releaseNotes": "• Live GX Jam Playback Controls: Interactive timeline scrubber and host playback card inside Watch Together sheets\n• Faster Sync & Resync: Instant clock lock on first pong, Force Resync, hard-seek cooldowns, and stale-poll resistance\n• Mid-Jam Subtitle Sharing & Switching: Share active subtitles with viewers, switch URL/playlist videos mid-Jam, and kick or toggle pause-on-buffer\n• Mobile & Desktop Parity: Keyboard Jam popup toggle (J) on Windows and smoother player intent switching on Android",
+  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.8/GX-Player.apk",
+  "apkSize": 95974904,
+  "sha256": "6007e0cbf6a7bf53bc849d136d61afaec07f4825752a33e8e1ab18188fff0f5a",
+  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.8/GX-Player.exe",
+  "windowsExeSize": 25572805,
+  "windowsSha256": "5f32ec4f81b626f0aa27d37c3a919cadb64d28e1d984491abeebc6f33dc8b963",
   "mandatory": false,
-  "publishedAt": "2026-12-07T21:41:00Z"
+  "publishedAt": "2026-12-08T11:58:22Z"
 }

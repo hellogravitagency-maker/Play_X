@@ -43,6 +43,8 @@ class SessionEngine(
     private val clock: JamClock,
     private val playback: JamPlaybackPort,
     private val transport: JamTransportPort,
+    initialControlMode: JamControlMode = JamControlMode.EVERYONE,
+    initialManualControlMode: Boolean = false,
     private val onChatMessage: (JamChatMessage) -> Unit = {},
     private val onFloatingReaction: (JamFloatingReaction) -> Unit = {},
     private val onStateSnapshot: (Snapshot) -> Unit = {}
@@ -53,6 +55,7 @@ class SessionEngine(
         const val PLAY_SCHEDULE_DELAY_MS = 180L
         const val HEARTBEAT_INTERVAL_MS = 500L
         const val BUFFER_PAUSE_THRESHOLD_MS = 500L
+        const val SNAPSHOT_TICK_MS = 250L
     }
 
     data class Snapshot(
@@ -65,13 +68,17 @@ class SessionEngine(
         val participants: List<JamParticipant>,
         val localCanControl: Boolean = true,
         val allowViewerVideoChange: Boolean = false,
-        val activeSourcePeerId: String = ""
+        val activeSourcePeerId: String = "",
+        val roomPositionMs: Long = 0L,
+        val clockSynced: Boolean = true,
+        val pauseOnBuffer: Boolean = true
     )
 
     private var outgoingSeq = 0L
     private var roomStateSeq = 0L
-    private var controlMode = JamControlMode.EVERYONE
-    private var controlModeManuallySet = false
+    private var controlMode = initialControlMode
+    private var controlModeManuallySet = initialManualControlMode
+    private var pauseOnBuffer = true
     private var allowViewerVideoChange = false
     private var activeSourcePeerId = if (isHost) localParticipantId else ""
 
@@ -101,6 +108,9 @@ class SessionEngine(
     private var lastAppliedSpeed: Float = 1.0f
     private var lastDriftMs: Long = 0L
     private var localBuffering: Boolean = false
+    private var lastSeekAppliedAtMs: Long = Long.MIN_VALUE
+    private var lastSeekTargetMs: Long = 0L
+    private var lastSnapshotEmitAtMs: Long = Long.MIN_VALUE
     private var localChatCounter = 0L
     private var localReactionCounter = 0L
     private val seenChatIds = LinkedHashSet<String>()
@@ -245,6 +255,80 @@ class SessionEngine(
         emitSnapshot()
     }
 
+    fun setPauseOnBuffer(enabled: Boolean) {
+        if (!isHost || pauseOnBuffer == enabled) return
+        pauseOnBuffer = enabled
+        if (!enabled && pausedByBuffering) {
+            pausedByBuffering = false
+            waitingForName = null
+            if (resumeAfterBuffer) {
+                resumeAfterBuffer = false
+                scheduleHostPlay(playback.currentPositionMs.coerceAtLeast(0L))
+                return
+            } else {
+                broadcastCurrentHostState(force = true)
+            }
+        }
+        emitSnapshot()
+    }
+
+    fun forceResync() {
+        val now = clock.elapsedRealtimeMs()
+        if (isHost) {
+            broadcastCurrentHostState(force = true)
+            emitSnapshot()
+            return
+        }
+        clockSync.resetBurstKeepSynced()
+        driftController.reset()
+        lastSeekAppliedAtMs = Long.MIN_VALUE
+        val state = lastKnownHostState
+        if (state != null) {
+            val expected = if (clockSync.isSynced) {
+                driftController.expectedPositionMs(state, clockSync.localToHostMs(now)).coerceAtLeast(0L)
+            } else {
+                state.positionMs.coerceAtLeast(0L)
+            }
+            emitFollowerSeek(now, expected, force = true)
+            playback.applyPlaybackSpeed(state.rate)
+            lastAppliedSpeed = state.rate
+            if (state.playing && state.waitingForName == null) {
+                if (!playback.isPlaying) playback.applyPlay()
+            } else {
+                if (playback.isPlaying) playback.applyPause()
+            }
+        }
+        emitSnapshot()
+    }
+
+    fun initializeHostFromCurrentPlayback(positionMs: Long, playing: Boolean, rate: Float) {
+        if (!isHost) return
+        val now = clock.elapsedRealtimeMs()
+        roomStateSeq++
+        authorState = authorState.copy(
+            playing = playing,
+            positionMs = positionMs.coerceAtLeast(0L),
+            rate = rate.coerceIn(0.25f, 4.0f),
+            hostTimeMs = now,
+            scheduledStartHostMs = null,
+            controlMode = controlMode,
+            stateSeq = roomStateSeq
+        )
+        emitSnapshot()
+    }
+
+    private fun emitFollowerSeek(now: Long, targetMs: Long, force: Boolean) {
+        val clamped = targetMs.coerceAtLeast(0L)
+        if (!force && lastSeekAppliedAtMs != Long.MIN_VALUE) {
+            val elapsed = now - lastSeekAppliedAtMs
+            if (elapsed < 1_800L && kotlin.math.abs(clamped - lastSeekTargetMs) < 1_200L) return
+            if (elapsed < 1_200L) return
+        }
+        lastSeekAppliedAtMs = now
+        lastSeekTargetMs = clamped
+        playback.applySeek(clamped)
+    }
+
     fun resetForMediaSwitch(sourcePeerId: String = localParticipantId) {
         if (!isHost) return
         activeSourcePeerId = sourcePeerId
@@ -339,16 +423,25 @@ class SessionEngine(
             if (sched != null && now >= sched) {
                 hostScheduledPlayAtMs = null
                 if (!pausedByBuffering) {
-                    playback.applySeek(hostScheduledPlayPosMs)
+                    if (abs(playback.currentPositionMs - hostScheduledPlayPosMs) > 250L) {
+                        playback.applySeek(hostScheduledPlayPosMs)
+                    }
                     playback.applyPlaybackSpeed(authorState.rate)
                     playback.applyPlay()
+                    broadcastCurrentHostState(force = true)
                 }
             }
 
-            evaluateBufferingGate(now)
+            if (pauseOnBuffer) {
+                evaluateBufferingGate(now)
+            }
 
             if (now - lastHeartbeatAtMs >= HEARTBEAT_INTERVAL_MS) {
                 broadcastCurrentHostState(force = true)
+            }
+            if (lastSnapshotEmitAtMs == Long.MIN_VALUE || now - lastSnapshotEmitAtMs >= SNAPSHOT_TICK_MS) {
+                lastSnapshotEmitAtMs = now
+                emitSnapshot()
             }
         } else {
             clockSync.nextPingIfDue(now)?.let { (pingId, t0) ->
@@ -363,11 +456,14 @@ class SessionEngine(
                 followerScheduledPlayAtLocalMs = null
                 val state = lastKnownHostState
                 if (state != null && state.playing && state.waitingForName == null) {
-                    playback.applySeek(state.positionMs)
+                    if (abs(playback.currentPositionMs - state.positionMs) > 250L) {
+                        emitFollowerSeek(now, state.positionMs, force = true)
+                    }
                     playback.applyPlaybackSpeed(state.rate)
                     lastAppliedSpeed = state.rate
                     playback.applyPlay()
                 }
+                emitSnapshot()
             }
 
             val state = lastKnownHostState
@@ -378,32 +474,37 @@ class SessionEngine(
                     if (playback.isPlaying) playback.applyPause()
                 }
 
-                val hostNow = clockSync.localToHostMs(now)
-                when (val corr = driftController.evaluate(state, hostNow, playback.currentPositionMs)) {
-                    is DriftController.Correction.None -> {
-                        lastDriftMs = corr.driftMs
-                        if (abs(lastAppliedSpeed - corr.nominalRate) > 0.002f) {
-                            playback.applyPlaybackSpeed(corr.nominalRate)
-                            lastAppliedSpeed = corr.nominalRate
+                if (!localBuffering) {
+                    val hostNow = clockSync.localToHostMs(now)
+                    when (val corr = driftController.evaluate(state, hostNow, playback.currentPositionMs)) {
+                        is DriftController.Correction.None -> {
+                            lastDriftMs = corr.driftMs
+                            if (abs(lastAppliedSpeed - corr.nominalRate) > 0.002f) {
+                                playback.applyPlaybackSpeed(corr.nominalRate)
+                                lastAppliedSpeed = corr.nominalRate
+                            }
                         }
-                    }
-                    is DriftController.Correction.RateNudge -> {
-                        lastDriftMs = corr.driftMs
-                        if (abs(lastAppliedSpeed - corr.targetRate) > 0.002f) {
-                            playback.applyPlaybackSpeed(corr.targetRate)
-                            lastAppliedSpeed = corr.targetRate
+                        is DriftController.Correction.RateNudge -> {
+                            lastDriftMs = corr.driftMs
+                            if (abs(lastAppliedSpeed - corr.targetRate) > 0.002f) {
+                                playback.applyPlaybackSpeed(corr.targetRate)
+                                lastAppliedSpeed = corr.targetRate
+                            }
                         }
-                    }
-                    is DriftController.Correction.HardSeek -> {
-                        lastDriftMs = corr.driftMs
-                        playback.applySeek(corr.targetPositionMs)
-                        if (abs(lastAppliedSpeed - corr.nominalRate) > 0.002f) {
-                            playback.applyPlaybackSpeed(corr.nominalRate)
-                            lastAppliedSpeed = corr.nominalRate
+                        is DriftController.Correction.HardSeek -> {
+                            lastDriftMs = corr.driftMs
+                            emitFollowerSeek(now, corr.targetPositionMs, force = false)
+                            if (abs(lastAppliedSpeed - corr.nominalRate) > 0.002f) {
+                                playback.applyPlaybackSpeed(corr.nominalRate)
+                                lastAppliedSpeed = corr.nominalRate
+                            }
                         }
                     }
                 }
-                emitSnapshot()
+                if (lastSnapshotEmitAtMs == Long.MIN_VALUE || now - lastSnapshotEmitAtMs >= SNAPSHOT_TICK_MS) {
+                    lastSnapshotEmitAtMs = now
+                    emitSnapshot()
+                }
             }
         }
     }
@@ -520,25 +621,41 @@ class SessionEngine(
 
                     val schedHost = state.scheduledStartHostMs
                     if (schedHost != null && state.playing && state.waitingForName == null) {
-                        val localStart = clockSync.hostToLocalMs(schedHost)
-                        if (localStart > now) {
+                        val localStart = if (clockSync.isSynced) {
+                            clockSync.hostToLocalMs(schedHost)
+                        } else {
+                            now + (schedHost - state.hostTimeMs).coerceIn(0L, 350L)
+                        }
+                        if (abs(playback.currentPositionMs - state.positionMs) > 250L) {
+                            emitFollowerSeek(now, state.positionMs, force = true)
+                        }
+                        if (localStart > now + 20L) {
                             followerScheduledPlayAtLocalMs = localStart
-                            playback.applySeek(state.positionMs)
-                            playback.applyPause()
+                            if (playback.isPlaying) playback.applyPause()
                         } else {
                             followerScheduledPlayAtLocalMs = null
-                            playback.applyPlay()
+                            if (abs(lastAppliedSpeed - state.rate) > 0.002f) {
+                                playback.applyPlaybackSpeed(state.rate)
+                                lastAppliedSpeed = state.rate
+                            }
+                            if (!playback.isPlaying) playback.applyPlay()
                         }
                     } else if (!state.playing || state.waitingForName != null) {
                         followerScheduledPlayAtLocalMs = null
                         if (playback.isPlaying) playback.applyPause()
-                        val expected = driftController.expectedPositionMs(state, clockSync.localToHostMs(now))
-                        if (abs(playback.currentPositionMs - expected) > 120L) {
-                            playback.applySeek(expected)
+                        val expected = state.positionMs.coerceAtLeast(0L)
+                        if (abs(playback.currentPositionMs - expected) > 250L) {
+                            emitFollowerSeek(now, expected, force = false)
+                        }
+                        if (!clockSync.isSynced && abs(lastAppliedSpeed - state.rate) > 0.002f) {
+                            playback.applyPlaybackSpeed(state.rate)
+                            lastAppliedSpeed = state.rate
                         }
                     } else if (!clockSync.isSynced) {
-                        playback.applyPlaybackSpeed(state.rate)
-                        lastAppliedSpeed = state.rate
+                        if (abs(lastAppliedSpeed - state.rate) > 0.002f) {
+                            playback.applyPlaybackSpeed(state.rate)
+                            lastAppliedSpeed = state.rate
+                        }
                         if (!playback.isPlaying) playback.applyPlay()
                     }
                     emitSnapshot()
@@ -585,10 +702,34 @@ class SessionEngine(
         resumeAfterBuffer = false
         waitingForName = null
         val now = clock.elapsedRealtimeMs()
+        val hasGuests = participants.size > 1
+        if (!hasGuests) {
+            hostScheduledPlayAtMs = null
+            if (abs(playback.currentPositionMs - positionMs) > 250L) {
+                playback.applySeek(positionMs)
+            }
+            playback.applyPlaybackSpeed(authorState.rate)
+            playback.applyPlay()
+            roomStateSeq++
+            authorState = authorState.copy(
+                playing = true,
+                positionMs = positionMs,
+                hostTimeMs = now,
+                scheduledStartHostMs = null,
+                controlMode = controlMode,
+                waitingForName = null,
+                stateSeq = roomStateSeq
+            )
+            broadcastState(authorState)
+            emitSnapshot()
+            return
+        }
         val scheduledHost = now + PLAY_SCHEDULE_DELAY_MS
         hostScheduledPlayAtMs = scheduledHost
         hostScheduledPlayPosMs = positionMs
-        playback.applySeek(positionMs)
+        if (abs(playback.currentPositionMs - positionMs) > 250L) {
+            playback.applySeek(positionMs)
+        }
         playback.applyPause()
         roomStateSeq++
         authorState = authorState.copy(
@@ -812,6 +953,13 @@ class SessionEngine(
 
     private fun emitSnapshot() {
         val state = if (isHost) authorState else lastKnownHostState
+        val now = clock.elapsedRealtimeMs()
+        val livePos = when {
+            isHost -> playback.currentPositionMs.coerceAtLeast(0L)
+            state != null && clockSync.isSynced -> driftController.expectedPositionMs(state, clockSync.localToHostMs(now)).coerceAtLeast(0L)
+            state != null -> state.positionMs.coerceAtLeast(0L)
+            else -> playback.currentPositionMs.coerceAtLeast(0L)
+        }
         onStateSnapshot(
             Snapshot(
                 roomPlaying = state?.playing == true && state.waitingForName == null,
@@ -823,7 +971,10 @@ class SessionEngine(
                 participants = participants.values.toList(),
                 localCanControl = canLocalControl(),
                 allowViewerVideoChange = allowViewerVideoChange,
-                activeSourcePeerId = activeSourcePeerId
+                activeSourcePeerId = activeSourcePeerId,
+                roomPositionMs = livePos,
+                clockSynced = isHost || clockSync.isSynced,
+                pauseOnBuffer = pauseOnBuffer
             )
         )
     }

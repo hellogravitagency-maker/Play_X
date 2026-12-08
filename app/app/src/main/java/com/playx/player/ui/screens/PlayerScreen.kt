@@ -284,7 +284,8 @@ fun PlayerScreen(
     onSendJamChat: (String) -> Unit = {},
     onSendJamReaction: (String) -> Unit = {},
     onSaveJamFriend: (String) -> Unit = {},
-    onIgnoreJamFriend: (String) -> Unit = {}
+    onIgnoreJamFriend: (String) -> Unit = {},
+    onForceJamResync: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -1411,6 +1412,7 @@ fun PlayerScreen(
                 onSendReaction = onSendJamReaction,
                 onSaveFriend = onSaveJamFriend,
                 onIgnoreFriend = onIgnoreJamFriend,
+                onForceResync = onForceJamResync,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()

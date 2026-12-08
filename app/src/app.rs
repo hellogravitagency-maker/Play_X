@@ -1331,19 +1331,43 @@ impl PlayerApp {
 
     fn poll_jam(&mut self, ctx: &egui::Context) {
         let was_active = self.jam.snap.active;
+        let is_jam_loopback = self
+            .current
+            .as_ref()
+            .is_some_and(|c| c.source.starts_with("http://127.0.0.1:"));
+        let can_apply_sync = self.jam.snap.is_host
+            || matches!(self.jam.snap.phase, crate::jam::JamPhaseView::InSession)
+            || is_jam_loopback;
         let events = self.jam.poll_events();
         for ev in events {
             match ev {
-                JamEvent::ApplyPlay => self.set_playing(true),
-                JamEvent::ApplyPause => self.set_playing(false),
-                JamEvent::ApplySeek(ms) => self.seek_direct((ms as f64) / 1000.0),
+                JamEvent::ApplyPlay => {
+                    if can_apply_sync {
+                        self.set_playing(true);
+                    }
+                }
+                JamEvent::ApplyPause => {
+                    if can_apply_sync {
+                        self.set_playing(false);
+                    }
+                }
+                JamEvent::ApplySeek(ms) => {
+                    if can_apply_sync {
+                        let target_sec = (ms.max(0) as f64) / 1000.0;
+                        if (self.pos() - target_sec).abs() > 0.16 || self.ended || ms == 0 {
+                            self.seek_direct(target_sec);
+                        }
+                    }
+                }
                 JamEvent::ApplyRate(rate) => {
-                    let target = m::clamp_speed(rate as f64);
-                    if (self.speed - target).abs() > 0.002 {
-                        self.speed = target;
-                        let base = self.audio.as_ref().map(|a| a.base_speed() as f64).unwrap_or(target);
-                        let restart_audio = (target - base).abs() > 0.14;
-                        self.apply_rate(restart_audio);
+                    if can_apply_sync {
+                        let target = m::clamp_speed(rate as f64);
+                        if (self.speed - target).abs() > 0.002 {
+                            self.speed = target;
+                            let base = self.audio.as_ref().map(|a| a.base_speed() as f64).unwrap_or(target);
+                            let restart_audio = (target - base).abs() > 0.14;
+                            self.apply_rate(restart_audio);
+                        }
                     }
                 }
                 JamEvent::ModeBStreamReady(source, title) => {
@@ -1352,8 +1376,18 @@ impl PlayerApp {
                     self.show_home_jam_sheet = false;
                     self.show_player_jam_popup = false;
                     self.in_player = true;
-                    self.sheet = Some(Sheet::Jam);
                     self.toast("Streaming encrypted video from host".into());
+                }
+                JamEvent::SubtitleReceived { file_name, content } => {
+                    let clean_name: String = file_name
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+                        .collect();
+                    let sub_path = std::env::temp_dir().join(format!("gx_jam_sub_{clean_name}"));
+                    if std::fs::write(&sub_path, content.as_bytes()).is_ok() {
+                        self.load_subtitle_file(&sub_path);
+                        self.toast(format!("Loaded Jam subtitles: {file_name}"));
+                    }
                 }
                 JamEvent::Toast(msg) => self.toast(msg),
                 _ => {}
@@ -1369,7 +1403,7 @@ impl PlayerApp {
                 self.jam.send(JamCmd::UpdateHostPlayback {
                     playing: self.playing,
                     pos_ms,
-                    rate: self.speed as f32,
+                    rate: self.effective_speed() as f32,
                 });
             } else {
                 self.jam.send(JamCmd::UpdateFollowerPos(pos_ms));
@@ -1377,7 +1411,12 @@ impl PlayerApp {
                     && self.waiting_since.is_some_and(|w| w.elapsed() >= Duration::from_millis(400));
                 self.jam.send(JamCmd::LocalBuffering(debounced_buffering));
             }
-            ctx.request_repaint_after(Duration::from_millis(50));
+            let repaint_ms = if self.playing || self.show_player_jam_popup || !self.jam.reactions.is_empty() {
+                50
+            } else {
+                200
+            };
+            ctx.request_repaint_after(Duration::from_millis(repaint_ms));
         }
     }
 
@@ -1803,6 +1842,7 @@ impl PlayerApp {
         self.shown = None;
         self.ambient_targets = [[18.0, 18.0, 20.0]; AMBIENT_ZONES];
         self.ambient_core_target = [18.0, 18.0, 20.0];
+        let jam_active = self.jam.snap.active;
         let is_http = source.starts_with("http://") || source.starts_with("https://");
         let is_jam_loopback = source.starts_with("http://127.0.0.1:");
         if demo {
@@ -1816,21 +1856,52 @@ impl PlayerApp {
                 }
             }
         }
-        let resume = if self.s.resume_enabled && !demo && !is_jam_loopback {
+        let resume = if self.s.resume_enabled && !demo && !is_jam_loopback && !jam_active {
             self.s.resume.get(&source).copied().unwrap_or(0.0)
         } else {
             0.0
         };
+        let dur_ms = if demo {
+            (demo::DURATION * 1000.0).round() as i64
+        } else {
+            info.as_ref().map_or(0, |i| (i.duration * 1000.0).round() as i64)
+        };
+        let source_for_jam = source.clone();
+        let title_for_jam = title.clone();
         self.previews.clear();
         self.preview_asked = None;
         self.preview_source = source.clone();
         self.fade_next_start = self.s.audio_fade_in;
         self.current = Some(Current { source, title, info, demo });
         self.in_player = true;
-        self.playing = true;
+        if is_jam_loopback || (jam_active && self.jam.snap.can_change_video) {
+            self.playing = false;
+            if !is_jam_loopback {
+                self.show_home_jam_sheet = false;
+            }
+        } else {
+            self.playing = true;
+        }
         self.restart_at(resume);
         if resume > 1.0 {
             self.toast(format!("Resumed at {}", k::fmt_time(resume)));
+        }
+        if jam_active && !is_jam_loopback && self.jam.snap.can_change_video {
+            let p = Path::new(&source_for_jam);
+            if !demo && !is_http && p.is_file() {
+                self.jam.send(JamCmd::ChangeVideo {
+                    path: p.to_path_buf(),
+                    duration_ms: dur_ms,
+                    from_local_open: true,
+                });
+                self.jam.send(JamCmd::EnterPlayer);
+            } else if self.jam.snap.is_host {
+                self.jam.send(JamCmd::ChangeVirtualVideo {
+                    title: title_for_jam,
+                    duration_ms: dur_ms,
+                });
+                self.jam.send(JamCmd::EnterPlayer);
+            }
         }
         self.wake();
     }
@@ -1844,6 +1915,57 @@ impl PlayerApp {
                 self.subs_visible = true;
             }
             None => self.toast("No subtitle lines found in that file".into()),
+        }
+    }
+
+    pub(crate) fn share_active_subtitles_in_jam(&mut self) {
+        if !self.jam.snap.active {
+            return;
+        }
+        if !self.subs.is_empty() {
+            let fmt_srt = |sec: f64| {
+                let total_ms = (sec.max(0.0) * 1000.0).round() as u64;
+                let ms = total_ms % 1000;
+                let s = (total_ms / 1000) % 60;
+                let m = (total_ms / 60_000) % 60;
+                let h = total_ms / 3_600_000;
+                format!("{h:02}:{m:02}:{s:02},{ms:03}")
+            };
+            let mut out = String::new();
+            for (idx, cue) in self.subs.iter().enumerate() {
+                out.push_str(&format!(
+                    "{}\n{} --> {}\n{}\n\n",
+                    idx + 1,
+                    fmt_srt(cue.start),
+                    fmt_srt(cue.end),
+                    cue.text
+                ));
+            }
+            let fname = if self.sub_name.trim().is_empty() {
+                "shared.srt".to_string()
+            } else {
+                self.sub_name.clone()
+            };
+            self.jam.send(JamCmd::ShareSubtitle {
+                file_name: fname,
+                content: out,
+            });
+        } else if let Some(p) = rfd::FileDialog::new()
+            .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"])
+            .pick_file()
+        {
+            if let Ok(bytes) = std::fs::read(&p) {
+                let content = subtitles::decode(&bytes);
+                let fname = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "shared.srt".into());
+                self.load_subtitle_file(&p);
+                self.jam.send(JamCmd::ShareSubtitle {
+                    file_name: fname,
+                    content,
+                });
+            }
         }
     }
 
@@ -1883,7 +2005,7 @@ impl PlayerApp {
         }
     }
 
-    fn effective_speed(&self) -> f64 {
+    pub(crate) fn effective_speed(&self) -> f64 {
         if self.fast_hold {
             self.fast_hold_speed
         } else {
@@ -2053,13 +2175,19 @@ impl PlayerApp {
         self.wake();
     }
 
-    fn toggle_play(&mut self) {
+    pub(crate) fn toggle_play(&mut self) {
         if self.jam.snap.active {
             if self.jam.snap.can_control_playback {
-                let pos_ms = (self.pos() * 1000.0) as i64;
-                if self.playing {
+                let pos_ms = if self.ended { 0 } else { (self.pos() * 1000.0) as i64 };
+                if self.playing && !self.ended {
+                    if self.jam.snap.is_host {
+                        self.set_playing(false);
+                    }
                     self.jam.send(JamCmd::ReqPause(pos_ms));
                 } else {
+                    if self.ended {
+                        self.seek_direct(0.0);
+                    }
                     self.jam.send(JamCmd::ReqPlay(pos_ms));
                 }
             } else {
@@ -2073,7 +2201,11 @@ impl PlayerApp {
     pub(crate) fn seek(&mut self, to: f64) {
         if self.jam.snap.active {
             if self.jam.snap.can_control_playback {
-                self.jam.send(JamCmd::ReqSeek((to.max(0.0) * 1000.0) as i64));
+                let clamped_s = to.max(0.0);
+                if self.jam.snap.is_host {
+                    self.seek_direct(clamped_s);
+                }
+                self.jam.send(JamCmd::ReqSeek((clamped_s * 1000.0).round() as i64));
             } else {
                 self.toast("Host-only playback control".into());
             }
@@ -2109,13 +2241,21 @@ impl PlayerApp {
     }
 
     pub(crate) fn set_speed(&mut self, s: f64, restart_audio: bool) {
+        let clamped = m::clamp_speed(s);
         if self.jam.snap.active {
-            if self.jam.snap.can_control_playback {
-                self.jam.send(JamCmd::ReqRate(m::clamp_speed(s) as f32));
+            if !self.jam.snap.can_control_playback {
+                self.toast("Host-only playback control".into());
+                return;
             }
+            if self.jam.snap.is_host {
+                self.speed = clamped;
+                self.apply_rate(restart_audio);
+            }
+            self.show_osd(Icon::Speed, "Speed", format!("{:.2}×", clamped), None);
+            self.jam.send(JamCmd::ReqRate(clamped as f32));
             return;
         }
-        self.speed = m::clamp_speed(s);
+        self.speed = clamped;
         self.apply_rate(restart_audio);
         self.show_osd(Icon::Speed, "Speed", format!("{:.2}×", self.speed), None);
     }
@@ -2193,6 +2333,26 @@ impl PlayerApp {
     }
 
     pub(crate) fn frame_step(&mut self, ctx: &egui::Context, forward: bool) {
+        if self.jam.snap.active {
+            if !self.jam.snap.can_control_playback {
+                self.toast("Host-only playback control".into());
+                return;
+            }
+            let step = 1.0 / self.fps();
+            let dur = self.duration();
+            let raw = if forward { self.pos() + step } else { self.pos() - step };
+            let target = if dur > 0.0 { raw.clamp(0.0, dur) } else { raw.max(0.0) };
+            if self.playing {
+                if self.jam.snap.is_host {
+                    self.set_playing(false);
+                }
+                self.jam.send(JamCmd::ReqPause((target * 1000.0) as i64));
+            }
+            self.seek(target);
+            let label = if forward { "Next frame" } else { "Previous frame" };
+            self.show_osd(Icon::Next, label, k::fmt_time(target), None);
+            return;
+        }
         if self.playing {
             self.set_playing(false);
         }
@@ -2732,6 +2892,11 @@ impl PlayerApp {
                 Key::B => self.s.show_library = !self.s.show_library,
                 Key::I => self.toggle_sheet(Sheet::More),
                 Key::E => self.toggle_sheet(Sheet::Audio),
+                Key::J if DesktopJamController::is_configured() => {
+                    self.show_speed_picker = false;
+                    self.show_player_jam_popup = !self.show_player_jam_popup;
+                    self.wake();
+                }
                 Key::H => {
                     self.s.hw_decode = !self.s.hw_decode;
                     let p = self.pos();
@@ -2842,6 +3007,7 @@ impl PlayerApp {
                 && started.elapsed() >= ms(m::LONG_PRESS_MS)
                 && self.s.has(bits::LONG_PRESS_FAST)
                 && self.playing
+                && (!self.jam.snap.active || self.jam.snap.can_control_playback)
             {
                 self.gesture.long_fired = true;
                 self.gesture.last_step_x = hover.or(press_origin).map_or(canvas.center().x, |p| p.x);
@@ -2849,6 +3015,9 @@ impl PlayerApp {
                 self.fast_hold = true;
                 self.fast_hold_speed = self.s.fast_speed;
                 self.apply_rate(true);
+                if self.jam.snap.active {
+                    self.jam.send(JamCmd::ReqRate(self.fast_hold_speed as f32));
+                }
             } else if self.gesture.long_fired {
                 // `l3f.b` / `l3f.e`: horizontal drag during long-press steps speed presets.
                 if let Some(cur) = hover {
@@ -2860,6 +3029,9 @@ impl PlayerApp {
                         if (next - self.fast_hold_speed).abs() > 1e-6 {
                             self.fast_hold_speed = next;
                             self.apply_rate(false);
+                            if self.jam.snap.active {
+                                self.jam.send(JamCmd::ReqRate(self.fast_hold_speed as f32));
+                            }
                         }
                     }
                 }
@@ -3024,6 +3196,9 @@ impl PlayerApp {
             if self.gesture.long_fired {
                 self.fast_hold = false;
                 self.apply_rate(true);
+                if self.jam.snap.active && self.jam.snap.can_control_playback {
+                    self.jam.send(JamCmd::ReqRate(self.speed as f32));
+                }
             }
             self.gesture.press_at = None;
             self.gesture.long_fired = false;
@@ -4152,8 +4327,20 @@ impl PlayerApp {
                                 ui.painter().circle_filled(rp_rect.center(), 21.0 * scale, k::CINEMA_INK);
                                 k::paint_icon(ui.painter(), Icon::Replay, Rect::from_center_size(rp_rect.center(), vec2(17.0, 17.0)), Color32::BLACK);
                                 if rp_resp.on_hover_text("Replay (Space)").clicked() {
-                                    self.playing = true;
-                                    self.seek(0.0);
+                                    if self.jam.snap.active {
+                                        if self.jam.snap.can_control_playback {
+                                            if self.jam.snap.is_host {
+                                                self.seek_direct(0.0);
+                                            }
+                                            self.jam.send(JamCmd::ReqSeek(0));
+                                            self.jam.send(JamCmd::ReqPlay(0));
+                                        } else {
+                                            self.toast("Host-only playback control".into());
+                                        }
+                                    } else {
+                                        self.playing = true;
+                                        self.seek(0.0);
+                                    }
                                 }
                             } else if k::cinema_play_button(ui, self.playing, 42.0, "Play / pause (Space)").clicked() {
                                 self.toggle_play();

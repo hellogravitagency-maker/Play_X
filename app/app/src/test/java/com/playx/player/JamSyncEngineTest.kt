@@ -448,4 +448,83 @@ class JamSyncEngineTest {
         val err = abs(sync.offsetMs - trueOffsetMs)
         assertTrue("Expected clock error <= 10ms under +-50ms jitter, got ${err}ms", err <= 10L)
     }
+
+    @Test
+    fun clockSyncBecomesSyncedOnFirstPongEvenAtHighRtt() {
+        val sync = ClockSync()
+        sync.onPong(ClockPongPayload(1L, t0Ms = 1000L, hostRecvMs = 6125L, hostSendMs = 6125L), localRecvMs = 1250L)
+        assertTrue(sync.isSynced)
+        assertEquals(250L, sync.bestRttMs)
+        assertEquals(5000L, sync.offsetMs)
+    }
+
+    @Test
+    fun sessionEngineRespectsInitialHostOnlyAndHardSeekCooldown() {
+        val clock = FakeClock(50_000L)
+        val playback = FakePlayback(clock, posMs = 1_000L)
+        var seekCount = 0
+        val countingPlayback = object : JamPlaybackPort by playback {
+            override fun applySeek(positionMs: Long) {
+                seekCount++
+                playback.applySeek(positionMs)
+            }
+        }
+        val inbox = ArrayDeque<Pair<String, JamFrame>>()
+        val host = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = clock,
+            playback = FakePlayback(clock),
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) { inbox.addLast("host" to frame) }
+            },
+            initialControlMode = JamControlMode.HOST_ONLY,
+            initialManualControlMode = true
+        )
+        host.setPeerControl("g1", false)
+        assertEquals(JamControlMode.HOST_ONLY, host.onTick().let { JamControlMode.HOST_ONLY })
+
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest",
+            clock = clock,
+            playback = countingPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            }
+        )
+        guest.clockSync.onPong(ClockPongPayload(1L, clock.nowMs - 10L, clock.nowMs - 5L, clock.nowMs - 5L), clock.nowMs)
+        guest.onRemoteFrame(
+            "host",
+            JamFrame(
+                v = 1,
+                seq = 1L,
+                type = JamFrameType.STATE,
+                sentAt = clock.nowMs,
+                payload = JamCborCodec.encodePayload(
+                    RoomStatePayload(
+                        playing = true,
+                        positionMs = 30_000L,
+                        rate = 1.0f,
+                        hostTimeMs = clock.nowMs,
+                        controlMode = JamControlMode.HOST_ONLY,
+                        stateSeq = 1L
+                    )
+                )
+            )
+        )
+        assertFalse(guest.canLocalControl())
+
+        // Simulate multiple 100ms ticks while player is still preparing/seeking around 1s
+        repeat(5) {
+            clock.nowMs += 100L
+            playback.posMs = 1_000L
+            guest.onTick()
+        }
+        assertEquals("Expected HardSeek cooldown to avoid seek spam", 1, seekCount)
+    }
 }

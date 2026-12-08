@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -38,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Group
@@ -122,12 +124,42 @@ fun extractJamCodeFromDeepLinkOrText(raw: String): String {
         .take(12)
 }
 
+@Composable
+fun JamRolePill(
+    text: String,
+    prominent: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(if (prominent) GravitPillFill else GravitTitanium)
+            .border(
+                width = 0.8.dp,
+                color = if (prominent) GravitPillFill else GravitBorder,
+                shape = CircleShape
+            )
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = GravitMonoStyle,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (prominent) GravitPillText else GravitTextPrimary
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JamModalSheet(
     title: String,
     subtitle: String,
     onDismiss: () -> Unit,
+    badgeText: String? = null,
+    badgeHighlighted: Boolean = false,
     content: @Composable () -> Unit
 ) {
     ModalBottomSheet(
@@ -147,12 +179,27 @@ fun JamModalSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, color = GravitTextPrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = GravitTextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!badgeText.isNullOrBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    JamRolePill(text = badgeText, prominent = badgeHighlighted)
+                }
+            }
             if (subtitle.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(subtitle, fontSize = 13.sp, color = GravitTextSecondary)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             content()
             Spacer(Modifier.height(20.dp))
         }
@@ -165,7 +212,6 @@ fun JamHostLobbySheetContent(
     sessionState: JamSessionState,
     onStartWatching: () -> Unit,
     onEndJam: () -> Unit,
-    onDismissCopyrightNotice: () -> Unit = {},
     onChangeVideo: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -176,32 +222,40 @@ fun JamHostLobbySheetContent(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (sessionState.showCopyrightNotice) {
-            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        if (sessionState.videoTitle.isNotBlank()) {
+            GravitBentoCard(
+                fillColor = GravitElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .border(1.1.dp, GravitTextPrimary.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(16.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            JamRolePill(text = "HOST", prominent = true)
+                            Text("NOW SHARING", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                        }
                         Text(
-                            "Only share videos you have the right to share.",
-                            fontSize = 12.5.sp,
-                            color = GravitTextSecondary
+                            sessionState.videoTitle,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        "Got it",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = GravitTextPrimary,
-                        modifier = Modifier.clickable { onDismissCopyrightNotice() }.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    if (onChangeVideo != null) {
+                        Spacer(Modifier.width(8.dp))
+                        GravitPillButton(text = "Switch", primary = false, onClick = onChangeVideo)
+                    }
                 }
             }
         }
@@ -338,12 +392,17 @@ fun JamHostLobbySheetContent(
                                 colorArgb = if (p.avatarColor != 0) p.avatarColor.toLong() and 0xFFFFFFFFL else 0L,
                                 size = 28.dp
                             )
-                            Text(
-                                if (p.isHost) "${p.displayName} (Host)" else p.displayName,
-                                fontSize = 14.sp,
-                                color = GravitTextPrimary,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    p.displayName,
+                                    fontSize = 14.sp,
+                                    color = GravitTextPrimary,
+                                    fontWeight = if (p.isHost) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                                if (p.isHost) {
+                                    JamRolePill(text = "HOST", prominent = true)
+                                }
+                            }
                         }
                         Text(
                             when {
@@ -494,14 +553,36 @@ fun JamJoinSheetContent(
             GravitMonochromeSwitch(checked = relayOnly, onCheckedChange = { relayOnly = it })
         }
 
+        val clipContext = LocalContext.current
         Spacer(Modifier.height(14.dp))
-        GravitPillButton(
-            text = "Scan QR Code",
-            icon = Icons.Default.QrCodeScanner,
-            primary = false,
-            onClick = { showScanner = true },
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GravitPillButton(
+                text = "Paste",
+                icon = Icons.Default.ContentPaste,
+                primary = false,
+                onClick = {
+                    val cm = clipContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(clipContext)?.toString().orEmpty()
+                    val cleaned = extractJamCodeFromDeepLinkOrText(pasted)
+                    if (cleaned.isNotBlank()) {
+                        codeText = cleaned
+                    } else {
+                        Toast.makeText(clipContext, "No Jam code found in clipboard", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            GravitPillButton(
+                text = "Scan QR",
+                icon = Icons.Default.QrCodeScanner,
+                primary = false,
+                onClick = { showScanner = true },
+                modifier = Modifier.weight(1f)
+            )
+        }
         Spacer(Modifier.height(10.dp))
         val codeReady = codeText.length == 12
         GravitPillButton(
@@ -855,7 +936,14 @@ fun JamSecurityDetailsContent(
     onLeaveOrEnd: () -> Unit,
     onSetPeerControl: (peerId: String, allowed: Boolean) -> Unit = { _, _ -> },
     onToggleViewerVideoChange: (Boolean) -> Unit = {},
-    onChangeVideo: (() -> Unit)? = null
+    onChangeVideo: (() -> Unit)? = null,
+    onForceResync: () -> Unit = {},
+    onTogglePauseOnBuffer: (Boolean) -> Unit = {},
+    onTogglePlayPause: (() -> Unit)? = null,
+    onSeekBy: ((Long) -> Unit)? = null,
+    onChangeSpeed: ((Float) -> Unit)? = null,
+    onShareSubtitles: (() -> Unit)? = null,
+    onKickPeer: (peerId: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var showInviteCard by remember { mutableStateOf(false) }
@@ -870,8 +958,115 @@ fun JamSecurityDetailsContent(
                 }
             }
         }
-        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+
+        // Live Room Playback & Quick Controls Card (highlighted surface when Host)
+        GravitBentoCard(
+            fillColor = if (state.isHost) GravitElevated else gravitSheetCardFill(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (state.isHost) {
+                        Modifier.border(1.1.dp, GravitTextPrimary.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            JamRolePill(text = if (state.isHost) "HOST" else "SYNCED", prominent = state.isHost)
+                            Text("NOW PLAYING", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                        }
+                        Text(
+                            state.videoTitle.ifBlank { "Current Jam Video" },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val stateWord = when {
+                            !state.waitingForName.isNullOrBlank() -> "Buffering"
+                            state.roomPlaying -> "Playing"
+                            else -> "Paused"
+                        }
+                        val posText = formatTimeMs(state.roomPositionMs.coerceAtLeast(0L))
+                        val durText = if (state.videoDurationMs > 0L) " / ${formatTimeMs(state.videoDurationMs)}" else ""
+                        val rateText = "%.2f×".format(state.roomRate).replace(".00×", "×")
+                        val netText = if (state.isHost) {
+                            "$stateWord · $posText$durText · $rateText"
+                        } else if (state.clockSynced) {
+                            "$stateWord · $posText$durText · $rateText · ${state.driftMs}ms"
+                        } else {
+                            "$stateWord · $posText$durText · Syncing clock…"
+                        }
+                        Text(netText, style = GravitMonoStyle, fontSize = 11.5.sp, color = GravitTextSecondary)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    GravitPillButton(
+                        text = if (state.isHost) "Pulse" else "Sync Now",
+                        primary = !state.isHost && kotlin.math.abs(state.driftMs) > 250L,
+                        onClick = onForceResync
+                    )
+                }
+
+                if (state.videoDurationMs > 0L) {
+                    val frac = (state.roomPositionMs.toFloat() / state.videoDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        color = GravitTextPrimary,
+                        trackColor = GravitBorderSubtle,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.fillMaxWidth().height(4.dp)
+                    )
+                }
+
+                if (state.canControlPlayback && onTogglePlayPause != null) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onSeekBy != null) {
+                            GravitPillButton(text = "-10s", primary = false, onClick = { onSeekBy(-10_000L) })
+                        }
+                        GravitPillButton(
+                            text = if (state.roomPlaying) "Pause" else "Play",
+                            primary = true,
+                            onClick = onTogglePlayPause,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onSeekBy != null) {
+                            GravitPillButton(text = "+10s", primary = false, onClick = { onSeekBy(10_000L) })
+                        }
+                    }
+                    if (onChangeSpeed != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { sp ->
+                                val active = kotlin.math.abs(state.roomRate - sp) < 0.03f
+                                val lbl = if (sp == 1.0f || sp == 2.0f) "${sp.toInt()}×" else "${sp}×"
+                                GravitPillButton(
+                                    text = lbl,
+                                    primary = active,
+                                    onClick = { onChangeSpeed(sp) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Verified connection", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                 val connLabel = when (state.connectionKind) {
                     JamConnectionKind.DIRECT -> "Direct Peer-to-Peer (XChaCha20-Poly1305 + DTLS)"
@@ -916,6 +1111,23 @@ fun JamSecurityDetailsContent(
                             primary = state.controlMode == JamControlMode.HOST_ONLY,
                             onClick = { onToggleControlMode(JamControlMode.HOST_ONLY) },
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Auto-pause when someone buffers",
+                            fontSize = 12.sp,
+                            color = GravitTextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GravitPillButton(
+                            text = if (state.pauseOnBuffer) "Enabled ✓" else "Off",
+                            primary = state.pauseOnBuffer,
+                            onClick = { onTogglePauseOnBuffer(!state.pauseOnBuffer) }
                         )
                     }
                     Row(
@@ -1016,10 +1228,20 @@ fun JamSecurityDetailsContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(if (p.isHost) "${p.displayName} (Host)" else p.displayName, fontSize = 14.sp, color = GravitTextPrimary)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    p.displayName,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (p.isHost) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = GravitTextPrimary
+                                )
+                                if (p.isHost) {
+                                    JamRolePill(text = "HOST", prominent = true)
+                                }
+                            }
                             Text(
                                 when {
-                                    p.isHost -> "Host"
+                                    p.isHost -> "Room Host"
                                     p.isBuffering -> "Buffering…"
                                     p.canControl && state.controlMode == JamControlMode.HOST_ONLY -> "Controller"
                                     p.fileMatched -> "Synced"
@@ -1036,7 +1258,7 @@ fun JamSecurityDetailsContent(
                         ) {
                             if (state.isHost && !p.isHost && state.controlMode == JamControlMode.HOST_ONLY) {
                                 GravitPillButton(
-                                    text = if (p.canControl) "Control ✓" else "Allow Control",
+                                    text = if (p.canControl) "Control ✓" else "Allow",
                                     primary = p.canControl,
                                     onClick = { onSetPeerControl(p.id, !p.canControl) }
                                 )
@@ -1081,19 +1303,38 @@ fun JamSecurityDetailsContent(
                                     }
                                 }
                             }
+                            if (state.isHost && !p.isHost) {
+                                GravitPillButton(
+                                    text = "×",
+                                    primary = false,
+                                    onClick = { onKickPeer(p.id) }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        if (state.canChangeVideo && onChangeVideo != null) {
-            GravitPillButton(
-                text = "Change Video",
-                primary = false,
-                onClick = onChangeVideo,
-                modifier = Modifier.fillMaxWidth()
-            )
+        if ((state.canChangeVideo && onChangeVideo != null) || onShareSubtitles != null) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.canChangeVideo && onChangeVideo != null) {
+                    GravitPillButton(
+                        text = "Switch Video",
+                        primary = false,
+                        onClick = onChangeVideo,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (onShareSubtitles != null) {
+                    GravitPillButton(
+                        text = "Share Subtitles",
+                        primary = false,
+                        onClick = onShareSubtitles,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
         GravitPillButton(
             text = if (state.isHost) "End Jam" else "Leave Jam",
@@ -1159,59 +1400,98 @@ fun JamStartFromMovieSheetContent(
     friends: List<FriendEntity>,
     onStartWithCode: (makeLighterCopy: Boolean) -> Unit,
     onInviteFriends: (List<FriendEntity>, makeLighterCopy: Boolean) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    movieDurationMs: Long = 0L,
+    movieResolution: String = "",
+    initialDisplayName: String = "",
+    initialRelayOnly: Boolean = false,
+    onJoinRoom: ((code: String, displayName: String, relayOnly: Boolean) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val activeFriends = remember(friends) { friends.filter { !it.blocked } }
     var selectedIds by remember(activeFriends) { mutableStateOf(emptySet<String>()) }
     var makeLighterCopy by remember { mutableStateOf(false) }
+    var showJoinBox by remember { mutableStateOf(false) }
+    var joinCode by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { makeLighterCopy = !makeLighterCopy }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Make 720p lighter copy", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = GravitTextPrimary)
-                    Text("H.264 720p (~2.5 Mbps) for slower upload links", fontSize = 11.5.sp, color = GravitTextSecondary)
+        // Highlighted Host Hero Card
+        GravitBentoCard(
+            fillColor = GravitElevated,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.2.dp, GravitTextPrimary.copy(alpha = 0.48f), RoundedCornerShape(20.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    JamRolePill(text = "HOST THIS VIDEO", prominent = true)
+                    val meta = buildList {
+                        if (movieDurationMs > 0L) add(formatTimeMs(movieDurationMs))
+                        if (movieResolution.isNotBlank() && movieResolution != "Auto") add(movieResolution)
+                    }.joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, style = GravitMonoStyle, fontSize = 11.sp, color = GravitTextMuted)
+                    }
                 }
-                GravitMonochromeSwitch(
-                    checked = makeLighterCopy,
-                    onCheckedChange = { makeLighterCopy = it }
+                Text(
+                    text = movieTitle,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GravitTextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (makeLighterCopy) GravitPillFill else GravitTitanium)
+                            .border(0.7.dp, if (makeLighterCopy) GravitPillFill else GravitBorderSubtle, CircleShape)
+                            .clickable { makeLighterCopy = !makeLighterCopy }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (makeLighterCopy) "720p Light Copy ✓" else "Original Quality",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (makeLighterCopy) GravitPillText else GravitTextPrimary
+                        )
+                    }
+                    Text(
+                        text = if (makeLighterCopy) "~2.5 Mbps H.264" else "Stream up to 4K",
+                        style = GravitMonoStyle,
+                        fontSize = 11.sp,
+                        color = GravitTextSecondary
+                    )
+                }
+                GravitPillButton(
+                    text = "Start Hosting · Create Code",
+                    icon = Icons.Default.PlayArrow,
+                    onClick = { onStartWithCode(makeLighterCopy) },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
-
-        GravitPillButton(
-            text = "Start with 12-Char Code & QR",
-            icon = Icons.Default.PlayArrow,
-            onClick = { onStartWithCode(makeLighterCopy) },
-            modifier = Modifier.fillMaxWidth()
-        )
 
         if (activeFriends.isNotEmpty()) {
             GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Invite friends directly (up to 7)",
+                        "Quick invite friends (up to 7)",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = GravitTextSecondary
                     )
-                    Text(
-                        "Send a 1-tap encrypted invite for \"$movieTitle\" with no code needed.",
-                        fontSize = 12.5.sp,
-                        color = GravitTextSecondary
-                    )
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(activeFriends, key = { it.friendId }) { f ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        activeFriends.take(8).forEach { f ->
                             val selected = f.friendId in selectedIds
                             Row(
                                 modifier = Modifier
@@ -1260,6 +1540,61 @@ fun JamStartFromMovieSheetContent(
                         },
                         modifier = Modifier.fillMaxWidth().alpha(if (selectedIds.isEmpty()) 0.45f else 1f)
                     )
+                }
+            }
+        }
+
+        if (onJoinRoom != null) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { showJoinBox = !showJoinBox },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Or join a friend's room", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
+                        Text(
+                            if (showJoinBox) "Hide" else "Enter Code",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextPrimary
+                        )
+                    }
+                    if (showJoinBox) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = joinCode,
+                                onValueChange = { joinCode = extractJamCodeFromDeepLinkOrText(it) },
+                                placeholder = { Text("4821K7P2QM9X", fontSize = 13.sp, color = GravitTextMuted) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = GravitTextPrimary,
+                                    unfocusedBorderColor = GravitBorder,
+                                    focusedTextColor = GravitTextPrimary,
+                                    unfocusedTextColor = GravitTextPrimary
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            GravitPillButton(
+                                text = "Paste",
+                                primary = false,
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    val pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    val cleaned = extractJamCodeFromDeepLinkOrText(pasted)
+                                    if (cleaned.isNotBlank()) joinCode = cleaned
+                                }
+                            )
+                        }
+                        val ready = joinCode.length == 12
+                        GravitPillButton(
+                            text = "Join Room",
+                            primary = ready,
+                            onClick = { if (ready) onJoinRoom(joinCode, initialDisplayName, initialRelayOnly) },
+                            modifier = Modifier.fillMaxWidth().alpha(if (ready) 1f else 0.45f)
+                        )
+                    }
                 }
             }
         }

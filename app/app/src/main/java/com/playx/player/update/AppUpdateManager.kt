@@ -122,10 +122,10 @@ object AppUpdateManager {
             versionCode = installedCode,
             versionName = installedName,
             releaseTitle = "GX Player v$installedName",
-            releaseNotes = "• Pure OLED #000000 black dark theme matching Windows GX Player\n" +
-                "• Cardless Folders and All Videos lists cleanly on the black canvas\n" +
-                "• Profile customization in Settings (name, bio, avatar styles, colors & app accent)\n" +
-                "• Faster hourly mobile OTA popup checks with SHA-256 and signing verification",
+            releaseNotes = "• Live GX Jam playback card & interactive scrubber inside Watch Together sheets\n" +
+                "• Instant first-pong clock sync, Force Resync, and smoother hard-seek cooldowns\n" +
+                "• Mid-Jam subtitle sharing, playlist/URL video switching, and host kick/pause-on-buffer controls\n" +
+                "• Hourly mobile OTA popup checks with SHA-256 and signing verification",
             downloadUrl = "https://github.com/$githubOwner/$githubRepo/releases/tag/v$installedName"
         )
     }

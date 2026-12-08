@@ -37,6 +37,45 @@ pub(crate) fn paint_qr_card(ui: &mut Ui, content: &str, size_px: f32) {
     }
 }
 
+fn role_badge(ui: &mut Ui, label: &str, prominent: bool) {
+    let (fill, text_col, stroke) = if prominent {
+        (k::pill_fill(), k::pill_text(), Stroke::NONE)
+    } else {
+        (k::card_hi(), k::text2(), Stroke::new(0.8_f32, k::border()))
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(99.0)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(label)
+                    .size(10.0)
+                    .family(k::semibold())
+                    .monospace()
+                    .color(text_col),
+            );
+        });
+}
+
+fn host_highlight_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(k::card_hi())
+        .stroke(Stroke::new(1.2_f32, k::text2()))
+        .corner_radius(16.0)
+        .inner_margin(egui::Margin::same(14))
+        .shadow(k::card_shadow())
+}
+
+fn flat_section_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(k::card())
+        .stroke(Stroke::new(0.8_f32, k::border_subtle()))
+        .corner_radius(14.0)
+        .inner_margin(egui::Margin::same(13))
+}
+
 impl PlayerApp {
     fn sync_jam_display_name(&mut self) {
         if self.s.jam_display_name != self.jam.display_name_input {
@@ -54,6 +93,14 @@ impl PlayerApp {
             relay_only: self.s.jam_relay_only,
             host_stream_enabled: self.s.jam_host_stream,
         });
+        if self.in_player {
+            self.jam.send(JamCmd::HostSyncInitial {
+                pos_ms: (self.pos() * 1000.0) as i64,
+                playing: self.playing,
+                rate: self.effective_speed() as f32,
+            });
+            self.jam.send(JamCmd::EnterPlayer);
+        }
         if self.s.jam_default_host_only {
             self.jam.send(JamCmd::SetControlMode(JamControlMode::HOST_ONLY));
         }
@@ -201,11 +248,34 @@ impl PlayerApp {
         }
         let was_open = ctx.data(|d| d.get_temp::<bool>(state_id)).unwrap_or(false);
         let scr = ctx.screen_rect();
-        let modal_w = (scr.width() - 28.0).clamp(300.0, 456.0);
-        let modal_h = (scr.height() - 128.0).clamp(260.0, 560.0);
+        let modal_w = (scr.width() - 28.0).clamp(320.0, 472.0);
+        let modal_h = (scr.height() - 120.0).clamp(280.0, 584.0);
         let mut secondary_clicked = false;
-        let fill_col = if player_mode { k::sheet() } else { k::sheet() };
+        let fill_col = k::sheet();
         let offset_y = if player_mode { 0.0 } else { 14.0 };
+        let snap_ref = self.jam.snap.clone();
+        let has_loaded_video = self.current.is_some();
+        let header_badge = if snap_ref.active {
+            if snap_ref.is_host {
+                Some(("HOST · LIVE", true))
+            } else {
+                Some(("SYNCED", false))
+            }
+        } else if player_mode || has_loaded_video {
+            Some(("HOST THIS VIDEO", true))
+        } else {
+            None
+        };
+        let header_sub = if snap_ref.active && !snap_ref.formatted_code.is_empty() {
+            format!(
+                "ROOM {}  ·  {}/{} WATCHING",
+                snap_ref.formatted_code,
+                snap_ref.participants.len(),
+                MAX_PARTICIPANTS
+            )
+        } else {
+            "GX JAM  ·  END-TO-END ENCRYPTED".to_string()
+        };
         let win_resp = egui::Window::new(window_id)
             .title_bar(false)
             .collapsible(false)
@@ -216,19 +286,25 @@ impl PlayerApp {
             .frame(
                 egui::Frame::new()
                     .fill(fill_col)
-                    .stroke(Stroke::new(0.9_f32, k::border()))
-                    .corner_radius(18.0)
-                    .inner_margin(egui::Margin::same(18))
+                    .stroke(Stroke::new(0.95_f32, k::border()))
+                    .corner_radius(20.0)
+                    .inner_margin(egui::Margin::same(16))
                     .shadow(k::soft_shadow()),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let (tile_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                    k::paint_icon_tile(ui.painter(), tile_r, 9.0, Icon::Groups, k::text());
-                    ui.add_space(4.0);
+                    k::paint_icon_tile(ui.painter(), tile_r, 10.0, Icon::Groups, k::text());
+                    ui.add_space(6.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Watch Together").size(15.5).family(k::semibold()).color(k::text()));
-                        ui.label(RichText::new("GX JAM  ·  END-TO-END ENCRYPTED").size(10.0).monospace().color(k::text3()));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(RichText::new("Watch Together").size(15.5).family(k::semibold()).color(k::text()));
+                            if let Some((badge_txt, prom)) = header_badge {
+                                role_badge(ui, badge_txt, prom);
+                            }
+                        });
+                        ui.label(RichText::new(header_sub).size(10.0).monospace().color(k::text3()));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if k::icon_button(ui, Icon::Close, 28.0, false, "Close Watch Together").clicked() {
@@ -247,6 +323,11 @@ impl PlayerApp {
                 } else {
                     "Chat".to_string()
                 };
+                let friends_lbl = if self.jam.pending_invite.is_some() {
+                    "Friends (!)".to_string()
+                } else {
+                    "Friends".to_string()
+                };
                 if let Some(next_tab) = k::segmented_tabs_with_icons(
                     ui,
                     tabs_id,
@@ -254,7 +335,7 @@ impl PlayerApp {
                     &[
                         (0_usize, Icon::Link, "Session"),
                         (1_usize, Icon::Sparkles, chat_lbl.as_str()),
-                        (2_usize, Icon::Groups, "Friends"),
+                        (2_usize, Icon::Groups, friends_lbl.as_str()),
                     ],
                     34.0,
                 ) {
@@ -266,7 +347,7 @@ impl PlayerApp {
                     }
                 }
                 ui.add_space(10.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     self.jam_panel_contents(ui);
                 });
             });
@@ -326,50 +407,186 @@ impl PlayerApp {
     }
 
     fn jam_session_tab_ui(&mut self, ui: &mut Ui) {
+        if self.jam.pending_invite.is_some() {
+            self.home_pending_invite_banner(ui);
+            ui.add_space(8.0);
+        }
         let snap = self.jam.snap.clone();
         match &snap.phase {
             JamPhaseView::Idle => {
                 let w = ui.available_width();
-                ui.label(RichText::new("DISPLAY NAME (ENCRYPTED)").size(10.0).monospace().color(k::text3()));
-                ui.add_space(4.0);
-                if k::text_input_box(ui, &mut self.jam.display_name_input, "Your name", w).changed() {
-                    self.sync_jam_display_name();
-                }
-                ui.add_space(10.0);
-                ui.label(RichText::new("JOIN BY 12-CHARACTER CODE").size(10.0).monospace().color(k::text3()));
-                ui.add_space(4.0);
-                k::text_input_box(ui, &mut self.jam.join_code_input, "4821-K7P2-QM9X", w);
-                ui.add_space(8.0);
-                k::bento_frame().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                    if k::switch(ui, &mut self.s.jam_relay_only, "Hide my IP (relay only)").changed() {
-                        self.s.save();
-                    }
-                    if k::switch(ui, &mut self.s.jam_host_stream, "Stream video directly to guests").changed() {
-                        self.s.save();
-                    }
-                });
-                ui.add_space(10.0);
-                ui.horizontal_wrapped(|ui| {
-                    if k::pill_button(ui, Some(Icon::Play), "Join Jam", true).clicked() {
-                        self.jam.send(JamCmd::JoinCode {
-                            raw_code: self.jam.join_code_input.clone(),
-                            display_name: self.jam.display_name_input.clone(),
-                            relay_only: self.s.jam_relay_only,
+                if let Some((cur_title, cur_source, cur_demo, cur_res)) = self.current.as_ref().map(|c| {
+                    (
+                        c.title.clone(),
+                        c.source.clone(),
+                        c.demo,
+                        c.info.as_ref().and_then(|i| i.resolution_label()),
+                    )
+                }) {
+                    // Highlighted Host Hero Card when opened from a loaded/playing video
+                    host_highlight_frame().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            role_badge(ui, "HOST THIS VIDEO", true);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let dur_s = self.duration();
+                                let mut meta_parts = Vec::new();
+                                if dur_s > 1.0 {
+                                    meta_parts.push(k::fmt_time(dur_s));
+                                }
+                                if let Some(res) = &cur_res {
+                                    meta_parts.push(res.clone());
+                                }
+                                if !meta_parts.is_empty() {
+                                    ui.label(RichText::new(meta_parts.join(" · ")).size(10.5).monospace().color(k::text3()));
+                                }
+                            });
                         });
-                    }
-                    if k::pill_button(ui, None, "Host Video", false).clicked() {
-                        if let Some(cur) = &self.current {
-                            let path = if cur.demo { None } else { Some(PathBuf::from(&cur.source)) };
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(&cur_title).size(15.5).family(k::semibold()).color(k::text()));
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if k::chip(ui, if self.s.jam_host_stream { "Stream Direct ✓" } else { "Local Match Only" }, self.s.jam_host_stream).clicked() {
+                                self.s.jam_host_stream = !self.s.jam_host_stream;
+                                self.s.save();
+                            }
+                            if k::chip(ui, if self.s.jam_default_host_only { "Host Controls ✓" } else { "Everyone Controls" }, self.s.jam_default_host_only).clicked() {
+                                self.s.jam_default_host_only = !self.s.jam_default_host_only;
+                                self.s.save();
+                            }
+                            if k::chip(ui, if self.s.jam_relay_only { "Hide IP ✓" } else { "Direct P2P" }, self.s.jam_relay_only).clicked() {
+                                self.s.jam_relay_only = !self.s.jam_relay_only;
+                                self.s.save();
+                            }
+                        });
+                        ui.add_space(10.0);
+                        if k::pill_button(ui, Some(Icon::Play), "Start Hosting · Create Code", true).clicked() {
+                            let path = if cur_demo { None } else { Some(PathBuf::from(&cur_source)) };
                             self.start_jam_host_for_path(path);
-                        } else if let Some(p) = rfd::FileDialog::new()
-                            .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
-                            .pick_file()
-                        {
-                            self.open_path(&p);
-                            self.start_jam_host_for_path(Some(p));
                         }
-                    }
-                });
+                        let active_friends: Vec<_> = self.jam.friends.iter().filter(|f| !f.blocked).take(5).cloned().collect();
+                        if !active_friends.is_empty() {
+                            ui.add_space(8.0);
+                            k::bento_divider(ui);
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("QUICK INVITE FRIEND").size(10.0).monospace().color(k::text3()));
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for f in active_friends {
+                                    if k::chip(ui, &format!("+ {}", f.display_name), false).clicked() && !cur_demo {
+                                        self.jam.active_tab = 0;
+                                        self.jam.send(JamCmd::InviteFriend {
+                                            friend: f,
+                                            display_name: self.jam.display_name_input.clone(),
+                                            video_path: Some(PathBuf::from(&cur_source)),
+                                            duration_ms: (self.duration() * 1000.0) as i64,
+                                            host_stream_enabled: self.s.jam_host_stream,
+                                        });
+                                        if self.in_player {
+                                            self.jam.send(JamCmd::HostSyncInitial {
+                                                pos_ms: (self.pos() * 1000.0) as i64,
+                                                playing: self.playing,
+                                                rate: self.effective_speed() as f32,
+                                            });
+                                            self.jam.send(JamCmd::EnterPlayer);
+                                        }
+                                        if self.s.jam_default_host_only {
+                                            self.jam.send(JamCmd::SetControlMode(JamControlMode::HOST_ONLY));
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    let join_open_id = egui::Id::new("jam-idle-join-expanded");
+                    let mut show_join = ui.ctx().data(|d| d.get_temp::<bool>(join_open_id).unwrap_or(false));
+                    flat_section_frame().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Or join a friend's room").size(13.0).family(k::semibold()).color(k::text2()));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if k::chip(ui, if show_join { "Hide" } else { "Enter Code" }, show_join).clicked() {
+                                    show_join = !show_join;
+                                    ui.ctx().data_mut(|d| d.insert_temp(join_open_id, show_join));
+                                }
+                            });
+                        });
+                        if show_join {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("DISPLAY NAME").size(10.0).monospace().color(k::text3()));
+                            ui.add_space(3.0);
+                            if k::text_input_box(ui, &mut self.jam.display_name_input, "Your name", w - 28.0).changed() {
+                                self.sync_jam_display_name();
+                            }
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("12-CHARACTER CODE").size(10.0).monospace().color(k::text3()));
+                            ui.add_space(3.0);
+                            k::text_input_box(ui, &mut self.jam.join_code_input, "4821-K7P2-QM9X", w - 28.0);
+                            ui.add_space(8.0);
+                            if k::pill_button(ui, Some(Icon::Link), "Join Room", false).clicked() {
+                                self.jam.send(JamCmd::JoinCode {
+                                    raw_code: self.jam.join_code_input.clone(),
+                                    display_name: self.jam.display_name_input.clone(),
+                                    relay_only: self.s.jam_relay_only,
+                                });
+                            }
+                        }
+                    });
+                } else {
+                    // Home / no video loaded yet: clean Host + Join layout
+                    host_highlight_frame().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            role_badge(ui, "HOST A VIDEO", true);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(RichText::new("Up to 8 synced").size(10.5).monospace().color(k::text3()));
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Start an encrypted Watch Together room").size(14.5).family(k::semibold()).color(k::text()));
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if k::chip(ui, if self.s.jam_host_stream { "Stream Direct ✓" } else { "Local Match" }, self.s.jam_host_stream).clicked() {
+                                self.s.jam_host_stream = !self.s.jam_host_stream;
+                                self.s.save();
+                            }
+                            if k::chip(ui, if self.s.jam_relay_only { "Hide IP ✓" } else { "Direct P2P" }, self.s.jam_relay_only).clicked() {
+                                self.s.jam_relay_only = !self.s.jam_relay_only;
+                                self.s.save();
+                            }
+                        });
+                        ui.add_space(8.0);
+                        if k::pill_button(ui, Some(Icon::Play), "Pick Video & Host", true).clicked() {
+                            if let Some(p) = rfd::FileDialog::new()
+                                .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
+                                .pick_file()
+                            {
+                                self.open_path(&p);
+                                self.start_jam_host_for_path(Some(p));
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    flat_section_frame().show(ui, |ui| {
+                        ui.label(RichText::new("JOIN BY CODE").size(10.0).monospace().color(k::text3()));
+                        ui.add_space(4.0);
+                        if k::text_input_box(ui, &mut self.jam.display_name_input, "Your display name", w - 28.0).changed() {
+                            self.sync_jam_display_name();
+                        }
+                        ui.add_space(6.0);
+                        k::text_input_box(ui, &mut self.jam.join_code_input, "4821-K7P2-QM9X", w - 28.0);
+                        ui.add_space(8.0);
+                        if k::pill_button(ui, Some(Icon::Link), "Join Jam", false).clicked() {
+                            self.jam.send(JamCmd::JoinCode {
+                                raw_code: self.jam.join_code_input.clone(),
+                                display_name: self.jam.display_name_input.clone(),
+                                relay_only: self.s.jam_relay_only,
+                            });
+                        }
+                    });
+                }
             }
             JamPhaseView::Creating | JamPhaseView::Connecting => {
                 k::bento_frame().show(ui, |ui| {
@@ -407,71 +624,209 @@ impl PlayerApp {
                 });
             }
             JamPhaseView::HostingLobby | JamPhaseView::InSession => {
-                k::bento_frame().show(ui, |ui| {
-                    ui.label(RichText::new("VERIFIED E2EE CODE").size(10.0).monospace().color(k::text3()));
-                    ui.label(RichText::new(&snap.formatted_code).size(20.0).monospace().color(k::text()));
-                    if let Some(exp) = snap.expires_at {
-                        let secs = exp.saturating_duration_since(Instant::now()).as_secs();
+                // Live Now Playing & Interactive Transport Card (highlighted border when Hosting)
+                let frame = if snap.is_host { host_highlight_frame() } else { flat_section_frame() };
+                frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            let vtitle = if snap.video_title.trim().is_empty() {
+                                "No video loaded".to_string()
+                            } else {
+                                snap.video_title.clone()
+                            };
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                role_badge(ui, if snap.is_host { "HOST" } else { "SYNCED" }, snap.is_host);
+                                ui.label(RichText::new("NOW PLAYING").size(10.0).monospace().color(k::text3()));
+                            });
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(vtitle).size(14.5).family(k::semibold()).color(k::text()));
+                            let time_s = k::fmt_time((snap.room_pos_ms as f64) / 1000.0);
+                            let dur_s = if snap.room_duration_ms > 0 {
+                                format!(" / {}", k::fmt_time((snap.room_duration_ms as f64) / 1000.0))
+                            } else {
+                                String::new()
+                            };
+                            let state_s = if snap.waiting_for.is_some() {
+                                "Buffering"
+                            } else if snap.room_playing {
+                                "Playing"
+                            } else {
+                                "Paused"
+                            };
+                            let sync_s = if snap.is_host {
+                                format!("{state_s} · {time_s}{dur_s} · {:.2}×", snap.room_rate)
+                            } else if snap.clock_synced {
+                                format!("{state_s} · {time_s}{dur_s} · {:.2}× · {:+}ms · RTT {}ms", snap.room_rate, snap.drift_ms, snap.rtt_ms)
+                            } else {
+                                format!("{state_s} · {time_s}{dur_s} · Syncing clock…")
+                            };
+                            ui.label(RichText::new(sync_s).size(11.0).monospace().color(k::text2()));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if !snap.is_host && k::chip(ui, "Sync Now", snap.drift_ms.abs() > 250).clicked() {
+                                self.jam.send(JamCmd::ForceResync);
+                            } else if snap.is_host && k::chip(ui, "Pulse", false).clicked() {
+                                self.jam.send(JamCmd::ForceResync);
+                            }
+                        });
+                    });
+
+                    // Slim interactive timeline scrubber inside the Jam popup/card
+                    if snap.room_duration_ms > 0 {
+                        ui.add_space(8.0);
+                        let bar_w = ui.available_width();
+                        let (bar_rect, bar_resp) = ui.allocate_exact_size(vec2(bar_w, 16.0), if snap.can_control_playback { Sense::click_and_drag() } else { Sense::hover() });
+                        let track = Rect::from_center_size(bar_rect.center(), vec2(bar_rect.width(), 4.0));
+                        let frac = ((snap.room_pos_ms as f64) / (snap.room_duration_ms.max(1) as f64)).clamp(0.0, 1.0) as f32;
+                        let p = ui.painter();
+                        p.rect_filled(track, 2.0, k::track_neutral());
+                        if frac > 0.002 {
+                            let fill = Rect::from_min_max(track.min, pos2(track.left() + track.width() * frac, track.max.y));
+                            p.rect_filled(fill, 2.0, k::text());
+                        }
+                        p.circle_filled(pos2(track.left() + track.width() * frac, track.center().y), 5.0, k::text());
+                        if snap.can_control_playback && (bar_resp.clicked() || bar_resp.drag_stopped()) {
+                            if let Some(pos_pt) = bar_resp.interact_pointer_pos() {
+                                let target_frac = ((pos_pt.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0) as f64;
+                                self.seek(target_frac * ((snap.room_duration_ms as f64) / 1000.0));
+                            }
+                        }
+                    }
+
+                    if snap.can_control_playback && self.current.is_some() {
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            if k::chip(ui, "-30s", false).clicked() {
+                                self.seek((self.pos() - 30.0).max(0.0));
+                            }
+                            if k::chip(ui, "-10s", false).clicked() {
+                                self.seek((self.pos() - 10.0).max(0.0));
+                            }
+                            let play_icon = if snap.room_playing { Icon::Pause } else { Icon::Play };
+                            let play_lbl = if snap.room_playing { "Pause" } else { "Play" };
+                            if k::pill_button(ui, Some(play_icon), play_lbl, true).clicked() {
+                                self.toggle_play();
+                            }
+                            if k::chip(ui, "+10s", false).clicked() {
+                                self.seek(self.pos() + 10.0);
+                            }
+                            if k::chip(ui, "+30s", false).clicked() {
+                                self.seek(self.pos() + 30.0);
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            for sp in [0.75_f64, 1.0, 1.25, 1.5, 2.0] {
+                                let active_sp = (snap.room_rate as f64 - sp).abs() < 0.03;
+                                let lbl = if (sp - sp.round()).abs() < 0.01 {
+                                    format!("{:.0}×", sp)
+                                } else {
+                                    format!("{sp}×")
+                                };
+                                if k::chip(ui, &lbl, active_sp).clicked() {
+                                    self.set_speed(sp, true);
+                                }
+                            }
+                        });
+                    }
+                });
+
+                ui.add_space(8.0);
+                // Compact Invite Code & Toggleable QR Card
+                let qr_open_id = egui::Id::new("jam-qr-expanded");
+                let mut show_qr = ui.ctx().data(|d| {
+                    d.get_temp::<bool>(qr_open_id)
+                        .unwrap_or(matches!(snap.phase, JamPhaseView::HostingLobby))
+                });
+                flat_section_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("INVITE CODE").size(10.0).monospace().color(k::text3()));
+                            ui.label(RichText::new(&snap.formatted_code).size(17.5).monospace().color(k::text()));
+                            if let Some(exp) = snap.expires_at {
+                                let secs = exp.saturating_duration_since(Instant::now()).as_secs();
+                                ui.label(
+                                    RichText::new(format!("Expires {:02}:{:02}", secs / 60, secs % 60))
+                                        .size(10.5)
+                                        .monospace()
+                                        .color(k::text3()),
+                                );
+                            }
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if !snap.deep_link.is_empty() && k::chip(ui, if show_qr { "Hide QR" } else { "QR" }, show_qr).clicked() {
+                                show_qr = !show_qr;
+                                ui.ctx().data_mut(|d| d.insert_temp(qr_open_id, show_qr));
+                            }
+                            if !snap.deep_link.is_empty() && k::pill_button(ui, None, "Copy Link", false).clicked() {
+                                ui.ctx().copy_text(snap.deep_link.clone());
+                                self.toast("Copied GX Jam invite link".into());
+                            }
+                            if !snap.formatted_code.is_empty() && k::chip(ui, "Code", false).on_hover_text("Copy 12-char code").clicked() {
+                                ui.ctx().copy_text(snap.formatted_code.clone());
+                                self.toast("Copied 12-char room code".into());
+                            }
+                        });
+                    });
+                    if show_qr && !snap.deep_link.is_empty() {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            paint_qr_card(ui, &snap.deep_link, 112.0);
+                            if !snap.safety_words.is_empty() {
+                                ui.add_space(10.0);
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("SAFETY WORDS").size(10.0).monospace().color(k::text3()));
+                                    ui.label(
+                                        RichText::new(snap.safety_words.join(" · "))
+                                            .size(11.5)
+                                            .monospace()
+                                            .color(k::text()),
+                                    );
+                                });
+                            }
+                        });
+                    } else if !snap.safety_words.is_empty() {
+                        ui.add_space(4.0);
                         ui.label(
-                            RichText::new(format!("EXPIRES IN {:02}:{:02}", secs / 60, secs % 60))
-                                .size(10.5)
+                            RichText::new(format!("Safety words: {}", snap.safety_words.join(" · ")))
+                                .size(11.0)
                                 .monospace()
                                 .color(k::text3()),
                         );
                     }
-                    if !snap.deep_link.is_empty() {
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            paint_qr_card(ui, &snap.deep_link, 128.0);
-                        });
-                        ui.add_space(6.0);
-                        if k::pill_button(ui, None, "Copy Invite Link", false).clicked() {
-                            ui.ctx().copy_text(snap.deep_link.clone());
-                            self.toast("Copied GX Jam invite link".into());
-                        }
-                    }
-                    if !snap.safety_words.is_empty() {
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(format!("Safety words: {}", snap.safety_words.join(" · ")))
-                                .size(11.5)
-                                .monospace()
-                                .color(k::text()),
-                        );
-                    }
-                    ui.label(
-                        RichText::new(format!("{}  ·  Drift {} ms  ·  RTT {} ms", snap.connection_label, snap.drift_ms, snap.rtt_ms))
-                            .size(11.0)
-                            .monospace()
-                            .color(k::text2()),
-                    );
                 });
 
                 if snap.is_host {
                     ui.add_space(8.0);
-                    k::bento_frame().show(ui, |ui| {
-                        ui.label(RichText::new("PLAYBACK CONTROL").size(10.0).monospace().color(k::text3()));
-                        ui.horizontal(|ui| {
-                            if k::chip(ui, "Everyone", snap.control_mode == JamControlMode::EVERYONE).clicked() {
+                    flat_section_frame().show(ui, |ui| {
+                        ui.label(RichText::new("HOST CONTROLS").size(10.0).monospace().color(k::text3()));
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if k::chip(ui, "Everyone Controls", snap.control_mode == JamControlMode::EVERYONE).clicked() {
                                 self.jam.send(JamCmd::SetControlMode(JamControlMode::EVERYONE));
                             }
-                            if k::chip(ui, "Only Host", snap.control_mode == JamControlMode::HOST_ONLY).clicked() {
+                            if k::chip(ui, "Host Only", snap.control_mode == JamControlMode::HOST_ONLY).clicked() {
                                 self.jam.send(JamCmd::SetControlMode(JamControlMode::HOST_ONLY));
                             }
-                            if snap.participants.len() < MAX_PARTICIPANTS && k::chip(ui, "Invite More", false).clicked() {
+                            if snap.participants.len() < MAX_PARTICIPANTS && k::chip(ui, "+ Invite", false).clicked() {
                                 self.jam.send(JamCmd::InviteMore);
                             }
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("Viewers with control can change video:")
-                                    .size(11.5)
-                                    .color(k::text2()),
-                            );
                             if k::chip(
                                 ui,
-                                if snap.allow_viewer_video_change { "Allowed ✓" } else { "Host Only" },
+                                if snap.pause_on_buffer { "Auto-pause ✓" } else { "Auto-pause" },
+                                snap.pause_on_buffer,
+                            )
+                            .on_hover_text("Pause everyone while someone buffers")
+                            .clicked()
+                            {
+                                self.jam.send(JamCmd::SetPauseOnBuffer(!snap.pause_on_buffer));
+                            }
+                            if k::chip(
+                                ui,
+                                if snap.allow_viewer_video_change { "Viewers switch video ✓" } else { "Host switches video" },
                                 snap.allow_viewer_video_change,
                             )
                             .clicked()
@@ -483,20 +838,33 @@ impl PlayerApp {
                 }
 
                 ui.add_space(8.0);
-                k::bento_frame().show(ui, |ui| {
+                flat_section_frame().show(ui, |ui| {
                     ui.label(
                         RichText::new(format!("PARTICIPANTS ({}/{})", snap.participants.len(), MAX_PARTICIPANTS))
                             .size(10.0)
                             .monospace()
                             .color(k::text3()),
                     );
+                    ui.add_space(4.0);
                     for p in &snap.participants {
                         ui.horizontal(|ui| {
-                            let tag = if p.is_host { format!("{} (Host)", p.display_name) } else { p.display_name.clone() };
-                            ui.label(RichText::new(tag).size(13.0).color(k::text()));
+                            ui.label(
+                                RichText::new(&p.display_name)
+                                    .size(13.0)
+                                    .family(if p.is_host { k::semibold() } else { egui::FontFamily::Proportional })
+                                    .color(k::text()),
+                            );
+                            if p.is_host {
+                                role_badge(ui, "HOST", true);
+                            }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if snap.is_host && !p.is_host {
+                                    if k::chip(ui, "×", false).on_hover_text("Remove from Jam").clicked() {
+                                        self.jam.send(JamCmd::KickPeer(p.id.clone()));
+                                    }
+                                }
                                 if snap.is_host && !p.is_host && snap.control_mode == JamControlMode::HOST_ONLY {
-                                    let label = if p.can_control { "Control ✓" } else { "Allow Control" };
+                                    let label = if p.can_control { "Control ✓" } else { "Allow" };
                                     if k::chip(ui, label, p.can_control).clicked() {
                                         self.jam.send(JamCmd::SetPeerControl {
                                             peer_id: p.id.clone(),
@@ -506,9 +874,9 @@ impl PlayerApp {
                                 }
                                 if p.is_host != snap.is_host && !p.ed_pub_hex.is_empty() {
                                     let label = match p.friend_save {
-                                        FriendSaveStatus::None => "Save Friend",
+                                        FriendSaveStatus::None => "Save",
                                         FriendSaveStatus::LocalRequested => "Pending…",
-                                        FriendSaveStatus::PeerRequested => "Accept Friend",
+                                        FriendSaveStatus::PeerRequested => "Accept",
                                         FriendSaveStatus::MutualSaved => "Friend ✓",
                                     };
                                     if k::chip(ui, label, p.friend_save == FriendSaveStatus::PeerRequested).clicked()
@@ -524,11 +892,13 @@ impl PlayerApp {
                                 } else if p.file_matched {
                                     "Synced"
                                 } else if p.is_host {
-                                    "Host"
+                                    ""
                                 } else {
                                     "Streaming"
                                 };
-                                ui.label(RichText::new(st).size(10.5).monospace().color(k::text3()));
+                                if !st.is_empty() {
+                                    ui.label(RichText::new(st).size(10.5).monospace().color(k::text3()));
+                                }
                             });
                         });
                     }
@@ -543,19 +913,17 @@ impl PlayerApp {
                         self.show_home_jam_sheet = false;
                         self.show_player_jam_popup = false;
                         self.in_player = true;
-                        self.sheet = Some(Sheet::Jam);
+                        self.sheet = None;
                     }
-                    if snap.can_change_video && k::pill_button(ui, Some(Icon::Folder), "Change Video", false).clicked() {
+                    if snap.can_change_video && k::pill_button(ui, Some(Icon::Folder), "Switch Video", false).clicked() {
                         if let Some(p) = rfd::FileDialog::new()
                             .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
                             .pick_file()
                         {
                             self.open_path(&p);
-                            let dur = (self.duration() * 1000.0) as i64;
-                            self.jam.send(JamCmd::ChangeVideo { path: p, duration_ms: dur });
                         }
                     }
-                    if !snap.is_host && k::chip(ui, "Use Local File", false).clicked() {
+                    if !snap.is_host && k::chip(ui, "Local File", false).clicked() {
                         if let Some(p) = rfd::FileDialog::new()
                             .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
                             .pick_file()
@@ -565,7 +933,10 @@ impl PlayerApp {
                             self.jam.send(JamCmd::SelectGuestVideo { path: p, duration_ms: dur });
                         }
                     }
-                    if k::pill_button(ui, None, if snap.is_host { "End Jam" } else { "Leave Jam" }, false).clicked() {
+                    if k::chip(ui, "Share Subs", false).on_hover_text("Share active or picked subtitle file").clicked() {
+                        self.share_active_subtitles_in_jam();
+                    }
+                    if k::pill_button(ui, None, if snap.is_host { "End Jam" } else { "Leave" }, false).clicked() {
                         self.jam.send(JamCmd::Leave);
                     }
                 });
@@ -805,6 +1176,17 @@ impl PlayerApp {
                                         duration_ms: (self.duration() * 1000.0) as i64,
                                         host_stream_enabled: self.s.jam_host_stream,
                                     });
+                                    if self.in_player {
+                                        self.jam.send(JamCmd::HostSyncInitial {
+                                            pos_ms: (self.pos() * 1000.0) as i64,
+                                            playing: self.playing,
+                                            rate: self.effective_speed() as f32,
+                                        });
+                                        self.jam.send(JamCmd::EnterPlayer);
+                                    }
+                                    if self.s.jam_default_host_only {
+                                        self.jam.send(JamCmd::SetControlMode(JamControlMode::HOST_ONLY));
+                                    }
                                 }
                             }
                         });
@@ -823,37 +1205,89 @@ impl PlayerApp {
         let hud_pos = pos2(rect.left() + 18.0, rect.top() + if self.hud_visible { 72.0 } else { 18.0 });
 
         if self.s.jam_show_hud_chip {
-            let chip_rect = Rect::from_min_size(hud_pos, vec2(174.0, 28.0));
+            let status_txt = if self.jam.snap.is_host {
+                let speed_tag = if (self.jam.snap.room_rate - 1.0).abs() > 0.03 {
+                    format!(" · {:.2}×", self.jam.snap.room_rate)
+                } else {
+                    String::new()
+                };
+                let play_tag = if self.jam.snap.room_playing { "Live" } else { "Paused" };
+                format!("{} · {}{}", self.jam.snap.participants.len(), play_tag, speed_tag)
+            } else if !self.jam.snap.clock_synced {
+                format!("JAM · {} · Syncing", self.jam.snap.participants.len())
+            } else {
+                format!("JAM · {} · {:+}ms", self.jam.snap.participants.len(), self.jam.snap.drift_ms)
+            };
+            let host_pill_w = if self.jam.snap.is_host { 42.0 } else { 0.0 };
+            let chip_w = (status_txt.len() as f32 * 6.8 + 42.0 + host_pill_w).clamp(156.0, 260.0);
+            let chip_rect = Rect::from_min_size(hud_pos, vec2(chip_w, 28.0));
             let chip_resp = ui.interact(chip_rect, egui::Id::new("player-jam-hud-chip"), Sense::click());
             let p = ui.painter();
             let fill = if chip_resp.hovered() {
-                Color32::from_rgba_unmultiplied(36, 36, 40, 224)
+                Color32::from_rgba_unmultiplied(36, 36, 40, 228)
             } else {
-                Color32::from_black_alpha(200)
+                Color32::from_black_alpha(204)
             };
             p.rect_filled(chip_rect, 14.0, fill);
-            p.rect_stroke(chip_rect, 14.0, Stroke::new(0.8_f32, k::CINEMA_BORDER_SUBTLE), StrokeKind::Inside);
-            let dot_color = if self.jam.snap.is_host || self.jam.snap.drift_ms.abs() <= 80 {
+            p.rect_stroke(chip_rect, 14.0, Stroke::new(0.9_f32, if self.jam.snap.is_host { Color32::from_white_alpha(90) } else { k::CINEMA_BORDER_SUBTLE }), StrokeKind::Inside);
+            let dot_color = if self.jam.snap.is_host || (self.jam.snap.clock_synced && self.jam.snap.drift_ms.abs() <= 80) {
                 k::CINEMA_INK
             } else {
                 k::CINEMA_INK2
             };
             p.circle_filled(pos2(chip_rect.left() + 14.0, chip_rect.center().y), 4.0, dot_color);
+            let mut text_x = chip_rect.left() + 24.0;
+            if self.jam.snap.is_host {
+                let badge_rect = Rect::from_center_size(pos2(text_x + 19.0, chip_rect.center().y), vec2(38.0, 18.0));
+                p.rect_filled(badge_rect, 9.0, Color32::WHITE);
+                p.text(
+                    badge_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "HOST",
+                    FontId::monospace(9.5),
+                    Color32::BLACK,
+                );
+                text_x = badge_rect.right() + 7.0;
+            }
             p.text(
-                pos2(chip_rect.left() + 26.0, chip_rect.center().y),
+                pos2(text_x, chip_rect.center().y),
                 Align2::LEFT_CENTER,
-                format!("JAM · {}  |  {}ms", self.jam.snap.participants.len(), self.jam.snap.drift_ms),
+                status_txt,
                 FontId::monospace(10.5),
                 k::CINEMA_INK,
             );
-            if chip_resp.on_hover_text("Open Watch Together popup").clicked() {
+            if chip_resp.on_hover_text("Open Watch Together popup (J)").clicked() {
                 self.show_player_jam_popup = !self.show_player_jam_popup;
+            }
+            if !self.jam.snap.is_host && self.jam.snap.drift_ms.abs() > 250 {
+                let sync_rect = Rect::from_min_size(pos2(chip_rect.right() + 6.0, hud_pos.y), vec2(56.0, 28.0));
+                let sync_resp = ui.interact(sync_rect, egui::Id::new("player-jam-hud-resync"), Sense::click());
+                let sp = ui.painter();
+                sp.rect_filled(sync_rect, 14.0, if sync_resp.hovered() { Color32::WHITE } else { k::CINEMA_INK });
+                sp.text(
+                    sync_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Sync",
+                    FontId::proportional(11.5),
+                    Color32::BLACK,
+                );
+                if sync_resp.on_hover_text("Re-sync playback with host").clicked() {
+                    self.jam.send(JamCmd::ForceResync);
+                }
             }
         }
 
         let p = ui.painter();
         if let Some(wait) = &self.jam.snap.waiting_for {
-            let wait_x = if self.s.jam_show_hud_chip { hud_pos.x + 182.0 } else { hud_pos.x };
+            let wait_x = if self.s.jam_show_hud_chip {
+                if !self.jam.snap.is_host && self.jam.snap.drift_ms.abs() > 250 {
+                    hud_pos.x + 266.0
+                } else {
+                    hud_pos.x + 242.0
+                }
+            } else {
+                hud_pos.x
+            };
             let wait_rect = Rect::from_min_size(pos2(wait_x, hud_pos.y), vec2(160.0, 28.0));
             p.rect_filled(wait_rect, 14.0, Color32::from_black_alpha(200));
             p.text(

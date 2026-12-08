@@ -413,6 +413,10 @@ class MainActivity : ComponentActivity() {
                         }
                         val rawName = uri.lastPathSegment ?: "Local Video"
                         val title = rawName.substringAfterLast('/').substringAfterLast(':').ifBlank { "Local Video" }
+                        if (jamSession?.active == true && jamSession.canChangeVideo) {
+                            jamCoordinator?.changeVideo(uri, title)
+                            jamCoordinator?.enterPlayerInSession()
+                        }
                         startActivity(PlayerActivity.createIntent(this, uri, title))
                     }
                 }
@@ -680,6 +684,10 @@ class MainActivity : ComponentActivity() {
                                 val titles = videos.map { it.title }
                                 val idx = videos.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
                                 PlaylistHolder.set(uris, titles, idx)
+                                if (jamSession?.active == true && jamSession.canChangeVideo) {
+                                    jamCoordinator?.changeVideo(item.uri, item.title, item.durationMs)
+                                    jamCoordinator?.enterPlayerInSession()
+                                }
                                 startActivity(
                                     PlayerActivity.createIntent(
                                         context = this@MainActivity,
@@ -697,6 +705,10 @@ class MainActivity : ComponentActivity() {
                                 val uris = folderItems.map { it.uri.toString() }
                                 val titles = folderItems.map { it.title }
                                 PlaylistHolder.set(uris, titles, 0)
+                                if (jamSession?.active == true && jamSession.canChangeVideo) {
+                                    jamCoordinator?.changeVideo(first.uri, first.title, first.durationMs)
+                                    jamCoordinator?.enterPlayerInSession()
+                                }
                                 startActivity(
                                     PlayerActivity.createIntent(
                                         context = this@MainActivity,
@@ -714,10 +726,15 @@ class MainActivity : ComponentActivity() {
                                     val demo = DemoVideoGenerator.ensureDemoMediaExists(applicationContext)
                                     if (demo != null) {
                                         val (videoFile, srtFile) = demo
+                                        val demoUri = Uri.fromFile(videoFile)
+                                        if (jamSession?.active == true && jamSession.canChangeVideo) {
+                                            jamCoordinator?.changeVideo(demoUri, "Reference Studio Reel")
+                                            jamCoordinator?.enterPlayerInSession()
+                                        }
                                         startActivity(
                                             PlayerActivity.createIntent(
                                                 context = this@MainActivity,
-                                                uri = Uri.fromFile(videoFile),
+                                                uri = demoUri,
                                                 title = "Reference Studio Reel",
                                                 subtitleUri = Uri.fromFile(srtFile)
                                             )
@@ -732,10 +749,16 @@ class MainActivity : ComponentActivity() {
                                 settingsRepository.addRecentStream(url)
                                 val uri = Uri.parse(url)
                                 val title = uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "Network Stream"
+                                if (jamSession?.active == true && jamSession.isHost) {
+                                    jamCoordinator?.changeVirtualVideo(title, 0L)
+                                    jamCoordinator?.enterPlayerInSession()
+                                }
                                 startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
                             },
                             onOpenTunerSettings = { showSettingsScreen = true },
                             jamAvailable = jamAvailable,
+                            jamActive = jamSession?.active == true,
+                            jamIsHost = jamSession?.isHost == true,
                             onStartJam = {
                                 maybeRequestJamNotifications()
                                 if (jamPhase == JamUiPhase.InSession) {
@@ -990,7 +1013,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     is JamUiPhase.HostingLobby -> {
-                        JamModalSheet(title = "GX Jam Lobby", subtitle = "Share this code with up to 7 people", onDismiss = { }) {
+                        JamModalSheet(
+                            title = "GX Jam Lobby",
+                            subtitle = "Share this code with up to 7 people",
+                            badgeText = "HOST",
+                            badgeHighlighted = true,
+                            onDismiss = { }
+                        ) {
                             JamHostLobbySheetContent(
                                 phase = jp,
                                 sessionState = jamSession ?: com.playx.player.jam.domain.JamSessionState(),
@@ -1001,7 +1030,6 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onEndJam = { jamCoordinator?.leaveOrEndSession() },
-                                onDismissCopyrightNotice = { jamCoordinator?.dismissHostCopyrightNotice() },
                                 onChangeVideo = { jamSystemFilePicker.launch(arrayOf("video/*")) }
                             )
                         }
@@ -1105,6 +1133,8 @@ class MainActivity : ComponentActivity() {
                             JamModalSheet(
                                 title = "Active GX Jam",
                                 subtitle = "A Jam session is currently active",
+                                badgeText = if (jamSession.isHost) "HOST" else "SYNCED",
+                                badgeHighlighted = jamSession.isHost,
                                 onDismiss = { showActiveSessionSheet = false }
                             ) {
                                 GravitPillButton(
@@ -1131,7 +1161,10 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onSetPeerControl = { peerId, allowed -> jamCoordinator?.setPeerControl(peerId, allowed) },
                                     onToggleViewerVideoChange = { allowed -> jamCoordinator?.setAllowViewerVideoChange(allowed) },
-                                    onChangeVideo = { jamSystemFilePicker.launch(arrayOf("video/*")) }
+                                    onChangeVideo = { jamSystemFilePicker.launch(arrayOf("video/*")) },
+                                    onForceResync = { jamCoordinator?.forceResync() },
+                                    onTogglePauseOnBuffer = { enabled -> jamCoordinator?.setPauseOnBuffer(enabled) },
+                                    onKickPeer = { peerId -> jamCoordinator?.kickPeer(peerId) }
                                 )
                             }
                         }

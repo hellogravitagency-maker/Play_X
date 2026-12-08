@@ -115,6 +115,13 @@ class PlayerActivity : ComponentActivity() {
     private var keyCueJumpHandler: ((Int) -> Unit)? = null
     private var keyMuteHandler: (() -> Unit)? = null
     private var keyRotateHandler: (() -> Unit)? = null
+    private var incomingIntentState by mutableStateOf<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingIntentState = intent
+    }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -175,9 +182,33 @@ class PlayerActivity : ComponentActivity() {
         var decoderMode by mutableStateOf(settingsRepository.settings.value.defaultDecoderMode)
 
         setContent {
+            var currentPlaylistUris by remember { mutableStateOf(playlistUris) }
+            var currentPlaylistTitles by remember { mutableStateOf(playlistTitles) }
             var currentIndex by remember { mutableIntStateOf(startIndex) }
             var currentUri by remember { mutableStateOf(Uri.parse(playlistUris.getOrElse(currentIndex) { initialUri.toString() })) }
             var currentTitle by remember { mutableStateOf(playlistTitles.getOrElse(currentIndex) { initialTitle }) }
+            val latestNewIntent = incomingIntentState
+            LaunchedEffect(latestNewIntent) {
+                val ni = latestNewIntent ?: return@LaunchedEffect
+                val nUri = ni.data ?: ni.getStringExtra(EXTRA_URI)?.let { Uri.parse(it) } ?: return@LaunchedEffect
+                val nTitle = ni.getStringExtra(EXTRA_TITLE)
+                    ?: nUri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+                    ?: "Video"
+                val nStartIdx = ni.getIntExtra(EXTRA_START_INDEX, 0)
+                val nPayload = PlaylistHolder.getOrFallback(
+                    intentUris = ni.getStringArrayListExtra(EXTRA_PLAYLIST_URIS),
+                    intentTitles = ni.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES),
+                    fallbackUri = nUri.toString(),
+                    fallbackTitle = nTitle,
+                    startIndex = nStartIdx
+                )
+                currentPlaylistUris = nPayload.uris
+                currentPlaylistTitles = nPayload.titles
+                currentIndex = nPayload.startIndex
+                currentUri = Uri.parse(nPayload.uris.getOrElse(nPayload.startIndex) { nUri.toString() })
+                currentTitle = nPayload.titles.getOrElse(nPayload.startIndex) { nTitle }
+                incomingIntentState = null
+            }
             val themeSettings by settingsRepository.settings.collectAsState()
             PlayXTheme(
                 themeMode = themeSettings.themeMode,
@@ -323,9 +354,13 @@ class PlayerActivity : ComponentActivity() {
                 LaunchedEffect(jamCoordinator) {
                     val coord = jamCoordinator ?: return@LaunchedEffect
                     coord.incomingStreamSwitch.collect { (newUri, newTitle) ->
-                        currentUri = newUri
-                        currentTitle = newTitle
-                        externalCues = emptyList()
+                        if (newUri != currentUri) {
+                            currentUri = newUri
+                            currentTitle = newTitle
+                            externalCues = emptyList()
+                        } else if (newTitle.isNotBlank()) {
+                            currentTitle = newTitle
+                        }
                         Toast.makeText(
                             this@PlayerActivity,
                             "Jam video changed: $newTitle",
@@ -335,20 +370,33 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 fun advancePlaylist(delta: Int, wrap: Boolean = false): Boolean {
-                    if (playlistUris.isEmpty()) return false
-                    val nextIdx = if (settings.shuffleEnabled && playlistUris.size > 1) {
-                        ((currentIndex + 1 + (System.currentTimeMillis() % (playlistUris.size - 1)).toInt()) % playlistUris.size)
+                    if (currentPlaylistUris.isEmpty()) return false
+                    if (jamSessionState.active && !jamSessionState.canChangeVideo) {
+                        Toast.makeText(this@PlayerActivity, "Host controls the Jam video", Toast.LENGTH_SHORT).show()
+                        return false
+                    }
+                    val nextIdx = if (settings.shuffleEnabled && currentPlaylistUris.size > 1) {
+                        ((currentIndex + 1 + (System.currentTimeMillis() % (currentPlaylistUris.size - 1)).toInt()) % currentPlaylistUris.size)
                     } else {
                         val candidate = currentIndex + delta
                         when {
-                            candidate in playlistUris.indices -> candidate
-                            wrap -> ((candidate % playlistUris.size) + playlistUris.size) % playlistUris.size
+                            candidate in currentPlaylistUris.indices -> candidate
+                            wrap -> ((candidate % currentPlaylistUris.size) + currentPlaylistUris.size) % currentPlaylistUris.size
                             else -> return false
                         }
                     }
+                    val nextUri = Uri.parse(currentPlaylistUris[nextIdx])
+                    val nextTitle = currentPlaylistTitles[nextIdx]
                     currentIndex = nextIdx
-                    currentUri = Uri.parse(playlistUris[nextIdx])
-                    currentTitle = playlistTitles[nextIdx]
+                    currentUri = nextUri
+                    currentTitle = nextTitle
+                    if (jamSessionState.active && jamSessionState.canChangeVideo) {
+                        if (nextUri.scheme == "http" || nextUri.scheme == "https") {
+                            jamCoordinator?.changeVirtualVideo(nextTitle, 0L)
+                        } else {
+                            jamCoordinator?.changeVideo(nextUri, nextTitle)
+                        }
+                    }
                     return true
                 }
 
@@ -360,8 +408,25 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(jamSessionState.active, jamSessionState.isHost) {
+                    if (jamSessionState.active && jamSessionState.isHost && player.currentMediaItem != null) {
+                        jamCoordinator?.syncHostFromPlayer(
+                            positionMs = player.currentPosition.coerceAtLeast(0L),
+                            playing = player.isPlaying,
+                            rate = playbackSpeed
+                        )
+                    }
+                }
+
+                var lastPreparedKey by remember { mutableStateOf<Triple<Uri, Uri?, String>?>(null) }
+
                 // Load initial or switched video + optional external audio track
                 LaunchedEffect(player, currentUri, externalAudioUri, settings.httpUserAgent) {
+                    val prepKey = Triple(currentUri, externalAudioUri, settings.httpUserAgent)
+                    if (jamSessionState.active && lastPreparedKey == prepKey && player.currentMediaItem != null) {
+                        return@LaunchedEffect
+                    }
+                    lastPreparedKey = prepKey
                     settingsRepository.setLastPlayedUri(currentUri.toString())
                     videoRotationDeg = 0
                     mirrorHorizontal = false
@@ -467,13 +532,17 @@ class PlayerActivity : ComponentActivity() {
                                 }
                                 when (settings.loopMode) {
                                     LoopMode.ONE -> {
-                                        player.seekTo(0L)
-                                        player.playWhenReady = true
+                                        if (!jamSessionState.active || jamSessionState.canControlPlayback) {
+                                            controlPlayer.seekTo(0L)
+                                            controlPlayer.play()
+                                        }
                                     }
                                     LoopMode.ALL -> {
                                         if (!advancePlaylist(1, wrap = true)) {
-                                            player.seekTo(0L)
-                                            player.playWhenReady = true
+                                            if (!jamSessionState.active || jamSessionState.canControlPlayback) {
+                                                controlPlayer.seekTo(0L)
+                                                controlPlayer.play()
+                                            }
                                         }
                                     }
                                     LoopMode.OFF -> {
@@ -521,6 +590,10 @@ class PlayerActivity : ComponentActivity() {
                             audioDsp.attachToSession(audioSessionId)
                         }
 
+                        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                            playbackSpeed = playbackParameters.speed
+                        }
+
                         override fun onCues(cueGroup: CueGroup) {
                             embeddedSubtitleText = cueGroup.cues.joinToString("\n") { it.text?.toString().orEmpty() }
                                 .takeIf { it.isNotBlank() }
@@ -551,7 +624,7 @@ class PlayerActivity : ComponentActivity() {
                         }
 
                         if (abLoop.isActive && pos >= abLoop.pointBMs!!) {
-                            player.seekTo(abLoop.pointAMs!!)
+                            controlPlayer.seekTo(abLoop.pointAMs!!)
                         }
 
                         if (tick > 0 && tick % 100 == 0 && dur > 0L && settings.resumeEnabled) {
@@ -665,7 +738,7 @@ class PlayerActivity : ComponentActivity() {
                 keyCueJumpHandler = { delta ->
                     val target = SubtitleParser.findAdjacentCueStartMs(externalCues, currentPosState.longValue, subSyncOffsetMs, delta, subSpeedFloat)
                     if (target != null) {
-                        player.seekTo(target)
+                        controlPlayer.seekTo(target)
                         currentPosState.longValue = target
                     }
                 }
@@ -681,10 +754,10 @@ class PlayerActivity : ComponentActivity() {
                     Toast.makeText(this@PlayerActivity, "Bookmarked ${formatTimeMs(pos)}", Toast.LENGTH_SHORT).show()
                 }
 
-                val nextTrackTitle = remember(currentIndex, playlistTitles, settings.loopMode) {
+                val nextTrackTitle = remember(currentIndex, currentPlaylistTitles, settings.loopMode) {
                     when {
-                        currentIndex + 1 < playlistTitles.size -> playlistTitles[currentIndex + 1]
-                        settings.loopMode == LoopMode.ALL && playlistTitles.size > 1 -> playlistTitles[0]
+                        currentIndex + 1 < currentPlaylistTitles.size -> currentPlaylistTitles[currentIndex + 1]
+                        settings.loopMode == LoopMode.ALL && currentPlaylistTitles.size > 1 -> currentPlaylistTitles[0]
                         else -> null
                     }
                 }
@@ -713,7 +786,7 @@ class PlayerActivity : ComponentActivity() {
                     backgroundPlayEnabled = backgroundPlayEnabled,
                     bookmarks = bookmarks,
                     isInPipMode = isInPip,
-                    hasNext = currentIndex < playlistUris.lastIndex || settings.loopMode == LoopMode.ALL,
+                    hasNext = currentIndex < currentPlaylistUris.lastIndex || settings.loopMode == LoopMode.ALL,
                     hasPrev = currentIndex > 0 || settings.loopMode == LoopMode.ALL,
                     nextTitle = nextTrackTitle,
                     isBuffering = isBuffering,
@@ -745,9 +818,13 @@ class PlayerActivity : ComponentActivity() {
                         currentPosState.longValue = clamped
                     },
                     onChangeSpeed = { speed ->
-                        val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
-                        playbackSpeed = clamped
-                        controlPlayer.playbackParameters = PlaybackParameters(clamped)
+                        if (jamSessionState.active && !jamSessionState.canControlPlayback) {
+                            Toast.makeText(this, "Host-only playback control", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
+                            playbackSpeed = clamped
+                            controlPlayer.playbackParameters = PlaybackParameters(clamped)
+                        }
                     },
                     onCycleDecoder = {
                         val all = DecoderMode.entries
@@ -881,7 +958,8 @@ class PlayerActivity : ComponentActivity() {
                     onSendJamChat = { text -> jamCoordinator?.sendChatMessage(text) },
                     onSendJamReaction = { sym -> jamCoordinator?.sendReaction(sym) },
                     onSaveJamFriend = { peerId -> jamCoordinator?.requestSaveFriend(peerId) },
-                    onIgnoreJamFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) }
+                    onIgnoreJamFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) },
+                    onForceJamResync = { jamCoordinator?.forceResync() }
                 )
 
                 if (showJamSheet) {
@@ -890,7 +968,13 @@ class PlayerActivity : ComponentActivity() {
                             val jamFriends by remember(jamCoordinator) {
                                 jamCoordinator?.friendRepository?.observeAllFriends() ?: flowOf(emptyList())
                             }.collectAsState(initial = emptyList())
-                            JamModalSheet(title = "Start GX Jam", subtitle = "Invite friends or create a shareable 12-char code", onDismiss = { showJamSheet = false }) {
+                            JamModalSheet(
+                                title = "Watch Together",
+                                subtitle = "Host this video for friends or join a room",
+                                badgeText = "HOST",
+                                badgeHighlighted = true,
+                                onDismiss = { showJamSheet = false }
+                            ) {
                                 JamStartFromMovieSheetContent(
                                     movieTitle = currentTitle,
                                     friends = jamFriends,
@@ -904,9 +988,6 @@ class PlayerActivity : ComponentActivity() {
                                             hostStreamEnabled = settings.jamHostStreamEnabled,
                                             makeLighterCopy = makeLighter
                                         )
-                                        if (settings.jamDefaultHostOnly) {
-                                            jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
-                                        }
                                     },
                                     onInviteFriends = { selected, makeLighter ->
                                         jamCoordinator?.startHostingWithOptionalLighterCopy(
@@ -919,11 +1000,15 @@ class PlayerActivity : ComponentActivity() {
                                             makeLighterCopy = makeLighter,
                                             friends = selected
                                         )
-                                        if (settings.jamDefaultHostOnly) {
-                                            jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
-                                        }
                                     },
-                                    onCancel = { showJamSheet = false }
+                                    onCancel = { showJamSheet = false },
+                                    movieDurationMs = durationState.longValue,
+                                    movieResolution = videoResolution,
+                                    initialDisplayName = settings.jamDisplayName,
+                                    initialRelayOnly = settings.jamRelayOnly,
+                                    onJoinRoom = { code, name, relay ->
+                                        jamCoordinator?.joinByCode(code, name, relay)
+                                    }
                                 )
                             }
                         }
@@ -954,8 +1039,22 @@ class PlayerActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        is JamUiPhase.Connecting -> {
+                            JamModalSheet(title = "Joining GX Jam", subtitle = "Verifying room & performing handshake", onDismiss = { showJamSheet = false }) {
+                                JamProgressContent("Connecting to friend's Jam room…") {
+                                    jamCoordinator?.leaveOrEndSession()
+                                    showJamSheet = false
+                                }
+                            }
+                        }
                         is JamUiPhase.HostingLobby -> {
-                            JamModalSheet(title = "GX Jam Lobby", subtitle = "Share code with up to 7 friends", onDismiss = { showJamSheet = false }) {
+                            JamModalSheet(
+                                title = "GX Jam Lobby",
+                                subtitle = "Share code with up to 7 friends",
+                                badgeText = "HOST",
+                                badgeHighlighted = true,
+                                onDismiss = { showJamSheet = false }
+                            ) {
                                 JamHostLobbySheetContent(
                                     phase = jp,
                                     sessionState = jamSessionState,
@@ -966,9 +1065,6 @@ class PlayerActivity : ComponentActivity() {
                                     onEndJam = {
                                         jamCoordinator?.leaveOrEndSession()
                                         showJamSheet = false
-                                    },
-                                    onDismissCopyrightNotice = {
-                                        jamCoordinator?.dismissHostCopyrightNotice()
                                     },
                                     onChangeVideo = {
                                         jamChangeVideoPicker.launch(arrayOf("video/*"))
@@ -1004,7 +1100,13 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                         else -> {
-                            JamModalSheet(title = "GX Jam Session", subtitle = "End-to-end encrypted playback", onDismiss = { showJamSheet = false }) {
+                            JamModalSheet(
+                                title = "GX Jam Session",
+                                subtitle = "End-to-end encrypted playback",
+                                badgeText = if (jamSessionState.isHost) "HOST" else "SYNCED",
+                                badgeHighlighted = jamSessionState.isHost,
+                                onDismiss = { showJamSheet = false }
+                            ) {
                                 JamSecurityDetailsContent(
                                     state = jamSessionState,
                                     onToggleControlMode = { mode -> jamCoordinator?.setControlMode(mode) },
@@ -1024,7 +1126,27 @@ class PlayerActivity : ComponentActivity() {
                                     onChangeVideo = {
                                         showJamSheet = false
                                         jamChangeVideoPicker.launch(arrayOf("video/*"))
-                                    }
+                                    },
+                                    onForceResync = { jamCoordinator?.forceResync() },
+                                    onTogglePauseOnBuffer = { enabled -> jamCoordinator?.setPauseOnBuffer(enabled) },
+                                    onTogglePlayPause = {
+                                        if (controlPlayer.isPlaying) controlPlayer.pause() else controlPlayer.play()
+                                    },
+                                    onSeekBy = { delta ->
+                                        val clamped = (controlPlayer.currentPosition + delta).coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
+                                        controlPlayer.seekTo(clamped)
+                                        currentPosState.longValue = clamped
+                                    },
+                                    onChangeSpeed = { speed ->
+                                        val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
+                                        playbackSpeed = clamped
+                                        controlPlayer.playbackParameters = PlaybackParameters(clamped)
+                                    },
+                                    onShareSubtitles = {
+                                        showJamSheet = false
+                                        subPicker.launch(arrayOf("*/*"))
+                                    },
+                                    onKickPeer = { peerId -> jamCoordinator?.kickPeer(peerId) }
                                 )
                             }
                         }
@@ -1069,9 +1191,13 @@ class PlayerActivity : ComponentActivity() {
                         settingsRepository.updateSettings { it.copy(themeMode = next) }
                     },
                     onChangeSpeed = { speed ->
-                        val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
-                        playbackSpeed = clamped
-                        controlPlayer.playbackParameters = PlaybackParameters(clamped)
+                        if (jamSessionState.active && !jamSessionState.canControlPlayback) {
+                            Toast.makeText(this, "Host-only playback control", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
+                            playbackSpeed = clamped
+                            controlPlayer.playbackParameters = PlaybackParameters(clamped)
+                        }
                     },
                     onSelectAspect = { mode -> aspectMode = mode },
                     onChangeZoom = { next -> zoomScale = GestureEngine.clampZoom(next) },
@@ -1174,7 +1300,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                     },
                     onSeekToMs = { targetMs ->
-                        player.seekTo(targetMs)
+                        controlPlayer.seekTo(targetMs)
                         currentPosState.longValue = targetMs
                     },
                     onSubtitleSpeedChange = { subSpeedFloat = it },
@@ -1183,19 +1309,32 @@ class PlayerActivity : ComponentActivity() {
                     onSyncOffsetChange = { subSyncOffsetMs = it },
                     title = currentTitle,
                     videoResolution = videoResolution,
-                    playlistTitles = playlistTitles,
+                    playlistTitles = currentPlaylistTitles,
                     currentIndex = currentIndex,
                     bookmarks = bookmarks,
                     onSelectPlaylistIndex = { idx ->
-                        if (idx in playlistUris.indices) {
-                            currentIndex = idx
-                            currentUri = Uri.parse(playlistUris[idx])
-                            currentTitle = playlistTitles[idx]
+                        if (idx in currentPlaylistUris.indices) {
+                            if (jamSessionState.active && !jamSessionState.canChangeVideo) {
+                                Toast.makeText(this@PlayerActivity, "Host controls the Jam video", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val nextUri = Uri.parse(currentPlaylistUris[idx])
+                                val nextTitle = currentPlaylistTitles[idx]
+                                currentIndex = idx
+                                currentUri = nextUri
+                                currentTitle = nextTitle
+                                if (jamSessionState.active && jamSessionState.canChangeVideo) {
+                                    if (nextUri.scheme == "http" || nextUri.scheme == "https") {
+                                        jamCoordinator?.changeVirtualVideo(nextTitle, 0L)
+                                    } else {
+                                        jamCoordinator?.changeVideo(nextUri, nextTitle)
+                                    }
+                                }
+                            }
                         }
                     },
                     onAddBookmark = ::addBookmarkAtCurrent,
                     onSeekToBookmark = { bm ->
-                        player.seekTo(bm.positionMs)
+                        controlPlayer.seekTo(bm.positionMs)
                         currentPosState.longValue = bm.positionMs
                     },
                     onDeleteBookmark = { bm ->

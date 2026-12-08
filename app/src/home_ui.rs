@@ -97,7 +97,11 @@ impl PlayerApp {
                     if rail_nav_row(ui, Icon::Star, "Favorites", &k::fmt_count(fav_n), self.s.home_view == HomeViewTab::Favorites, true).clicked() {
                         self.switch_home_view(HomeViewTab::Favorites);
                     }
-                    let jam_badge = if self.jam.snap.active { "LIVE" } else { "" };
+                    let jam_badge = if self.jam.snap.active {
+                        if self.jam.snap.is_host { "HOST" } else { "SYNC" }
+                    } else {
+                        ""
+                    };
                     if DesktopJamController::is_configured()
                         && rail_nav_row(
                             ui,
