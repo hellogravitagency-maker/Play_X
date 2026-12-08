@@ -85,4 +85,26 @@ object FriendInviteValidator {
         val scopedKey = "$cleanAuthEd|$cleanNonce"
         return nonceStore.recordIfUnused(scopedKey, nowMs)
     }
+
+    /**
+     * Full validation seam including cryptographic Ed25519 signature verification
+     * prior to checking sender identity, freshness, and nonce uniqueness.
+     */
+    fun validateSigned(
+        payload: SealedFriendInvitePayload,
+        authenticatedInviterEdHex: String,
+        nonceStore: NonceStore,
+        rawSignedBytes: ByteArray,
+        signatureBytes: ByteArray,
+        verifySignature: (edPubHex: String, message: ByteArray, signature: ByteArray) -> Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val cleanAuthEd = authenticatedInviterEdHex.trim().lowercase()
+        if (cleanAuthEd.isBlank()) return false
+        val sigOk = runCatching {
+            verifySignature(cleanAuthEd, rawSignedBytes, signatureBytes)
+        }.getOrDefault(false)
+        if (!sigOk) return false
+        return validate(payload, cleanAuthEd, nonceStore, nowMs)
+    }
 }

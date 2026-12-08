@@ -147,6 +147,78 @@ class AppUpdateManagerTest {
     }
 
     @Test
+    fun `ota parser picks slim per-ABI APK when available and falls back to universal`() {
+        val abiManifest = """
+            {
+              "versionCode": 10,
+              "versionName": "1.0.9",
+              "releaseTitle": "GX Player v1.0.9",
+              "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player.apk",
+              "apkSize": 28000000,
+              "sha256": "uni123",
+              "apkAbis": {
+                "arm64-v8a": {
+                  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player-arm64-v8a.apk",
+                  "apkSize": 13500000,
+                  "sha256": "arm64sha"
+                },
+                "armeabi-v7a": {
+                  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player-armeabi-v7a.apk",
+                  "apkSize": 11200000,
+                  "sha256": "armv7sha"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val arm64 = AppUpdateManager.parseVersionJson(
+            abiManifest,
+            currentVersion = "1.0.8",
+            currentCode = 9L,
+            supportedAbis = listOf("arm64-v8a", "armeabi-v7a")
+        ).update!!
+        assertTrue(arm64.downloadUrl.endsWith("/GX-Player-arm64-v8a.apk"))
+        assertEquals(13_500_000L, arm64.apkSize)
+        assertEquals("arm64sha", arm64.sha256)
+
+        val x86Fallback = AppUpdateManager.parseVersionJson(
+            abiManifest,
+            currentVersion = "1.0.8",
+            currentCode = 9L,
+            supportedAbis = listOf("x86_64")
+        ).update!!
+        assertTrue(x86Fallback.downloadUrl.endsWith("/GX-Player.apk"))
+        assertEquals(28_000_000L, x86Fallback.apkSize)
+
+        val ghRelease = """
+            {
+              "tag_name": "v1.0.9",
+              "name": "GX Player v1.0.9 (Build 10)",
+              "assets": [
+                {
+                  "name": "GX-Player.apk",
+                  "size": 28000000,
+                  "browser_download_url": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player.apk"
+                },
+                {
+                  "name": "GX-Player-arm64-v8a.apk",
+                  "size": 13500000,
+                  "browser_download_url": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player-arm64-v8a.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedGh = AppUpdateManager.parseGitHubReleaseJson(
+            ghRelease,
+            cleanCurrent = "1.0.8",
+            currentCode = 9L,
+            supportedAbis = listOf("arm64-v8a", "armeabi-v7a")
+        )!!
+        assertTrue(parsedGh.downloadUrl.endsWith("/GX-Player-arm64-v8a.apk"))
+        assertEquals(13_500_000L, parsedGh.apkSize)
+    }
+
+    @Test
     fun `formatByteCount and describeCheckError return clean user strings`() {
         assertEquals("", AppUpdateManager.formatByteCount(0L))
         assertEquals("91.5 MB", AppUpdateManager.formatByteCount(95_942_136L))
@@ -173,5 +245,95 @@ class AppUpdateManagerTest {
         } finally {
             tmp.delete()
         }
+    }
+
+    @Test
+    fun `apk metadata and integrity checks reject downgrade, wrong cert, hash mismatch, and untrusted hosts`() {
+        val trustedCert = byteArrayOf(0x30, 0x82.toByte(), 0x01, 0x0A)
+        val rogueCert = byteArrayOf(0x30, 0x82.toByte(), 0x02, 0x0B)
+
+        // Downgrade below installed versionCode is rejected
+        assertEquals(
+            com.playx.player.update.ApkVerificationResult.DOWNGRADE_REJECTED,
+            AppUpdateManager.verifyArchiveMetadata(
+                archivePackageName = "com.playx.player",
+                expectedPackageName = "com.playx.player",
+                archiveVersionCode = 8L,
+                installedVersionCode = 9L,
+                expectedVersionCode = 10L,
+                archiveCerts = listOf(trustedCert),
+                installedCerts = listOf(trustedCert)
+            )
+        )
+
+        // Downgrade below advertised manifest versionCode is rejected
+        assertEquals(
+            com.playx.player.update.ApkVerificationResult.DOWNGRADE_REJECTED,
+            AppUpdateManager.verifyArchiveMetadata(
+                archivePackageName = "com.playx.player",
+                expectedPackageName = "com.playx.player",
+                archiveVersionCode = 10L,
+                installedVersionCode = 9L,
+                expectedVersionCode = 11L,
+                archiveCerts = listOf(trustedCert),
+                installedCerts = listOf(trustedCert)
+            )
+        )
+
+        // Wrong signing certificate (or empty signer set) is rejected
+        assertEquals(
+            com.playx.player.update.ApkVerificationResult.SIGNATURE_MISMATCH,
+            AppUpdateManager.verifyArchiveMetadata(
+                archivePackageName = "com.playx.player",
+                expectedPackageName = "com.playx.player",
+                archiveVersionCode = 10L,
+                installedVersionCode = 9L,
+                expectedVersionCode = 10L,
+                archiveCerts = listOf(rogueCert),
+                installedCerts = listOf(trustedCert)
+            )
+        )
+        assertEquals(
+            com.playx.player.update.ApkVerificationResult.SIGNATURE_MISMATCH,
+            AppUpdateManager.verifyArchiveMetadata(
+                archivePackageName = "com.playx.player",
+                expectedPackageName = "com.playx.player",
+                archiveVersionCode = 10L,
+                installedVersionCode = 9L,
+                expectedVersionCode = 10L,
+                archiveCerts = emptyList(),
+                installedCerts = listOf(trustedCert)
+            )
+        )
+
+        // Valid upgrade + matching signing cert passes
+        assertEquals(
+            com.playx.player.update.ApkVerificationResult.VALID,
+            AppUpdateManager.verifyArchiveMetadata(
+                archivePackageName = "com.playx.player",
+                expectedPackageName = "com.playx.player",
+                archiveVersionCode = 10L,
+                installedVersionCode = 9L,
+                expectedVersionCode = 10L,
+                archiveCerts = listOf(trustedCert),
+                installedCerts = listOf(trustedCert)
+            )
+        )
+
+        // Hash mismatch on downloaded binary is rejected
+        val apkFile = File.createTempFile("playx_ota_sha", ".apk")
+        try {
+            apkFile.writeText("tampered-apk-payload")
+            val actualSha = NetworkSecurity.sha256Hex(apkFile)
+            assertEquals(true, AppUpdateManager.verifyDownloadedFileSha256(apkFile, actualSha))
+            assertEquals(false, AppUpdateManager.verifyDownloadedFileSha256(apkFile, "0".repeat(64)))
+        } finally {
+            apkFile.delete()
+        }
+
+        // Non-allowlisted host and prefix spoofing are rejected
+        assertEquals(false, NetworkSecurity.isTrustedUpdateUrl("https://evil.example.com/GX-Player.apk"))
+        assertEquals(false, NetworkSecurity.isTrustedUpdateUrl("https://github.com.evil.com/release/app.apk"))
+        assertEquals(false, AppUpdateManager.isOwnReleaseAsset("https://github.com/other/repo/releases/download/v1.0.9/GX-Player.apk"))
     }
 }

@@ -50,7 +50,7 @@ sealed class UpdateDownloadResult {
     data class Failure(val message: String, val allowBrowserFallback: Boolean = true) : UpdateDownloadResult()
 }
 
-private enum class ApkVerificationResult {
+internal enum class ApkVerificationResult {
     VALID,
     INVALID_ARCHIVE,
     PACKAGE_MISMATCH,
@@ -379,10 +379,14 @@ object AppUpdateManager {
         }
     }
 
+    internal fun defaultSupportedAbis(): List<String> =
+        runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
+
     internal fun parseVersionJson(
         response: String,
         currentVersion: String,
-        currentCode: Long = -1L
+        currentCode: Long = -1L,
+        supportedAbis: List<String> = defaultSupportedAbis()
     ): JsonCheckOutcome {
         val json = jsonParser.parseToJsonElement(response).jsonObject
 
@@ -390,11 +394,26 @@ object AppUpdateManager {
         val remoteCode = json.safeLong("versionCode", 0L)
         val title = json.safeString("releaseTitle", "GX Player v$remoteVersion Update")
         val notes = json.safeString("releaseNotes", "Bug fixes and performance improvements.")
-        val downloadUrl = json.safeString("downloadUrl")
-        val size = json.safeLong("apkSize", 0L)
+        var downloadUrl = json.safeString("downloadUrl")
+        var size = json.safeLong("apkSize", 0L)
         val mandatory = json.safeBoolean("mandatory", false)
-        val sha256 = json.safeString("sha256").lowercase(Locale.US)
+        var sha256 = json.safeString("sha256").lowercase(Locale.US)
         val publishedAt = json.safeString("publishedAt")
+
+        val abiMap = runCatching { json["apkAbis"]?.jsonObject }.getOrNull()
+        if (abiMap != null && supportedAbis.isNotEmpty()) {
+            for (abi in supportedAbis) {
+                val entry = runCatching { abiMap[abi]?.jsonObject }.getOrNull() ?: continue
+                val abiUrl = entry.safeString("downloadUrl")
+                if (isOwnReleaseAsset(abiUrl)) {
+                    downloadUrl = abiUrl
+                    size = entry.safeLong("apkSize", size)
+                    val abiSha = entry.safeString("sha256").lowercase(Locale.US)
+                    if (abiSha.isNotBlank()) sha256 = abiSha
+                    break
+                }
+            }
+        }
 
         val isCodeNewer = currentCode > 0L && remoteCode > currentCode
         val isNameNewer = isNewerVersion(remoteVersion, currentVersion)
@@ -421,7 +440,8 @@ object AppUpdateManager {
     internal fun parseGitHubReleaseJson(
         responseBody: String,
         cleanCurrent: String,
-        currentCode: Long = -1L
+        currentCode: Long = -1L,
+        supportedAbis: List<String> = defaultSupportedAbis()
     ): UpdateInfo? {
         val json = jsonParser.parseToJsonElement(responseBody).jsonObject
         val rawTagName = json.safeString("tag_name")
@@ -430,8 +450,7 @@ object AppUpdateManager {
         val publishedAt = json.safeString("published_at")
         val remoteVersion = rawTagName.removePrefix("v").removePrefix("V").trim()
 
-        var apkDownloadUrl = ""
-        var apkSize = 0L
+        val validApks = ArrayList<Triple<String, String, Long>>()
         val assets = runCatching { json["assets"]?.jsonArray }.getOrNull()
         if (assets != null) {
             for (element in assets) {
@@ -441,17 +460,26 @@ object AppUpdateManager {
                 val candidateUrl = asset.safeString("browser_download_url")
                 if (!isOwnReleaseAsset(candidateUrl)) continue
                 val candidateSize = asset.safeLong("size", 0L)
-                if (name.equals("GX-Player.apk", ignoreCase = true)) {
-                    apkDownloadUrl = candidateUrl
-                    apkSize = candidateSize
-                    break
-                }
-                if (apkDownloadUrl.isEmpty()) {
-                    apkDownloadUrl = candidateUrl
-                    apkSize = candidateSize
-                }
+                validApks.add(Triple(name, candidateUrl, candidateSize))
             }
         }
+
+        var selectedApk: Triple<String, String, Long>? = null
+        for (abi in supportedAbis) {
+            selectedApk = validApks.firstOrNull { (name, _, _) ->
+                name.equals("GX-Player-$abi.apk", ignoreCase = true) ||
+                    name.contains("-$abi-", ignoreCase = true)
+            }
+            if (selectedApk != null) break
+        }
+        if (selectedApk == null) {
+            selectedApk = validApks.firstOrNull { (name, _, _) ->
+                name.equals("GX-Player.apk", ignoreCase = true)
+            } ?: validApks.firstOrNull()
+        }
+
+        val apkDownloadUrl = selectedApk?.second.orEmpty()
+        val apkSize = selectedApk?.third ?: 0L
 
         if (!isNewerVersion(remoteVersion, cleanCurrent) || !isOwnReleaseAsset(apkDownloadUrl)) {
             return null
@@ -521,11 +549,12 @@ object AppUpdateManager {
         // Reuse an already-downloaded verified installer if it unmistakably matches this update.
         if (destinationFile.exists() && destinationFile.length() > MIN_VALID_APK_BYTES) {
             val cachedSize = destinationFile.length()
-            val shaMatches = normalizedExpectedSha.isNotEmpty() &&
-                NetworkSecurity.sha256Hex(destinationFile).equals(normalizedExpectedSha, ignoreCase = true)
+            val shaMatches = normalizedExpectedSha.isEmpty() ||
+                verifyDownloadedFileSha256(destinationFile, normalizedExpectedSha)
             val versionMatches = expectedVersionCode > 0L &&
                 getArchiveVersionCode(appContext, destinationFile) == expectedVersionCode
-            if ((shaMatches || (normalizedExpectedSha.isEmpty() && versionMatches)) &&
+            if (((normalizedExpectedSha.isNotEmpty() && shaMatches) ||
+                    (normalizedExpectedSha.isEmpty() && versionMatches)) &&
                 verifyApkArchiveDetailed(appContext, destinationFile, expectedVersionCode) == ApkVerificationResult.VALID
             ) {
                 val total = if (expectedSizeBytes > 0L) expectedSizeBytes else cachedSize
@@ -637,7 +666,7 @@ object AppUpdateManager {
             }
 
             if (normalizedExpectedSha.isNotEmpty() &&
-                !NetworkSecurity.sha256Hex(stagingFile).equals(normalizedExpectedSha, ignoreCase = true)
+                !verifyDownloadedFileSha256(stagingFile, normalizedExpectedSha)
             ) {
                 stagingFile.delete()
                 Log.e(TAG, "Downloaded APK rejected due to SHA-256 mismatch")
@@ -703,6 +732,40 @@ object AppUpdateManager {
      * Verifies the downloaded file is a signed APK matching this app's package name, version order, and certificate.
      */
     @Suppress("DEPRECATION")
+    internal fun verifyDownloadedFileSha256(file: File, expectedSha256: String): Boolean {
+        val cleanExpected = expectedSha256.trim().lowercase(Locale.US)
+        if (cleanExpected.length != 64 || !file.isFile) return false
+        return NetworkSecurity.sha256Hex(file).equals(cleanExpected, ignoreCase = true)
+    }
+
+    internal fun verifyArchiveMetadata(
+        archivePackageName: String?,
+        expectedPackageName: String,
+        archiveVersionCode: Long,
+        installedVersionCode: Long,
+        expectedVersionCode: Long,
+        archiveCerts: List<ByteArray>,
+        installedCerts: List<ByteArray>
+    ): ApkVerificationResult {
+        if (archivePackageName != expectedPackageName) {
+            return ApkVerificationResult.PACKAGE_MISMATCH
+        }
+        val minAcceptedCode = if (expectedVersionCode > installedVersionCode) {
+            expectedVersionCode
+        } else {
+            installedVersionCode
+        }
+        if (archiveVersionCode < installedVersionCode ||
+            (expectedVersionCode > 0L && archiveVersionCode < minAcceptedCode)
+        ) {
+            return ApkVerificationResult.DOWNGRADE_REJECTED
+        }
+        val matched = archiveCerts.isNotEmpty() && archiveCerts.any { candidate ->
+            installedCerts.any { trusted -> candidate.contentEquals(trusted) }
+        }
+        return if (matched) ApkVerificationResult.VALID else ApkVerificationResult.SIGNATURE_MISMATCH
+    }
+
     private fun verifyApkArchiveDetailed(
         context: Context,
         apkFile: File,
@@ -717,32 +780,31 @@ object AppUpdateManager {
             }
             val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
                 ?: return ApkVerificationResult.INVALID_ARCHIVE
-            if (archiveInfo.packageName != context.packageName) {
-                return ApkVerificationResult.PACKAGE_MISMATCH
-            }
 
             val installed = pm.getPackageInfo(context.packageName, flags)
             val installedCode = PackageInfoCompat.getLongVersionCode(installed)
             val archiveCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
-            val minAcceptedCode = if (expectedVersionCode > installedCode) expectedVersionCode else installedCode
-            if (archiveCode < installedCode || (expectedVersionCode > 0L && archiveCode < minAcceptedCode)) {
-                return ApkVerificationResult.DOWNGRADE_REJECTED
-            }
 
             val (archiveCerts, installedCerts) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val a = archiveInfo.signingInfo ?: return ApkVerificationResult.SIGNATURE_MISMATCH
                 val i = installed.signingInfo ?: return ApkVerificationResult.SIGNATURE_MISMATCH
                 val history = i.signingCertificateHistory?.toList() ?: emptyList()
                 val current = i.apkContentsSigners?.toList() ?: emptyList()
-                (a.apkContentsSigners?.toList() ?: emptyList()) to (history + current)
+                (a.apkContentsSigners?.toList() ?: emptyList()).map { it.toByteArray() } to
+                    (history + current).map { it.toByteArray() }
             } else {
-                (archiveInfo.signatures?.toList() ?: emptyList()) to (installed.signatures?.toList() ?: emptyList())
+                (archiveInfo.signatures?.toList() ?: emptyList()).map { it.toByteArray() } to
+                    (installed.signatures?.toList() ?: emptyList()).map { it.toByteArray() }
             }
-            if (archiveCerts.isNotEmpty() && archiveCerts.any { it in installedCerts }) {
-                ApkVerificationResult.VALID
-            } else {
-                ApkVerificationResult.SIGNATURE_MISMATCH
-            }
+            verifyArchiveMetadata(
+                archivePackageName = archiveInfo.packageName,
+                expectedPackageName = context.packageName,
+                archiveVersionCode = archiveCode,
+                installedVersionCode = installedCode,
+                expectedVersionCode = expectedVersionCode,
+                archiveCerts = archiveCerts,
+                installedCerts = installedCerts
+            )
         } catch (e: Exception) {
             Log.e(TAG, "APK verification error: ${e.message}")
             ApkVerificationResult.INVALID_ARCHIVE
