@@ -10,7 +10,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,14 +50,11 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -98,10 +94,9 @@ import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitPillButton
 import com.playx.player.ui.components.GravitProfileAvatar
+import com.playx.player.ui.components.GravitTextField
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.gravitSheetCardFill
-import com.playx.player.ui.theme.GravitBorder
-import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitCodeStyle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
@@ -113,6 +108,7 @@ import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
 import com.playx.player.ui.theme.GravitTitanium
+import com.playx.player.ui.theme.GravitTrackNeutral
 import com.playx.player.ui.theme.GravitVoid
 
 fun extractJamCodeFromDeepLinkOrText(raw: String): String {
@@ -134,18 +130,13 @@ fun JamRolePill(
         modifier = modifier
             .clip(CircleShape)
             .background(if (prominent) GravitPillFill else GravitTitanium)
-            .border(
-                width = 0.8.dp,
-                color = if (prominent) GravitPillFill else GravitBorder,
-                shape = CircleShape
-            )
             .padding(horizontal = 9.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             style = GravitMonoStyle,
-            fontSize = 10.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = if (prominent) GravitPillText else GravitTextPrimary
         )
@@ -228,7 +219,6 @@ fun JamHostLobbySheetContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 10.dp)
-                    .border(1.1.dp, GravitTextPrimary.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -241,7 +231,7 @@ fun JamHostLobbySheetContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             JamRolePill(text = "HOST", prominent = true)
-                            Text("NOW SHARING", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                            Text("Now Sharing", style = GravitMonoStyle, fontSize = 11.sp, color = GravitTextMuted)
                         }
                         Text(
                             sessionState.videoTitle,
@@ -417,7 +407,7 @@ fun JamHostLobbySheetContent(
                         )
                     }
                     if (idx < sessionState.participants.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(2.dp))
                     }
                 }
             }
@@ -476,17 +466,11 @@ fun JamJoinSheetContent(
 
         Text("Your name", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = GravitTextSecondary)
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
+        GravitTextField(
             value = displayName,
             onValueChange = { displayName = it.take(24) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = GravitTextPrimary,
-                unfocusedBorderColor = GravitBorder,
-                focusedTextColor = GravitTextPrimary,
-                unfocusedTextColor = GravitTextPrimary
-            ),
+            placeholder = "Display name",
+            fillColor = gravitSheetCardFill(),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(14.dp))
@@ -539,7 +523,6 @@ fun JamJoinSheetContent(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(GravitTitanium)
-                .border(0.6.dp, GravitBorderSubtle, RoundedCornerShape(14.dp))
                 .clickable { relayOnly = !relayOnly }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -632,7 +615,6 @@ fun JamJoiningPreviewContent(
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(12.dp))
-                            .border(0.6.dp, GravitBorderSubtle, RoundedCornerShape(12.dp))
                     )
                 }
                 Text(
@@ -680,6 +662,12 @@ fun JamJoiningPreviewContent(
                                 onCheckedChange = { streamInstead = it }
                             )
                         }
+                    } else if (!preview.streamBlockedReason.isNullOrBlank()) {
+                        Text(
+                            preview.streamBlockedReason,
+                            fontSize = 12.5.sp,
+                            color = GravitTextSecondary
+                        )
                     }
                 }
             }
@@ -700,7 +688,8 @@ fun JamJoiningPreviewContent(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.WarningAmber, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(18.dp))
                             Text(
-                                "Peer streaming unavailable on this network. Choose your own copy if you have this movie.",
+                                preview.streamBlockedReason
+                                    ?: "Peer streaming unavailable on this network. Choose your own copy if you have this movie.",
                                 fontSize = 13.sp,
                                 color = GravitTextPrimary
                             )
@@ -790,6 +779,7 @@ fun JamGuestVideoPickerContent(
     onPickSystemFile: () -> Unit,
     remoteStreamMeta: com.playx.player.jam.domain.StreamMetaPayload? = null,
     onStartHostStream: (() -> Unit)? = null,
+    streamBlockedReason: String? = null,
     showLighterCopyOption: Boolean = false,
     onPickVideoWithOptions: ((VideoItem, Boolean) -> Unit)? = null,
     onCancel: () -> Unit
@@ -818,7 +808,18 @@ fun JamGuestVideoPickerContent(
                 }
             }
         }
-        if (onStartHostStream != null && remoteStreamMeta != null) {
+        if (!streamBlockedReason.isNullOrBlank()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.WarningAmber, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(18.dp))
+                    Text(streamBlockedReason, fontSize = 13.sp, color = GravitTextPrimary)
+                }
+            }
+        } else if (onStartHostStream != null && remoteStreamMeta != null) {
             val mb = String.format(java.util.Locale.US, "%.1f MB", remoteStreamMeta.fileSizeBytes / (1024f * 1024f))
             GravitPillButton(
                 text = "Watch Host Stream ($mb)",
@@ -962,15 +963,7 @@ fun JamSecurityDetailsContent(
         // Live Room Playback & Quick Controls Card (highlighted surface when Host)
         GravitBentoCard(
             fillColor = if (state.isHost) GravitElevated else gravitSheetCardFill(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (state.isHost) {
-                        Modifier.border(1.1.dp, GravitTextPrimary.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                    } else {
-                        Modifier
-                    }
-                )
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -984,7 +977,7 @@ fun JamSecurityDetailsContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             JamRolePill(text = if (state.isHost) "HOST" else "SYNCED", prominent = state.isHost)
-                            Text("NOW PLAYING", style = GravitMonoStyle, fontSize = 10.sp, color = GravitTextMuted)
+                            Text("Now Playing", style = GravitMonoStyle, fontSize = 11.sp, color = GravitTextMuted)
                         }
                         Text(
                             state.videoTitle.ifBlank { "Current Jam Video" },
@@ -1024,7 +1017,7 @@ fun JamSecurityDetailsContent(
                     LinearProgressIndicator(
                         progress = { frac },
                         color = GravitTextPrimary,
-                        trackColor = GravitBorderSubtle,
+                        trackColor = GravitTrackNeutral,
                         strokeCap = StrokeCap.Round,
                         modifier = Modifier.fillMaxWidth().height(4.dp)
                     )
@@ -1068,14 +1061,16 @@ fun JamSecurityDetailsContent(
         GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Verified connection", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
-                val connLabel = when (state.connectionKind) {
-                    JamConnectionKind.DIRECT -> "Direct Peer-to-Peer (XChaCha20-Poly1305 + DTLS)"
-                    JamConnectionKind.TURN -> if (state.relayOnly) {
-                        "Hide My IP · TURN Relay Only (XChaCha20-Poly1305)"
-                    } else {
-                        "TURN Relay (E2EE XChaCha20-Poly1305)"
+                val connLabel = state.connectionLabel.ifBlank {
+                    when (state.connectionKind) {
+                        JamConnectionKind.DIRECT -> "Direct Peer-to-Peer (XChaCha20-Poly1305)"
+                        JamConnectionKind.TURN -> if (state.relayOnly) {
+                            "Hide My IP · TURN Relay Only (XChaCha20-Poly1305)"
+                        } else {
+                            "TURN Relay (E2EE XChaCha20-Poly1305)"
+                        }
+                        JamConnectionKind.RELAY -> "Server Relay Fallback (E2EE XChaCha20-Poly1305)"
                     }
-                    JamConnectionKind.RELAY -> "Server Relay Fallback (E2EE XChaCha20-Poly1305)"
                 }
                 Text(connLabel, fontSize = 13.5.sp, color = GravitTextPrimary, fontWeight = FontWeight.Medium)
                 if (state.safetyWords.isNotEmpty()) {
@@ -1304,11 +1299,21 @@ fun JamSecurityDetailsContent(
                                 }
                             }
                             if (state.isHost && !p.isHost) {
-                                GravitPillButton(
-                                    text = "×",
-                                    primary = false,
-                                    onClick = { onKickPeer(p.id) }
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(GravitElevated)
+                                        .clickable { onKickPeer(p.id) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove participant",
+                                        tint = GravitTextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1418,9 +1423,7 @@ fun JamStartFromMovieSheetContent(
         // Highlighted Host Hero Card
         GravitBentoCard(
             fillColor = GravitElevated,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.2.dp, GravitTextPrimary.copy(alpha = 0.48f), RoundedCornerShape(20.dp))
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -1454,7 +1457,6 @@ fun JamStartFromMovieSheetContent(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (makeLighterCopy) GravitPillFill else GravitTitanium)
-                            .border(0.7.dp, if (makeLighterCopy) GravitPillFill else GravitBorderSubtle, CircleShape)
                             .clickable { makeLighterCopy = !makeLighterCopy }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -1498,11 +1500,6 @@ fun JamStartFromMovieSheetContent(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (selected) GravitPillFill else GravitTitanium)
-                                    .border(
-                                        0.6.dp,
-                                        if (selected) GravitPillFill else GravitBorderSubtle,
-                                        RoundedCornerShape(12.dp)
-                                    )
                                     .clickable {
                                         selectedIds = if (selected) {
                                             selectedIds - f.friendId
@@ -1562,18 +1559,11 @@ fun JamStartFromMovieSheetContent(
                     }
                     if (showJoinBox) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
+                            GravitTextField(
                                 value = joinCode,
                                 onValueChange = { joinCode = extractJamCodeFromDeepLinkOrText(it) },
-                                placeholder = { Text("4821K7P2QM9X", fontSize = 13.sp, color = GravitTextMuted) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = GravitTextPrimary,
-                                    unfocusedBorderColor = GravitBorder,
-                                    focusedTextColor = GravitTextPrimary,
-                                    unfocusedTextColor = GravitTextPrimary
-                                ),
+                                placeholder = "4821K7P2QM9X",
+                                fillColor = GravitTitanium,
                                 modifier = Modifier.weight(1f)
                             )
                             GravitPillButton(
@@ -1653,7 +1643,7 @@ fun JamEndOfJamSummaryContent(
                         }
                     }
                     if (idx < summary.participants.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(2.dp))
                     }
                 }
             }
@@ -1692,7 +1682,7 @@ fun JamTranscodingProgressContent(
                     progress = { (progressPercent / 100f).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(6.dp),
                     color = GravitTextPrimary,
-                    trackColor = GravitBorderSubtle,
+                    trackColor = GravitTrackNeutral,
                     strokeCap = StrokeCap.Round
                 )
             }

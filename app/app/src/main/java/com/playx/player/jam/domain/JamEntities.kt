@@ -53,6 +53,7 @@ interface JamClock {
 }
 
 interface JamPlaybackPort {
+    val hasAttachedPlayer: Boolean get() = true
     val isPlaying: Boolean
     val currentPositionMs: Long
     val durationMs: Long
@@ -105,6 +106,7 @@ data class JamSessionState(
     val fullCode: String = "",
     val safetyWords: List<String> = emptyList(),
     val connectionKind: JamConnectionKind = JamConnectionKind.DIRECT,
+    val connectionLabel: String = "",
     val relayOnly: Boolean = false,
     val controlMode: JamControlMode = JamControlMode.EVERYONE,
     val participants: List<JamParticipant> = emptyList(),
@@ -125,6 +127,7 @@ data class JamSessionState(
     val modeBStreamActive: Boolean = false,
     val hostDisplayName: String = "Host",
     val bandwidthWarning: String? = null,
+    val streamBlockedReason: String? = null,
     val readinessLabel: String? = null,
     val inviteStatusNotice: String? = null,
     val canControlPlayback: Boolean = true,

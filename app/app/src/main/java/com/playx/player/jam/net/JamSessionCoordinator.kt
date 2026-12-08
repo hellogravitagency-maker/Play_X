@@ -100,6 +100,7 @@ sealed class JamUiPhase {
         val matchedLocalUri: Uri? = null,
         val matchedLocalTitle: String? = null,
         val streamSupported: Boolean = false,
+        val streamBlockedReason: String? = null,
         val streamLimitReached: Boolean = false,
         val isOnWifi: Boolean = false,
         val autoStreamOnWifi: Boolean = false
@@ -144,6 +145,19 @@ class JamSessionCoordinator(
         const val MAX_STREAM_GUESTS = 4
         const val WARM_UP_READ_AHEAD_BYTES = 2L * 1024L * 1024L
         const val MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
+        const val AEAD_RELAY_STREAM_BLOCKED_MESSAGE =
+            "Your connection to the host is relayed, so streaming isn't available. Play your own copy instead."
+
+        internal fun isDirectTransportAllowed(relayOnly: Boolean): Boolean = !relayOnly
+
+        internal fun canRelayFrameOverAeadRelay(type: JamFrameType): Boolean =
+            type != JamFrameType.STREAM_REQ && type != JamFrameType.STREAM_DATA
+
+        internal fun isAeadRelayOnlyPath(
+            peerRelayed: Boolean,
+            directConnected: Boolean,
+            webrtcMediaOpen: Boolean
+        ): Boolean = peerRelayed && !directConnected && !webrtcMediaOpen
     }
 
     val friendRepository: FriendRepository by lazy { FriendRepository(appContext) }
@@ -718,10 +732,18 @@ class JamSessionCoordinator(
         _sessionState.value = _sessionState.value.copy(
             fileMatch = JamFileMatchResult.MATCH_EXACT,
             modeBStreamActive = false,
+            streamBlockedReason = null,
             readinessLabel = ""
         )
         return enterPlayerInSession()
     }
+
+    private fun isHostPathAeadRelayOnly(targetPeer: String): Boolean =
+        targetPeer.isNotBlank() && isAeadRelayOnlyPath(
+            peerRelayed = relayTransport.isPeerRelayed(targetPeer),
+            directConnected = directTransport?.isDirectConnected(targetPeer) == true,
+            webrtcMediaOpen = peerTransports[targetPeer]?.isMediaChannelOpen() == true
+        )
 
     private fun refreshConnectionStatus() {
         val kind = relayTransport.overallConnectionKind(activeRelayOnly)
@@ -742,14 +764,36 @@ class JamSessionCoordinator(
                 "Encrypted Cloud Relay (XChaCha20-Poly1305)"
             else -> _sessionState.value.connectionLabel
         }
+        val hostRelayedOnly = !isHostRole && isHostPathAeadRelayOnly(hostUid)
+        if (hostRelayedOnly && _sessionState.value.modeBStreamActive) {
+            guestStreamStore?.close()
+            guestStreamStore = null
+        }
+        val nextBlockedReason = if (hostRelayedOnly) AEAD_RELAY_STREAM_BLOCKED_MESSAGE else null
         _sessionState.value = _sessionState.value.copy(
             connectionKind = kind,
-            connectionLabel = label
+            connectionLabel = label,
+            modeBStreamActive = if (hostRelayedOnly) false else _sessionState.value.modeBStreamActive,
+            streamBlockedReason = nextBlockedReason
         )
+        val curPhase = _phase.value
+        if (curPhase is JamUiPhase.JoiningPreview) {
+            val hasStreamMeta = remoteHostStreamMeta?.streamId?.isNotBlank() == true
+            val canStreamNow = hasStreamMeta && !hostRelayedOnly
+            if (curPhase.streamSupported != canStreamNow || curPhase.streamBlockedReason != nextBlockedReason) {
+                _phase.value = curPhase.copy(
+                    streamSupported = canStreamNow,
+                    streamBlockedReason = if (hasStreamMeta) nextBlockedReason else null
+                )
+            }
+        } else if (hostRelayedOnly && curPhase is JamUiPhase.InSession && selectedVideoUri?.scheme == "gxstream") {
+            selectedVideoUri = null
+            _phase.value = JamUiPhase.NeedsVideoSelection
+        }
     }
 
     private fun ensureDirectTransport(): DirectStreamTransport? {
-        if (activeRelayOnly || localUid.isBlank()) return null
+        if (!isDirectTransportAllowed(activeRelayOnly) || localUid.isBlank()) return null
         directTransport?.let { return it }
         val dt = DirectStreamTransport(
             scope = scope,
@@ -771,7 +815,8 @@ class JamSessionCoordinator(
                     refreshConnectionStatus()
                     val curPhase = _phase.value
                     if (curPhase is JamUiPhase.JoiningPreview && pid == hostUid) {
-                        _phase.value = curPhase.copy(streamSupported = true)
+                        val hasMeta = remoteHostStreamMeta?.streamId?.isNotBlank() == true
+                        _phase.value = curPhase.copy(streamSupported = hasMeta, streamBlockedReason = null)
                     }
                     val store = guestStreamStore
                     if (!isHostRole && store != null && _sessionState.value.modeBStreamActive && store.bufferedByteCount() == 0L) {
@@ -795,6 +840,27 @@ class JamSessionCoordinator(
 
     fun startModeBStream(): Pair<Uri, String>? {
         val meta = remoteHostStreamMeta ?: return null
+        val targetPeer = if (isHostRole && activeSourcePeerId.isNotBlank() && activeSourcePeerId != localUid) {
+            activeSourcePeerId
+        } else {
+            hostUid
+        }
+        if (isHostPathAeadRelayOnly(targetPeer)) {
+            guestStreamStore?.close()
+            guestStreamStore = null
+            _sessionState.value = _sessionState.value.copy(
+                modeBStreamActive = false,
+                streamBlockedReason = AEAD_RELAY_STREAM_BLOCKED_MESSAGE
+            )
+            val curPhase = _phase.value
+            if (curPhase is JamUiPhase.JoiningPreview) {
+                _phase.value = curPhase.copy(
+                    streamSupported = false,
+                    streamBlockedReason = AEAD_RELAY_STREAM_BLOCKED_MESSAGE
+                )
+            }
+            return null
+        }
         val target = prepareStreamReceiverStore(meta) ?: return null
         return enterPlayerInSession() ?: target
     }
@@ -1701,7 +1767,7 @@ class JamSessionCoordinator(
                         "AEAD_RELAY" -> if (pkt.toUid == localUid) {
                             val crypto = peerCryptos[pkt.fromUid] ?: return@runCatching
                             val dec = crypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(pkt.dataB64.fromB64()))
-                            handleDecryptedControl(pkt.fromUid, dec.plaintext)
+                            handleDecryptedControl(pkt.fromUid, dec.plaintext, fromAeadRelay = true)
                         }
                     }
                 }.onFailure { err ->
@@ -1767,7 +1833,7 @@ class JamSessionCoordinator(
                         "AEAD_RELAY" -> if (pkt.toUid == localUid) {
                             val crypto = peerCryptos[pkt.fromUid] ?: return@runCatching
                             val dec = crypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(pkt.dataB64.fromB64()))
-                            handleDecryptedControl(pkt.fromUid, dec.plaintext)
+                            handleDecryptedControl(pkt.fromUid, dec.plaintext, fromAeadRelay = true)
                         }
                         "HOST_BYE" -> {
                             endSessionInternal(sendBye = false)
@@ -1823,7 +1889,7 @@ class JamSessionCoordinator(
                         "AEAD_RELAY" -> if (pkt.toUid == localUid) {
                             val crypto = peerCryptos[pkt.fromUid] ?: return@runCatching
                             val dec = crypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(pkt.dataB64.fromB64()))
-                            handleDecryptedControl(pkt.fromUid, dec.plaintext)
+                            handleDecryptedControl(pkt.fromUid, dec.plaintext, fromAeadRelay = true)
                         }
                         "HOST_BYE" -> {
                             endSessionInternal(sendBye = false)
@@ -1979,8 +2045,12 @@ class JamSessionCoordinator(
         }
     }
 
-    private fun handleDecryptedControl(peerId: String, cborBytes: ByteArray) {
+    private fun handleDecryptedControl(peerId: String, cborBytes: ByteArray, fromAeadRelay: Boolean = false) {
         val frame = runCatching { JamCborCodec.decodeFrame(cborBytes) }.getOrNull() ?: return
+        if (fromAeadRelay && !canRelayFrameOverAeadRelay(frame.type)) {
+            JamLogger.w("Refusing Mode B ${frame.type} frame over AEAD_RELAY from peer $peerId")
+            return
+        }
         when (frame.type) {
             JamFrameType.HELLO -> {
                 val hello = JamCborCodec.decodePayload<HelloPayload>(frame.payload)
@@ -2151,10 +2221,12 @@ class JamSessionCoordinator(
                 }
             }
             JamFrameType.DIRECT_OFFER -> {
+                if (!isDirectTransportAllowed(activeRelayOnly)) return
                 val offer = runCatching { JamCborCodec.decodePayload<DirectOfferPayload>(frame.payload) }.getOrNull() ?: return
                 ensureDirectTransport()?.onDirectOfferReceived(peerId, offer, isHostRole)
             }
             JamFrameType.UDP_OFFER -> {
+                if (!isDirectTransportAllowed(activeRelayOnly)) return
                 val offer = runCatching { JamCborCodec.decodePayload<UdpOfferPayload>(frame.payload) }.getOrNull() ?: return
                 ensureDirectTransport()?.onUdpOfferReceived(peerId, offer)
             }
@@ -2382,7 +2454,9 @@ class JamSessionCoordinator(
                 runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
             }
             val latestMeta = remoteHostStreamMeta
-            val streamSupported = latestMeta?.streamId?.isNotBlank() == true
+            val hasStreamMeta = latestMeta?.streamId?.isNotBlank() == true
+            val relayBlocked = isHostPathAeadRelayOnly(hostUid)
+            val streamSupported = hasStreamMeta && !relayBlocked
             val settings = settingsRepo.settings.value
             val preview = JamUiPhase.JoiningPreview(
                 hostName = _sessionState.value.hostDisplayName.ifBlank { guestPendingHostName },
@@ -2394,6 +2468,7 @@ class JamSessionCoordinator(
                 matchedLocalUri = match?.first,
                 matchedLocalTitle = match?.second,
                 streamSupported = streamSupported,
+                streamBlockedReason = if (hasStreamMeta && relayBlocked) AEAD_RELAY_STREAM_BLOCKED_MESSAGE else null,
                 streamLimitReached = latestMeta?.streamLimitReached == true,
                 isOnWifi = hasWifiConnection(),
                 autoStreamOnWifi = settings.jamAutoStreamOnWifi
@@ -2438,16 +2513,11 @@ class JamSessionCoordinator(
         if (directTransport?.sendFrame(peerId, frame) == true) {
             return true
         }
-        val bytes = JamCborCodec.encodeFrame(frame)
-        if (!relayTransport.isPeerRelayed(peerId)) {
-            if (peerTransports[peerId]?.sendMediaPlaintext(bytes) == true) {
-                return true
-            }
+        if (relayTransport.isPeerRelayed(peerId)) {
+            return false
         }
-        val crypto = peerCryptos[peerId] ?: return false
-        val channel = peerChannels[peerId] ?: activeRoom ?: return false
-        relayTransport.sendEncryptedFrame(scope, channel, crypto, localUid, peerId, bytes)
-        return true
+        val bytes = JamCborCodec.encodeFrame(frame)
+        return peerTransports[peerId]?.sendMediaPlaintext(bytes) == true
     }
 
     private fun sendFrameToHost(type: JamFrameType, payload: ByteArray) {
@@ -2456,6 +2526,10 @@ class JamSessionCoordinator(
     }
 
     private fun sendEncryptedFrame(peerId: String, frame: JamFrame) {
+        if (!canRelayFrameOverAeadRelay(frame.type)) {
+            sendMediaFrame(peerId, frame)
+            return
+        }
         if (frame.type != JamFrameType.DIRECT_OFFER && frame.type != JamFrameType.UDP_OFFER) {
             if (directTransport?.isDirectConnected(peerId) == true && directTransport?.sendFrame(peerId, frame) == true) {
                 return

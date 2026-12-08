@@ -45,7 +45,7 @@ class WebRtcPeerTransport(
     private val isOfferer: Boolean,
     private val sessionCrypto: JamSessionCrypto,
     iceServerSpecs: List<TurnIceServer>,
-    relayOnly: Boolean,
+    private val relayOnly: Boolean,
     private val onSendEncryptedSignal: (ByteArray) -> Unit,
     private val onControlMessage: (ByteArray) -> Unit,
     private val onMediaMessage: (ByteArray) -> Unit = {},
@@ -57,6 +57,7 @@ class WebRtcPeerTransport(
         private val factoryInitialized = AtomicBoolean(false)
         @Volatile
         private var sharedFactory: PeerConnectionFactory? = null
+        private val whitespaceRegex = Regex("\\s+")
 
         fun getFactory(context: Context): PeerConnectionFactory {
             sharedFactory?.let { return it }
@@ -85,6 +86,55 @@ class WebRtcPeerTransport(
             if (expectedSdpFingerprint.isNullOrBlank() || remoteCertFingerprint.isNullOrBlank()) return true
             return expectedSdpFingerprint.trim().equals(remoteCertFingerprint.trim(), ignoreCase = true)
         }
+
+        /** Returns true iff an SDP/trickle ICE candidate has candidate type `relay`. */
+        fun isRelayIceCandidate(candidateSdp: String): Boolean {
+            val tokens = candidateSdp.trim().split(whitespaceRegex)
+            var foundTyp = false
+            for (i in 0 until tokens.size - 1) {
+                if (tokens[i].equals("typ", ignoreCase = true)) {
+                    foundTyp = true
+                    if (!tokens[i + 1].equals("relay", ignoreCase = true)) {
+                        return false
+                    }
+                }
+            }
+            return foundTyp
+        }
+
+        /** Enforces Hide My IP by suppressing `host`, `srflx`, and `prflx` ICE candidates when [relayOnly] is true. */
+        fun shouldEmitIceCandidate(candidateSdp: String, relayOnly: Boolean): Boolean =
+            !relayOnly || isRelayIceCandidate(candidateSdp)
+
+        /** Filters ICE server configs when [relayOnly] is true so no STUN-only server leaks reflexive IP. */
+        fun filterIceServers(iceServerSpecs: List<TurnIceServer>, relayOnly: Boolean): List<TurnIceServer> =
+            iceServerSpecs.mapNotNull { spec ->
+                val allowedUrls = if (relayOnly) {
+                    spec.urls.filter { url ->
+                        val lower = url.trim().lowercase()
+                        lower.startsWith("turn:") || lower.startsWith("turns:")
+                    }
+                } else {
+                    spec.urls.filter { it.isNotBlank() }
+                }
+                if (allowedUrls.isEmpty()) null else spec.copy(urls = allowedUrls)
+            }
+
+        /** Strips any non-`relay` `a=candidate:` lines from local SDP when [relayOnly] is true. */
+        fun sanitizeSdpForRelayOnly(sdp: String, relayOnly: Boolean): String {
+            if (!relayOnly || sdp.isEmpty()) return sdp
+            val lineEnding = if (sdp.contains("\r\n")) "\r\n" else "\n"
+            return sdp.split(Regex("\\r?\\n"))
+                .filter { line ->
+                    val trimmed = line.trimStart()
+                    if (!trimmed.startsWith("a=candidate:", ignoreCase = true)) {
+                        true
+                    } else {
+                        isRelayIceCandidate(trimmed.substringAfter("a="))
+                    }
+                }
+                .joinToString(lineEnding)
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -97,16 +147,17 @@ class WebRtcPeerTransport(
     private val iceRestarts = AtomicInteger(0)
 
     init {
-        val iceServers = iceServerSpecs.mapNotNull { spec ->
-            if (spec.urls.isEmpty()) null
-            else {
-                PeerConnection.IceServer.builder(spec.urls).apply {
-                    if (!spec.username.isNullOrBlank()) setUsername(spec.username)
-                    if (!spec.credential.isNullOrBlank()) setPassword(spec.credential)
-                }.createIceServer()
-            }
-        }.ifEmpty {
+        val filteredSpecs = filterIceServers(iceServerSpecs, relayOnly)
+        val configuredIceServers = filteredSpecs.map { spec ->
+            PeerConnection.IceServer.builder(spec.urls).apply {
+                if (!spec.username.isNullOrBlank()) setUsername(spec.username)
+                if (!spec.credential.isNullOrBlank()) setPassword(spec.credential)
+            }.createIceServer()
+        }
+        val iceServers = if (configuredIceServers.isEmpty() && !relayOnly) {
             listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
+        } else {
+            configuredIceServers
         }
 
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
@@ -121,6 +172,10 @@ class WebRtcPeerTransport(
         val factory = getFactory(context)
         peerConnection = factory.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
             override fun onIceCandidate(candidate: IceCandidate) {
+                if (!shouldEmitIceCandidate(candidate.sdp, relayOnly)) {
+                    JamLogger.d("Suppressed non-relay ICE candidate for peer $peerId (Hide My IP)")
+                    return
+                }
                 val msg = EncryptedSignalMessage(
                     type = "ICE",
                     sdpMid = candidate.sdpMid ?: "",
@@ -213,9 +268,13 @@ class WebRtcPeerTransport(
                 pc.setRemoteDescription(simpleSdpObserver {
                     pc.createAnswer(object : SdpObserver {
                         override fun onCreateSuccess(answer: SessionDescription) {
+                            val sanitized = SessionDescription(
+                                answer.type,
+                                sanitizeSdpForRelayOnly(answer.description, relayOnly)
+                            )
                             pc.setLocalDescription(simpleSdpObserver {
-                                sendSignal(EncryptedSignalMessage(type = "ANSWER", sdp = answer.description))
-                            }, answer)
+                                sendSignal(EncryptedSignalMessage(type = "ANSWER", sdp = sanitized.description))
+                            }, sanitized)
                         }
                         override fun onSetSuccess() {}
                         override fun onCreateFailure(err: String?) { onDisconnected("Answer failed") }
@@ -274,9 +333,13 @@ class WebRtcPeerTransport(
         }
         pc.createOffer(object : SdpObserver {
             override fun onCreateSuccess(offer: SessionDescription) {
+                val sanitized = SessionDescription(
+                    offer.type,
+                    sanitizeSdpForRelayOnly(offer.description, relayOnly)
+                )
                 pc.setLocalDescription(simpleSdpObserver {
-                    sendSignal(EncryptedSignalMessage(type = "OFFER", sdp = offer.description))
-                }, offer)
+                    sendSignal(EncryptedSignalMessage(type = "OFFER", sdp = sanitized.description))
+                }, sanitized)
             }
             override fun onSetSuccess() {}
             override fun onCreateFailure(err: String?) { onDisconnected("Offer failed") }

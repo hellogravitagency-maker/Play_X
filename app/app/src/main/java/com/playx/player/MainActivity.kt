@@ -577,6 +577,11 @@ class MainActivity : ComponentActivity() {
                     label = "mainScreenNav"
                 ) { inSettings ->
                     if (inSettings) {
+                        val myJamFriendId = remember(inSettings, jamCoordinator) {
+                            runCatching {
+                                jamCoordinator?.friendRepository?.getPublicIdentity()?.friendId.orEmpty()
+                            }.getOrDefault("")
+                        }
                         SettingsScreen(
                             settings = settings,
                             volumes = volumes,
@@ -595,7 +600,8 @@ class MainActivity : ComponentActivity() {
                             onToggleGestureFlag = { settingsRepository.toggleGestureFlag(it) },
                             onUpdateSettings = { settingsRepository.updateSettings(it) },
                             availableUpdate = availableLiveUpdate,
-                            onUpdateFound = { availableLiveUpdate = it }
+                            onUpdateFound = { availableLiveUpdate = it },
+                            jamFriendId = myJamFriendId
                         )
                     } else {
                         LibraryScreen(
@@ -1080,6 +1086,7 @@ class MainActivity : ComponentActivity() {
                     }
                     is JamUiPhase.NeedsVideoSelection -> {
                         val streamMeta = jamSession?.remoteStreamMeta
+                        val streamBlockedReason = jamSession?.streamBlockedReason
                         JamModalSheet(title = "Pick your copy", subtitle = "Choose your local copy of the video to verify sync", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
                             JamGuestVideoPickerContent(
                                 videos = videos,
@@ -1088,7 +1095,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onPickSystemFile = { jamSystemFilePicker.launch(arrayOf("video/*")) },
                                 remoteStreamMeta = streamMeta,
-                                onStartHostStream = if (streamMeta != null) {
+                                onStartHostStream = if (streamMeta != null && streamBlockedReason.isNullOrBlank()) {
                                     {
                                         val pair = jamCoordinator?.startModeBStream()
                                         if (pair != null) {
@@ -1096,6 +1103,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 } else null,
+                                streamBlockedReason = streamBlockedReason,
                                 onCancel = { jamCoordinator?.leaveOrEndSession() }
                             )
                         }

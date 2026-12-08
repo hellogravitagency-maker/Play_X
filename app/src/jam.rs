@@ -33,6 +33,21 @@ use tungstenite::Message as WsMessage;
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+pub const AEAD_RELAY_STREAM_BLOCKED_MSG: &str =
+    "Your connection to the host is relayed, so streaming isn't available. Play your own copy instead.";
+
+/// Returns true iff local direct LAN/UDP transport may be created (disabled under Hide My IP).
+pub fn is_direct_transport_allowed(relay_only: bool) -> bool {
+    !relay_only
+}
+
+/// Mode B video traffic (`STREAM_REQ` / `STREAM_DATA`) must never be sent or accepted over `AEAD_RELAY`.
+pub fn frame_allowed_over_aead_relay(frame_type: JamFrameType) -> bool {
+    !matches!(
+        frame_type,
+        JamFrameType::STREAM_REQ | JamFrameType::STREAM_DATA
+    )
+}
 pub const FAST_STREAM_CHUNK_BYTES: usize = 128 * 1024;
 
 pub const MAX_STREAM_GUESTS: usize = 4;
@@ -1336,6 +1351,7 @@ pub struct JamUiSnapshot {
     pub participants: Vec<JamParticipantView>,
     pub remote_stream_meta: Option<StreamMetaPayload>,
     pub stream_progress_bytes: u64,
+    pub stream_blocked_reason: Option<String>,
     pub can_control_playback: bool,
     pub can_change_video: bool,
     pub allow_viewer_video_change: bool,
@@ -1369,6 +1385,7 @@ impl Default for JamUiSnapshot {
             participants: Vec::new(),
             remote_stream_meta: None,
             stream_progress_bytes: 0,
+            stream_blocked_reason: None,
             can_control_playback: true,
             can_change_video: false,
             allow_viewer_video_change: false,
@@ -1751,6 +1768,7 @@ struct WorkerState {
     direct_transport: Option<Arc<DesktopDirectTransport>>,
     direct_rx: Option<Receiver<DirectTransportMsg>>,
     direct_labels: HashMap<String, String>,
+    direct_grace_deadline: Option<Instant>,
 
     pending_host_pakes: HashMap<String, (String, Spake2Session)>,
     channel_secrets: HashMap<String, String>,
@@ -1957,7 +1975,10 @@ impl WorkerState {
     }
 
     fn ensure_direct_transport(&mut self) {
-        if self.relay_only || self.local_uid.is_empty() || self.direct_transport.is_some() {
+        if !is_direct_transport_allowed(self.relay_only)
+            || self.local_uid.is_empty()
+            || self.direct_transport.is_some()
+        {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -1968,6 +1989,54 @@ impl WorkerState {
         ));
         self.direct_transport = Some(dt);
         self.direct_rx = Some(rx);
+    }
+
+    pub(crate) fn has_direct_connection_to(&self, peer_id: &str) -> bool {
+        is_direct_transport_allowed(self.relay_only)
+            && !peer_id.is_empty()
+            && (self.direct_labels.contains_key(peer_id)
+                || self
+                    .direct_transport
+                    .as_ref()
+                    .is_some_and(|dt| dt.is_direct_connected(peer_id)))
+    }
+
+    fn mode_b_target_peer(&self) -> String {
+        if self.is_host
+            && !self.active_source_peer_id.is_empty()
+            && self.active_source_peer_id != self.local_uid
+        {
+            self.active_source_peer_id.clone()
+        } else {
+            self.host_uid.clone()
+        }
+    }
+
+    pub(crate) fn is_host_path_aead_relay_only(&self) -> bool {
+        if self.is_host || !self.active {
+            return false;
+        }
+        let target = self.mode_b_target_peer();
+        if self.has_direct_connection_to(&target) {
+            return false;
+        }
+        if self.relay_only {
+            return true;
+        }
+        self.direct_grace_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
+    fn current_stream_blocked_reason(&self) -> Option<String> {
+        let has_stream = self
+            .remote_stream_meta
+            .as_ref()
+            .is_some_and(|m| !m.stream_id.trim().is_empty() && !m.stream_limit_reached);
+        if has_stream && self.is_host_path_aead_relay_only() {
+            Some(AEAD_RELAY_STREAM_BLOCKED_MSG.to_string())
+        } else {
+            None
+        }
     }
 
     fn ws_send_json(&mut self, val: &serde_json::Value) -> Result<(), String> {
@@ -2069,6 +2138,7 @@ impl WorkerState {
         }
         self.direct_rx = None;
         self.direct_labels.clear();
+        self.direct_grace_deadline = None;
         self.pending_host_pakes.clear();
         self.channel_secrets.clear();
         self.expected_noise_friends.clear();
@@ -2265,6 +2335,7 @@ impl WorkerState {
             participants: self.participants.clone(),
             remote_stream_meta: self.remote_stream_meta.clone(),
             stream_progress_bytes: buffered,
+            stream_blocked_reason: self.current_stream_blocked_reason(),
             can_control_playback: self.can_local_control(),
             can_change_video: self.is_local_authorized_video_change(),
             allow_viewer_video_change: self.allow_viewer_video_change,
@@ -2390,6 +2461,9 @@ impl WorkerState {
                     return;
                 }
             }
+        }
+        if !frame_allowed_over_aead_relay(frame.frame_type) {
+            return;
         }
         let Some(crypto) = self.peer_cryptos.get(peer_id) else {
             return;
@@ -2625,6 +2699,7 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         direct_transport: None,
         direct_rx: None,
         direct_labels: HashMap::new(),
+        direct_grace_deadline: None,
         pending_host_pakes: HashMap::new(),
         channel_secrets: HashMap::new(),
         expected_noise_friends: HashMap::new(),
@@ -3020,7 +3095,18 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
         }
         JamCmd::StartModeBStream => {
-            start_progressive_stream(st, tx);
+            let target = st.mode_b_target_peer();
+            let direct_ok = st.has_direct_connection_to(&target);
+            if !direct_ok
+                && (st.relay_only
+                    || st.is_host_path_aead_relay_only()
+                    || st.peer_cryptos.contains_key(&target))
+            {
+                let _ = tx.send(JamEvent::Toast(AEAD_RELAY_STREAM_BLOCKED_MSG.into()));
+                st.emit_snapshot(tx);
+            } else {
+                start_progressive_stream(st, tx);
+            }
         }
         JamCmd::EnterPlayer => {
             st.phase = JamPhaseView::InSession;
@@ -3644,6 +3730,23 @@ fn start_progressive_stream(st: &mut WorkerState, tx: &Sender<JamEvent>) {
         st.emit_snapshot(tx);
         return;
     }
+    let target = st.mode_b_target_peer();
+    if (st.relay_only || st.is_host_path_aead_relay_only()) && !st.has_direct_connection_to(&target)
+    {
+        if let Some(srv) = st.stream_server.take() {
+            srv.shutdown();
+        }
+        if let Some(prev) = st.stream_store.take() {
+            prev.close();
+        }
+        st.auto_stream_started = false;
+        if matches!(st.phase, JamPhaseView::Connecting) && st.local_video_path.is_none() {
+            st.phase = JamPhaseView::NeedsVideo;
+        }
+        let _ = tx.send(JamEvent::Toast(AEAD_RELAY_STREAM_BLOCKED_MSG.into()));
+        st.emit_snapshot(tx);
+        return;
+    }
     if let Some(srv) = st.stream_server.take() {
         srv.shutdown();
     }
@@ -4005,7 +4108,7 @@ fn handle_signaling_packet(
                     return;
                 };
                 if let Ok(dec) = crypto.decrypt_frame(raw) {
-                    handle_decrypted_frame(st, &pkt.from_uid, &dec.plaintext, tx);
+                    handle_decrypted_frame_with_origin(st, &pkt.from_uid, &dec.plaintext, true, tx);
                 }
             }
             _ => {}
@@ -4048,6 +4151,11 @@ fn handle_signaling_packet(
                         let h = st.host_uid.clone();
                         st.peer_cryptos.insert(h.clone(), crypto);
                         st.peer_topics.insert(h.clone(), np.to_string());
+                        st.direct_grace_deadline = if st.relay_only {
+                            None
+                        } else {
+                            Some(Instant::now() + Duration::from_millis(4_500))
+                        };
                         st.refresh_safety_words();
                         st.phase = JamPhaseView::Connecting;
                         st.send_hello_and_fp(&h);
@@ -4083,6 +4191,11 @@ fn handle_signaling_packet(
                     let h = st.host_uid.clone();
                     st.peer_cryptos.insert(h.clone(), crypto);
                     st.peer_topics.insert(h.clone(), np.to_string());
+                    st.direct_grace_deadline = if st.relay_only {
+                        None
+                    } else {
+                        Some(Instant::now() + Duration::from_millis(4_500))
+                    };
                     st.refresh_safety_words();
                     st.phase = JamPhaseView::Connecting;
                     st.send_hello_and_fp(&h);
@@ -4100,7 +4213,7 @@ fn handle_signaling_packet(
                     return;
                 };
                 if let Ok(dec) = crypto.decrypt_frame(raw) {
-                    handle_decrypted_frame(st, &pkt.from_uid, &dec.plaintext, tx);
+                    handle_decrypted_frame_with_origin(st, &pkt.from_uid, &dec.plaintext, true, tx);
                 }
             }
             "HOST_BYE" => {
@@ -4119,9 +4232,22 @@ fn handle_decrypted_frame(
     cbor_bytes: &[u8],
     tx: &Sender<JamEvent>,
 ) {
+    handle_decrypted_frame_with_origin(st, peer_id, cbor_bytes, false, tx);
+}
+
+fn handle_decrypted_frame_with_origin(
+    st: &mut WorkerState,
+    peer_id: &str,
+    cbor_bytes: &[u8],
+    from_aead_relay: bool,
+    tx: &Sender<JamEvent>,
+) {
     let Ok(frame) = decode_cbor::<JamFrame>(cbor_bytes) else {
         return;
     };
+    if from_aead_relay && !frame_allowed_over_aead_relay(frame.frame_type) {
+        return;
+    }
     match frame.frame_type {
         JamFrameType::HELLO => {
             if let Ok(hello) = decode_cbor::<HelloPayload>(&frame.payload) {
@@ -4485,6 +4611,9 @@ fn handle_decrypted_frame(
             }
         }
         JamFrameType::DIRECT_OFFER => {
+            if !is_direct_transport_allowed(st.relay_only) {
+                return;
+            }
             if let Ok(offer) = decode_cbor::<DirectOfferPayload>(&frame.payload) {
                 st.ensure_direct_transport();
                 if let Some(dt) = &st.direct_transport {
@@ -4493,6 +4622,9 @@ fn handle_decrypted_frame(
             }
         }
         JamFrameType::UDP_OFFER => {
+            if !is_direct_transport_allowed(st.relay_only) {
+                return;
+            }
             if let Ok(offer) = decode_cbor::<UdpOfferPayload>(&frame.payload) {
                 st.ensure_direct_transport();
                 if let Some(dt) = &st.direct_transport {
@@ -4879,6 +5011,24 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
             }
         }
     }
+    if !st.is_host
+        && st.is_host_path_aead_relay_only()
+        && st.stream_store.is_some()
+        && st.stream_written_bytes == 0
+    {
+        if let Some(srv) = st.stream_server.take() {
+            srv.shutdown();
+        }
+        if let Some(prev) = st.stream_store.take() {
+            prev.close();
+        }
+        st.auto_stream_started = false;
+        if st.local_video_path.is_none() {
+            st.phase = JamPhaseView::NeedsVideo;
+        }
+        let _ = tx.send(JamEvent::Toast(AEAD_RELAY_STREAM_BLOCKED_MSG.into()));
+        st.emit_snapshot(tx);
+    }
     if st.last_snapshot_at.elapsed() >= Duration::from_millis(250) {
         st.last_snapshot_at = Instant::now();
         st.emit_snapshot(tx);
@@ -5058,6 +5208,7 @@ mod tests {
             direct_transport: None,
             direct_rx: None,
             direct_labels: HashMap::new(),
+            direct_grace_deadline: None,
             pending_host_pakes: HashMap::new(),
             channel_secrets: HashMap::new(),
             expected_noise_friends: HashMap::new(),
@@ -5994,5 +6145,166 @@ mod tests {
             "must suppress re-pausing within 10s after pause+resume"
         );
         assert_eq!(host.buffer_toggle_times.len(), 2);
+    }
+
+    #[test]
+    fn aead_relay_refuses_mode_b_video_and_allows_chat_control_sync() {
+        assert!(!is_direct_transport_allowed(true));
+        assert!(is_direct_transport_allowed(false));
+
+        assert!(!frame_allowed_over_aead_relay(JamFrameType::STREAM_REQ));
+        assert!(!frame_allowed_over_aead_relay(JamFrameType::STREAM_DATA));
+        assert!(frame_allowed_over_aead_relay(JamFrameType::CHAT));
+        assert!(frame_allowed_over_aead_relay(JamFrameType::REQ_PLAY));
+        assert!(frame_allowed_over_aead_relay(JamFrameType::STATE));
+        assert!(frame_allowed_over_aead_relay(JamFrameType::CLOCK_PING));
+        assert!(frame_allowed_over_aead_relay(JamFrameType::SUBTITLE_SHARE));
+
+        // Peer with AEAD_RELAY only (no direct_transport, active crypto): Mode B must not emit over AEAD_RELAY
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv_handle = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(tcp).unwrap();
+            let mut texts = Vec::new();
+            while let Ok(msg) = ws.read() {
+                if let WsMessage::Text(t) = msg {
+                    texts.push(t.to_string());
+                } else if matches!(msg, WsMessage::Close(_)) {
+                    break;
+                }
+            }
+            texts
+        });
+        let (cli_ws, _) = tungstenite::connect(format!("ws://{addr}")).unwrap();
+
+        let mut guest = make_test_worker(false);
+        guest.relay_only = true;
+        guest.nameplate = "8899".into();
+        guest.ws = Some(cli_ws);
+        let host_crypto =
+            gx_crypto::channel::create_stream_cipher(JamRole::Guest, vec![0x55u8; 32]).unwrap();
+        guest.peer_cryptos.insert("host-1".into(), host_crypto);
+        guest.peer_topics.insert("host-1".into(), "8899".into());
+
+        let req_frame = guest.make_frame(
+            JamFrameType::STREAM_REQ,
+            encode_cbor(&StreamChunkReqPayload {
+                stream_id: "8899".into(),
+                offset_bytes: 0,
+                length_bytes: 64,
+            })
+            .unwrap(),
+        );
+        guest.send_encrypted_to("host-1", &req_frame);
+        let data_frame = guest.make_frame(
+            JamFrameType::STREAM_DATA,
+            encode_cbor(&StreamChunkDataPayload {
+                stream_id: "8899".into(),
+                offset_bytes: 0,
+                data: vec![1, 2, 3],
+                eof: true,
+            })
+            .unwrap(),
+        );
+        guest.send_encrypted_to("host-1", &data_frame);
+        assert_eq!(
+            guest.ws_ref, 0,
+            "STREAM_REQ / STREAM_DATA must never transmit over AEAD_RELAY WebSocket"
+        );
+
+        // Chat, control and sync still transmit over AEAD_RELAY
+        let chat_frame = guest.make_frame(
+            JamFrameType::CHAT,
+            encode_cbor(&ChatPayload {
+                message_id: "m1".into(),
+                sender_id: "guest-1".into(),
+                sender_name: "Guest".into(),
+                text: "hello over relay".into(),
+            })
+            .unwrap(),
+        );
+        guest.send_encrypted_to("host-1", &chat_frame);
+        let ping_frame = guest.make_frame(
+            JamFrameType::CLOCK_PING,
+            encode_cbor(&ClockPingPayload {
+                ping_id: 1,
+                t0_ms: 42,
+            })
+            .unwrap(),
+        );
+        guest.send_encrypted_to("host-1", &ping_frame);
+        assert_eq!(
+            guest.ws_ref, 2,
+            "chat and clock sync must continue transmitting over AEAD_RELAY"
+        );
+        if let Some(mut ws) = guest.ws.take() {
+            let _ = ws.close(None);
+        }
+        let sent_ws = srv_handle.join().unwrap();
+        assert_eq!(sent_ws.len(), 2);
+        assert!(sent_ws.iter().all(|s| s.contains("\"AEAD_RELAY\"")));
+
+        // Incoming STREAM_REQ over AEAD_RELAY must be ignored by host; incoming chat still succeeds
+        let mut host = make_test_worker(true);
+        host.host_stream_enabled = true;
+        host.nameplate = "8899".into();
+        let (tx, rx) = mpsc::channel();
+        handle_decrypted_frame_with_origin(
+            &mut host,
+            "guest-1",
+            &encode_cbor(&req_frame).unwrap(),
+            true,
+            &tx,
+        );
+        assert!(!host.streaming_guests.contains("guest-1"));
+        handle_decrypted_frame_with_origin(
+            &mut host,
+            "guest-1",
+            &encode_cbor(&chat_frame).unwrap(),
+            true,
+            &tx,
+        );
+        assert!(rx.try_iter().any(|ev| matches!(ev, JamEvent::Chat(_))));
+
+        // AEAD_RELAY-only guest refuses STREAM_META & StartModeBStream with exact message
+        let meta = StreamMetaPayload {
+            stream_id: "8899".into(),
+            file_size_bytes: 1_000_000,
+            chunk_size_bytes: 65536,
+            mime_type: "video/mp4".into(),
+            duration_ms: 60_000,
+            title_hint: "Movie.mp4".into(),
+            resolution_label: "1080p".into(),
+            bitrate_bps: 2_000_000,
+            poster_webp_b64: String::new(),
+            stream_limit_reached: false,
+            source_peer_id: "host-1".into(),
+        };
+        let meta_frame = JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::STREAM_META,
+            sent_at: 100,
+            payload: encode_cbor(&meta).unwrap(),
+        };
+        let (gtx, grx) = mpsc::channel();
+        handle_decrypted_frame_with_origin(
+            &mut guest,
+            "host-1",
+            &encode_cbor(&meta_frame).unwrap(),
+            true,
+            &gtx,
+        );
+        assert!(guest.stream_store.is_none());
+        assert_eq!(
+            guest.current_stream_blocked_reason().as_deref(),
+            Some(AEAD_RELAY_STREAM_BLOCKED_MSG)
+        );
+        handle_cmd(&mut guest, JamCmd::StartModeBStream, &gtx);
+        assert!(guest.stream_store.is_none());
+        assert!(grx
+            .try_iter()
+            .any(|ev| matches!(ev, JamEvent::Toast(msg) if msg == AEAD_RELAY_STREAM_BLOCKED_MSG)));
     }
 }
