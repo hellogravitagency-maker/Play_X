@@ -11,7 +11,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
 
-const REPLAY_WORDS: usize = 32; // 32 * 64 = 2048-frame sliding replay window
+const REPLAY_WORDS: usize = 128; // 128 * 64 = 8192-frame sliding replay window (handles multi-chunk UDP bursts)
 const REPLAY_WINDOW_SIZE: u64 = (REPLAY_WORDS * 64) as u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -43,14 +43,14 @@ pub struct DecryptedFrame {
 }
 
 #[derive(Zeroize, ZeroizeOnDrop)]
-pub(crate) struct DerivedKeys {
+pub struct DerivedKeys {
     pub k_confirm: [u8; 32],
     pub k_host_to_guest: [u8; 32],
     pub k_guest_to_host: [u8; 32],
     pub k_sas: [u8; 32],
 }
 
-pub(crate) fn derive_session_keys(ikm: &[u8], transcript_hash: &[u8; 32]) -> Result<DerivedKeys, CryptoError> {
+pub fn derive_session_keys(ikm: &[u8], transcript_hash: &[u8; 32]) -> Result<DerivedKeys, CryptoError> {
     let hk = Hkdf::<Sha256>::new(Some(transcript_hash), ikm);
     let mut k_confirm = [0u8; 32];
     let mut k_host_to_guest = [0u8; 32];
@@ -152,12 +152,12 @@ impl ChannelState {
                 let word_shift = (shift / 64) as usize;
                 let bit_shift = (shift % 64) as u32;
                 let mut next = [0u64; REPLAY_WORDS];
-                for i in word_shift..REPLAY_WORDS {
+                for (i, slot) in next.iter_mut().enumerate().take(REPLAY_WORDS).skip(word_shift) {
                     let mut val = self.replay_bitmap[i - word_shift] << bit_shift;
                     if bit_shift > 0 && i > word_shift {
                         val |= self.replay_bitmap[i - word_shift - 1] >> (64 - bit_shift);
                     }
-                    next[i] = val;
+                    *slot = val;
                 }
                 self.replay_bitmap = next;
             }
