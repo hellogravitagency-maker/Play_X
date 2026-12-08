@@ -1,0 +1,23 @@
+[package]
+name = "playx-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+playx = { path = ".." }
+gx_crypto = { path = "../crates/gx_crypto" }
+
+[[bin]]
+name = "frame_decrypt_cbor"
+path = "fuzz_targets/frame_decrypt_cbor.rs"
+test = false
+doc = false
+bench = false

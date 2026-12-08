@@ -200,6 +200,8 @@ class JamSessionCoordinator(
     private val pendingInvitedFriendsByEdPub = ConcurrentHashMap<String, FriendEntity>()
     private var guestPake: Spake2Session? = null
     private var guestNoiseKk: NoiseKkSession? = null
+    @Volatile
+    private var guestHandshakeReplySeen: Boolean = false
     private val peerCryptos = ConcurrentHashMap<String, JamSessionCrypto>()
     private val peerTransports = ConcurrentHashMap<String, WebRtcPeerTransport>()
     private val peerChannels = ConcurrentHashMap<String, JamRoomChannel>()
@@ -606,6 +608,7 @@ class JamSessionCoordinator(
 
                 val pake = JamCrypto.startSpake2(activeNameplate, activeSecret, JamRole.GUEST)
                 guestPake = pake
+                guestHandshakeReplySeen = false
 
                 val channel = signaling.openRoomChannel(activeNameplate)
                 activeRoom = channel
@@ -617,20 +620,37 @@ class JamSessionCoordinator(
                     nameplate = activeNameplate,
                     fullCode = parsed.canonical,
                     connectionKind = if (relayOnly) JamConnectionKind.TURN else JamConnectionKind.DIRECT,
+                    connectionLabel = if (relayOnly) "TURN Relay Only (Connecting…)" else "Connecting P2P…",
                     relayOnly = relayOnly
                 )
 
                 listenGuestChannel(channel, pake, turnServers, relayOnly)
                 channel.subscribe()
 
-                channel.send(
-                    SignalingPacket(
-                        kind = "PAKE_HELLO",
-                        fromUid = localUid,
-                        toUid = hostUid,
-                        dataB64 = pake.outboundMessage().toB64()
+                for (attempt in 0 until 4) {
+                    if (activeRoom !== channel || _phase.value != JamUiPhase.Connecting || guestHandshakeReplySeen) break
+                    val activePake = if (attempt == 0) {
+                        pake
+                    } else {
+                        JamCrypto.startSpake2(activeNameplate, activeSecret, JamRole.GUEST).also { guestPake = it }
+                    }
+                    channel.send(
+                        SignalingPacket(
+                            kind = "PAKE_HELLO",
+                            fromUid = localUid,
+                            toUid = hostUid,
+                            dataB64 = activePake.outboundMessage().toB64()
+                        )
                     )
-                )
+                    delay(1_800L)
+                }
+                if (!guestHandshakeReplySeen && activeRoom === channel && _phase.value == JamUiPhase.Connecting) {
+                    endSessionInternal(sendBye = false)
+                    _phase.value = JamUiPhase.Error(
+                        JamErrorKind.CONNECTION_LOST,
+                        "Host didn't respond in time. Check the room code and network."
+                    )
+                }
             }.onFailure { err ->
                 JamLogger.w("Failed to join jam", err)
                 _phase.value = mapNetworkError(err)
@@ -703,6 +723,31 @@ class JamSessionCoordinator(
         return enterPlayerInSession()
     }
 
+    private fun refreshConnectionStatus() {
+        val kind = relayTransport.overallConnectionKind(activeRelayOnly)
+        val dt = directTransport
+        val activeDirectLabel = peerCryptos.keys.firstNotNullOfOrNull { pid ->
+            dt?.connectionLabel(pid) ?: directLabels[pid]
+        }
+        val label = when {
+            activeDirectLabel != null && dt != null && peerCryptos.keys.any { dt.isDirectConnected(it) } ->
+                "$activeDirectLabel (XChaCha20-Poly1305)"
+            kind == JamConnectionKind.DIRECT && peerTransports.isNotEmpty() ->
+                "Direct Peer-to-Peer (XChaCha20-Poly1305 + WebRTC DTLS)"
+            kind == JamConnectionKind.TURN && activeRelayOnly ->
+                "Hide My IP · TURN Relay Only (XChaCha20-Poly1305)"
+            kind == JamConnectionKind.TURN ->
+                "TURN Relay (E2EE XChaCha20-Poly1305)"
+            kind == JamConnectionKind.RELAY ->
+                "Encrypted Cloud Relay (XChaCha20-Poly1305)"
+            else -> _sessionState.value.connectionLabel
+        }
+        _sessionState.value = _sessionState.value.copy(
+            connectionKind = kind,
+            connectionLabel = label
+        )
+    }
+
     private fun ensureDirectTransport(): DirectStreamTransport? {
         if (activeRelayOnly || localUid.isBlank()) return null
         directTransport?.let { return it }
@@ -723,9 +768,7 @@ class JamSessionCoordinator(
                 directLabels[pid] = label
                 relayTransport.markPeerTransportConnected(pid, kind)
                 mainHandler.post {
-                    _sessionState.value = _sessionState.value.copy(
-                        connectionKind = relayTransport.overallConnectionKind(activeRelayOnly)
-                    )
+                    refreshConnectionStatus()
                     val curPhase = _phase.value
                     if (curPhase is JamUiPhase.JoiningPreview && pid == hostUid) {
                         _phase.value = curPhase.copy(streamSupported = true)
@@ -735,6 +778,14 @@ class JamSessionCoordinator(
                         kickOffWarmUpStreamRequests(store)
                     }
                 }
+            },
+            onDirectDisconnected = { pid ->
+                directLabels.remove(pid)
+                val hasWebRtc = peerTransports[pid] != null && !relayTransport.isPeerRelayed(pid)
+                if (!hasWebRtc && activeRoom != null && peerCryptos.containsKey(pid)) {
+                    relayTransport.forceRelayFallback(pid)
+                }
+                mainHandler.post { refreshConnectionStatus() }
             }
         )
         dt.startIfNeeded()
@@ -812,7 +863,7 @@ class JamSessionCoordinator(
             } else {
                 hostUid
             }
-            mainHandler.post {
+            scope.launch(Dispatchers.IO) {
                 sendMediaFrame(
                     targetPeer,
                     JamFrame(
@@ -1348,6 +1399,7 @@ class JamSessionCoordinator(
                     role = JamRole.GUEST
                 )
                 guestNoiseKk = noise
+                guestHandshakeReplySeen = false
                 val msg1 = noise.writeHandshakeMessage()
 
                 val channel = signaling.openRoomChannel(activeNameplate)
@@ -1360,19 +1412,43 @@ class JamSessionCoordinator(
                     nameplate = activeNameplate,
                     fullCode = activeNameplate,
                     connectionKind = if (relayOnly) JamConnectionKind.TURN else JamConnectionKind.DIRECT,
+                    connectionLabel = if (relayOnly) "TURN Relay Only (Connecting…)" else "Connecting P2P…",
                     relayOnly = relayOnly
                 )
 
                 listenGuestNoiseChannel(channel, noise, turnServers, relayOnly)
                 channel.subscribe()
-                channel.send(
-                    SignalingPacket(
-                        kind = "NOISE_KK_1",
-                        fromUid = localUid,
-                        toUid = hostUid,
-                        dataB64 = msg1.toB64()
+                for (attempt in 0 until 4) {
+                    if (activeRoom !== channel || _phase.value != JamUiPhase.Connecting || guestHandshakeReplySeen) break
+                    val attemptMsg = if (attempt == 0) {
+                        msg1
+                    } else {
+                        val fresh = JamCrypto.startNoiseKkInitiator(
+                            myXPriv = myId.xPriv,
+                            peerXPub = invite.hostXPubHex.hexToByteArray(),
+                            nameplate = activeNameplate,
+                            role = JamRole.GUEST
+                        )
+                        guestNoiseKk = fresh
+                        fresh.writeHandshakeMessage()
+                    }
+                    channel.send(
+                        SignalingPacket(
+                            kind = "NOISE_KK_1",
+                            fromUid = localUid,
+                            toUid = hostUid,
+                            dataB64 = attemptMsg.toB64()
+                        )
                     )
-                )
+                    delay(1_800L)
+                }
+                if (!guestHandshakeReplySeen && activeRoom === channel && _phase.value == JamUiPhase.Connecting) {
+                    endSessionInternal(sendBye = false)
+                    _phase.value = JamUiPhase.Error(
+                        JamErrorKind.CONNECTION_LOST,
+                        "Host didn't respond in time. Try again when host is ready."
+                    )
+                }
             }.onFailure { err ->
                 JamLogger.w("Failed to accept friend invite", err)
                 _phase.value = mapNetworkError(err)
@@ -1415,7 +1491,8 @@ class JamSessionCoordinator(
             }
         }
 
-        val defaultHostOnly = isHost && settingsRepo.settings.value.jamDefaultHostOnly
+        val savedPrefs = settingsRepo.settings.value
+        val defaultHostOnly = isHost && savedPrefs.jamDefaultHostOnly
         sessionEngine = SessionEngine(
             isHost = isHost,
             localParticipantId = localUid,
@@ -1426,6 +1503,8 @@ class JamSessionCoordinator(
             transport = transport,
             initialControlMode = if (defaultHostOnly) JamControlMode.HOST_ONLY else JamControlMode.EVERYONE,
             initialManualControlMode = defaultHostOnly,
+            initialPauseOnBuffer = savedPrefs.jamPauseOnBuffer,
+            initialTightSync = savedPrefs.jamTightSync,
             onChatMessage = { msg ->
                 val next = (_chatMessages.value + msg).takeLast(200)
                 _chatMessages.value = next
@@ -1475,154 +1554,158 @@ class JamSessionCoordinator(
         val job = scope.launch {
             channel.packets.collect { pkt ->
                 if (pkt.fromUid == localUid) return@collect
-                when (pkt.kind) {
-                    "PAKE_HELLO" -> {
-                        if (nameplate in lockedNameplates) {
-                            return@collect
-                        }
-                        if (peerCryptos.size >= SessionEngine.MAX_GUESTS) {
+                runCatching {
+                    when (pkt.kind) {
+                        "PAKE_HELLO" -> {
+                            if (nameplate in lockedNameplates || peerCryptos.containsKey(pkt.fromUid)) {
+                                return@runCatching
+                            }
+                            if (peerCryptos.size >= SessionEngine.MAX_GUESTS) {
+                                channel.send(
+                                    SignalingPacket(
+                                        kind = "ROOM_FULL",
+                                        fromUid = localUid,
+                                        toUid = pkt.fromUid
+                                    )
+                                )
+                                return@runCatching
+                            }
+                            val secretForChannel = channelSecretsByNameplate[nameplate] ?: activeSecret
+                            val pake = JamCrypto.startSpake2(nameplate, secretForChannel, JamRole.HOST)
+                            pendingHostPakes[pkt.fromUid] = nameplate to pake
+                            peerChannels[pkt.fromUid] = channel
+                            val outMsg = pake.outboundMessage()
+                            val mac = pake.processPeerMessage(pkt.dataB64.fromB64())
                             channel.send(
                                 SignalingPacket(
-                                    kind = "ROOM_FULL",
+                                    kind = "PAKE_HELLO",
                                     fromUid = localUid,
-                                    toUid = pkt.fromUid
+                                    toUid = pkt.fromUid,
+                                    dataB64 = outMsg.toB64()
                                 )
                             )
-                            return@collect
+                            channel.send(
+                                SignalingPacket(
+                                    kind = "PAKE_CONFIRM",
+                                    fromUid = localUid,
+                                    toUid = pkt.fromUid,
+                                    dataB64 = mac.toB64()
+                                )
+                            )
                         }
-                        val secretForChannel = channelSecretsByNameplate[nameplate] ?: activeSecret
-                        val pake = JamCrypto.startSpake2(nameplate, secretForChannel, JamRole.HOST)
-                        pendingHostPakes[pkt.fromUid] = nameplate to pake
-                        peerChannels[pkt.fromUid] = channel
-                        val outMsg = pake.outboundMessage()
-                        val mac = pake.processPeerMessage(pkt.dataB64.fromB64())
-                        channel.send(
-                            SignalingPacket(
-                                kind = "PAKE_HELLO",
-                                fromUid = localUid,
-                                toUid = pkt.fromUid,
-                                dataB64 = outMsg.toB64()
-                            )
-                        )
-                        channel.send(
-                            SignalingPacket(
-                                kind = "PAKE_CONFIRM",
-                                fromUid = localUid,
-                                toUid = pkt.fromUid,
-                                dataB64 = mac.toB64()
-                            )
-                        )
-                    }
-                    "PAKE_CONFIRM" -> {
-                        if (pkt.toUid != localUid) return@collect
-                        val (_, pake) = pendingHostPakes.remove(pkt.fromUid) ?: return@collect
-                        try {
-                            if (peerCryptos.size >= SessionEngine.MAX_GUESTS && !peerCryptos.containsKey(pkt.fromUid)) {
-                                channel.send(SignalingPacket(kind = "ROOM_FULL", fromUid = localUid, toUid = pkt.fromUid))
-                                return@collect
-                            }
-                            val crypto = pake.verifyPeerConfirmation(pkt.dataB64.fromB64())
-                            peerCryptos[pkt.fromUid] = crypto
-                            peerChannels[pkt.fromUid] = channel
-                            refreshHostSafetyWordsOnPeerJoin(crypto)
-                            sendHelloAndFingerprint(pkt.fromUid)
-                            createPeerTransport(pkt.fromUid, isOfferer = true, crypto, turnServers, relayOnly, channel)
-                            startEngineTicker()
-                        } catch (_: CryptoException.KeyConfirmationFailed) {
-                            val cur = _phase.value
-                            if (cur is JamUiPhase.HostingLobby) {
-                                _phase.value = cur.copy(wrongCodeNotice = true)
-                            }
-                            scope.launch {
-                                // Wait briefly to see if honest guest already reported via PAKE_FAIL; otherwise host enforces lockout.
-                                delay(500L)
-                                if (peerFailureReported.remove(pkt.fromUid) != true) {
-                                    runCatching {
-                                        val res = signaling.reportFailure(nameplate)
-                                        if (res.closed) {
-                                            lockedNameplates.add(nameplate)
-                                            channelSecretsByNameplate.remove(nameplate)
+                        "PAKE_CONFIRM" -> {
+                            if (pkt.toUid != localUid) return@runCatching
+                            val (_, pake) = pendingHostPakes.remove(pkt.fromUid) ?: return@runCatching
+                            try {
+                                if (peerCryptos.size >= SessionEngine.MAX_GUESTS && !peerCryptos.containsKey(pkt.fromUid)) {
+                                    channel.send(SignalingPacket(kind = "ROOM_FULL", fromUid = localUid, toUid = pkt.fromUid))
+                                    return@runCatching
+                                }
+                                val crypto = pake.verifyPeerConfirmation(pkt.dataB64.fromB64())
+                                peerCryptos[pkt.fromUid] = crypto
+                                peerChannels[pkt.fromUid] = channel
+                                refreshHostSafetyWordsOnPeerJoin(crypto)
+                                sendHelloAndFingerprint(pkt.fromUid)
+                                createPeerTransport(pkt.fromUid, isOfferer = true, crypto, turnServers, relayOnly, channel)
+                                startEngineTicker()
+                            } catch (_: CryptoException.KeyConfirmationFailed) {
+                                val cur = _phase.value
+                                if (cur is JamUiPhase.HostingLobby) {
+                                    _phase.value = cur.copy(wrongCodeNotice = true)
+                                }
+                                scope.launch {
+                                    // Wait briefly to see if honest guest already reported via PAKE_FAIL; otherwise host enforces lockout.
+                                    delay(500L)
+                                    if (peerFailureReported.remove(pkt.fromUid) != true) {
+                                        runCatching {
+                                            val res = signaling.reportFailure(nameplate)
+                                            if (res.closed) {
+                                                lockedNameplates.add(nameplate)
+                                                channelSecretsByNameplate.remove(nameplate)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    "PAKE_FAIL" -> {
-                        peerFailureReported[pkt.fromUid] = true
-                        val cur = _phase.value
-                        if (cur is JamUiPhase.HostingLobby) {
-                            _phase.value = cur.copy(wrongCodeNotice = true)
-                        }
-                    }
-                    "NOISE_KK_1" -> if (pkt.toUid == localUid) {
-                        if (peerCryptos.size >= SessionEngine.MAX_GUESTS && !peerCryptos.containsKey(pkt.fromUid)) {
-                            channel.send(SignalingPacket(kind = "ROOM_FULL", fromUid = localUid, toUid = pkt.fromUid))
-                            return@collect
-                        }
-                        val candidates = expectedNoiseFriendsByNameplate[nameplate] ?: return@collect
-                        val myId = friendRepository.identityStore.getOrCreateIdentity()
-                        var authenticated: Pair<FriendEntity, com.playx.player.jam.crypto.JamSessionCrypto>? = null
-                        var replyMsg2: ByteArray? = null
-                        for (candidate in candidates) {
-                            if (candidate.blocked) continue
-                            val attempt = runCatching {
-                                val noise = JamCrypto.startNoiseKkResponder(
-                                    myXPriv = myId.xPriv,
-                                    peerXPub = candidate.xPubHex.hexToByteArray(),
-                                    nameplate = nameplate,
-                                    role = JamRole.HOST
-                                )
-                                noise.readHandshakeMessage(pkt.dataB64.fromB64())
-                                val msg2 = noise.writeHandshakeMessage()
-                                val crypto = noise.finish()
-                                Triple(candidate, crypto, msg2)
-                            }.getOrNull()
-                            if (attempt != null) {
-                                authenticated = attempt.first to attempt.second
-                                replyMsg2 = attempt.third
-                                break
+                        "PAKE_FAIL" -> {
+                            peerFailureReported[pkt.fromUid] = true
+                            val cur = _phase.value
+                            if (cur is JamUiPhase.HostingLobby) {
+                                _phase.value = cur.copy(wrongCodeNotice = true)
                             }
                         }
-                        val (friend, crypto) = authenticated ?: return@collect
-                        val msg2 = replyMsg2 ?: return@collect
-                        pendingInvitedFriendsByEdPub.remove(friend.edPubHex.trim().lowercase())
-                        peerCryptos[pkt.fromUid] = crypto
-                        peerChannels[pkt.fromUid] = channel
-                        refreshHostSafetyWordsOnPeerJoin(crypto)
-                        channel.send(
-                            SignalingPacket(
-                                kind = "NOISE_KK_2",
-                                fromUid = localUid,
-                                toUid = pkt.fromUid,
-                                dataB64 = msg2.toB64()
-                            )
-                        )
-                        sendHelloAndFingerprint(pkt.fromUid)
-                        createPeerTransport(pkt.fromUid, isOfferer = true, crypto, turnServers, relayOnly, channel)
-                        startEngineTicker()
-                    }
-                    "INVITE_DECLINE" -> if (pkt.toUid == localUid) {
-                        runCatching {
+                        "NOISE_KK_1" -> if (pkt.toUid == localUid && !peerCryptos.containsKey(pkt.fromUid)) {
+                            if (peerCryptos.size >= SessionEngine.MAX_GUESTS && !peerCryptos.containsKey(pkt.fromUid)) {
+                                channel.send(SignalingPacket(kind = "ROOM_FULL", fromUid = localUid, toUid = pkt.fromUid))
+                                return@runCatching
+                            }
+                            val candidates = expectedNoiseFriendsByNameplate[nameplate] ?: return@runCatching
                             val myId = friendRepository.identityStore.getOrCreateIdentity()
-                            val opened = JamCrypto.openFriendInvite(myId.xPriv, pkt.dataB64.fromB64())
-                            val inviterEd = opened.inviterEdPub.toHexString().lowercase()
-                            val declinedFriend = pendingInvitedFriendsByEdPub.remove(inviterEd)
-                            if (declinedFriend != null) {
-                                _sessionState.value = _sessionState.value.copy(
-                                    inviteStatusNotice = "${declinedFriend.displayName} isn't available"
+                            var authenticated: Pair<FriendEntity, com.playx.player.jam.crypto.JamSessionCrypto>? = null
+                            var replyMsg2: ByteArray? = null
+                            for (candidate in candidates) {
+                                if (candidate.blocked) continue
+                                val attempt = runCatching {
+                                    val noise = JamCrypto.startNoiseKkResponder(
+                                        myXPriv = myId.xPriv,
+                                        peerXPub = candidate.xPubHex.hexToByteArray(),
+                                        nameplate = nameplate,
+                                        role = JamRole.HOST
+                                    )
+                                    noise.readHandshakeMessage(pkt.dataB64.fromB64())
+                                    val msg2 = noise.writeHandshakeMessage()
+                                    val crypto = noise.finish()
+                                    Triple(candidate, crypto, msg2)
+                                }.getOrNull()
+                                if (attempt != null) {
+                                    authenticated = attempt.first to attempt.second
+                                    replyMsg2 = attempt.third
+                                    break
+                                }
+                            }
+                            val (friend, crypto) = authenticated ?: return@runCatching
+                            val msg2 = replyMsg2 ?: return@runCatching
+                            pendingInvitedFriendsByEdPub.remove(friend.edPubHex.trim().lowercase())
+                            peerCryptos[pkt.fromUid] = crypto
+                            peerChannels[pkt.fromUid] = channel
+                            refreshHostSafetyWordsOnPeerJoin(crypto)
+                            channel.send(
+                                SignalingPacket(
+                                    kind = "NOISE_KK_2",
+                                    fromUid = localUid,
+                                    toUid = pkt.fromUid,
+                                    dataB64 = msg2.toB64()
                                 )
+                            )
+                            sendHelloAndFingerprint(pkt.fromUid)
+                            createPeerTransport(pkt.fromUid, isOfferer = true, crypto, turnServers, relayOnly, channel)
+                            startEngineTicker()
+                        }
+                        "INVITE_DECLINE" -> if (pkt.toUid == localUid) {
+                            runCatching {
+                                val myId = friendRepository.identityStore.getOrCreateIdentity()
+                                val opened = JamCrypto.openFriendInvite(myId.xPriv, pkt.dataB64.fromB64())
+                                val inviterEd = opened.inviterEdPub.toHexString().lowercase()
+                                val declinedFriend = pendingInvitedFriendsByEdPub.remove(inviterEd)
+                                if (declinedFriend != null) {
+                                    _sessionState.value = _sessionState.value.copy(
+                                        inviteStatusNotice = "${declinedFriend.displayName} isn't available"
+                                    )
+                                }
                             }
                         }
+                        "AEAD_SIGNAL" -> if (pkt.toUid == localUid) {
+                            peerTransports[pkt.fromUid]?.onEncryptedSignalFrame(pkt.dataB64.fromB64())
+                        }
+                        "AEAD_RELAY" -> if (pkt.toUid == localUid) {
+                            val crypto = peerCryptos[pkt.fromUid] ?: return@runCatching
+                            val dec = crypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(pkt.dataB64.fromB64()))
+                            handleDecryptedControl(pkt.fromUid, dec.plaintext)
+                        }
                     }
-                    "AEAD_SIGNAL" -> if (pkt.toUid == localUid) {
-                        peerTransports[pkt.fromUid]?.onEncryptedSignalFrame(pkt.dataB64.fromB64())
-                    }
-                    "AEAD_RELAY" -> if (pkt.toUid == localUid) {
-                        val crypto = peerCryptos[pkt.fromUid] ?: return@collect
-                        val dec = crypto.decryptFrame(pkt.dataB64.fromB64())
-                        handleDecryptedControl(pkt.fromUid, dec.plaintext)
-                    }
+                }.onFailure { err ->
+                    JamLogger.w("Ignoring malformed/replayed host signaling packet ${pkt.kind}", err)
                 }
             }
         }
@@ -1638,53 +1721,61 @@ class JamSessionCoordinator(
         val job = scope.launch {
             channel.packets.collect { pkt ->
                 if (pkt.fromUid == localUid) return@collect
-                when (pkt.kind) {
-                    "ROOM_FULL" -> if (pkt.toUid == localUid) {
-                        endSessionInternal(sendBye = false)
-                        _phase.value = JamUiPhase.Error(JamErrorKind.ROOM_FULL, "This Jam room is full (8 people max).")
-                    }
-                    "PAKE_HELLO" -> if (pkt.toUid == localUid) {
-                        val mac = pake.processPeerMessage(pkt.dataB64.fromB64())
-                        channel.send(
-                            SignalingPacket(
-                                kind = "PAKE_CONFIRM",
-                                fromUid = localUid,
-                                toUid = hostUid,
-                                dataB64 = mac.toB64()
-                            )
-                        )
-                    }
-                    "PAKE_CONFIRM" -> if (pkt.toUid == localUid) {
-                        try {
-                            val crypto = pake.verifyPeerConfirmation(pkt.dataB64.fromB64())
-                            peerCryptos[hostUid] = crypto
-                            peerChannels[hostUid] = channel
-                            _sessionState.value = _sessionState.value.copy(safetyWords = crypto.safetyWords())
-                            sendHelloAndFingerprint(hostUid)
-                            createPeerTransport(hostUid, isOfferer = false, crypto, turnServers, relayOnly, channel)
-                            startEngineTicker()
-                            _phase.value = JamUiPhase.Connecting
-                        } catch (_: CryptoException.KeyConfirmationFailed) {
-                            runCatching { signaling.reportFailure(activeNameplate) }
-                            runCatching {
-                                channel.send(SignalingPacket(kind = "PAKE_FAIL", fromUid = localUid, toUid = hostUid))
-                            }
+                runCatching {
+                    val activePake = guestPake ?: pake
+                    when (pkt.kind) {
+                        "ROOM_FULL" -> if (pkt.toUid == localUid) {
+                            guestHandshakeReplySeen = true
                             endSessionInternal(sendBye = false)
-                            _phase.value = JamUiPhase.Error(JamErrorKind.WRONG_CODE, "Wrong code. Check the code with the host and try again.")
+                            _phase.value = JamUiPhase.Error(JamErrorKind.ROOM_FULL, "This Jam room is full (8 people max).")
+                        }
+                        "PAKE_HELLO" -> if (pkt.toUid == localUid) {
+                            guestHandshakeReplySeen = true
+                            val mac = activePake.processPeerMessage(pkt.dataB64.fromB64())
+                            channel.send(
+                                SignalingPacket(
+                                    kind = "PAKE_CONFIRM",
+                                    fromUid = localUid,
+                                    toUid = hostUid,
+                                    dataB64 = mac.toB64()
+                                )
+                            )
+                        }
+                        "PAKE_CONFIRM" -> if (pkt.toUid == localUid) {
+                            guestHandshakeReplySeen = true
+                            try {
+                                val crypto = activePake.verifyPeerConfirmation(pkt.dataB64.fromB64())
+                                peerCryptos[hostUid] = crypto
+                                peerChannels[hostUid] = channel
+                                _sessionState.value = _sessionState.value.copy(safetyWords = crypto.safetyWords())
+                                sendHelloAndFingerprint(hostUid)
+                                createPeerTransport(hostUid, isOfferer = false, crypto, turnServers, relayOnly, channel)
+                                startEngineTicker()
+                                _phase.value = JamUiPhase.Connecting
+                            } catch (_: CryptoException.KeyConfirmationFailed) {
+                                runCatching { signaling.reportFailure(activeNameplate) }
+                                runCatching {
+                                    channel.send(SignalingPacket(kind = "PAKE_FAIL", fromUid = localUid, toUid = hostUid))
+                                }
+                                endSessionInternal(sendBye = false)
+                                _phase.value = JamUiPhase.Error(JamErrorKind.WRONG_CODE, "Wrong code. Check the code with the host and try again.")
+                            }
+                        }
+                        "AEAD_SIGNAL" -> if (pkt.toUid == localUid) {
+                            peerTransports[pkt.fromUid]?.onEncryptedSignalFrame(pkt.dataB64.fromB64())
+                        }
+                        "AEAD_RELAY" -> if (pkt.toUid == localUid) {
+                            val crypto = peerCryptos[pkt.fromUid] ?: return@runCatching
+                            val dec = crypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(pkt.dataB64.fromB64()))
+                            handleDecryptedControl(pkt.fromUid, dec.plaintext)
+                        }
+                        "HOST_BYE" -> {
+                            endSessionInternal(sendBye = false)
+                            _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam session.")
                         }
                     }
-                    "AEAD_SIGNAL" -> if (pkt.toUid == localUid) {
-                        peerTransports[pkt.fromUid]?.onEncryptedSignalFrame(pkt.dataB64.fromB64())
-                    }
-                    "AEAD_RELAY" -> if (pkt.toUid == localUid) {
-                        val crypto = peerCryptos[pkt.fromUid] ?: return@collect
-                        val dec = crypto.decryptFrame(pkt.dataB64.fromB64())
-                        handleDecryptedControl(pkt.fromUid, dec.plaintext)
-                    }
-                    "HOST_BYE" -> {
-                        endSessionInternal(sendBye = false)
-                        _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam session.")
-                    }
+                }.onFailure { err ->
+                    JamLogger.w("Ignoring malformed/replayed guest signaling packet ${pkt.kind}", err)
                 }
             }
         }
@@ -1700,40 +1791,47 @@ class JamSessionCoordinator(
         val job = scope.launch {
             channel.packets.collect { pkt ->
                 if (pkt.fromUid == localUid) return@collect
-                when (pkt.kind) {
-                    "ROOM_FULL" -> if (pkt.toUid == localUid) {
-                        endSessionInternal(sendBye = false)
-                        _phase.value = JamUiPhase.Error(JamErrorKind.ROOM_FULL, "This Jam room is full (8 people max).")
-                    }
-                    "NOISE_KK_2" -> if (pkt.toUid == localUid) {
-                        runCatching {
-                            noise.readHandshakeMessage(pkt.dataB64.fromB64())
-                            val crypto = noise.finish()
-                            peerCryptos[hostUid] = crypto
-                            peerChannels[hostUid] = channel
-                            _sessionState.value = _sessionState.value.copy(safetyWords = crypto.safetyWords())
-                            sendHelloAndFingerprint(hostUid)
-                            createPeerTransport(hostUid, isOfferer = false, crypto, turnServers, relayOnly, channel)
-                            startEngineTicker()
-                            _phase.value = JamUiPhase.Connecting
-                        }.onFailure { err ->
-                            JamLogger.w("Noise KK initiator handshake failed", err)
+                runCatching {
+                    val activeNoise = guestNoiseKk ?: noise
+                    when (pkt.kind) {
+                        "ROOM_FULL" -> if (pkt.toUid == localUid) {
+                            guestHandshakeReplySeen = true
                             endSessionInternal(sendBye = false)
-                            _phase.value = JamUiPhase.Error(JamErrorKind.CONNECTION_LOST, "Friend authentication failed.")
+                            _phase.value = JamUiPhase.Error(JamErrorKind.ROOM_FULL, "This Jam room is full (8 people max).")
+                        }
+                        "NOISE_KK_2" -> if (pkt.toUid == localUid) {
+                            guestHandshakeReplySeen = true
+                            runCatching {
+                                activeNoise.readHandshakeMessage(pkt.dataB64.fromB64())
+                                val crypto = activeNoise.finish()
+                                peerCryptos[hostUid] = crypto
+                                peerChannels[hostUid] = channel
+                                _sessionState.value = _sessionState.value.copy(safetyWords = crypto.safetyWords())
+                                sendHelloAndFingerprint(hostUid)
+                                createPeerTransport(hostUid, isOfferer = false, crypto, turnServers, relayOnly, channel)
+                                startEngineTicker()
+                                _phase.value = JamUiPhase.Connecting
+                            }.onFailure { err ->
+                                JamLogger.w("Noise KK initiator handshake failed", err)
+                                endSessionInternal(sendBye = false)
+                                _phase.value = JamUiPhase.Error(JamErrorKind.CONNECTION_LOST, "Friend authentication failed.")
+                            }
+                        }
+                        "AEAD_SIGNAL" -> if (pkt.toUid == localUid) {
+                            peerTransports[pkt.fromUid]?.onEncryptedSignalFrame(pkt.dataB64.fromB64())
+                        }
+                        "AEAD_RELAY" -> if (pkt.toUid == localUid) {
+                            val crypto = peerCryptos[pkt.fromUid] ?: return@runCatching
+                            val dec = crypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(pkt.dataB64.fromB64()))
+                            handleDecryptedControl(pkt.fromUid, dec.plaintext)
+                        }
+                        "HOST_BYE" -> {
+                            endSessionInternal(sendBye = false)
+                            _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam session.")
                         }
                     }
-                    "AEAD_SIGNAL" -> if (pkt.toUid == localUid) {
-                        peerTransports[pkt.fromUid]?.onEncryptedSignalFrame(pkt.dataB64.fromB64())
-                    }
-                    "AEAD_RELAY" -> if (pkt.toUid == localUid) {
-                        val crypto = peerCryptos[pkt.fromUid] ?: return@collect
-                        val dec = crypto.decryptFrame(pkt.dataB64.fromB64())
-                        handleDecryptedControl(pkt.fromUid, dec.plaintext)
-                    }
-                    "HOST_BYE" -> {
-                        endSessionInternal(sendBye = false)
-                        _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam session.")
-                    }
+                }.onFailure { err ->
+                    JamLogger.w("Ignoring malformed/replayed noise signaling packet ${pkt.kind}", err)
                 }
             }
         }
@@ -1785,9 +1883,7 @@ class JamSessionCoordinator(
             },
             onConnected = { kind ->
                 relayTransport.markPeerTransportConnected(peerId, kind)
-                _sessionState.value = _sessionState.value.copy(
-                    connectionKind = relayTransport.overallConnectionKind(activeRelayOnly)
-                )
+                refreshConnectionStatus()
                 sendHelloAndFingerprint(peerId)
             },
             onDisconnected = { reason ->
@@ -1798,9 +1894,7 @@ class JamSessionCoordinator(
                     if (!relayTransport.isPeerRelayed(peerId)) {
                         if (activeRoom != null && peerCryptos.containsKey(peerId)) {
                             relayTransport.forceRelayFallback(peerId)
-                            _sessionState.value = _sessionState.value.copy(
-                                connectionKind = relayTransport.overallConnectionKind(activeRelayOnly)
-                            )
+                            refreshConnectionStatus()
                         } else {
                             _phase.value = JamUiPhase.Error(JamErrorKind.CONNECTION_LOST, "Connection lost ($reason). Rejoin with code.")
                         }
@@ -1809,9 +1903,7 @@ class JamSessionCoordinator(
                     if (!relayTransport.isPeerRelayed(peerId)) {
                         if (activeRoom != null && peerCryptos.containsKey(peerId) && !streamingGuestIds.contains(peerId)) {
                             relayTransport.forceRelayFallback(peerId)
-                            _sessionState.value = _sessionState.value.copy(
-                                connectionKind = relayTransport.overallConnectionKind(activeRelayOnly)
-                            )
+                            refreshConnectionStatus()
                         } else {
                             removePeerResources(peerId)
                         }
@@ -1826,9 +1918,7 @@ class JamSessionCoordinator(
             if (directTransport?.isDirectConnected(peerId) == true) {
                 return@scheduleIceFallback
             }
-            _sessionState.value = _sessionState.value.copy(
-                connectionKind = relayTransport.overallConnectionKind(activeRelayOnly)
-            )
+            refreshConnectionStatus()
         }
     }
 
@@ -2329,13 +2419,13 @@ class JamSessionCoordinator(
         updateHostReadinessLabel()
         sessionEngine?.removeParticipant(peerId)
         _sessionState.value = _sessionState.value.copy(
-            connectionKind = relayTransport.overallConnectionKind(activeRelayOnly),
             safetyWords = if (isHostRole) {
                 peerCryptos.values.firstOrNull()?.safetyWords() ?: emptyList()
             } else {
                 _sessionState.value.safetyWords
             }
         )
+        refreshConnectionStatus()
     }
 
     private fun refreshHostSafetyWordsOnPeerJoin(crypto: JamSessionCrypto) {
@@ -2367,7 +2457,7 @@ class JamSessionCoordinator(
 
     private fun sendEncryptedFrame(peerId: String, frame: JamFrame) {
         if (frame.type != JamFrameType.DIRECT_OFFER && frame.type != JamFrameType.UDP_OFFER) {
-            if (directTransport?.isTcpConnected(peerId) == true && directTransport?.sendFrame(peerId, frame) == true) {
+            if (directTransport?.isDirectConnected(peerId) == true && directTransport?.sendFrame(peerId, frame) == true) {
                 return
             }
         }
@@ -2473,6 +2563,7 @@ class JamSessionCoordinator(
         directTransport?.close()
         directTransport = null
         directLabels.clear()
+        guestHandshakeReplySeen = false
         peerCryptos.clear()
         peerChannels.clear()
         pendingHostPakes.clear()

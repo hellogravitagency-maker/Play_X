@@ -3,6 +3,7 @@ package com.playx.player.jam.net
 import android.content.Context
 import android.util.Base64
 import com.playx.player.jam.crypto.JamSessionCrypto
+import com.playx.player.jam.domain.JamCborCodec
 import com.playx.player.jam.domain.JamConnectionKind
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -195,7 +196,7 @@ class WebRtcPeerTransport(
     fun onEncryptedSignalFrame(aeadFrame: ByteArray) {
         if (closed.get()) return
         val msg = runCatching {
-            val decrypted = sessionCrypto.decryptFrame(aeadFrame)
+            val decrypted = sessionCrypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(aeadFrame))
             json.decodeFromString<EncryptedSignalMessage>(decrypted.plaintext.decodeToString())
         }.getOrElse { err ->
             JamLogger.w("Rejected tampered or invalid signaling frame from $peerId", err)
@@ -296,7 +297,7 @@ class WebRtcPeerTransport(
                 val bytes = ByteArray(buffer.data.remaining())
                 buffer.data.get(bytes)
                 runCatching {
-                    val decrypted = sessionCrypto.decryptFrame(bytes)
+                    val decrypted = sessionCrypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(bytes))
                     onControlMessage(decrypted.plaintext)
                 }.onFailure { err ->
                     JamLogger.w("Rejected control frame from $peerId", err)
@@ -318,7 +319,7 @@ class WebRtcPeerTransport(
                 val bytes = ByteArray(buffer.data.remaining())
                 buffer.data.get(bytes)
                 runCatching {
-                    val decrypted = sessionCrypto.decryptFrame(bytes)
+                    val decrypted = sessionCrypto.decryptFrame(JamCborCodec.requireBoundedAeadFrame(bytes))
                     onMediaMessage(decrypted.plaintext)
                 }.onFailure { err ->
                     JamLogger.w("Rejected media frame from $peerId", err)

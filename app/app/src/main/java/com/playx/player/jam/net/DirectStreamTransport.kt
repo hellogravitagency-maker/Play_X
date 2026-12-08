@@ -16,6 +16,8 @@ import com.playx.player.jam.domain.UdpOfferPayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -49,42 +51,63 @@ class DirectStreamTransport(
     private val relayOnly: Boolean,
     private val onSendControlFrame: (peerId: String, frame: JamFrame) -> Unit,
     private val onPeerFrameReceived: (peerId: String, cborBytes: ByteArray) -> Unit,
-    private val onDirectConnected: (peerId: String, kind: JamConnectionKind, label: String) -> Unit
+    private val onDirectConnected: (peerId: String, kind: JamConnectionKind, label: String) -> Unit,
+    private val onDirectDisconnected: (peerId: String) -> Unit = {}
 ) {
     companion object {
-        private const val MAX_TCP_FRAME_BYTES = 16 * 1024 * 1024
+        private const val MAX_TCP_FRAME_BYTES = JamCborCodec.MAX_AEAD_FRAME_BYTES
         private const val TCP_CONNECT_TIMEOUT_MS = 1800
         private const val UDP_FRAG_BYTES = 1100
+        private const val UDP_MAX_FRAG_COUNT = 2048
+        private const val UDP_PACING_BURST_FRAGS = 12
         private const val UDP_MAGIC_AUTH: Byte = 0x01
         private const val UDP_MAGIC_DATA: Byte = 0x02
         private const val UDP_MAGIC_FRAG: Byte = 0x03
 
         fun enumerateLocalIpv4s(): List<String> {
-            val out = ArrayList<String>()
+            val lanPrimary = ArrayList<String>()
+            val lanSecondary = ArrayList<String>()
+            val other = ArrayList<String>()
             runCatching {
                 val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
                 while (ifaces.hasMoreElements()) {
                     val nif = ifaces.nextElement()
                     if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
                     val name = nif.name.lowercase()
-                    if (name.startsWith("tun") || name.startsWith("tap")) {
-                        continue
-                    }
+                    if (isVpnOrCellularInterface(name)) continue
+                    val preferredNic = name.startsWith("wlan") || name.startsWith("eth") ||
+                        name.startsWith("en") || name.startsWith("ap") || name.startsWith("rndis")
                     val addrs = nif.inetAddresses
                     while (addrs.hasMoreElements()) {
                         val addr = addrs.nextElement()
                         if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                             val ip = addr.hostAddress ?: continue
-                            if (addr.isSiteLocalAddress) {
-                                out.add(0, ip) // Prioritize LAN RFC1918 addresses
+                            if (isPrivateHost(ip)) {
+                                if (preferredNic) lanPrimary.add(ip) else lanSecondary.add(ip)
                             } else {
-                                out.add(ip)
+                                other.add(ip)
                             }
                         }
                     }
                 }
             }
-            return out.distinct()
+            return (lanPrimary + lanSecondary + other).distinct()
+        }
+
+        private fun isVpnOrCellularInterface(name: String): Boolean {
+            return name.startsWith("tun") ||
+                name.startsWith("tap") ||
+                name.startsWith("ppp") ||
+                name.startsWith("ipsec") ||
+                name.startsWith("wg") ||
+                name.startsWith("utun") ||
+                name.startsWith("rmnet") ||
+                name.startsWith("v4-rmnet") ||
+                name.startsWith("ccmni") ||
+                name.startsWith("pdp") ||
+                name.startsWith("seth") ||
+                name.startsWith("wwan") ||
+                name.startsWith("clat")
         }
 
         fun isPrivateHost(host: String): Boolean {
@@ -94,8 +117,7 @@ class DirectStreamTransport(
             val b = parts[1].toIntOrNull() ?: return false
             return a == 10 ||
                 (a == 172 && b in 16..31) ||
-                (a == 192 && b == 168) ||
-                (a == 100 && b in 64..127)
+                (a == 192 && b == 168)
         }
     }
 
@@ -111,6 +133,7 @@ class DirectStreamTransport(
     private var udpPublicEndpoint: String? = null
     private var udpAuthTokenHex: String = ""
     private var udpSecretBytes: ByteArray = ByteArray(0)
+    @Volatile
     private var stunTxnId: ByteArray = ByteArray(0)
 
     private var acceptJob: Job? = null
@@ -120,24 +143,37 @@ class DirectStreamTransport(
     private val udpPeers = ConcurrentHashMap<String, UdpPeerState>()
     private val pendingTcpOffers = ConcurrentHashMap<String, DirectOfferPayload>()
     private val pendingUdpOffers = ConcurrentHashMap<String, UdpOfferPayload>()
+    private val udpOfferedPeers = ConcurrentHashMap.newKeySet<String>()
     private val udpFragAssembler = ConcurrentHashMap<String, UdpFragBuffer>()
 
-    private data class TcpPeerConn(
+    private class TcpPeerConn(
         val peerId: String,
         val socket: Socket,
         val out: DataOutputStream,
         val cipher: JamSessionCrypto,
         val isLan: Boolean,
-        val sendLock: Any = Any()
+        val outbound: Channel<ByteArray> = Channel(512),
+        @Volatile var writerJob: Job? = null
     )
 
-    private data class UdpPeerState(
+    private class UdpOutbound(
+        val plainMsg: ByteArray,
+        val overrideTargets: List<InetSocketAddress>? = null,
+        val pacePauseMs: Long = 0L
+    )
+
+    private class UdpPeerState(
         val peerId: String,
         val sendCipher: JamSessionCrypto,
         val recvCipher: JamSessionCrypto,
         val authTokenHex: String,
+        val streamSecretB64: String,
+        val knownEndpoints: MutableSet<String> = ConcurrentHashMap.newKeySet(),
+        val outbound: Channel<UdpOutbound> = Channel(2048),
         @Volatile var targetAddr: InetSocketAddress? = null,
-        @Volatile var authenticated: Boolean = false
+        @Volatile var authenticated: Boolean = false,
+        @Volatile var lastAuthReplyMs: Long = 0L,
+        @Volatile var writerJob: Job? = null
     )
 
     private class UdpFragBuffer(val totalLen: Int, val fragCount: Int, val eof: Boolean, val createdAtMs: Long) {
@@ -186,7 +222,15 @@ class DirectStreamTransport(
                 val buf = ByteArray(2048)
                 val pkt = DatagramPacket(buf, buf.size)
                 while (isActive && !closed.get()) {
-                    runCatching { ds.receive(pkt) }.onFailure { if (closed.get()) return@launch }
+                    pkt.length = buf.size
+                    val received = runCatching {
+                        ds.receive(pkt)
+                        true
+                    }.getOrElse {
+                        if (closed.get()) return@launch
+                        false
+                    }
+                    if (!received || pkt.address == null || pkt.length <= 0) continue
                     val data = buf.copyOf(pkt.length)
                     val sender = InetSocketAddress(pkt.address, pkt.port)
                     handleUdpPacket(sender, data)
@@ -203,12 +247,18 @@ class DirectStreamTransport(
                         putInt(0x2112A442)
                         put(txn)
                     }.array()
-                    val stunAddr = InetSocketAddress(InetAddress.getByName("stun.l.google.com"), 19302)
-                    ds.send(DatagramPacket(req, req.size, stunAddr))
-                    delay(300L)
-                    if (udpPublicEndpoint == null && !closed.get()) {
-                        val stunAddr2 = InetSocketAddress(InetAddress.getByName("stun1.l.google.com"), 19302)
-                        ds.send(DatagramPacket(req, req.size, stunAddr2))
+                    val stunServers = listOf(
+                        "stun.l.google.com" to 19302,
+                        "stun.cloudflare.com" to 3478,
+                        "stun1.l.google.com" to 19302
+                    )
+                    for ((host, port) in stunServers) {
+                        if (closed.get() || udpPublicEndpoint != null) break
+                        runCatching {
+                            val addr = InetSocketAddress(InetAddress.getByName(host), port)
+                            ds.send(DatagramPacket(req, req.size, addr))
+                        }
+                        delay(350L)
                     }
                 }
             }
@@ -244,6 +294,7 @@ class DirectStreamTransport(
 
     private fun sendUdpOfferToPeer(peerId: String) {
         if (udpPort <= 0 || udpSecretBytes.isEmpty()) return
+        udpOfferedPeers.add(peerId)
         val endpoints = ArrayList<String>()
         udpPublicEndpoint?.let { endpoints.add(it) }
         enumerateLocalIpv4s().forEach { endpoints.add("$it:$udpPort") }
@@ -284,86 +335,163 @@ class DirectStreamTransport(
         pendingUdpOffers[peerId] = offer
         val secret = runCatching { Base64.decode(offer.streamSecretB64, Base64.NO_WRAP) }.getOrNull() ?: return
         if (secret.size < 16) return
-        val sendCipher = JamCrypto.newStreamCipher(JamRole.GUEST, secret)
-        val recvCipher = JamCrypto.newStreamCipher(JamRole.HOST, udpSecretBytes)
-        val state = UdpPeerState(
-            peerId = peerId,
-            sendCipher = sendCipher,
-            recvCipher = recvCipher,
-            authTokenHex = offer.authTokenHex
-        )
-        udpPeers[peerId] = state
 
-        // Send punch packets to all advertised endpoints
+        val existing = udpPeers[peerId]
+        val state = if (existing != null &&
+            existing.streamSecretB64 == offer.streamSecretB64 &&
+            existing.authTokenHex == offer.authTokenHex
+        ) {
+            existing
+        } else {
+            existing?.let { closeUdpState(it) }
+            val sendCipher = JamCrypto.newStreamCipher(JamRole.GUEST, secret)
+            val recvCipher = JamCrypto.newStreamCipher(JamRole.HOST, udpSecretBytes)
+            UdpPeerState(
+                peerId = peerId,
+                sendCipher = sendCipher,
+                recvCipher = recvCipher,
+                authTokenHex = offer.authTokenHex,
+                streamSecretB64 = offer.streamSecretB64
+            ).also { st ->
+                startUdpWriter(st)
+                udpPeers[peerId] = st
+            }
+        }
+
+        val punchTargets = offer.endpoints
+            .filter { ep -> !state.authenticated || state.knownEndpoints.add(ep) }
+            .mapNotNull { parseHostPort(it) }
+        offer.endpoints.forEach { state.knownEndpoints.add(it) }
+        if (punchTargets.isEmpty()) return
+
+        // Send punch packets via the single IO writer coroutine so sendCipher sequence stays ordered
         scope.launch(Dispatchers.IO) {
-            val ds = udpSocket ?: return@launch
-            val addrs = offer.endpoints.mapNotNull { parseHostPort(it) }
             val punchPayload = ByteArray(1 + offer.authTokenHex.length).apply {
                 this[0] = UDP_MAGIC_AUTH
                 offer.authTokenHex.encodeToByteArray().copyInto(this, 1)
             }
-            repeat(12) {
-                if (closed.get() || tcpPeers.containsKey(peerId) || state.authenticated) return@launch
-                val enc = runCatching { sendCipher.encryptFrame(punchPayload) }.getOrNull() ?: return@launch
-                for (addr in addrs) {
-                    runCatching { ds.send(DatagramPacket(enc, enc.size, addr)) }
-                }
+            repeat(10) {
+                if (closed.get() || udpPeers[peerId] !== state) return@launch
+                if (state.authenticated && it >= 2) return@launch
+                state.outbound.trySend(UdpOutbound(punchPayload, overrideTargets = punchTargets))
                 delay(180L)
             }
         }
     }
 
-    private fun connectTcpToOffer(peerId: String, offer: DirectOfferPayload) {
+    private fun startUdpWriter(state: UdpPeerState) {
+        state.writerJob = scope.launch(Dispatchers.IO) {
+            val ds = udpSocket ?: return@launch
+            for (item in state.outbound) {
+                if (closed.get() || udpPeers[state.peerId] !== state) break
+                val targets = item.overrideTargets ?: listOfNotNull(state.targetAddr)
+                if (targets.isEmpty()) continue
+                val enc = runCatching { state.sendCipher.encryptFrame(item.plainMsg) }.getOrNull() ?: continue
+                for (addr in targets) {
+                    runCatching { ds.send(DatagramPacket(enc, enc.size, addr)) }
+                }
+                if (item.pacePauseMs > 0L) delay(item.pacePauseMs)
+            }
+        }
+    }
+
+    private fun startTcpWriter(conn: TcpPeerConn) {
+        conn.writerJob = scope.launch(Dispatchers.IO) {
+            for (cbor in conn.outbound) {
+                if (closed.get() || tcpPeers[conn.peerId] !== conn) break
+                val ok = runCatching {
+                    val enc = conn.cipher.encryptFrame(cbor)
+                    writeTcpPacket(conn.out, enc)
+                    true
+                }.getOrDefault(false)
+                if (!ok) {
+                    closeTcpConn(conn.peerId, conn)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun closeTcpConn(peerId: String, conn: TcpPeerConn) {
+        tcpPeers.remove(peerId, conn)
+        conn.writerJob?.cancel()
+        conn.outbound.close()
+        runCatching { conn.socket.close() }
+    }
+
+    private fun closeUdpState(state: UdpPeerState) {
+        state.writerJob?.cancel()
+        state.outbound.close()
+    }
+
+    private suspend fun connectTcpToOffer(peerId: String, offer: DirectOfferPayload) {
         val secret = runCatching { Base64.decode(offer.streamSecretB64, Base64.NO_WRAP) }.getOrNull() ?: return
         if (secret.size < 16 || offer.authTokenHex.isBlank()) return
 
-        for (ep in offer.endpoints) {
-            if (closed.get() || tcpPeers.containsKey(peerId)) return
-            val addr = parseHostPort(ep) ?: continue
-            val sock = Socket()
-            val connected = runCatching {
-                sock.connect(addr, TCP_CONNECT_TIMEOUT_MS)
-                sock.tcpNoDelay = true
-                sock.sendBufferSize = 256 * 1024
-                sock.receiveBufferSize = 256 * 1024
-                sock.soTimeout = 10_000
-                true
-            }.getOrDefault(false)
-            if (!connected) {
-                runCatching { sock.close() }
-                continue
+        val orderedEndpoints = offer.endpoints
+            .distinct()
+            .mapNotNull { ep -> parseHostPort(ep)?.let { ep to it } }
+            .sortedBy { (ep, _) ->
+                val host = ep.substringBeforeLast(':')
+                if (isPrivateHost(host)) 0 else 1
             }
+        if (orderedEndpoints.isEmpty()) return
 
-            val cipher = JamCrypto.newStreamCipher(JamRole.GUEST, secret)
-            val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 65_536))
-            val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), 65_536))
-            val authed = runCatching {
-                val authPayload = "$localUid|${offer.authTokenHex}".encodeToByteArray()
-                writeTcpPacket(dos, cipher.encryptFrame(authPayload))
-                val respEnc = readTcpPacket(dis) ?: return@runCatching false
-                val respDec = cipher.decryptFrame(respEnc).plaintext.decodeToString()
-                respDec == "GX_TCP_OK"
-            }.getOrDefault(false)
+        coroutineScope {
+            for ((_, addr) in orderedEndpoints) {
+                launch {
+                    if (closed.get() || tcpPeers.containsKey(peerId)) return@launch
+                    val sock = Socket()
+                    val connected = runCatching {
+                        sock.connect(addr, TCP_CONNECT_TIMEOUT_MS)
+                        sock.tcpNoDelay = true
+                        sock.sendBufferSize = 256 * 1024
+                        sock.receiveBufferSize = 256 * 1024
+                        sock.soTimeout = 10_000
+                        true
+                    }.getOrDefault(false)
+                    if (!connected) {
+                        runCatching { sock.close() }
+                        return@launch
+                    }
 
-            if (!authed) {
-                runCatching { sock.close() }
-                continue
+                    if (closed.get() || tcpPeers.containsKey(peerId)) {
+                        runCatching { sock.close() }
+                        return@launch
+                    }
+
+                    val cipher = JamCrypto.newStreamCipher(JamRole.GUEST, secret)
+                    val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 65_536))
+                    val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), 65_536))
+                    val authed = runCatching {
+                        val authPayload = "$localUid|${offer.authTokenHex}".encodeToByteArray()
+                        writeTcpPacket(dos, cipher.encryptFrame(authPayload))
+                        val respEnc = readTcpPacket(dis) ?: return@runCatching false
+                        val respDec = cipher.decryptFrame(respEnc).plaintext.decodeToString()
+                        respDec == "GX_TCP_OK"
+                    }.getOrDefault(false)
+
+                    if (!authed) {
+                        runCatching { sock.close() }
+                        return@launch
+                    }
+
+                    runCatching { sock.soTimeout = 0 }
+                    val isLan = isPrivateHost(addr.address.hostAddress ?: "")
+                    val conn = TcpPeerConn(peerId, sock, dos, cipher, isLan)
+                    if (tcpPeers.putIfAbsent(peerId, conn) != null) {
+                        closeTcpConn(peerId, conn)
+                        return@launch
+                    }
+                    startTcpWriter(conn)
+                    onDirectConnected(
+                        peerId,
+                        JamConnectionKind.DIRECT,
+                        if (isLan) "Direct E2EE · LAN" else "Direct E2EE · P2P"
+                    )
+                    readTcpLoop(conn, dis)
+                }
             }
-
-            runCatching { sock.soTimeout = 0 }
-            val isLan = isPrivateHost(addr.address.hostAddress ?: "")
-            val conn = TcpPeerConn(peerId, sock, dos, cipher, isLan)
-            if (tcpPeers.putIfAbsent(peerId, conn) != null) {
-                runCatching { sock.close() }
-                return
-            }
-            onDirectConnected(
-                peerId,
-                JamConnectionKind.DIRECT,
-                if (isLan) "Direct E2EE · LAN" else "Direct E2EE · P2P"
-            )
-            readTcpLoop(conn, dis)
-            return
         }
     }
 
@@ -401,6 +529,7 @@ class DirectStreamTransport(
                 return
             }
             peerIdForCleanup = peerId
+            startTcpWriter(conn)
             onDirectConnected(
                 peerId,
                 JamConnectionKind.DIRECT,
@@ -410,7 +539,8 @@ class DirectStreamTransport(
         } catch (_: Throwable) {
             runCatching { sock.close() }
             peerIdForCleanup?.let { pid ->
-                tcpPeers.remove(pid)?.let { runCatching { it.socket.close() } }
+                tcpPeers.remove(pid)?.let { closeTcpConn(pid, it) }
+                if (!isDirectConnected(pid)) onDirectDisconnected(pid)
             }
         }
     }
@@ -424,8 +554,10 @@ class DirectStreamTransport(
             }
         } catch (_: Throwable) {
         } finally {
-            tcpPeers.remove(conn.peerId, conn)
-            runCatching { conn.socket.close() }
+            closeTcpConn(conn.peerId, conn)
+            if (!isDirectConnected(conn.peerId)) {
+                onDirectDisconnected(conn.peerId)
+            }
         }
     }
 
@@ -434,7 +566,8 @@ class DirectStreamTransport(
             val mapped = parseStunBindingResponse(packet, stunTxnId)
             if (mapped != null && mapped != udpPublicEndpoint) {
                 udpPublicEndpoint = mapped
-                for (peerId in pendingUdpOffers.keys) {
+                val targets = (udpOfferedPeers + pendingUdpOffers.keys).distinct()
+                for (peerId in targets) {
                     sendUdpOfferToPeer(peerId)
                 }
             }
@@ -448,44 +581,59 @@ class DirectStreamTransport(
                 UDP_MAGIC_AUTH -> {
                     val token = plain.copyOfRange(1, plain.size).decodeToString()
                     if (token == udpAuthTokenHex) {
+                        val prevAddr = st.targetAddr
                         st.targetAddr = sender
-                        if (!st.authenticated) {
+                        val now = System.currentTimeMillis()
+                        val firstAuth = !st.authenticated
+                        if (firstAuth || (prevAddr != sender && now - st.lastAuthReplyMs >= 250L)) {
                             st.authenticated = true
-                            // Send reverse punch confirmation using our sendCipher
+                            st.lastAuthReplyMs = now
+                            // Send reverse punch confirmation through the ordered IO writer
                             val reply = ByteArray(1 + st.authTokenHex.length).apply {
                                 this[0] = UDP_MAGIC_AUTH
                                 st.authTokenHex.encodeToByteArray().copyInto(this, 1)
                             }
-                            runCatching {
-                                val enc = st.sendCipher.encryptFrame(reply)
-                                udpSocket?.send(DatagramPacket(enc, enc.size, sender))
-                            }
-                            if (!tcpPeers.containsKey(peerId)) {
+                            st.outbound.trySend(UdpOutbound(reply, overrideTargets = listOf(sender)))
+                            if (firstAuth && !tcpPeers.containsKey(peerId)) {
                                 onDirectConnected(peerId, JamConnectionKind.DIRECT, "Direct E2EE · UDP P2P")
                             }
                         }
                     }
                 }
                 UDP_MAGIC_DATA -> {
+                    val firstAuth = !st.authenticated
                     st.targetAddr = sender
                     st.authenticated = true
+                    if (firstAuth && !tcpPeers.containsKey(peerId)) {
+                        onDirectConnected(peerId, JamConnectionKind.DIRECT, "Direct E2EE · UDP P2P")
+                    }
                     onPeerFrameReceived(peerId, plain.copyOfRange(1, plain.size))
                 }
                 UDP_MAGIC_FRAG -> {
+                    val firstAuth = !st.authenticated
                     st.targetAddr = sender
                     st.authenticated = true
+                    if (firstAuth && !tcpPeers.containsKey(peerId)) {
+                        onDirectConnected(peerId, JamConnectionKind.DIRECT, "Direct E2EE · UDP P2P")
+                    }
                     val frag = runCatching {
                         JamCborCodec.decodePayload<UdpChunkFragmentPayload>(plain.copyOfRange(1, plain.size))
                     }.getOrNull() ?: continue
+                    if (frag.fragCount !in 1..UDP_MAX_FRAG_COUNT ||
+                        frag.totalLen !in 1..MAX_TCP_FRAME_BYTES ||
+                        frag.fragIdx !in 0 until frag.fragCount
+                    ) {
+                        continue
+                    }
                     val key = "$peerId|${frag.streamId}|${frag.offsetBytes}"
                     val now = System.currentTimeMillis()
                     if (udpFragAssembler.size > 512) {
                         udpFragAssembler.entries.removeIf { now - it.value.createdAtMs > 4_000L }
                     }
                     val buf = udpFragAssembler.getOrPut(key) {
-                        UdpFragBuffer(frag.totalLen, frag.fragCount.coerceAtLeast(1), frag.eof, now)
+                        UdpFragBuffer(frag.totalLen, frag.fragCount, frag.eof, now)
                     }
-                    if (frag.fragIdx in 0 until buf.fragCount && buf.parts[frag.fragIdx] == null) {
+                    if (buf.parts[frag.fragIdx] == null) {
                         buf.parts[frag.fragIdx] = frag.data
                         buf.received++
                     }
@@ -529,20 +677,18 @@ class DirectStreamTransport(
 
     fun isTcpConnected(peerId: String): Boolean = tcpPeers.containsKey(peerId)
 
+    fun connectionLabel(peerId: String): String? {
+        tcpPeers[peerId]?.let { return if (it.isLan) "Direct E2EE · LAN" else "Direct E2EE · P2P" }
+        if (udpPeers[peerId]?.authenticated == true) return "Direct E2EE · UDP P2P"
+        return null
+    }
+
     fun sendFrame(peerId: String, frame: JamFrame): Boolean {
         val cbor = JamCborCodec.encodeFrame(frame)
         val tcp = tcpPeers[peerId]
         if (tcp != null) {
-            return runCatching {
-                synchronized(tcp.sendLock) {
-                    val enc = tcp.cipher.encryptFrame(cbor)
-                    writeTcpPacket(tcp.out, enc)
-                }
-                true
-            }.getOrElse {
-                tcpPeers.remove(peerId, tcp)
-                runCatching { tcp.socket.close() }
-                false
+            if (tcp.outbound.trySend(cbor).isSuccess) {
+                return true
             }
         }
         val udp = udpPeers[peerId]
@@ -571,8 +717,10 @@ class DirectStreamTransport(
                             this[0] = UDP_MAGIC_FRAG
                             fragPayload.copyInto(this, 1)
                         }
-                        val enc = runCatching { udp.sendCipher.encryptFrame(msg) }.getOrNull() ?: return false
-                        runCatching { ds.send(DatagramPacket(enc, enc.size, target)) }.onFailure { return false }
+                        val pace = if ((i + 1) % UDP_PACING_BURST_FRAGS == 0) 1L else 0L
+                        if (!udp.outbound.trySend(UdpOutbound(msg, pacePauseMs = pace)).isSuccess) {
+                            return false
+                        }
                     }
                     return true
                 }
@@ -581,11 +729,7 @@ class DirectStreamTransport(
                 this[0] = UDP_MAGIC_DATA
                 cbor.copyInto(this, 1)
             }
-            val enc = runCatching { udp.sendCipher.encryptFrame(msg) }.getOrNull() ?: return false
-            return runCatching {
-                ds.send(DatagramPacket(enc, enc.size, target))
-                true
-            }.getOrDefault(false)
+            return udp.outbound.trySend(UdpOutbound(msg)).isSuccess
         }
         return false
     }
@@ -593,8 +737,9 @@ class DirectStreamTransport(
     fun removePeer(peerId: String) {
         pendingTcpOffers.remove(peerId)
         pendingUdpOffers.remove(peerId)
-        udpPeers.remove(peerId)
-        tcpPeers.remove(peerId)?.let { runCatching { it.socket.close() } }
+        udpOfferedPeers.remove(peerId)
+        udpPeers.remove(peerId)?.let { closeUdpState(it) }
+        tcpPeers.remove(peerId)?.let { closeTcpConn(peerId, it) }
     }
 
     fun close() {
@@ -603,11 +748,13 @@ class DirectStreamTransport(
         udpRecvJob?.cancel()
         runCatching { serverSocket?.close() }
         runCatching { udpSocket?.close() }
-        for (c in tcpPeers.values) runCatching { c.socket.close() }
+        for ((peerId, c) in tcpPeers) closeTcpConn(peerId, c)
+        for (u in udpPeers.values) closeUdpState(u)
         tcpPeers.clear()
         udpPeers.clear()
         pendingTcpOffers.clear()
         pendingUdpOffers.clear()
+        udpOfferedPeers.clear()
         udpFragAssembler.clear()
     }
 

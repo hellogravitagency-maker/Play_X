@@ -45,6 +45,8 @@ class SessionEngine(
     private val transport: JamTransportPort,
     initialControlMode: JamControlMode = JamControlMode.EVERYONE,
     initialManualControlMode: Boolean = false,
+    initialPauseOnBuffer: Boolean = true,
+    initialTightSync: Boolean = false,
     private val onChatMessage: (JamChatMessage) -> Unit = {},
     private val onFloatingReaction: (JamFloatingReaction) -> Unit = {},
     private val onStateSnapshot: (Snapshot) -> Unit = {}
@@ -55,6 +57,7 @@ class SessionEngine(
         const val PLAY_SCHEDULE_DELAY_MS = 180L
         const val HEARTBEAT_INTERVAL_MS = 500L
         const val BUFFER_PAUSE_THRESHOLD_MS = 500L
+        const val BUFFER_TOGGLE_WINDOW_MS = 10_000L
         const val SNAPSHOT_TICK_MS = 250L
     }
 
@@ -78,12 +81,13 @@ class SessionEngine(
     private var roomStateSeq = 0L
     private var controlMode = initialControlMode
     private var controlModeManuallySet = initialManualControlMode
-    private var pauseOnBuffer = true
+    private var pauseOnBuffer = initialPauseOnBuffer
     private var allowViewerVideoChange = false
     private var activeSourcePeerId = if (isHost) localParticipantId else ""
 
     private val participants = LinkedHashMap<String, JamParticipant>()
     private val bufferingStartedAt = HashMap<String, Long>()
+    private val bufferToggleTimesMs = ArrayDeque<Long>()
     private var pausedByBuffering = false
     private var resumeAfterBuffer = false
     private var waitingForName: String? = null
@@ -102,7 +106,7 @@ class SessionEngine(
 
     // Follower state
     val clockSync = ClockSync()
-    val driftController = DriftController()
+    val driftController = DriftController(tightSync = initialTightSync)
     private var lastKnownHostState: RoomStatePayload? = null
     private var followerScheduledPlayAtLocalMs: Long? = null
     private var lastAppliedSpeed: Float = 1.0f
@@ -318,11 +322,12 @@ class SessionEngine(
     }
 
     private fun emitFollowerSeek(now: Long, targetMs: Long, force: Boolean) {
+        if (!playback.hasAttachedPlayer) return
         val clamped = targetMs.coerceAtLeast(0L)
         if (!force && lastSeekAppliedAtMs != Long.MIN_VALUE) {
             val elapsed = now - lastSeekAppliedAtMs
-            if (elapsed < 1_800L && kotlin.math.abs(clamped - lastSeekTargetMs) < 1_200L) return
-            if (elapsed < 1_200L) return
+            if (elapsed < 2_600L && kotlin.math.abs(clamped - lastSeekTargetMs) < 1_400L) return
+            if (elapsed < 2_400L) return
         }
         lastSeekAppliedAtMs = now
         lastSeekTargetMs = clamped
@@ -467,7 +472,7 @@ class SessionEngine(
             }
 
             val state = lastKnownHostState
-            if (state != null && clockSync.isSynced && followerScheduledPlayAtLocalMs == null) {
+            if (state != null && clockSync.isSynced && followerScheduledPlayAtLocalMs == null && playback.hasAttachedPlayer) {
                 if (state.playing && state.waitingForName == null) {
                     if (!playback.isPlaying) playback.applyPlay()
                 } else {
@@ -486,7 +491,7 @@ class SessionEngine(
                         }
                         is DriftController.Correction.RateNudge -> {
                             lastDriftMs = corr.driftMs
-                            if (abs(lastAppliedSpeed - corr.targetRate) > 0.002f) {
+                            if (abs(lastAppliedSpeed - corr.targetRate) > 0.008f) {
                                 playback.applyPlaybackSpeed(corr.targetRate)
                                 lastAppliedSpeed = corr.targetRate
                             }
@@ -651,7 +656,11 @@ class SessionEngine(
                             playback.applyPlaybackSpeed(state.rate)
                             lastAppliedSpeed = state.rate
                         }
-                    } else if (!clockSync.isSynced) {
+                    } else if (!clockSync.isSynced && playback.hasAttachedPlayer) {
+                        val approxExpected = driftController.expectedPositionMs(state, state.hostTimeMs)
+                        if (abs(playback.currentPositionMs - approxExpected) > DriftController.HARD_SEEK_THRESHOLD_MS) {
+                            emitFollowerSeek(now, approxExpected + DriftController.SEEK_LEAD_COMPENSATION_MS, force = false)
+                        }
                         if (abs(lastAppliedSpeed - state.rate) > 0.002f) {
                             playback.applyPlaybackSpeed(state.rate)
                             lastAppliedSpeed = state.rate
@@ -813,14 +822,32 @@ class SessionEngine(
         emitSnapshot()
     }
 
+    private fun pruneBufferToggleHistory(now: Long) {
+        while (bufferToggleTimesMs.isNotEmpty() && now - bufferToggleTimesMs.first() >= BUFFER_TOGGLE_WINDOW_MS) {
+            bufferToggleTimesMs.removeFirst()
+        }
+    }
+
+    private fun canEnterBufferPause(now: Long): Boolean {
+        pruneBufferToggleHistory(now)
+        // Require 0 toggles in the preceding 10s so pause + eventual resume stays <= 2 toggles in any 10s window.
+        return bufferToggleTimesMs.isEmpty()
+    }
+
+    private fun recordBufferToggle(now: Long) {
+        pruneBufferToggleHistory(now)
+        bufferToggleTimesMs.addLast(now)
+    }
+
     private fun evaluateBufferingGate(now: Long) {
         val stalled = bufferingStartedAt.entries.firstOrNull { (id, since) ->
             participants.containsKey(id) && (now - since) >= BUFFER_PAUSE_THRESHOLD_MS
         }
         if (stalled != null) {
             val stalledName = participants[stalled.key]?.displayName ?: "peer"
-            if (!pausedByBuffering && (authorState.playing || hostScheduledPlayAtMs != null)) {
+            if (!pausedByBuffering && (authorState.playing || hostScheduledPlayAtMs != null) && canEnterBufferPause(now)) {
                 pausedByBuffering = true
+                recordBufferToggle(now)
                 resumeAfterBuffer = true
                 hostScheduledPlayAtMs = null
                 val pos = playback.currentPositionMs.coerceAtLeast(0L)
@@ -844,6 +871,7 @@ class SessionEngine(
             }
         } else if (pausedByBuffering && bufferingStartedAt.isEmpty()) {
             pausedByBuffering = false
+            recordBufferToggle(now)
             waitingForName = null
             if (resumeAfterBuffer) {
                 resumeAfterBuffer = false

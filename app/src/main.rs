@@ -1,11 +1,10 @@
 #![windows_subsystem = "windows"]
 
+mod ambient;
 mod app;
 mod demo;
 mod home_ui;
 mod inspector_ui;
-mod jam;
-mod jam_stream;
 mod jam_ui;
 mod mechanics;
 mod media;
@@ -13,9 +12,10 @@ mod settings;
 mod shoot;
 mod subtitles;
 mod ui_kit;
-mod update;
 mod win_assoc;
 mod win_frame;
+
+use playx::{jam, update};
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -100,7 +100,11 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    let win_size = if shoot_out.is_some() { [1536.0, 864.0] } else { [1360.0, 820.0] };
+    let win_size = if shoot_out.is_some() {
+        [1536.0, 864.0]
+    } else {
+        [1360.0, 820.0]
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("GX Player")
         .with_decorations(false)
@@ -144,6 +148,17 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "GX Player",
         options,
-        Box::new(move |cc| Ok(Box::new(app::PlayerApp::new(cc, screenshot, shoot_out, open, demo_mode, showcase, initial_sheet, initial_theme)))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::PlayerApp::new(
+                cc,
+                screenshot,
+                shoot_out,
+                open,
+                demo_mode,
+                showcase,
+                initial_sheet,
+                initial_theme,
+            )))
+        }),
     )
 }

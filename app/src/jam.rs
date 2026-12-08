@@ -5,11 +5,11 @@
 //! - `gx_crypto` (SPAKE2, Noise KK, HKDF-SHA256, XChaCha20-Poly1305 AEAD, Ed25519/X25519)
 //! - CBOR control frames matching `JamProtocol.kt`
 
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine as _;
 use crate::jam_stream::{
     DesktopDirectTransport, DesktopStreamStore, DirectTransportMsg, LocalLoopbackStreamServer,
 };
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use gx_crypto::channel::{JamRole, JamSessionCrypto};
 use gx_crypto::code::{generate_code_secret, generate_nonce_hex, normalize_code};
 use gx_crypto::identity::{
@@ -20,7 +20,7 @@ use gx_crypto::noise::NoiseKkSession;
 use gx_crypto::pake::Spake2Session;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -41,7 +41,10 @@ const NONCE_RETENTION_MS: i64 = 10 * 60 * 1000;
 
 pub fn extract_jam_code_input(raw: &str) -> String {
     let trimmed = raw.trim();
-    let payload = trimmed.rsplit_once('#').map(|(_, tail)| tail).unwrap_or(trimmed);
+    let payload = trimmed
+        .rsplit_once('#')
+        .map(|(_, tail)| tail)
+        .unwrap_or(trimmed);
     payload
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -100,7 +103,10 @@ mod cbor_bytes {
             fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<Self::Value, E> {
                 Ok(v)
             }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
                 let mut out = Vec::new();
                 while let Some(v) = seq.next_element::<i64>()? {
                     if !(-128..=255).contains(&v) {
@@ -455,6 +461,229 @@ pub struct UdpChunkFragmentPayload {
     pub eof: bool,
 }
 
+pub const MAX_SUBTITLE_SHARE_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum plaintext CBOR Jam frame size (derived from 2 MiB `SUBTITLE_SHARE` + framing overhead).
+pub const MAX_CBOR_FRAME_BYTES: usize = MAX_SUBTITLE_SHARE_BYTES + 16 * 1024;
+/// Maximum AEAD wire frame size (24B XNonce + 8B seq + plaintext CBOR + 16B Poly1305 tag).
+pub const MAX_AEAD_FRAME_BYTES: usize = MAX_CBOR_FRAME_BYTES + 48;
+/// Maximum CBOR container/tag nesting depth permitted before decoding.
+pub const MAX_CBOR_DEPTH: usize = 16;
+
+#[derive(Clone, Copy)]
+enum CborContainerFrame {
+    DefArray(usize),
+    DefMap(usize),
+    IndefArray,
+    IndefMap { need_value: bool },
+    Tag,
+}
+
+fn read_cbor_arg(bytes: &[u8], pos: &mut usize, ai: u8) -> Result<Option<u64>, String> {
+    match ai {
+        0..=23 => Ok(Some(ai as u64)),
+        24 => {
+            let b = *bytes
+                .get(*pos)
+                .ok_or_else(|| "Truncated CBOR uint8".to_string())?;
+            *pos += 1;
+            Ok(Some(b as u64))
+        }
+        25 => {
+            let s = bytes
+                .get(*pos..*pos + 2)
+                .ok_or_else(|| "Truncated CBOR uint16".to_string())?;
+            *pos += 2;
+            Ok(Some(u16::from_be_bytes([s[0], s[1]]) as u64))
+        }
+        26 => {
+            let s = bytes
+                .get(*pos..*pos + 4)
+                .ok_or_else(|| "Truncated CBOR uint32".to_string())?;
+            *pos += 4;
+            Ok(Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as u64))
+        }
+        27 => {
+            let s = bytes
+                .get(*pos..*pos + 8)
+                .ok_or_else(|| "Truncated CBOR uint64".to_string())?;
+            *pos += 8;
+            Ok(Some(u64::from_be_bytes([
+                s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+            ])))
+        }
+        31 => Ok(None),
+        _ => Err("Reserved CBOR additional info".to_string()),
+    }
+}
+
+fn finish_cbor_item(stack: &mut Vec<CborContainerFrame>, expect_root: &mut bool) {
+    loop {
+        match stack.last_mut() {
+            None => {
+                *expect_root = false;
+                break;
+            }
+            Some(CborContainerFrame::Tag) => {
+                stack.pop();
+            }
+            Some(CborContainerFrame::DefArray(rem)) | Some(CborContainerFrame::DefMap(rem)) => {
+                *rem -= 1;
+                if *rem == 0 {
+                    stack.pop();
+                } else {
+                    break;
+                }
+            }
+            Some(CborContainerFrame::IndefArray) => break,
+            Some(CborContainerFrame::IndefMap { need_value }) => {
+                *need_value = !*need_value;
+                break;
+            }
+        }
+    }
+}
+
+/// Validates CBOR size and container nesting depth iteratively before invoking `ciborium`.
+pub fn validate_cbor_limits(bytes: &[u8]) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Err("Empty CBOR buffer".to_string());
+    }
+    if bytes.len() > MAX_CBOR_FRAME_BYTES {
+        return Err(format!(
+            "CBOR frame exceeds max size ({} > {} bytes)",
+            bytes.len(),
+            MAX_CBOR_FRAME_BYTES
+        ));
+    }
+
+    let mut pos = 0usize;
+    let mut expect_root = true;
+    let mut stack: Vec<CborContainerFrame> = Vec::with_capacity(MAX_CBOR_DEPTH);
+
+    while expect_root || !stack.is_empty() {
+        let initial = *bytes
+            .get(pos)
+            .ok_or_else(|| "Unexpected EOF in CBOR stream".to_string())?;
+        pos += 1;
+
+        if initial == 0xff {
+            match stack.last() {
+                Some(CborContainerFrame::IndefArray) => {
+                    stack.pop();
+                    finish_cbor_item(&mut stack, &mut expect_root);
+                    continue;
+                }
+                Some(CborContainerFrame::IndefMap { need_value: false }) => {
+                    stack.pop();
+                    finish_cbor_item(&mut stack, &mut expect_root);
+                    continue;
+                }
+                _ => return Err("Unexpected CBOR break byte".to_string()),
+            }
+        }
+
+        let major = initial >> 5;
+        let ai = initial & 0x1f;
+        let arg = read_cbor_arg(bytes, &mut pos, ai)?;
+
+        match major {
+            0 | 1 | 7 => {
+                if arg.is_none() {
+                    return Err("Indefinite length invalid for CBOR scalar".to_string());
+                }
+                finish_cbor_item(&mut stack, &mut expect_root);
+            }
+            2 | 3 => {
+                if let Some(len) = arg {
+                    let len_usize = usize::try_from(len)
+                        .map_err(|_| "CBOR string length overflow".to_string())?;
+                    if bytes.len() - pos < len_usize {
+                        return Err("Truncated CBOR byte/text string".to_string());
+                    }
+                    pos += len_usize;
+                } else {
+                    if stack.len() >= MAX_CBOR_DEPTH {
+                        return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
+                    }
+                    loop {
+                        let chunk_hdr = *bytes
+                            .get(pos)
+                            .ok_or_else(|| "Unterminated indefinite CBOR string".to_string())?;
+                        pos += 1;
+                        if chunk_hdr == 0xff {
+                            break;
+                        }
+                        if (chunk_hdr >> 5) != major {
+                            return Err(
+                                "Mismatched chunk type inside indefinite CBOR string".to_string()
+                            );
+                        }
+                        let chunk_len = read_cbor_arg(bytes, &mut pos, chunk_hdr & 0x1f)?
+                            .ok_or_else(|| "Nested indefinite CBOR string chunk".to_string())?;
+                        let chunk_usize = usize::try_from(chunk_len)
+                            .map_err(|_| "CBOR string chunk length overflow".to_string())?;
+                        if bytes.len() - pos < chunk_usize {
+                            return Err("Truncated indefinite CBOR string chunk".to_string());
+                        }
+                        pos += chunk_usize;
+                    }
+                }
+                finish_cbor_item(&mut stack, &mut expect_root);
+            }
+            4 => {
+                if stack.len() >= MAX_CBOR_DEPTH {
+                    return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
+                }
+                match arg {
+                    Some(0) => finish_cbor_item(&mut stack, &mut expect_root),
+                    Some(cnt) => {
+                        let rem_bytes = (bytes.len() - pos) as u64;
+                        if cnt > rem_bytes {
+                            return Err("CBOR array count exceeds remaining bytes".to_string());
+                        }
+                        stack.push(CborContainerFrame::DefArray(cnt as usize));
+                    }
+                    None => stack.push(CborContainerFrame::IndefArray),
+                }
+            }
+            5 => {
+                if stack.len() >= MAX_CBOR_DEPTH {
+                    return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
+                }
+                match arg {
+                    Some(0) => finish_cbor_item(&mut stack, &mut expect_root),
+                    Some(cnt) => {
+                        let pairs = cnt
+                            .checked_mul(2)
+                            .ok_or_else(|| "CBOR map count overflow".to_string())?;
+                        let rem_bytes = (bytes.len() - pos) as u64;
+                        if pairs > rem_bytes {
+                            return Err("CBOR map entry count exceeds remaining bytes".to_string());
+                        }
+                        stack.push(CborContainerFrame::DefMap(pairs as usize));
+                    }
+                    None => stack.push(CborContainerFrame::IndefMap { need_value: false }),
+                }
+            }
+            6 => {
+                if arg.is_none() {
+                    return Err("Indefinite length invalid for CBOR tag".to_string());
+                }
+                if stack.len() >= MAX_CBOR_DEPTH {
+                    return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
+                }
+                stack.push(CborContainerFrame::Tag);
+            }
+            _ => return Err("Unsupported CBOR major type".to_string()),
+        }
+    }
+
+    if pos != bytes.len() {
+        return Err("Trailing bytes after CBOR root value".to_string());
+    }
+    Ok(())
+}
+
 pub fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     ciborium::into_writer(value, &mut out).map_err(|e| format!("CBOR encode failed: {e}"))?;
@@ -462,7 +691,117 @@ pub fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
 }
 
 pub fn decode_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, String> {
+    validate_cbor_limits(bytes)?;
     ciborium::from_reader(bytes).map_err(|e| format!("CBOR decode failed: {e}"))
+}
+
+/// Bounded frame decrypt + CBOR decode entrypoint for ingress validation and fuzzing.
+pub fn decrypt_aead_and_decode_jam(
+    crypto: &JamSessionCrypto,
+    raw_aead: &[u8],
+) -> Result<JamFrame, String> {
+    if raw_aead.len() > MAX_AEAD_FRAME_BYTES {
+        return Err(format!(
+            "AEAD frame exceeds max size ({} > {} bytes)",
+            raw_aead.len(),
+            MAX_AEAD_FRAME_BYTES
+        ));
+    }
+    let dec = crypto
+        .decrypt_frame(raw_aead.to_vec())
+        .map_err(|e| format!("AEAD decrypt failed: {e}"))?;
+    decode_cbor::<JamFrame>(&dec.plaintext)
+}
+
+fn try_decode_frame_payload(frame: &JamFrame) {
+    match frame.frame_type {
+        JamFrameType::HELLO => {
+            let _ = decode_cbor::<HelloPayload>(&frame.payload);
+        }
+        JamFrameType::FILE_FP => {
+            let _ = decode_cbor::<FileFingerprintPayload>(&frame.payload);
+        }
+        JamFrameType::CLOCK_PING => {
+            let _ = decode_cbor::<ClockPingPayload>(&frame.payload);
+        }
+        JamFrameType::CLOCK_PONG => {
+            let _ = decode_cbor::<ClockPongPayload>(&frame.payload);
+        }
+        JamFrameType::STATE => {
+            let _ = decode_cbor::<RoomStatePayload>(&frame.payload);
+        }
+        JamFrameType::REQ_PLAY
+        | JamFrameType::REQ_PAUSE
+        | JamFrameType::BUFFERING
+        | JamFrameType::READY
+        | JamFrameType::REQ_CHANGE_VIDEO
+        | JamFrameType::BYE => {}
+        JamFrameType::REQ_SEEK => {
+            let _ = decode_cbor::<ReqSeekPayload>(&frame.payload);
+        }
+        JamFrameType::REQ_RATE => {
+            let _ = decode_cbor::<ReqRatePayload>(&frame.payload);
+        }
+        JamFrameType::CHAT => {
+            let _ = decode_cbor::<ChatPayload>(&frame.payload);
+        }
+        JamFrameType::REACT => {
+            let _ = decode_cbor::<ReactPayload>(&frame.payload);
+        }
+        JamFrameType::FRIEND_SAVE => {
+            let _ = decode_cbor::<FriendSavePayload>(&frame.payload);
+        }
+        JamFrameType::STREAM_META => {
+            let _ = decode_cbor::<StreamMetaPayload>(&frame.payload);
+        }
+        JamFrameType::STREAM_READY => {
+            let _ = decode_cbor::<StreamReadyPayload>(&frame.payload);
+        }
+        JamFrameType::SUBTITLE_SHARE => {
+            let _ = decode_cbor::<SubtitleSharePayload>(&frame.payload);
+        }
+        JamFrameType::STREAM_REQ => {
+            let _ = decode_cbor::<StreamChunkReqPayload>(&frame.payload);
+        }
+        JamFrameType::STREAM_DATA => {
+            let _ = decode_cbor::<StreamChunkDataPayload>(&frame.payload);
+        }
+        JamFrameType::DIRECT_OFFER => {
+            let _ = decode_cbor::<DirectOfferPayload>(&frame.payload);
+        }
+        JamFrameType::UDP_OFFER => {
+            let _ = decode_cbor::<UdpOfferPayload>(&frame.payload);
+        }
+    }
+}
+
+/// Fuzz harness exercising raw AEAD decryption + bounded CBOR decode + AEAD-authenticated CBOR fuzzing.
+pub fn fuzz_frame_decrypt_and_decode(data: &[u8]) {
+    let key = vec![0x5Au8; 32];
+    let Ok(sender) = gx_crypto::channel::create_stream_cipher(JamRole::Host, key.clone()) else {
+        return;
+    };
+    let Ok(receiver) = gx_crypto::channel::create_stream_cipher(JamRole::Guest, key) else {
+        return;
+    };
+
+    // Path 1: Arbitrary raw bytes directly into AEAD decrypt + CBOR decode
+    if let Ok(frame) = decrypt_aead_and_decode_jam(&receiver, data) {
+        try_decode_frame_payload(&frame);
+    }
+
+    // Path 2: Arbitrary bytes as authenticated plaintext through encrypt -> decrypt -> bounded CBOR decode
+    if data.len() <= MAX_CBOR_FRAME_BYTES {
+        if let Ok(sealed) = sender.encrypt_frame(data.to_vec()) {
+            if let Ok(frame) = decrypt_aead_and_decode_jam(&receiver, &sealed) {
+                try_decode_frame_payload(&frame);
+            }
+        }
+    }
+
+    // Path 3: Direct bounded CBOR decode across secondary wire types
+    let _ = decode_cbor::<SealedFriendInvitePayload>(data);
+    let _ = decode_cbor::<UdpChunkFragmentPayload>(data);
 }
 
 // ---------------------------------------------------------------------------
@@ -478,10 +817,16 @@ pub enum FileMatchResult {
     MismatchBlocked,
 }
 
-pub fn compute_file_fingerprint(path: &Path, duration_ms: i64) -> Result<FileFingerprintPayload, String> {
+pub fn compute_file_fingerprint(
+    path: &Path,
+    duration_ms: i64,
+) -> Result<FileFingerprintPayload, String> {
     const SLICE: usize = 4 * 1024 * 1024;
     let mut f = File::open(path).map_err(|e| format!("Cannot open file: {e}"))?;
-    let size = f.metadata().map_err(|e| format!("Metadata error: {e}"))?.len();
+    let size = f
+        .metadata()
+        .map_err(|e| format!("Metadata error: {e}"))?
+        .len();
     let mut hasher = Sha256::new();
     hasher.update(size.to_be_bytes());
 
@@ -492,7 +837,9 @@ pub fn compute_file_fingerprint(path: &Path, duration_ms: i64) -> Result<FileFin
             let to_read = (remaining as usize).min(SLICE);
             let mut total = 0usize;
             while total < to_read {
-                let n = f.read(&mut buf[total..to_read]).map_err(|e| format!("Read error: {e}"))?;
+                let n = f
+                    .read(&mut buf[total..to_read])
+                    .map_err(|e| format!("Read error: {e}"))?;
                 if n == 0 {
                     break;
                 }
@@ -511,10 +858,13 @@ pub fn compute_file_fingerprint(path: &Path, duration_ms: i64) -> Result<FileFin
             size.saturating_sub(SLICE as u64),
         ];
         for off in offsets {
-            f.seek(SeekFrom::Start(off)).map_err(|e| format!("Seek error: {e}"))?;
+            f.seek(SeekFrom::Start(off))
+                .map_err(|e| format!("Seek error: {e}"))?;
             let mut total = 0usize;
             while total < SLICE {
-                let n = f.read(&mut buf[total..SLICE]).map_err(|e| format!("Read error: {e}"))?;
+                let n = f
+                    .read(&mut buf[total..SLICE])
+                    .map_err(|e| format!("Read error: {e}"))?;
                 if n == 0 {
                     break;
                 }
@@ -533,7 +883,10 @@ pub fn compute_file_fingerprint(path: &Path, duration_ms: i64) -> Result<FileFin
     })
 }
 
-pub fn compare_fingerprints(local: &FileFingerprintPayload, remote: &FileFingerprintPayload) -> FileMatchResult {
+pub fn compare_fingerprints(
+    local: &FileFingerprintPayload,
+    remote: &FileFingerprintPayload,
+) -> FileMatchResult {
     if local.sha256_hex == remote.sha256_hex && local.size_bytes == remote.size_bytes {
         FileMatchResult::MatchExact
     } else if local.duration_ms > 0
@@ -562,7 +915,8 @@ pub fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::with_capacity(clean.len() / 2);
     for i in (0..clean.len()).step_by(2) {
-        let byte = u8::from_str_radix(&clean[i..i + 2], 16).map_err(|_| "Invalid hex char".to_string())?;
+        let byte =
+            u8::from_str_radix(&clean[i..i + 2], 16).map_err(|_| "Invalid hex char".to_string())?;
         out.push(byte);
     }
     Ok(out)
@@ -577,6 +931,8 @@ pub struct ClockSync {
     pub best_rtt_ms: i64,
     pub is_synced: bool,
     burst_sent: usize,
+    initial_burst_done: bool,
+    burst_samples: Vec<(i64, i64)>,
     last_ping_at_ms: i64,
     next_ping_id: i64,
     last_resync_at_ms: i64,
@@ -589,6 +945,8 @@ impl Default for ClockSync {
             best_rtt_ms: i64::MAX,
             is_synced: false,
             burst_sent: 0,
+            initial_burst_done: false,
+            burst_samples: Vec::with_capacity(8),
             last_ping_at_ms: -1000,
             next_ping_id: 1,
             last_resync_at_ms: 0,
@@ -612,6 +970,21 @@ impl ClockSync {
             return None;
         }
         if now_ms - self.last_resync_at_ms >= 8_000 && now_ms - self.last_ping_at_ms >= 100 {
+            if self.burst_samples.len() >= 3 && self.burst_samples.len() < 8 {
+                if let Some(&(best_rtt, best_off)) =
+                    self.burst_samples.iter().min_by_key(|(r, _)| *r)
+                {
+                    self.best_rtt_ms = best_rtt;
+                    self.offset_ms = if !self.initial_burst_done {
+                        self.initial_burst_done = true;
+                        best_off
+                    } else {
+                        ((self.offset_ms as f64) * 0.8 + (best_off as f64) * 0.2).round() as i64
+                    };
+                }
+            }
+            self.burst_samples.clear();
+            self.burst_sent = 1;
             self.last_ping_at_ms = now_ms;
             self.last_resync_at_ms = now_ms;
             let id = self.next_ping_id;
@@ -622,24 +995,39 @@ impl ClockSync {
     }
 
     pub fn on_pong(&mut self, pong: &ClockPongPayload, local_recv_ms: i64) {
+        if local_recv_ms < pong.t0_ms {
+            return;
+        }
         let raw_rtt = (local_recv_ms - pong.t0_ms) - (pong.host_send_ms - pong.host_recv_ms);
         if raw_rtt < 0 {
             return;
         }
         let rtt = raw_rtt;
-        let sample_offset = ((pong.host_recv_ms - pong.t0_ms) + (pong.host_send_ms - local_recv_ms)) / 2;
-        if !self.is_synced || rtt <= self.best_rtt_ms {
-            self.best_rtt_ms = rtt;
-            self.offset_ms = sample_offset;
-        } else {
-            self.offset_ms = ((self.offset_ms as f64) * 0.8 + (sample_offset as f64) * 0.2).round() as i64;
-        }
-        // Any valid pong immediately establishes initial clock offset; remaining burst samples refine it.
+        let sample_offset =
+            ((pong.host_recv_ms - pong.t0_ms) + (pong.host_send_ms - local_recv_ms)) / 2;
+        self.burst_samples.push((rtt, sample_offset));
         self.is_synced = true;
+
+        if let Some(&(best_rtt, best_off)) = self.burst_samples.iter().min_by_key(|(r, _)| *r) {
+            if !self.initial_burst_done {
+                self.best_rtt_ms = best_rtt;
+                self.offset_ms = best_off;
+                if self.burst_samples.len() >= 8 {
+                    self.initial_burst_done = true;
+                }
+            } else if self.burst_samples.len() >= 8 {
+                self.best_rtt_ms = best_rtt;
+                self.offset_ms =
+                    ((self.offset_ms as f64) * 0.8 + (best_off as f64) * 0.2).round() as i64;
+                self.burst_samples.clear();
+            }
+        }
     }
 
     pub fn reset_burst(&mut self) {
         self.burst_sent = 0;
+        self.initial_burst_done = false;
+        self.burst_samples.clear();
         self.best_rtt_ms = i64::MAX;
         self.last_ping_at_ms = -1000;
         self.last_resync_at_ms = 0;
@@ -656,14 +1044,25 @@ impl ClockSync {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DriftCorrection {
-    None { drift_ms: i64, nominal_rate: f32 },
-    RateNudge { drift_ms: i64, target_rate: f32 },
-    HardSeek { drift_ms: i64, target_pos_ms: i64, nominal_rate: f32 },
+    None {
+        drift_ms: i64,
+        nominal_rate: f32,
+    },
+    RateNudge {
+        drift_ms: i64,
+        target_rate: f32,
+    },
+    HardSeek {
+        drift_ms: i64,
+        target_pos_ms: i64,
+        nominal_rate: f32,
+    },
 }
 
 #[derive(Default)]
 pub struct DriftController {
     nudging: bool,
+    pub tight_sync: bool,
 }
 
 impl DriftController {
@@ -675,7 +1074,12 @@ impl DriftController {
         state.position_ms + ((elapsed as f64) * (state.rate as f64)).round() as i64
     }
 
-    pub fn evaluate(&mut self, state: &RoomStatePayload, host_now_ms: i64, local_pos_ms: i64) -> DriftCorrection {
+    pub fn evaluate(
+        &mut self,
+        state: &RoomStatePayload,
+        host_now_ms: i64,
+        local_pos_ms: i64,
+    ) -> DriftCorrection {
         let expected = Self::expected_position_ms(state, host_now_ms);
         let drift = local_pos_ms - expected;
         let abs_drift = drift.abs();
@@ -697,7 +1101,13 @@ impl DriftController {
             };
         }
 
-        if abs_drift > 1000 {
+        let (enter_ms, exit_ms, hard_seek_ms, divisor) = if self.tight_sync {
+            (55, 25, 1000, 1700.0)
+        } else {
+            (90, 35, 1400, 2500.0)
+        };
+
+        if abs_drift > hard_seek_ms {
             self.nudging = false;
             return DriftCorrection::HardSeek {
                 drift_ms: drift,
@@ -706,9 +1116,9 @@ impl DriftController {
             };
         }
 
-        if abs_drift >= 60 || (self.nudging && abs_drift >= 30) {
+        if abs_drift >= enter_ms || (self.nudging && abs_drift >= exit_ms) {
             self.nudging = true;
-            let adj = (-(drift as f32) / 1400.0).clamp(-0.06, 0.06);
+            let adj = (-(drift as f32) / divisor).clamp(-0.05, 0.05);
             let target = (nominal * (1.0 + adj)).clamp(0.25, 4.0);
             return DriftCorrection::RateNudge {
                 drift_ms: drift,
@@ -823,9 +1233,15 @@ pub fn save_friends(friends: &[DesktopFriend]) {
 }
 
 pub fn format_safety_number(my_ed_pub_hex: &str, peer_ed_pub_hex: &str) -> String {
-    let Ok(a) = hex_decode(my_ed_pub_hex) else { return String::new() };
-    let Ok(b) = hex_decode(peer_ed_pub_hex) else { return String::new() };
-    let Ok(raw) = compute_safety_number(a, b) else { return String::new() };
+    let Ok(a) = hex_decode(my_ed_pub_hex) else {
+        return String::new();
+    };
+    let Ok(b) = hex_decode(peer_ed_pub_hex) else {
+        return String::new();
+    };
+    let Ok(raw) = compute_safety_number(a, b) else {
+        return String::new();
+    };
     raw.as_bytes()
         .chunks(5)
         .map(|c| std::str::from_utf8(c).unwrap_or(""))
@@ -1012,6 +1428,7 @@ pub enum JamCmd {
     },
     ForceResync,
     SetPauseOnBuffer(bool),
+    SetTightSync(bool),
     HostSyncInitial {
         pos_ms: i64,
         playing: bool,
@@ -1045,6 +1462,7 @@ pub enum JamCmd {
     Leave,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum JamEvent {
     Snapshot(JamUiSnapshot),
     ApplyPlay,
@@ -1056,10 +1474,7 @@ pub enum JamEvent {
     FriendSaved(DesktopFriend),
     PendingInvite(PendingInviteView),
     ModeBStreamReady(String, String),
-    SubtitleReceived {
-        file_name: String,
-        content: String,
-    },
+    SubtitleReceived { file_name: String, content: String },
     Toast(String),
 }
 
@@ -1084,6 +1499,12 @@ pub struct DesktopJamController {
     pub show_my_qr: bool,
     tx: Sender<JamCmd>,
     rx: Receiver<JamEvent>,
+}
+
+impl Default for DesktopJamController {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DesktopJamController {
@@ -1128,7 +1549,8 @@ impl DesktopJamController {
 
     pub fn poll_events(&mut self) -> Vec<JamEvent> {
         let now = Instant::now();
-        self.reactions.retain(|r| now.duration_since(r.created_at) < Duration::from_millis(1500));
+        self.reactions
+            .retain(|r| now.duration_since(r.created_at) < Duration::from_millis(1500));
         if let Some(inv) = &self.pending_invite {
             if now.duration_since(inv.received_at) > Duration::from_secs(60) {
                 self.pending_invite = None;
@@ -1176,7 +1598,11 @@ impl DesktopJamController {
     }
 
     pub fn upsert_friend(&mut self, friend: DesktopFriend) {
-        if let Some(existing) = self.friends.iter_mut().find(|x| x.friend_id == friend.friend_id) {
+        if let Some(existing) = self
+            .friends
+            .iter_mut()
+            .find(|x| x.friend_id == friend.friend_id)
+        {
             *existing = friend;
         } else {
             self.friends.push(friend);
@@ -1343,6 +1769,7 @@ struct WorkerState {
     last_known_host_state: Option<RoomStatePayload>,
     host_playing: bool,
     host_pos_ms: i64,
+    host_pos_updated_at: Option<Instant>,
     host_rate: f32,
     state_seq: i64,
     out_seq: i64,
@@ -1357,6 +1784,7 @@ struct WorkerState {
     last_applied_rate: Option<f32>,
     local_buffering: bool,
     buffering_peers: HashMap<String, Instant>,
+    buffer_toggle_times: VecDeque<Instant>,
     paused_by_buffering: bool,
     resume_after_buffer: bool,
     pause_on_buffer: bool,
@@ -1391,7 +1819,9 @@ impl WorkerState {
             .set("Content-Type", "application/json")
             .send_string("{}")
             .map_err(|e| format!("Anonymous auth failed: {e}"))?;
-        let parsed: AuthSignupResponse = resp.into_json().map_err(|e| format!("Auth JSON error: {e}"))?;
+        let parsed: AuthSignupResponse = resp
+            .into_json()
+            .map_err(|e| format!("Auth JSON error: {e}"))?;
         self.access_token = parsed.access_token;
         self.local_uid = parsed.user.id;
         self.register_mailbox();
@@ -1402,11 +1832,18 @@ impl WorkerState {
         if self.access_token.is_empty() || self.local_uid.is_empty() {
             return;
         }
-        let Ok(kp) = self.identity.to_keypair() else { return };
+        let Ok(kp) = self.identity.to_keypair() else {
+            return;
+        };
         let mailbox_id = self.identity.mailbox_id();
-        let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
         let msg = format!("gx-jam-mailbox-v1|{mailbox_id}|{}||{ts}", self.local_uid);
-        let Ok(sig) = sign_ed25519(kp.ed_priv, msg.into_bytes()) else { return };
+        let Ok(sig) = sign_ed25519(kp.ed_priv, msg.into_bytes()) else {
+            return;
+        };
         let body = serde_json::json!({
             "mailboxId": mailbox_id,
             "edPubHex": self.identity.ed_pub_hex,
@@ -1417,8 +1854,15 @@ impl WorkerState {
         let _ = self.invoke_fn_raw("register-mailbox", body);
     }
 
-    fn invoke_fn_raw(&self, fn_name: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
-        let url = format!("{}/functions/v1/{fn_name}", self.base_url.trim_end_matches('/'));
+    fn invoke_fn_raw(
+        &self,
+        fn_name: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let url = format!(
+            "{}/functions/v1/{fn_name}",
+            self.base_url.trim_end_matches('/')
+        );
         let resp = ureq::post(&url)
             .timeout(Duration::from_secs(6))
             .set("apikey", &self.anon_key)
@@ -1432,7 +1876,8 @@ impl WorkerState {
                 }
                 other => format!("Network error: {other}"),
             })?;
-        resp.into_json().map_err(|e| format!("Invalid JSON response: {e}"))
+        resp.into_json()
+            .map_err(|e| format!("Invalid JSON response: {e}"))
     }
 
     fn ensure_ws_connected(&mut self) -> Result<(), String> {
@@ -1444,8 +1889,12 @@ impl WorkerState {
             .trim_end_matches('/')
             .trim_start_matches("https://")
             .trim_start_matches("http://");
-        let ws_url = format!("wss://{host}/realtime/v1/websocket?apikey={}&vsn=1.0.0", self.anon_key);
-        let (mut socket, _) = tungstenite::connect(&ws_url).map_err(|e| format!("Realtime connect failed: {e}"))?;
+        let ws_url = format!(
+            "wss://{host}/realtime/v1/websocket?apikey={}&vsn=1.0.0",
+            self.anon_key
+        );
+        let (mut socket, _) =
+            tungstenite::connect(&ws_url).map_err(|e| format!("Realtime connect failed: {e}"))?;
         if let tungstenite::stream::MaybeTlsStream::Rustls(ref mut tls) = socket.get_mut() {
             let _ = tls.sock.set_nonblocking(true);
         }
@@ -1480,8 +1929,13 @@ impl WorkerState {
 
     fn broadcast_sig(&mut self, nameplate: &str, pkt: &SignalingPacket) {
         let topic = format!("realtime:jam:{nameplate}");
-        if !self.confirmed_topics.contains(&topic) && matches!(pkt.kind.as_str(), "PAKE_HELLO" | "NOISE_KK_1") {
-            self.pending_sig_by_topic.entry(topic).or_default().push(pkt.clone());
+        if !self.confirmed_topics.contains(&topic)
+            && matches!(pkt.kind.as_str(), "PAKE_HELLO" | "NOISE_KK_1")
+        {
+            self.pending_sig_by_topic
+                .entry(topic)
+                .or_default()
+                .push(pkt.clone());
             return;
         }
         self.broadcast_sig_raw(&topic, pkt);
@@ -1525,7 +1979,9 @@ impl WorkerState {
         loop {
             match ws.send(WsMessage::Text(txt.clone())) {
                 Ok(()) => return Ok(()),
-                Err(tungstenite::Error::Io(ref e)) if e.kind() == std::io::ErrorKind::WouldBlock && retries < 20 => {
+                Err(tungstenite::Error::Io(ref e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock && retries < 20 =>
+                {
                     retries += 1;
                     thread::sleep(Duration::from_millis(5));
                 }
@@ -1632,10 +2088,12 @@ impl WorkerState {
         self.last_applied_rate = None;
         self.local_buffering = false;
         self.buffering_peers.clear();
+        self.buffer_toggle_times.clear();
         self.paused_by_buffering = false;
         self.resume_after_buffer = false;
         self.pause_on_buffer = true;
         self.host_override_until = None;
+        self.host_pos_updated_at = None;
         self.last_seek_at = None;
         self.last_seek_target_ms = 0;
         self.virtual_video_title.clear();
@@ -1665,16 +2123,31 @@ impl WorkerState {
         self.virtual_video_title.clone()
     }
 
+    fn live_host_pos_ms(&self) -> i64 {
+        if !self.host_playing || self.paused_by_buffering || self.scheduled_play_at.is_some() {
+            return self.host_pos_ms.max(0);
+        }
+        let elapsed_ms = self
+            .host_pos_updated_at
+            .map(|t| t.elapsed().as_millis().min(3000) as f64)
+            .unwrap_or(0.0);
+        (self.host_pos_ms.max(0) + (elapsed_ms * (self.host_rate as f64)).round() as i64).max(0)
+    }
+
     fn live_room_pos_ms(&self) -> i64 {
         if self.is_host {
             if self.scheduled_play_at.is_some() {
                 self.scheduled_play_pos.max(0)
             } else {
-                self.host_pos_ms.max(0)
+                self.live_host_pos_ms()
             }
         } else if let Some(state) = &self.last_known_host_state {
             if self.clock_sync.is_synced {
-                DriftController::expected_position_ms(state, self.clock_sync.local_to_host_ms(self.now_ms())).max(0)
+                DriftController::expected_position_ms(
+                    state,
+                    self.clock_sync.local_to_host_ms(self.now_ms()),
+                )
+                .max(0)
             } else {
                 state.position_ms.max(0)
             }
@@ -1688,10 +2161,12 @@ impl WorkerState {
         if !force {
             if let Some(last) = self.last_seek_at {
                 let elapsed = last.elapsed();
-                if elapsed < Duration::from_millis(2200) && (clamped - self.last_seek_target_ms).abs() < 1200 {
+                if elapsed < Duration::from_millis(2600)
+                    && (clamped - self.last_seek_target_ms).abs() < 1400
+                {
                     return;
                 }
-                if elapsed < Duration::from_millis(1500) {
+                if elapsed < Duration::from_millis(2400) {
                     return;
                 }
             }
@@ -1704,12 +2179,22 @@ impl WorkerState {
 
     fn emit_snapshot(&self, tx: &Sender<JamEvent>) {
         let formatted = if !self.nameplate.is_empty() && self.secret.len() == 8 {
-            format!("{} · {} · {}", self.nameplate, &self.secret[..4], &self.secret[4..8])
+            format!(
+                "{} · {} · {}",
+                self.nameplate,
+                &self.secret[..4],
+                &self.secret[4..8]
+            )
         } else {
             self.nameplate.clone()
         };
         let deep_link = if !self.nameplate.is_empty() && self.secret.len() == 8 {
-            format!("gxplayer://jam#{}-{}-{}", self.nameplate, &self.secret[..4], &self.secret[4..8])
+            format!(
+                "gxplayer://jam#{}-{}-{}",
+                self.nameplate,
+                &self.secret[..4],
+                &self.secret[4..8]
+            )
         } else {
             String::new()
         };
@@ -1728,7 +2213,9 @@ impl WorkerState {
         let room_playing = if self.is_host {
             self.host_playing && !self.paused_by_buffering
         } else {
-            self.last_known_host_state.as_ref().is_some_and(|s| s.playing && s.waiting_for_name.is_none())
+            self.last_known_host_state
+                .as_ref()
+                .is_some_and(|s| s.playing && s.waiting_for_name.is_none())
         };
         let room_rate = if self.is_host {
             self.host_rate
@@ -1740,8 +2227,18 @@ impl WorkerState {
             .as_ref()
             .map(|f| f.duration_ms)
             .filter(|&d| d > 0)
-            .or_else(|| self.remote_stream_meta.as_ref().map(|m| m.duration_ms).filter(|&d| d > 0))
-            .or_else(|| self.remote_host_fp.as_ref().map(|f| f.duration_ms).filter(|&d| d > 0))
+            .or_else(|| {
+                self.remote_stream_meta
+                    .as_ref()
+                    .map(|m| m.duration_ms)
+                    .filter(|&d| d > 0)
+            })
+            .or_else(|| {
+                self.remote_host_fp
+                    .as_ref()
+                    .map(|f| f.duration_ms)
+                    .filter(|&d| d > 0)
+            })
             .unwrap_or(0);
         let _ = tx.send(JamEvent::Snapshot(JamUiSnapshot {
             active: self.active,
@@ -1755,7 +2252,11 @@ impl WorkerState {
             connection_label: conn_label,
             control_mode: self.control_mode,
             waiting_for: self.waiting_for.clone(),
-            drift_ms: if self.is_host { 0 } else { self.follower_drift_ms },
+            drift_ms: if self.is_host {
+                0
+            } else {
+                self.follower_drift_ms
+            },
             rtt_ms: if self.is_host || self.clock_sync.best_rtt_ms == i64::MAX {
                 0
             } else {
@@ -1782,11 +2283,18 @@ impl WorkerState {
         if self.is_host && peer_id == self.local_uid {
             return true;
         }
-        if self.participants.iter().any(|p| p.id == peer_id && p.is_host) {
+        if self
+            .participants
+            .iter()
+            .any(|p| p.id == peer_id && p.is_host)
+        {
             return true;
         }
         self.control_mode == JamControlMode::EVERYONE
-            || self.participants.iter().any(|p| p.id == peer_id && p.can_control)
+            || self
+                .participants
+                .iter()
+                .any(|p| p.id == peer_id && p.can_control)
     }
 
     fn can_local_control(&self) -> bool {
@@ -1794,7 +2302,12 @@ impl WorkerState {
     }
 
     fn is_peer_authorized_video_change(&self, peer_id: &str) -> bool {
-        if (self.is_host && peer_id == self.local_uid) || self.participants.iter().any(|p| p.id == peer_id && p.is_host) {
+        if (self.is_host && peer_id == self.local_uid)
+            || self
+                .participants
+                .iter()
+                .any(|p| p.id == peer_id && p.is_host)
+        {
             return true;
         }
         self.allow_viewer_video_change && self.can_peer_control(peer_id)
@@ -1804,7 +2317,12 @@ impl WorkerState {
         self.is_host || (self.allow_viewer_video_change && self.can_local_control())
     }
 
-    fn build_next_stream_meta(&mut self, path: &Path, fp: &FileFingerprintPayload, limit_reached: bool) -> StreamMetaPayload {
+    fn build_next_stream_meta(
+        &mut self,
+        path: &Path,
+        fp: &FileFingerprintPayload,
+        limit_reached: bool,
+    ) -> StreamMetaPayload {
         self.stream_gen += 1;
         let prefix = if fp.sha256_hex.is_empty() {
             "s".to_string()
@@ -1812,8 +2330,16 @@ impl WorkerState {
             fp.sha256_hex.chars().take(12).collect()
         };
         let sid = format!("{prefix}-g{}", self.stream_gen);
-        let title = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let ext_mime = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        let title = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let ext_mime = match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref()
+        {
             Some("mkv") => "video/x-matroska",
             Some("webm") => "video/webm",
             Some("mov") => "video/quicktime",
@@ -1855,16 +2381,23 @@ impl WorkerState {
     }
 
     fn send_encrypted_to(&mut self, peer_id: &str, frame: &JamFrame) {
-        if !matches!(frame.frame_type, JamFrameType::DIRECT_OFFER | JamFrameType::UDP_OFFER) {
+        if !matches!(
+            frame.frame_type,
+            JamFrameType::DIRECT_OFFER | JamFrameType::UDP_OFFER
+        ) {
             if let Some(dt) = &self.direct_transport {
                 if dt.send_frame(peer_id, frame) {
                     return;
                 }
             }
         }
-        let Some(crypto) = self.peer_cryptos.get(peer_id) else { return };
+        let Some(crypto) = self.peer_cryptos.get(peer_id) else {
+            return;
+        };
         let Ok(cbor) = encode_cbor(frame) else { return };
-        let Ok(enc) = crypto.encrypt_frame(cbor) else { return };
+        let Ok(enc) = crypto.encrypt_frame(cbor) else {
+            return;
+        };
         let pkt = SignalingPacket {
             kind: "AEAD_RELAY".into(),
             from_uid: self.local_uid.clone(),
@@ -1886,7 +2419,12 @@ impl WorkerState {
         }
     }
 
-    fn broadcast_host_state(&mut self, scheduled_start_host_ms: Option<i64>, pos_ms: i64, playing: bool) {
+    fn broadcast_host_state(
+        &mut self,
+        scheduled_start_host_ms: Option<i64>,
+        pos_ms: i64,
+        playing: bool,
+    ) {
         self.state_seq += 1;
         let summaries = self
             .participants
@@ -1923,8 +2461,14 @@ impl WorkerState {
 
     fn send_hello_and_fp(&mut self, peer_id: &str) {
         self.ensure_direct_transport();
-        let tcp_offer = self.direct_transport.as_ref().and_then(|d| d.build_tcp_offer());
-        let udp_offer = self.direct_transport.as_ref().and_then(|d| d.build_udp_offer());
+        let tcp_offer = self
+            .direct_transport
+            .as_ref()
+            .and_then(|d| d.build_tcp_offer());
+        let udp_offer = self
+            .direct_transport
+            .as_ref()
+            .and_then(|d| d.build_udp_offer());
         if let Some(offer) = tcp_offer {
             if let Ok(p) = encode_cbor(&offer) {
                 let f = self.make_frame(JamFrameType::DIRECT_OFFER, p);
@@ -1956,7 +2500,9 @@ impl WorkerState {
         }
         if self.active_source_peer_id.is_empty() || self.active_source_peer_id == self.local_uid {
             if self.is_host && self.host_stream_enabled {
-                if let (Some(path), Some(fp)) = (self.local_video_path.clone(), self.local_fp.clone()) {
+                if let (Some(path), Some(fp)) =
+                    (self.local_video_path.clone(), self.local_fp.clone())
+                {
                     let limit_reached = self.streaming_guests.len() >= MAX_STREAM_GUESTS
                         && !self.streaming_guests.contains(peer_id);
                     let meta = if let Some(cached) = self.local_stream_meta.clone() {
@@ -1997,12 +2543,29 @@ impl WorkerState {
     fn emit_apply_playing(&mut self, tx: &Sender<JamEvent>, playing: bool) {
         if self.last_applied_playing != Some(playing) {
             self.last_applied_playing = Some(playing);
-            let _ = tx.send(if playing { JamEvent::ApplyPlay } else { JamEvent::ApplyPause });
+            let _ = tx.send(if playing {
+                JamEvent::ApplyPlay
+            } else {
+                JamEvent::ApplyPause
+            });
         }
     }
 
     fn emit_apply_rate(&mut self, tx: &Sender<JamEvent>, rate: f32) {
-        if self.last_applied_rate.is_none_or(|prev| (prev - rate).abs() > 0.003) {
+        if self
+            .last_applied_rate
+            .is_none_or(|prev| (prev - rate).abs() > 0.003)
+        {
+            self.last_applied_rate = Some(rate);
+            let _ = tx.send(JamEvent::ApplyRate(rate));
+        }
+    }
+
+    fn emit_apply_rate_nudge(&mut self, tx: &Sender<JamEvent>, rate: f32) {
+        if self
+            .last_applied_rate
+            .is_none_or(|prev| (prev - rate).abs() > 0.008)
+        {
             self.last_applied_rate = Some(rate);
             let _ = tx.send(JamEvent::ApplyRate(rate));
         }
@@ -2078,6 +2641,7 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         last_known_host_state: None,
         host_playing: false,
         host_pos_ms: 0,
+        host_pos_updated_at: None,
         host_rate: 1.0,
         state_seq: 0,
         out_seq: 0,
@@ -2092,6 +2656,7 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         last_applied_rate: None,
         local_buffering: false,
         buffering_peers: HashMap::new(),
+        buffer_toggle_times: VecDeque::new(),
         paused_by_buffering: false,
         resume_after_buffer: false,
         pause_on_buffer: true,
@@ -2142,7 +2707,11 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             st.reset_session(false);
             st.is_host = true;
             st.relay_only = relay_only;
-            st.local_name = if display_name.trim().is_empty() { "Host".into() } else { display_name };
+            st.local_name = if display_name.trim().is_empty() {
+                "Host".into()
+            } else {
+                display_name
+            };
             st.local_video_path = video_path.clone();
             st.host_stream_enabled = host_stream_enabled;
             st.phase = JamPhaseView::Creating;
@@ -2155,19 +2724,23 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 }
                 st.ensure_signed_in()?;
                 let alloc_val = st.invoke_fn_raw("allocate-nameplate", serde_json::json!({}))?;
-                let alloc: AllocateResponse = serde_json::from_value(alloc_val).map_err(|e| format!("Decode error: {e}"))?;
+                let alloc: AllocateResponse =
+                    serde_json::from_value(alloc_val).map_err(|e| format!("Decode error: {e}"))?;
                 st.nameplate = alloc.nameplate.clone();
                 st.secret = generate_code_secret();
                 st.host_uid = st.local_uid.clone();
                 st.active_source_peer_id = st.local_uid.clone();
                 if host_stream_enabled {
-                    if let (Some(p), Some(fp)) = (st.local_video_path.clone(), st.local_fp.clone()) {
+                    if let (Some(p), Some(fp)) = (st.local_video_path.clone(), st.local_fp.clone())
+                    {
                         st.build_next_stream_meta(&p, &fp, false);
                     }
                 }
-                st.channel_secrets.insert(st.nameplate.clone(), st.secret.clone());
+                st.channel_secrets
+                    .insert(st.nameplate.clone(), st.secret.clone());
                 st.join_realtime_topic(&alloc.nameplate)?;
-                st.expires_at = Some(Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)));
+                st.expires_at =
+                    Some(Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)));
                 st.participants = vec![JamParticipantView {
                     id: st.local_uid.clone(),
                     display_name: st.local_name.clone(),
@@ -2196,7 +2769,11 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         } => {
             st.reset_session(false);
             st.is_host = true;
-            st.local_name = if display_name.trim().is_empty() { "Host".into() } else { display_name };
+            st.local_name = if display_name.trim().is_empty() {
+                "Host".into()
+            } else {
+                display_name
+            };
             st.local_video_path = video_path.clone();
             st.host_stream_enabled = host_stream_enabled;
             st.phase = JamPhaseView::Creating;
@@ -2209,12 +2786,15 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 }
                 st.ensure_signed_in()?;
                 let alloc_val = st.invoke_fn_raw("allocate-nameplate", serde_json::json!({}))?;
-                let alloc: AllocateResponse = serde_json::from_value(alloc_val).map_err(|e| format!("Decode error: {e}"))?;
+                let alloc: AllocateResponse =
+                    serde_json::from_value(alloc_val).map_err(|e| format!("Decode error: {e}"))?;
                 st.nameplate = alloc.nameplate.clone();
                 st.secret = generate_code_secret();
                 st.host_uid = st.local_uid.clone();
-                st.channel_secrets.insert(st.nameplate.clone(), st.secret.clone());
-                st.expected_noise_friends.insert(st.nameplate.clone(), friend.clone());
+                st.channel_secrets
+                    .insert(st.nameplate.clone(), st.secret.clone());
+                st.expected_noise_friends
+                    .insert(st.nameplate.clone(), friend.clone());
 
                 let kp = st.identity.to_keypair()?;
                 let title = video_path
@@ -2222,7 +2802,10 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
                 let payload = encode_cbor(&SealedFriendInvitePayload {
                     nameplate: st.nameplate.clone(),
                     host_uid: st.local_uid.clone(),
@@ -2234,7 +2817,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     nonce_hex: generate_nonce_hex(),
                 })?;
                 let friend_x = hex_decode(&friend.x_pub_hex)?;
-                let sealed = seal_invite(kp.ed_priv, friend_x, payload).map_err(|e| format!("{e:?}"))?;
+                let sealed =
+                    seal_invite(kp.ed_priv, friend_x, payload).map_err(|e| format!("{e:?}"))?;
                 let _ = st.invoke_fn_raw(
                     "send-invite",
                     serde_json::json!({
@@ -2246,11 +2830,13 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.join_realtime_topic(&alloc.nameplate)?;
                 st.active_source_peer_id = st.local_uid.clone();
                 if host_stream_enabled {
-                    if let (Some(p), Some(fp)) = (st.local_video_path.clone(), st.local_fp.clone()) {
+                    if let (Some(p), Some(fp)) = (st.local_video_path.clone(), st.local_fp.clone())
+                    {
                         st.build_next_stream_meta(&p, &fp, false);
                     }
                 }
-                st.expires_at = Some(Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)));
+                st.expires_at =
+                    Some(Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)));
                 st.participants = vec![JamParticipantView {
                     id: st.local_uid.clone(),
                     display_name: st.local_name.clone(),
@@ -2288,7 +2874,11 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             st.reset_session(false);
             st.is_host = false;
             st.relay_only = relay_only;
-            st.local_name = if display_name.trim().is_empty() { "Guest".into() } else { display_name };
+            st.local_name = if display_name.trim().is_empty() {
+                "Guest".into()
+            } else {
+                display_name
+            };
             st.nameplate = parsed.nameplate.clone();
             st.secret = parsed.secret.clone();
             st.active = true;
@@ -2297,12 +2887,19 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
 
             let res: Result<(), String> = (|| {
                 st.ensure_signed_in()?;
-                let jval = st.invoke_fn_raw("join-nameplate", serde_json::json!({ "nameplate": st.nameplate }))?;
-                let joined: JoinResponse = serde_json::from_value(jval).map_err(|e| format!("Join decode: {e}"))?;
+                let jval = st.invoke_fn_raw(
+                    "join-nameplate",
+                    serde_json::json!({ "nameplate": st.nameplate }),
+                )?;
+                let joined: JoinResponse =
+                    serde_json::from_value(jval).map_err(|e| format!("Join decode: {e}"))?;
                 st.host_uid = joined.host_uid;
-                let pake = Spake2Session::new(st.nameplate.clone(), st.secret.clone(), JamRole::Guest)
-                    .map_err(|e| format!("SPAKE2 init: {e:?}"))?;
-                let out_msg = pake.outbound_message().map_err(|e| format!("SPAKE2 msg: {e:?}"))?;
+                let pake =
+                    Spake2Session::new(st.nameplate.clone(), st.secret.clone(), JamRole::Guest)
+                        .map_err(|e| format!("SPAKE2 init: {e:?}"))?;
+                let out_msg = pake
+                    .outbound_message()
+                    .map_err(|e| format!("SPAKE2 msg: {e:?}"))?;
                 st.guest_pake = Some(pake);
                 let np = st.nameplate.clone();
                 st.join_realtime_topic(&np)?;
@@ -2320,10 +2917,17 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
             st.emit_snapshot(tx);
         }
-        JamCmd::AcceptFriendInvite { invite, display_name } => {
+        JamCmd::AcceptFriendInvite {
+            invite,
+            display_name,
+        } => {
             st.reset_session(false);
             st.is_host = false;
-            st.local_name = if display_name.trim().is_empty() { "Guest".into() } else { display_name };
+            st.local_name = if display_name.trim().is_empty() {
+                "Guest".into()
+            } else {
+                display_name
+            };
             st.nameplate = invite.nameplate.clone();
             st.host_uid = invite.host_uid.clone();
             st.active = true;
@@ -2332,14 +2936,25 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
 
             let res: Result<(), String> = (|| {
                 st.ensure_signed_in()?;
-                let jval = st.invoke_fn_raw("join-nameplate", serde_json::json!({ "nameplate": st.nameplate }))?;
-                let joined: JoinResponse = serde_json::from_value(jval).map_err(|e| format!("Join decode: {e}"))?;
+                let jval = st.invoke_fn_raw(
+                    "join-nameplate",
+                    serde_json::json!({ "nameplate": st.nameplate }),
+                )?;
+                let joined: JoinResponse =
+                    serde_json::from_value(jval).map_err(|e| format!("Join decode: {e}"))?;
                 st.host_uid = joined.host_uid;
                 let kp = st.identity.to_keypair()?;
                 let host_x = hex_decode(&invite.host_x_pub_hex)?;
-                let noise = NoiseKkSession::new_initiator(kp.x_priv, host_x, st.nameplate.clone(), JamRole::Guest)
-                    .map_err(|e| format!("Noise KK init: {e:?}"))?;
-                let msg1 = noise.write_handshake_message().map_err(|e| format!("Noise KK write: {e:?}"))?;
+                let noise = NoiseKkSession::new_initiator(
+                    kp.x_priv,
+                    host_x,
+                    st.nameplate.clone(),
+                    JamRole::Guest,
+                )
+                .map_err(|e| format!("Noise KK init: {e:?}"))?;
+                let msg1 = noise
+                    .write_handshake_message()
+                    .map_err(|e| format!("Noise KK write: {e:?}"))?;
                 st.guest_noise = Some(noise);
                 let np = st.nameplate.clone();
                 st.join_realtime_topic(&np)?;
@@ -2365,9 +2980,12 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 if let Ok(alloc) = serde_json::from_value::<AllocateResponse>(alloc_val) {
                     st.nameplate = alloc.nameplate.clone();
                     st.secret = generate_code_secret();
-                    st.channel_secrets.insert(st.nameplate.clone(), st.secret.clone());
+                    st.channel_secrets
+                        .insert(st.nameplate.clone(), st.secret.clone());
                     let _ = st.join_realtime_topic(&alloc.nameplate);
-                    st.expires_at = Some(Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)));
+                    st.expires_at = Some(
+                        Instant::now() + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)),
+                    );
                     st.emit_snapshot(tx);
                 }
             }
@@ -2386,7 +3004,10 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.last_applied_playing = None;
                 st.last_applied_rate = None;
                 let (res, diff) = match st.remote_host_fp.as_ref() {
-                    Some(h) => (compare_fingerprints(&fp, h), (fp.duration_ms - h.duration_ms).abs()),
+                    Some(h) => (
+                        compare_fingerprints(&fp, h),
+                        (fp.duration_ms - h.duration_ms).abs(),
+                    ),
                     None => (FileMatchResult::Unset, 0),
                 };
                 st.phase = JamPhaseView::FileCheckReady(res, diff);
@@ -2409,22 +3030,30 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             if !st.is_host {
                 if let Some(state) = st.last_known_host_state.clone() {
                     let expected = if st.clock_sync.is_synced {
-                        DriftController::expected_position_ms(&state, st.clock_sync.local_to_host_ms(st.now_ms()))
+                        DriftController::expected_position_ms(
+                            &state,
+                            st.clock_sync.local_to_host_ms(st.now_ms()),
+                        )
                     } else {
                         state.position_ms.max(0)
                     };
                     if expected > 0 {
                         st.emit_apply_seek(tx, expected, true);
                     }
-                    let want_play =
-                        state.playing && state.waiting_for_name.is_none() && st.follower_scheduled_play_at.is_none();
+                    let want_play = state.playing
+                        && state.waiting_for_name.is_none()
+                        && st.follower_scheduled_play_at.is_none();
                     st.emit_apply_playing(tx, want_play);
                     st.emit_apply_rate(tx, state.rate);
                 }
             }
             st.emit_snapshot(tx);
         }
-        JamCmd::ChangeVideo { path, duration_ms, from_local_open } => {
+        JamCmd::ChangeVideo {
+            path,
+            duration_ms,
+            from_local_open,
+        } => {
             if !st.active || !st.is_local_authorized_video_change() {
                 return;
             }
@@ -2473,7 +3102,10 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     let _ = tx.send(JamEvent::ApplySeek(0));
                 }
                 let _ = tx.send(JamEvent::ApplyPause);
-                let _ = tx.send(JamEvent::Toast(format!("Switched Jam video: {}", meta.title_hint)));
+                let _ = tx.send(JamEvent::Toast(format!(
+                    "Switched Jam video: {}",
+                    meta.title_hint
+                )));
             } else {
                 let host = st.host_uid.clone();
                 if let Ok(fp_bytes) = encode_cbor(&fp) {
@@ -2484,7 +3116,10 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     let f = st.make_frame(JamFrameType::REQ_CHANGE_VIDEO, meta_bytes);
                     st.send_encrypted_to(&host, &f);
                 }
-                let _ = tx.send(JamEvent::Toast(format!("Sharing video: {}", meta.title_hint)));
+                let _ = tx.send(JamEvent::Toast(format!(
+                    "Sharing video: {}",
+                    meta.title_hint
+                )));
             }
             st.emit_snapshot(tx);
         }
@@ -2550,7 +3185,11 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             st.emit_snapshot(tx);
         }
         JamCmd::ShareSubtitle { file_name, content } => {
-            if !st.active || file_name.trim().is_empty() || content.is_empty() {
+            if !st.active
+                || file_name.trim().is_empty()
+                || content.is_empty()
+                || content.len() > MAX_SUBTITLE_SHARE_BYTES
+            {
                 return;
             }
             if let Ok(p) = encode_cbor(&SubtitleSharePayload {
@@ -2572,7 +3211,11 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 return;
             }
             if st.is_host {
-                st.broadcast_host_state(None, st.host_pos_ms, st.host_playing && !st.paused_by_buffering);
+                st.broadcast_host_state(
+                    None,
+                    st.host_pos_ms,
+                    st.host_playing && !st.paused_by_buffering,
+                );
                 st.emit_snapshot(tx);
                 let _ = tx.send(JamEvent::Toast("Broadcast sync pulse to room".into()));
             } else {
@@ -2583,7 +3226,10 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.last_applied_rate = None;
                 if let Some(state) = st.last_known_host_state.clone() {
                     let expected = if st.clock_sync.is_synced {
-                        DriftController::expected_position_ms(&state, st.clock_sync.local_to_host_ms(st.now_ms()))
+                        DriftController::expected_position_ms(
+                            &state,
+                            st.clock_sync.local_to_host_ms(st.now_ms()),
+                        )
                     } else {
                         state.position_ms.max(0)
                     };
@@ -2614,9 +3260,17 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.emit_snapshot(tx);
             }
         }
-        JamCmd::HostSyncInitial { pos_ms, playing, rate } => {
+        JamCmd::SetTightSync(tight) => {
+            st.drift_ctrl.tight_sync = tight;
+        }
+        JamCmd::HostSyncInitial {
+            pos_ms,
+            playing,
+            rate,
+        } => {
             if st.is_host {
                 st.host_pos_ms = pos_ms.max(0);
+                st.host_pos_updated_at = Some(Instant::now());
                 st.host_playing = playing;
                 st.host_rate = rate.clamp(0.25, 4.0);
                 st.host_override_until = Some(Instant::now() + Duration::from_millis(400));
@@ -2655,6 +3309,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.scheduled_play_pos = p;
                 st.host_playing = true;
                 st.host_pos_ms = p;
+                st.host_pos_updated_at = Some(Instant::now());
                 st.paused_by_buffering = false;
                 st.resume_after_buffer = false;
                 st.waiting_for = None;
@@ -2673,6 +3328,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.scheduled_play_at = None;
                 st.host_playing = false;
                 st.host_pos_ms = p;
+                st.host_pos_updated_at = Some(Instant::now());
                 st.paused_by_buffering = false;
                 st.resume_after_buffer = false;
                 st.waiting_for = None;
@@ -2690,6 +3346,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             let clamped = pos_ms.max(0);
             if st.is_host {
                 st.host_pos_ms = clamped;
+                st.host_pos_updated_at = Some(Instant::now());
                 if st.scheduled_play_at.is_some() {
                     st.scheduled_play_pos = clamped;
                 }
@@ -2699,7 +3356,9 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.broadcast_host_state(sched, clamped, st.host_playing && !st.paused_by_buffering);
                 st.emit_snapshot(tx);
             } else if st.can_local_control() {
-                if let Ok(p) = encode_cbor(&ReqSeekPayload { position_ms: clamped }) {
+                if let Ok(p) = encode_cbor(&ReqSeekPayload {
+                    position_ms: clamped,
+                }) {
                     let f = st.make_frame(JamFrameType::REQ_SEEK, p);
                     let h = st.host_uid.clone();
                     st.send_encrypted_to(&h, &f);
@@ -2729,13 +3388,21 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         JamCmd::LocalBuffering(buf) => {
             if !st.is_host && st.active && st.local_buffering != buf {
                 st.local_buffering = buf;
-                let ty = if buf { JamFrameType::BUFFERING } else { JamFrameType::READY };
+                let ty = if buf {
+                    JamFrameType::BUFFERING
+                } else {
+                    JamFrameType::READY
+                };
                 let f = st.make_frame(ty, Vec::new());
                 let h = st.host_uid.clone();
                 st.send_encrypted_to(&h, &f);
             }
         }
-        JamCmd::UpdateHostPlayback { playing, pos_ms, rate } => {
+        JamCmd::UpdateHostPlayback {
+            playing,
+            pos_ms,
+            rate,
+        } => {
             if st.is_host {
                 let locked = st.scheduled_play_at.is_some()
                     || st.paused_by_buffering
@@ -2743,6 +3410,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 if !locked {
                     st.host_playing = playing;
                     st.host_pos_ms = pos_ms.max(0);
+                    st.host_pos_updated_at = Some(Instant::now());
                     st.host_rate = rate.clamp(0.25, 4.0);
                 }
             }
@@ -2818,7 +3486,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
             if let Some(peer_req) = st.peer_friend_saves.get(&peer_id).cloned() {
                 if let Some(f) = make_desktop_friend(&peer_req) {
-                    st.known_friends.insert(f.ed_pub_hex.to_ascii_lowercase(), f.clone());
+                    st.known_friends
+                        .insert(f.ed_pub_hex.to_ascii_lowercase(), f.clone());
                     let _ = tx.send(JamEvent::FriendSaved(f));
                     update_participant_friend_status(st, &peer_id, FriendSaveStatus::MutualSaved);
                 }
@@ -2865,7 +3534,11 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.buffering_peers.remove(&peer_id);
                 st.participants.retain(|p| p.id != peer_id);
                 st.refresh_safety_words();
-                st.broadcast_host_state(None, st.host_pos_ms, st.host_playing && !st.paused_by_buffering);
+                st.broadcast_host_state(
+                    None,
+                    st.host_pos_ms,
+                    st.host_playing && !st.paused_by_buffering,
+                );
                 st.emit_snapshot(tx);
                 let _ = tx.send(JamEvent::Toast("Removed participant from Jam".into()));
             }
@@ -2881,18 +3554,35 @@ fn poll_pending_invites(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     if st.ensure_signed_in().is_err() {
         return;
     }
-    let Ok(val) = st.invoke_fn_raw("fetch-invite", serde_json::json!({})) else { return };
-    let Ok(wrap) = serde_json::from_value::<FetchInviteWrap>(val) else { return };
+    let Ok(val) = st.invoke_fn_raw("fetch-invite", serde_json::json!({})) else {
+        return;
+    };
+    let Ok(wrap) = serde_json::from_value::<FetchInviteWrap>(val) else {
+        return;
+    };
     let Some(item) = wrap.invite else { return };
-    let (Ok(kp), Ok(sealed)) = (st.identity.to_keypair(), B64.decode(&item.ciphertext)) else { return };
-    let Ok(opened) = open_invite(kp.x_priv, sealed) else { return };
-    let Ok(payload) = decode_cbor::<SealedFriendInvitePayload>(&opened.payload) else { return };
-    let auth_ed_hex: String = opened.inviter_ed_pub.iter().map(|b| format!("{b:02x}")).collect();
+    let (Ok(kp), Ok(sealed)) = (st.identity.to_keypair(), B64.decode(&item.ciphertext)) else {
+        return;
+    };
+    let Ok(opened) = open_invite(kp.x_priv, sealed) else {
+        return;
+    };
+    let Ok(payload) = decode_cbor::<SealedFriendInvitePayload>(&opened.payload) else {
+        return;
+    };
+    let auth_ed_hex: String = opened
+        .inviter_ed_pub
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let known = st.known_friends.get(&auth_ed_hex);
     if known.is_some_and(|f| f.blocked) {
         return;
     }
-    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
     if validate_sealed_friend_invite(&payload, &auth_ed_hex, &mut st.seen_invite_nonces, now_ms) {
         let friend_name = known
             .map(|f| f.display_name.clone())
@@ -2918,7 +3608,10 @@ fn make_desktop_friend(req: &FriendSavePayload) -> Option<DesktopFriend> {
     }
     let friend_id = compute_friend_id(ed_bytes.clone()).ok()?;
     let mailbox_id = compute_mailbox_id(ed_bytes).ok()?;
-    let added_at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let added_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
     Some(DesktopFriend {
         friend_id,
         display_name: req.display_name.trim().chars().take(32).collect(),
@@ -2938,7 +3631,9 @@ fn update_participant_friend_status(st: &mut WorkerState, peer_id: &str, status:
 }
 
 fn start_progressive_stream(st: &mut WorkerState, tx: &Sender<JamEvent>) {
-    let Some(meta) = st.remote_stream_meta.clone() else { return };
+    let Some(meta) = st.remote_stream_meta.clone() else {
+        return;
+    };
     if meta.stream_limit_reached {
         st.phase = JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
         st.emit_snapshot(tx);
@@ -2958,16 +3653,26 @@ fn start_progressive_stream(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     let ext = Path::new(&meta.title_hint)
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
+        .map(|e| {
+            e.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+        })
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| "mp4".to_string());
     let chunk_sz = meta.chunk_size_bytes.clamp(16 * 1024, 256 * 1024) as usize;
-    let store = DesktopStreamStore::new(meta.stream_id.clone(), meta.file_size_bytes.max(0) as u64, chunk_sz);
+    let store = DesktopStreamStore::new(
+        meta.stream_id.clone(),
+        meta.file_size_bytes.max(0) as u64,
+        chunk_sz,
+    );
     let req_tx = st.stream_req_tx.clone();
     let sid_req = meta.stream_id.clone();
-    let Ok(srv) = LocalLoopbackStreamServer::start(store.clone(), &ext, &meta.mime_type, move |off, len| {
-        let _ = req_tx.send((sid_req.clone(), off, len));
-    }) else {
+    let Ok(srv) =
+        LocalLoopbackStreamServer::start(store.clone(), &ext, &meta.mime_type, move |off, len| {
+            let _ = req_tx.send((sid_req.clone(), off, len));
+        })
+    else {
         st.phase = JamPhaseView::Error("Could not start local stream server.".into());
         st.emit_snapshot(tx);
         return;
@@ -2999,8 +3704,16 @@ fn start_progressive_stream(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     st.emit_snapshot(tx);
 }
 
-fn send_stream_chunk_request(st: &mut WorkerState, stream_id: &str, offset_bytes: u64, length_bytes: usize) {
-    let target = if st.is_host && !st.active_source_peer_id.is_empty() && st.active_source_peer_id != st.local_uid {
+fn send_stream_chunk_request(
+    st: &mut WorkerState,
+    stream_id: &str,
+    offset_bytes: u64,
+    length_bytes: usize,
+) {
+    let target = if st.is_host
+        && !st.active_source_peer_id.is_empty()
+        && st.active_source_peer_id != st.local_uid
+    {
         st.active_source_peer_id.clone()
     } else {
         st.host_uid.clone()
@@ -3039,7 +3752,11 @@ fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
         }
     }
     if updated_tcp {
-        if let Some(offer) = st.direct_transport.as_ref().and_then(|d| d.build_tcp_offer()) {
+        if let Some(offer) = st
+            .direct_transport
+            .as_ref()
+            .and_then(|d| d.build_tcp_offer())
+        {
             if let Ok(p) = encode_cbor(&offer) {
                 let f = st.make_frame(JamFrameType::DIRECT_OFFER, p);
                 st.broadcast_encrypted(&f);
@@ -3047,7 +3764,11 @@ fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
         }
     }
     if updated_udp {
-        if let Some(offer) = st.direct_transport.as_ref().and_then(|d| d.build_udp_offer()) {
+        if let Some(offer) = st
+            .direct_transport
+            .as_ref()
+            .and_then(|d| d.build_udp_offer())
+        {
             if let Ok(p) = encode_cbor(&offer) {
                 let f = st.make_frame(JamFrameType::UDP_OFFER, p);
                 st.broadcast_encrypted(&f);
@@ -3092,18 +3813,29 @@ fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
                     let _ = ws.send(WsMessage::Pong(p));
                 }
                 Ok(_) => {}
-                Err(tungstenite::Error::Io(ref e)) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(tungstenite::Error::Io(ref e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    break
+                }
                 Err(_) => break,
             }
         }
     }
 
     for txt in incoming_texts {
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) else { continue };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) else {
+            continue;
+        };
         let event_name = val.get("event").and_then(|e| e.as_str()).unwrap_or("");
         let topic = val.get("topic").and_then(|t| t.as_str()).unwrap_or("");
         if event_name == "phx_reply" && topic.starts_with("realtime:jam:") {
-            if val.get("payload").and_then(|p| p.get("status")).and_then(|s| s.as_str()) == Some("ok") {
+            if val
+                .get("payload")
+                .and_then(|p| p.get("status"))
+                .and_then(|s| s.as_str())
+                == Some("ok")
+            {
                 st.confirmed_topics.insert(topic.to_string());
                 if let Some(queued) = st.pending_sig_by_topic.remove(topic) {
                     for pkt in queued {
@@ -3116,9 +3848,16 @@ fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
         if event_name != "broadcast" {
             continue;
         }
-        let topic_np = topic.strip_prefix("realtime:jam:").unwrap_or(&st.nameplate).to_string();
-        let Some(pkt_val) = val.get("payload").and_then(|p| p.get("payload")) else { continue };
-        let Ok(pkt) = serde_json::from_value::<SignalingPacket>(pkt_val.clone()) else { continue };
+        let topic_np = topic
+            .strip_prefix("realtime:jam:")
+            .unwrap_or(&st.nameplate)
+            .to_string();
+        let Some(pkt_val) = val.get("payload").and_then(|p| p.get("payload")) else {
+            continue;
+        };
+        let Ok(pkt) = serde_json::from_value::<SignalingPacket>(pkt_val.clone()) else {
+            continue;
+        };
         if pkt.from_uid == st.local_uid {
             continue;
         }
@@ -3126,7 +3865,12 @@ fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     }
 }
 
-fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket, tx: &Sender<JamEvent>) {
+fn handle_signaling_packet(
+    st: &mut WorkerState,
+    np: &str,
+    pkt: SignalingPacket,
+    tx: &Sender<JamEvent>,
+) {
     if st.is_host {
         match pkt.kind.as_str() {
             "PAKE_HELLO" => {
@@ -3142,12 +3886,25 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                     );
                     return;
                 }
-                let sec = st.channel_secrets.get(np).cloned().unwrap_or_else(|| st.secret.clone());
-                let Ok(pake) = Spake2Session::new(np.to_string(), sec, JamRole::Host) else { return };
-                let Ok(out_msg) = pake.outbound_message() else { return };
-                let Ok(peer_bytes) = B64.decode(&pkt.data_b64) else { return };
-                let Ok(mac) = pake.process_peer_message(peer_bytes) else { return };
-                st.pending_host_pakes.insert(pkt.from_uid.clone(), (np.to_string(), pake));
+                let sec = st
+                    .channel_secrets
+                    .get(np)
+                    .cloned()
+                    .unwrap_or_else(|| st.secret.clone());
+                let Ok(pake) = Spake2Session::new(np.to_string(), sec, JamRole::Host) else {
+                    return;
+                };
+                let Ok(out_msg) = pake.outbound_message() else {
+                    return;
+                };
+                let Ok(peer_bytes) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
+                let Ok(mac) = pake.process_peer_message(peer_bytes) else {
+                    return;
+                };
+                st.pending_host_pakes
+                    .insert(pkt.from_uid.clone(), (np.to_string(), pake));
                 st.broadcast_sig(
                     np,
                     &SignalingPacket {
@@ -3168,8 +3925,12 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 );
             }
             "PAKE_CONFIRM" if pkt.to_uid == st.local_uid => {
-                let Some((_, pake)) = st.pending_host_pakes.remove(&pkt.from_uid) else { return };
-                let Ok(mac) = B64.decode(&pkt.data_b64) else { return };
+                let Some((_, pake)) = st.pending_host_pakes.remove(&pkt.from_uid) else {
+                    return;
+                };
+                let Ok(mac) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
                 match pake.verify_peer_confirmation(mac) {
                     Ok(crypto) => {
                         st.peer_cryptos.insert(pkt.from_uid.clone(), crypto);
@@ -3179,24 +3940,44 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                         st.emit_snapshot(tx);
                     }
                     Err(_) => {
-                        let _ = st.invoke_fn_raw("report-failure", serde_json::json!({ "nameplate": np }));
+                        let _ = st.invoke_fn_raw(
+                            "report-failure",
+                            serde_json::json!({ "nameplate": np }),
+                        );
                         let _ = tx.send(JamEvent::Toast("Someone tried a wrong Jam code".into()));
                     }
                 }
             }
             "NOISE_KK_1" if pkt.to_uid == st.local_uid => {
-                let Some(friend) = st.expected_noise_friends.get(np).cloned() else { return };
+                let Some(friend) = st.expected_noise_friends.get(np).cloned() else {
+                    return;
+                };
                 if friend.blocked {
                     return;
                 }
-                let Ok(kp) = st.identity.to_keypair() else { return };
-                let Ok(friend_x) = hex_decode(&friend.x_pub_hex) else { return };
-                let Ok(noise) = NoiseKkSession::new_responder(kp.x_priv, friend_x, np.to_string(), JamRole::Host) else { return };
-                let Ok(msg1) = B64.decode(&pkt.data_b64) else { return };
+                let Ok(kp) = st.identity.to_keypair() else {
+                    return;
+                };
+                let Ok(friend_x) = hex_decode(&friend.x_pub_hex) else {
+                    return;
+                };
+                let Ok(noise) = NoiseKkSession::new_responder(
+                    kp.x_priv,
+                    friend_x,
+                    np.to_string(),
+                    JamRole::Host,
+                ) else {
+                    return;
+                };
+                let Ok(msg1) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
                 if noise.read_handshake_message(msg1).is_err() {
                     return;
                 }
-                let Ok(msg2) = noise.write_handshake_message() else { return };
+                let Ok(msg2) = noise.write_handshake_message() else {
+                    return;
+                };
                 let Ok(crypto) = noise.finish() else { return };
                 st.peer_cryptos.insert(pkt.from_uid.clone(), crypto);
                 st.peer_topics.insert(pkt.from_uid.clone(), np.to_string());
@@ -3214,8 +3995,15 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 st.emit_snapshot(tx);
             }
             "AEAD_RELAY" if pkt.to_uid == st.local_uid => {
-                let Ok(raw) = B64.decode(&pkt.data_b64) else { return };
-                let Some(crypto) = st.peer_cryptos.get(&pkt.from_uid).cloned() else { return };
+                let Ok(raw) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
+                if raw.len() > MAX_AEAD_FRAME_BYTES {
+                    return;
+                }
+                let Some(crypto) = st.peer_cryptos.get(&pkt.from_uid).cloned() else {
+                    return;
+                };
                 if let Ok(dec) = crypto.decrypt_frame(raw) {
                     handle_decrypted_frame(st, &pkt.from_uid, &dec.plaintext, tx);
                 }
@@ -3230,8 +4018,12 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 st.emit_snapshot(tx);
             }
             "PAKE_HELLO" if pkt.to_uid == st.local_uid => {
-                let Some(pake) = st.guest_pake.as_ref() else { return };
-                let Ok(bytes) = B64.decode(&pkt.data_b64) else { return };
+                let Some(pake) = st.guest_pake.as_ref() else {
+                    return;
+                };
+                let Ok(bytes) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
                 if let Ok(mac) = pake.process_peer_message(bytes) {
                     st.broadcast_sig(
                         np,
@@ -3245,8 +4037,12 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 }
             }
             "PAKE_CONFIRM" if pkt.to_uid == st.local_uid => {
-                let Some(pake) = st.guest_pake.take() else { return };
-                let Ok(mac) = B64.decode(&pkt.data_b64) else { return };
+                let Some(pake) = st.guest_pake.take() else {
+                    return;
+                };
+                let Ok(mac) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
                 match pake.verify_peer_confirmation(mac) {
                     Ok(crypto) => {
                         let h = st.host_uid.clone();
@@ -3258,16 +4054,25 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                         st.emit_snapshot(tx);
                     }
                     Err(_) => {
-                        let _ = st.invoke_fn_raw("report-failure", serde_json::json!({ "nameplate": np }));
+                        let _ = st.invoke_fn_raw(
+                            "report-failure",
+                            serde_json::json!({ "nameplate": np }),
+                        );
                         st.reset_session(false);
-                        st.phase = JamPhaseView::Error("Wrong Jam code. Check with the host and try again.".into());
+                        st.phase = JamPhaseView::Error(
+                            "Wrong Jam code. Check with the host and try again.".into(),
+                        );
                         st.emit_snapshot(tx);
                     }
                 }
             }
             "NOISE_KK_2" if pkt.to_uid == st.local_uid => {
-                let Some(noise) = st.guest_noise.take() else { return };
-                let Ok(msg2) = B64.decode(&pkt.data_b64) else { return };
+                let Some(noise) = st.guest_noise.take() else {
+                    return;
+                };
+                let Ok(msg2) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
                 if noise.read_handshake_message(msg2).is_err() {
                     st.reset_session(false);
                     st.phase = JamPhaseView::Error("Friend authentication failed.".into());
@@ -3285,8 +4090,15 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
                 }
             }
             "AEAD_RELAY" if pkt.to_uid == st.local_uid => {
-                let Ok(raw) = B64.decode(&pkt.data_b64) else { return };
-                let Some(crypto) = st.peer_cryptos.get(&pkt.from_uid).cloned() else { return };
+                let Ok(raw) = B64.decode(&pkt.data_b64) else {
+                    return;
+                };
+                if raw.len() > MAX_AEAD_FRAME_BYTES {
+                    return;
+                }
+                let Some(crypto) = st.peer_cryptos.get(&pkt.from_uid).cloned() else {
+                    return;
+                };
                 if let Ok(dec) = crypto.decrypt_frame(raw) {
                     handle_decrypted_frame(st, &pkt.from_uid, &dec.plaintext, tx);
                 }
@@ -3301,13 +4113,24 @@ fn handle_signaling_packet(st: &mut WorkerState, np: &str, pkt: SignalingPacket,
     }
 }
 
-fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8], tx: &Sender<JamEvent>) {
-    let Ok(frame) = decode_cbor::<JamFrame>(cbor_bytes) else { return };
+fn handle_decrypted_frame(
+    st: &mut WorkerState,
+    peer_id: &str,
+    cbor_bytes: &[u8],
+    tx: &Sender<JamEvent>,
+) {
+    let Ok(frame) = decode_cbor::<JamFrame>(cbor_bytes) else {
+        return;
+    };
     match frame.frame_type {
         JamFrameType::HELLO => {
             if let Ok(hello) = decode_cbor::<HelloPayload>(&frame.payload) {
                 let ed_key = hello.ed_pub_hex.to_ascii_lowercase();
-                let known = st.known_friends.get(&ed_key).filter(|f| !f.blocked).cloned();
+                let known = st
+                    .known_friends
+                    .get(&ed_key)
+                    .filter(|f| !f.blocked)
+                    .cloned();
                 let resolved_name = known
                     .as_ref()
                     .map(|f| f.display_name.clone())
@@ -3326,7 +4149,9 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                     p.display_name = resolved_name;
                     p.ed_pub_hex = hello.ed_pub_hex;
                     p.x_pub_hex = hello.x_pub_hex;
-                    if p.friend_save == FriendSaveStatus::None || resolved_friend_save == FriendSaveStatus::MutualSaved {
+                    if p.friend_save == FriendSaveStatus::None
+                        || resolved_friend_save == FriendSaveStatus::MutualSaved
+                    {
                         p.friend_save = resolved_friend_save;
                     }
                 } else if !st.is_host || st.participants.len() < MAX_PARTICIPANTS {
@@ -3358,15 +4183,17 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                     if let Some(local) = &st.local_fp {
                         let res = compare_fingerprints(local, &fp);
                         let diff = (local.duration_ms - fp.duration_ms).abs();
-                        if matches!(st.phase, JamPhaseView::FileCheckReady(_, _) | JamPhaseView::NeedsVideo) {
+                        if matches!(
+                            st.phase,
+                            JamPhaseView::FileCheckReady(_, _) | JamPhaseView::NeedsVideo
+                        ) {
                             st.phase = JamPhaseView::FileCheckReady(res, diff);
                         }
                     }
                 } else {
-                    let matched = st
-                        .local_fp
-                        .as_ref()
-                        .is_some_and(|l| compare_fingerprints(l, &fp) != FileMatchResult::MismatchBlocked);
+                    let matched = st.local_fp.as_ref().is_some_and(|l| {
+                        compare_fingerprints(l, &fp) != FileMatchResult::MismatchBlocked
+                    });
                     if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
                         p.file_matched = matched;
                     }
@@ -3411,8 +4238,11 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 }
                 st.waiting_for = state.waiting_for_name.clone();
                 if !state.participants.is_empty() {
-                    let prev_map: HashMap<String, JamParticipantView> =
-                        st.participants.drain(..).map(|p| (p.id.clone(), p)).collect();
+                    let prev_map: HashMap<String, JamParticipantView> = st
+                        .participants
+                        .drain(..)
+                        .map(|p| (p.id.clone(), p))
+                        .collect();
                     for s in &state.participants {
                         let old = prev_map.get(&s.id);
                         st.participants.push(JamParticipantView {
@@ -3423,7 +4253,9 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                             is_buffering: s.is_buffering,
                             ed_pub_hex: old.map(|o| o.ed_pub_hex.clone()).unwrap_or_default(),
                             x_pub_hex: old.map(|o| o.x_pub_hex.clone()).unwrap_or_default(),
-                            friend_save: old.map(|o| o.friend_save).unwrap_or(FriendSaveStatus::None),
+                            friend_save: old
+                                .map(|o| o.friend_save)
+                                .unwrap_or(FriendSaveStatus::None),
                             can_control: s.can_control,
                         });
                     }
@@ -3439,7 +4271,8 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                             (sched - state.host_time_ms).clamp(0, 350)
                         };
                         if delta > 20 {
-                            st.follower_scheduled_play_at = Some(Instant::now() + Duration::from_millis(delta as u64));
+                            st.follower_scheduled_play_at =
+                                Some(Instant::now() + Duration::from_millis(delta as u64));
                             st.emit_apply_playing(tx, false);
                         } else {
                             st.follower_scheduled_play_at = None;
@@ -3464,32 +4297,39 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
             }
         }
         JamFrameType::REQ_PLAY if st.is_host && st.can_peer_control(peer_id) => {
+            let live_pos = st.live_host_pos_ms();
             let sched_ms = st.now_ms() + 180;
             st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(180));
-            st.scheduled_play_pos = st.host_pos_ms;
+            st.scheduled_play_pos = live_pos;
+            st.host_pos_ms = live_pos;
+            st.host_pos_updated_at = Some(Instant::now());
             st.host_playing = true;
             st.paused_by_buffering = false;
             st.resume_after_buffer = false;
             st.waiting_for = None;
             st.host_override_until = Some(Instant::now() + Duration::from_millis(600));
-            st.broadcast_host_state(Some(sched_ms), st.host_pos_ms, true);
+            st.broadcast_host_state(Some(sched_ms), live_pos, true);
             st.emit_snapshot(tx);
         }
         JamFrameType::REQ_PAUSE if st.is_host && st.can_peer_control(peer_id) => {
+            let live_pos = st.live_host_pos_ms();
             st.scheduled_play_at = None;
             st.host_playing = false;
+            st.host_pos_ms = live_pos;
+            st.host_pos_updated_at = Some(Instant::now());
             st.paused_by_buffering = false;
             st.resume_after_buffer = false;
             st.waiting_for = None;
             st.host_override_until = Some(Instant::now() + Duration::from_millis(500));
             let _ = tx.send(JamEvent::ApplyPause);
-            st.broadcast_host_state(None, st.host_pos_ms, false);
+            st.broadcast_host_state(None, live_pos, false);
             st.emit_snapshot(tx);
         }
         JamFrameType::REQ_SEEK if st.is_host && st.can_peer_control(peer_id) => {
             if let Ok(req) = decode_cbor::<ReqSeekPayload>(&frame.payload) {
                 let p = req.position_ms.max(0);
                 st.host_pos_ms = p;
+                st.host_pos_updated_at = Some(Instant::now());
                 if st.scheduled_play_at.is_some() {
                     st.scheduled_play_pos = p;
                 }
@@ -3502,14 +4342,19 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
         JamFrameType::REQ_RATE if st.is_host && st.can_peer_control(peer_id) => {
             if let Ok(req) = decode_cbor::<ReqRatePayload>(&frame.payload) {
                 let r = req.rate.clamp(0.25, 4.0);
+                let live_pos = st.live_host_pos_ms();
+                st.host_pos_ms = live_pos;
+                st.host_pos_updated_at = Some(Instant::now());
                 st.host_rate = r;
                 st.host_override_until = Some(Instant::now() + Duration::from_millis(500));
                 let _ = tx.send(JamEvent::ApplyRate(r));
-                st.broadcast_host_state(None, st.host_pos_ms, st.host_playing && !st.paused_by_buffering);
+                st.broadcast_host_state(None, live_pos, st.host_playing && !st.paused_by_buffering);
                 st.emit_snapshot(tx);
             }
         }
-        JamFrameType::REQ_CHANGE_VIDEO if st.is_host && st.is_peer_authorized_video_change(peer_id) => {
+        JamFrameType::REQ_CHANGE_VIDEO
+            if st.is_host && st.is_peer_authorized_video_change(peer_id) =>
+        {
             if let Ok(mut meta) = decode_cbor::<StreamMetaPayload>(&frame.payload) {
                 if meta.stream_id.trim().is_empty() {
                     return;
@@ -3547,7 +4392,9 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
             }
         }
         JamFrameType::BUFFERING if st.is_host => {
-            st.buffering_peers.entry(peer_id.to_string()).or_insert_with(Instant::now);
+            st.buffering_peers
+                .entry(peer_id.to_string())
+                .or_insert_with(Instant::now);
             if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
                 p.is_buffering = true;
             }
@@ -3591,7 +4438,11 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
         }
         JamFrameType::REACT => {
             if let Ok(react) = decode_cbor::<ReactPayload>(&frame.payload) {
-                let rid = if react.reaction_id == 0 { frame.sent_at } else { react.reaction_id };
+                let rid = if react.reaction_id == 0 {
+                    frame.sent_at
+                } else {
+                    react.reaction_id
+                };
                 if st.seen_reactions.insert(rid) {
                     let _ = tx.send(JamEvent::Reaction(JamFloatingReactionItem {
                         id: rid,
@@ -3616,11 +4467,16 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
         }
         JamFrameType::FRIEND_SAVE => {
             if let Ok(req) = decode_cbor::<FriendSavePayload>(&frame.payload) {
-                st.peer_friend_saves.insert(peer_id.to_string(), req.clone());
+                st.peer_friend_saves
+                    .insert(peer_id.to_string(), req.clone());
                 if st.local_friend_saves.contains(peer_id) {
                     if let Some(f) = make_desktop_friend(&req) {
                         let _ = tx.send(JamEvent::FriendSaved(f));
-                        update_participant_friend_status(st, peer_id, FriendSaveStatus::MutualSaved);
+                        update_participant_friend_status(
+                            st,
+                            peer_id,
+                            FriendSaveStatus::MutualSaved,
+                        );
                     }
                 } else {
                     update_participant_friend_status(st, peer_id, FriendSaveStatus::PeerRequested);
@@ -3661,7 +4517,10 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 let new_sid = meta.stream_id.clone();
                 let can_auto = !new_sid.trim().is_empty() && !meta.stream_limit_reached;
                 let already_watching = st.auto_stream_started
-                    || matches!(st.phase, JamPhaseView::InSession | JamPhaseView::FileCheckReady(..));
+                    || matches!(
+                        st.phase,
+                        JamPhaseView::InSession | JamPhaseView::FileCheckReady(..)
+                    );
                 st.host_stream_enabled = false;
                 st.host_stream_file = None;
                 st.streaming_guests.clear();
@@ -3675,7 +4534,10 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                     start_progressive_stream(st, tx);
                 } else if can_auto && !st.auto_stream_started && st.local_video_path.is_none() {
                     start_progressive_stream(st, tx);
-                } else if !can_auto && st.local_video_path.is_none() && matches!(st.phase, JamPhaseView::Connecting) {
+                } else if !can_auto
+                    && st.local_video_path.is_none()
+                    && matches!(st.phase, JamPhaseView::Connecting)
+                {
                     st.phase = JamPhaseView::NeedsVideo;
                     st.emit_snapshot(tx);
                 } else {
@@ -3685,12 +4547,20 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
         }
         JamFrameType::STREAM_REQ => {
             if let Ok(req) = decode_cbor::<StreamChunkReqPayload>(&frame.payload) {
-                if st.is_host && !st.active_source_peer_id.is_empty() && st.active_source_peer_id != st.local_uid {
+                if st.is_host
+                    && !st.active_source_peer_id.is_empty()
+                    && st.active_source_peer_id != st.local_uid
+                {
                     if let Some(meta) = &st.remote_stream_meta {
                         if req.stream_id == meta.stream_id && req.offset_bytes >= 0 {
-                            if let Some(cached) = st.stream_store.as_ref().and_then(|s| s.get_cached_chunk(req.offset_bytes as u64)) {
+                            if let Some(cached) = st
+                                .stream_store
+                                .as_ref()
+                                .and_then(|s| s.get_cached_chunk(req.offset_bytes as u64))
+                            {
                                 let end_off = req.offset_bytes + cached.len() as i64;
-                                let eof = meta.file_size_bytes > 0 && end_off >= meta.file_size_bytes;
+                                let eof =
+                                    meta.file_size_bytes > 0 && end_off >= meta.file_size_bytes;
                                 if let Ok(p) = encode_cbor(&StreamChunkDataPayload {
                                     stream_id: req.stream_id,
                                     offset_bytes: req.offset_bytes,
@@ -3706,7 +4576,8 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                                     .or_default()
                                     .insert(peer_id.to_string());
                                 let src = st.active_source_peer_id.clone();
-                                let out = st.make_frame(JamFrameType::STREAM_REQ, frame.payload.clone());
+                                let out =
+                                    st.make_frame(JamFrameType::STREAM_REQ, frame.payload.clone());
                                 st.send_encrypted_to(&src, &out);
                             }
                         }
@@ -3777,7 +4648,10 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
         }
         JamFrameType::SUBTITLE_SHARE => {
             if let Ok(sub) = decode_cbor::<SubtitleSharePayload>(&frame.payload) {
-                if !sub.file_name.trim().is_empty() && !sub.content.is_empty() {
+                if !sub.file_name.trim().is_empty()
+                    && !sub.content.is_empty()
+                    && sub.content.len() <= MAX_SUBTITLE_SHARE_BYTES
+                {
                     let _ = tx.send(JamEvent::SubtitleReceived {
                         file_name: sub.file_name,
                         content: sub.content,
@@ -3802,7 +4676,8 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 if let Ok(ready) = decode_cbor::<StreamReadyPayload>(&frame.payload) {
                     if !ready.ready && st.stream_store.is_some() {
                         st.reset_session(false);
-                        st.phase = JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
+                        st.phase =
+                            JamPhaseView::Error("Host stream limit reached (4 guests max).".into());
                         st.emit_snapshot(tx);
                     }
                 }
@@ -3813,7 +4688,8 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                 if st.is_host {
                     if let Some(waiters) = st.proxied_stream_waiters.remove(&chunk.offset_bytes) {
                         for waiter_id in waiters {
-                            let fwd = st.make_frame(JamFrameType::STREAM_DATA, frame.payload.clone());
+                            let fwd =
+                                st.make_frame(JamFrameType::STREAM_DATA, frame.payload.clone());
                             st.send_encrypted_to(&waiter_id, &fwd);
                         }
                     }
@@ -3823,7 +4699,10 @@ fn handle_decrypted_frame(st: &mut WorkerState, peer_id: &str, cbor_bytes: &[u8]
                     store.on_chunk_received(&chunk.stream_id, off, chunk.data, chunk.eof);
                     let buffered = store.buffered_bytes();
                     st.stream_written_bytes = buffered;
-                    if !st.is_host && !st.stream_ready_emitted && (buffered >= 512 * 1024 || chunk.eof) {
+                    if !st.is_host
+                        && !st.stream_ready_emitted
+                        && (buffered >= 512 * 1024 || chunk.eof)
+                    {
                         st.stream_ready_emitted = true;
                         if let Ok(p) = encode_cbor(&StreamReadyPayload {
                             stream_id: chunk.stream_id,
@@ -3893,16 +4772,38 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
                     .find(|p| p.id == stalled_id)
                     .map(|p| p.display_name.clone())
                     .unwrap_or_else(|| "peer".into());
-                if !st.paused_by_buffering && st.host_playing {
+                let can_pause = {
+                    let now = Instant::now();
+                    while let Some(front) = st.buffer_toggle_times.front() {
+                        if now.saturating_duration_since(*front) >= Duration::from_secs(10) {
+                            st.buffer_toggle_times.pop_front();
+                        } else {
+                            break;
+                        }
+                    }
+                    st.buffer_toggle_times.is_empty()
+                };
+                if !st.paused_by_buffering && st.host_playing && can_pause {
+                    let now = Instant::now();
+                    st.buffer_toggle_times.push_back(now);
                     st.paused_by_buffering = true;
                     st.resume_after_buffer = true;
                     st.waiting_for = Some(name);
-                    st.host_override_until = Some(Instant::now() + Duration::from_millis(450));
+                    st.host_override_until = Some(now + Duration::from_millis(450));
                     let _ = tx.send(JamEvent::ApplyPause);
                     st.broadcast_host_state(None, st.host_pos_ms, false);
                     st.emit_snapshot(tx);
                 }
             } else if st.paused_by_buffering && st.buffering_peers.is_empty() {
+                let now = Instant::now();
+                while let Some(front) = st.buffer_toggle_times.front() {
+                    if now.saturating_duration_since(*front) >= Duration::from_secs(10) {
+                        st.buffer_toggle_times.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                st.buffer_toggle_times.push_back(now);
                 st.paused_by_buffering = false;
                 st.waiting_for = None;
                 if st.resume_after_buffer {
@@ -3917,10 +4818,12 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
             }
         }
 
-        if st.last_heartbeat.elapsed() >= Duration::from_millis(500) && !st.peer_cryptos.is_empty() {
+        if st.last_heartbeat.elapsed() >= Duration::from_millis(500) && !st.peer_cryptos.is_empty()
+        {
+            let live_pos = st.live_host_pos_ms();
             st.broadcast_host_state(
                 None,
-                st.host_pos_ms,
+                live_pos,
                 st.host_playing && !st.paused_by_buffering && st.scheduled_play_at.is_none(),
             );
         }
@@ -3943,18 +4846,31 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
             }
         }
         if let Some(state) = st.last_known_host_state.clone() {
-            if st.clock_sync.is_synced && st.follower_scheduled_play_at.is_none() && !st.local_buffering {
+            if st.clock_sync.is_synced
+                && st.follower_scheduled_play_at.is_none()
+                && !st.local_buffering
+            {
                 let host_now = st.clock_sync.local_to_host_ms(st.now_ms());
                 match st.drift_ctrl.evaluate(&state, host_now, st.follower_pos_ms) {
-                    DriftCorrection::None { drift_ms, nominal_rate } => {
+                    DriftCorrection::None {
+                        drift_ms,
+                        nominal_rate,
+                    } => {
                         st.follower_drift_ms = drift_ms;
                         st.emit_apply_rate(tx, nominal_rate);
                     }
-                    DriftCorrection::RateNudge { drift_ms, target_rate } => {
+                    DriftCorrection::RateNudge {
+                        drift_ms,
+                        target_rate,
+                    } => {
                         st.follower_drift_ms = drift_ms;
-                        st.emit_apply_rate(tx, target_rate);
+                        st.emit_apply_rate_nudge(tx, target_rate);
                     }
-                    DriftCorrection::HardSeek { drift_ms, target_pos_ms, nominal_rate } => {
+                    DriftCorrection::HardSeek {
+                        drift_ms,
+                        target_pos_ms,
+                        nominal_rate,
+                    } => {
                         st.follower_drift_ms = drift_ms;
                         st.emit_apply_seek(tx, target_pos_ms, false);
                         st.emit_apply_rate(tx, nominal_rate);
@@ -4041,9 +4957,18 @@ mod tests {
             active_source_peer_id: String::new(),
             allow_viewer_video_change: false,
         };
-        assert!(matches!(dc.evaluate(&state, 1000, 10_030), DriftCorrection::None { .. }));
-        assert!(matches!(dc.evaluate(&state, 1000, 10_250), DriftCorrection::RateNudge { .. }));
-        assert!(matches!(dc.evaluate(&state, 1000, 11_500), DriftCorrection::HardSeek { .. }));
+        assert!(matches!(
+            dc.evaluate(&state, 1000, 10_030),
+            DriftCorrection::None { .. }
+        ));
+        assert!(matches!(
+            dc.evaluate(&state, 1000, 10_250),
+            DriftCorrection::RateNudge { .. }
+        ));
+        assert!(matches!(
+            dc.evaluate(&state, 1000, 11_500),
+            DriftCorrection::HardSeek { .. }
+        ));
     }
 
     #[test]
@@ -4061,7 +4986,10 @@ mod tests {
         let expected_hex = hex_encode(&expected_hasher.finalize());
         assert_eq!(fp1.sha256_hex, expected_hex);
         assert_eq!(fp1.size_bytes, payload.len() as i64);
-        assert_eq!(compare_fingerprints(&fp1, &fp2), FileMatchResult::MatchExact);
+        assert_eq!(
+            compare_fingerprints(&fp1, &fp2),
+            FileMatchResult::MatchExact
+        );
 
         let redacted = sanitize_log("SDP candidate a=fingerprint secret=ABC");
         assert!(!redacted.contains("ABC"));
@@ -4080,10 +5008,18 @@ mod tests {
                 x_priv_hex: "dd".repeat(32),
             },
             access_token: String::new(),
-            local_uid: if is_host { "host-1".into() } else { "guest-1".into() },
+            local_uid: if is_host {
+                "host-1".into()
+            } else {
+                "guest-1".into()
+            },
             active: true,
             is_host,
-            phase: if is_host { JamPhaseView::HostingLobby } else { JamPhaseView::Connecting },
+            phase: if is_host {
+                JamPhaseView::HostingLobby
+            } else {
+                JamPhaseView::Connecting
+            },
             local_name: "Tester".into(),
             nameplate: "1234".into(),
             secret: "ABCD1234".into(),
@@ -4138,6 +5074,7 @@ mod tests {
             last_known_host_state: None,
             host_playing: false,
             host_pos_ms: 0,
+            host_pos_updated_at: None,
             host_rate: 1.0,
             state_seq: 0,
             out_seq: 0,
@@ -4152,6 +5089,7 @@ mod tests {
             last_applied_rate: None,
             local_buffering: false,
             buffering_peers: HashMap::new(),
+            buffer_toggle_times: VecDeque::new(),
             paused_by_buffering: false,
             resume_after_buffer: false,
             pause_on_buffer: true,
@@ -4185,7 +5123,10 @@ mod tests {
         );
         let _ = std::fs::remove_file(&tmp);
 
-        assert!(matches!(st.phase, JamPhaseView::FileCheckReady(FileMatchResult::Unset, 0)));
+        assert!(matches!(
+            st.phase,
+            JamPhaseView::FileCheckReady(FileMatchResult::Unset, 0)
+        ));
         assert!(st.local_fp.is_some());
 
         let mismatch_fp = FileFingerprintPayload {
@@ -4230,7 +5171,10 @@ mod tests {
             let g_msg = g.outbound_message().unwrap();
             let h_mac = h.process_peer_message(g_msg).unwrap();
             let g_mac = g.process_peer_message(h_msg).unwrap();
-            (h.verify_peer_confirmation(g_mac).unwrap(), g.verify_peer_confirmation(h_mac).unwrap())
+            (
+                h.verify_peer_confirmation(g_mac).unwrap(),
+                g.verify_peer_confirmation(h_mac).unwrap(),
+            )
         };
 
         let (c1, _) = derive_pair("1111", "AAAA2222");
@@ -4306,10 +5250,22 @@ mod tests {
         }
 
         let evs: Vec<JamEvent> = rx.try_iter().collect();
-        let pause_count = evs.iter().filter(|e| matches!(e, JamEvent::ApplyPause)).count();
-        let rate_count = evs.iter().filter(|e| matches!(e, JamEvent::ApplyRate(_))).count();
-        assert_eq!(pause_count, 1, "Expected deduplicated ApplyPause, got {pause_count}");
-        assert_eq!(rate_count, 1, "Expected deduplicated ApplyRate, got {rate_count}");
+        let pause_count = evs
+            .iter()
+            .filter(|e| matches!(e, JamEvent::ApplyPause))
+            .count();
+        let rate_count = evs
+            .iter()
+            .filter(|e| matches!(e, JamEvent::ApplyRate(_)))
+            .count();
+        assert_eq!(
+            pause_count, 1,
+            "Expected deduplicated ApplyPause, got {pause_count}"
+        );
+        assert_eq!(
+            rate_count, 1,
+            "Expected deduplicated ApplyRate, got {rate_count}"
+        );
     }
 
     #[test]
@@ -4330,7 +5286,10 @@ mod tests {
     #[test]
     #[ignore = "Requires live Supabase credentials and internet access"]
     fn live_supabase_two_desktop_e2ee_roundtrip() {
-        assert!(DesktopJamController::is_configured(), "Supabase URL/anonKey must be configured");
+        assert!(
+            DesktopJamController::is_configured(),
+            "Supabase URL/anonKey must be configured"
+        );
         let tmp = std::env::temp_dir().join("gx_jam_live_roundtrip.bin");
         std::fs::write(&tmp, vec![0x5Au8; 64 * 1024]).unwrap();
 
@@ -4349,7 +5308,9 @@ mod tests {
         let mut code = String::new();
         while Instant::now() < deadline {
             host.poll_events();
-            if matches!(host.snap.phase, JamPhaseView::HostingLobby) && !host.snap.formatted_code.is_empty() {
+            if matches!(host.snap.phase, JamPhaseView::HostingLobby)
+                && !host.snap.formatted_code.is_empty()
+            {
                 code = host.snap.formatted_code.clone();
                 break;
             }
@@ -4358,7 +5319,10 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(50));
         }
-        assert!(!code.is_empty(), "Host did not receive invite code from Supabase");
+        assert!(
+            !code.is_empty(),
+            "Host did not receive invite code from Supabase"
+        );
 
         guest.send(JamCmd::JoinCode {
             raw_code: code.clone(),
@@ -4376,7 +5340,9 @@ mod tests {
             }
             if matches!(
                 guest.snap.phase,
-                JamPhaseView::NeedsVideo | JamPhaseView::FileCheckReady(_, _) | JamPhaseView::InSession
+                JamPhaseView::NeedsVideo
+                    | JamPhaseView::FileCheckReady(_, _)
+                    | JamPhaseView::InSession
             ) && !guest.snap.safety_words.is_empty()
                 && !host.snap.safety_words.is_empty()
             {
@@ -4385,7 +5351,11 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(50));
         }
-        assert!(connected, "Guest failed SPAKE2/E2EE handshake: {:?}", guest.snap.phase);
+        assert!(
+            connected,
+            "Guest failed SPAKE2/E2EE handshake: {:?}",
+            guest.snap.phase
+        );
         assert_eq!(host.snap.safety_words, guest.snap.safety_words);
 
         guest.send(JamCmd::SelectGuestVideo {
@@ -4407,7 +5377,10 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(50));
         }
-        assert!(got_chat, "Host did not receive encrypted CBOR chat from guest");
+        assert!(
+            got_chat,
+            "Host did not receive encrypted CBOR chat from guest"
+        );
 
         host.send(JamCmd::Leave);
         guest.send(JamCmd::Leave);
@@ -4418,7 +5391,10 @@ mod tests {
     #[ignore = "Requires live room code in GX_LIVE_JAM_CODE"]
     fn live_supabase_join_external_code() {
         let code = std::env::var("GX_LIVE_JAM_CODE").expect("GX_LIVE_JAM_CODE env var required");
-        assert!(DesktopJamController::is_configured(), "Supabase URL/anonKey must be configured");
+        assert!(
+            DesktopJamController::is_configured(),
+            "Supabase URL/anonKey must be configured"
+        );
         let mut guest = DesktopJamController::new();
         guest.send(JamCmd::JoinCode {
             raw_code: code,
@@ -4435,7 +5411,9 @@ mod tests {
             if !guest.snap.safety_words.is_empty()
                 && matches!(
                     guest.snap.phase,
-                    JamPhaseView::NeedsVideo | JamPhaseView::FileCheckReady(_, _) | JamPhaseView::InSession
+                    JamPhaseView::NeedsVideo
+                        | JamPhaseView::FileCheckReady(_, _)
+                        | JamPhaseView::InSession
                 )
                 && !guest.snap.participants.is_empty()
             {
@@ -4444,7 +5422,11 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(50));
         }
-        assert!(joined, "Timed out waiting for SPAKE2/E2EE handshake with external host: {:?}", guest.snap.phase);
+        assert!(
+            joined,
+            "Timed out waiting for SPAKE2/E2EE handshake with external host: {:?}",
+            guest.snap.phase
+        );
         guest.send(JamCmd::SendChat("WinDesktop joined Android Jam!".into()));
         thread::sleep(Duration::from_millis(800));
         guest.poll_events();
@@ -4500,8 +5482,12 @@ mod tests {
             sent_at: 1235,
             payload: encode_cbor(&sub).unwrap(),
         };
-        let sub_dec: SubtitleSharePayload =
-            decode_cbor(&decode_cbor::<JamFrame>(&encode_cbor(&sub_frame).unwrap()).unwrap().payload).unwrap();
+        let sub_dec: SubtitleSharePayload = decode_cbor(
+            &decode_cbor::<JamFrame>(&encode_cbor(&sub_frame).unwrap())
+                .unwrap()
+                .payload,
+        )
+        .unwrap();
         assert_eq!(sub_dec.file_name, "en.srt");
     }
 
@@ -4523,27 +5509,45 @@ mod tests {
         let rt: SealedFriendInvitePayload = decode_cbor(&encode_cbor(&fresh).unwrap()).unwrap();
         assert!(validate_sealed_friend_invite(&rt, &ed_hex, &mut seen, now));
         // Replayed nonce rejected
-        assert!(!validate_sealed_friend_invite(&rt, &ed_hex, &mut seen, now + 1_000));
+        assert!(!validate_sealed_friend_invite(
+            &rt,
+            &ed_hex,
+            &mut seen,
+            now + 1_000
+        ));
         // Stale invite rejected
         let mut stale = fresh.clone();
         stale.ts_ms = now - MAX_INVITE_AGE_MS - 1_000;
         stale.nonce_hex = generate_nonce_hex();
-        assert!(!validate_sealed_friend_invite(&stale, &ed_hex, &mut seen, now));
+        assert!(!validate_sealed_friend_invite(
+            &stale, &ed_hex, &mut seen, now
+        ));
         // Wrong Ed25519 key rejected
         let mut spoofed = fresh;
         spoofed.nonce_hex = generate_nonce_hex();
-        assert!(!validate_sealed_friend_invite(&spoofed, &"cc".repeat(32), &mut seen, now));
+        assert!(!validate_sealed_friend_invite(
+            &spoofed,
+            &"cc".repeat(32),
+            &mut seen,
+            now
+        ));
     }
 
     #[test]
     fn extracts_code_from_deep_link_and_share_text() {
         assert_eq!(extract_jam_code_input("6286-RZRA-1KNK"), "6286RZRA1KNK");
-        assert_eq!(extract_jam_code_input("gxplayer://jam#6286-RZRA-1KNK"), "6286RZRA1KNK");
         assert_eq!(
-            extract_jam_code_input("Join my GX Jam: 6286 · RZRA · 1KNK\ngxplayer://jam#6286-RZRA-1KNK"),
+            extract_jam_code_input("gxplayer://jam#6286-RZRA-1KNK"),
             "6286RZRA1KNK"
         );
-        let parsed = normalize_code(extract_jam_code_input("gxplayer://jam#6286-rzra-1knk")).unwrap();
+        assert_eq!(
+            extract_jam_code_input(
+                "Join my GX Jam: 6286 · RZRA · 1KNK\ngxplayer://jam#6286-RZRA-1KNK"
+            ),
+            "6286RZRA1KNK"
+        );
+        let parsed =
+            normalize_code(extract_jam_code_input("gxplayer://jam#6286-rzra-1knk")).unwrap();
         assert_eq!(parsed.nameplate, "6286");
         assert_eq!(parsed.secret, "RZRA1KNK");
     }
@@ -4620,14 +5624,20 @@ mod tests {
             sent_at: 10,
             payload: encode_cbor(&meta).unwrap(),
         };
-        handle_decrypted_frame(&mut guest, "host-1", &encode_cbor(&meta_frame).unwrap(), &tx);
+        handle_decrypted_frame(
+            &mut guest,
+            "host-1",
+            &encode_cbor(&meta_frame).unwrap(),
+            &tx,
+        );
 
         let evs_start: Vec<JamEvent> = rx.try_iter().collect();
         let ready_ev = evs_start.iter().find_map(|e| match e {
             JamEvent::ModeBStreamReady(u, t) => Some((u.clone(), t.clone())),
             _ => None,
         });
-        let (stream_url, title) = ready_ev.expect("ModeBStreamReady emitted immediately on STREAM_META");
+        let (stream_url, title) =
+            ready_ev.expect("ModeBStreamReady emitted immediately on STREAM_META");
         assert!(stream_url.starts_with("http://127.0.0.1:"));
         assert!(stream_url.ends_with(".mkv"));
         assert_eq!(title, "Sample.mkv");
@@ -4709,9 +5719,13 @@ mod tests {
         });
         handle_cmd(&mut guest, JamCmd::EnterPlayer, &tx);
         let evs: Vec<JamEvent> = rx.try_iter().collect();
-        assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplySeek(125_000))));
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, JamEvent::ApplySeek(125_000))));
         assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyPause)));
-        assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyRate(r) if (*r - 1.5).abs() < 0.01)));
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, JamEvent::ApplyRate(r) if (*r - 1.5).abs() < 0.01)));
     }
 
     #[test]
@@ -4818,7 +5832,9 @@ mod tests {
         assert!(!host.host_playing);
 
         let evs: Vec<JamEvent> = rx.try_iter().collect();
-        assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyRate(r) if (*r - 1.5).abs() < 0.01)));
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, JamEvent::ApplyRate(r) if (*r - 1.5).abs() < 0.01)));
         assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplySeek(12_000))));
         assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyPlay)));
         assert!(evs.iter().any(|e| matches!(e, JamEvent::ApplyPause)));
@@ -4857,7 +5873,10 @@ mod tests {
             // Simulate FFmpeg still starting up at seek target without having reported back
             guest.follower_pos_ms = 1_000;
         }
-        let seeks = rx.try_iter().filter(|e| matches!(e, JamEvent::ApplySeek(_))).count();
+        let seeks = rx
+            .try_iter()
+            .filter(|e| matches!(e, JamEvent::ApplySeek(_)))
+            .count();
         assert_eq!(seeks, 1, "Expected 1 HardSeek within cooldown, got {seeks}");
     }
 
@@ -4892,5 +5911,88 @@ mod tests {
         handle_cmd(&mut host, JamCmd::KickPeer("g-1".into()), &tx);
         assert_eq!(host.participants.len(), 1);
         assert_eq!(host.participants[0].id, "host-1");
+    }
+
+    #[test]
+    fn cbor_bounds_enforce_size_and_nesting_depth() {
+        // Oversized CBOR plaintext > MAX_CBOR_FRAME_BYTES is rejected before decoding
+        let oversized = vec![0x40u8; MAX_CBOR_FRAME_BYTES + 1];
+        assert!(validate_cbor_limits(&oversized).is_err());
+
+        // Oversized AEAD wire frame > MAX_AEAD_FRAME_BYTES is rejected before decrypt_frame
+        let cipher =
+            gx_crypto::channel::create_stream_cipher(JamRole::Guest, vec![0x42u8; 32]).unwrap();
+        let oversized_aead = vec![0u8; MAX_AEAD_FRAME_BYTES + 1];
+        assert!(decrypt_aead_and_decode_jam(&cipher, &oversized_aead).is_err());
+
+        // Nesting depth 16 succeeds; depth 17 is rejected (arrays, maps, tags)
+        let mut depth16 = vec![0x81u8; MAX_CBOR_DEPTH];
+        depth16.push(0x01);
+        assert!(validate_cbor_limits(&depth16).is_ok());
+
+        let mut depth17 = vec![0x81u8; MAX_CBOR_DEPTH + 1];
+        depth17.push(0x01);
+        assert!(validate_cbor_limits(&depth17).is_err());
+
+        let mut indef17 = vec![0x9fu8; MAX_CBOR_DEPTH + 1];
+        indef17.push(0x01);
+        indef17.extend(std::iter::repeat_n(0xffu8, MAX_CBOR_DEPTH + 1));
+        assert!(validate_cbor_limits(&indef17).is_err());
+
+        let mut tags17 = vec![0xc0u8; MAX_CBOR_DEPTH + 1];
+        tags17.push(0x01);
+        assert!(validate_cbor_limits(&tags17).is_err());
+
+        // Huge declared container length without matching bytes fails in O(1)
+        assert!(validate_cbor_limits(&[0x9a, 0xff, 0xff, 0xff, 0xff, 0x01]).is_err());
+        assert!(validate_cbor_limits(&[0xba, 0x7f, 0xff, 0xff, 0xff, 0x01]).is_err());
+
+        // Fuzz harness entry point never panics on edge cases
+        fuzz_frame_decrypt_and_decode(&[]);
+        fuzz_frame_decrypt_and_decode(&depth17);
+        fuzz_frame_decrypt_and_decode(&[0xbf, 0x61, 0x76, 0x01, 0xff]);
+    }
+
+    #[test]
+    fn host_buffer_pause_toggles_at_most_twice_in_10s() {
+        let mut host = make_test_worker(true);
+        let (tx, _rx) = mpsc::channel();
+        host.host_playing = true;
+        host.pause_on_buffer = true;
+        host.participants.push(JamParticipantView {
+            id: "g-1".into(),
+            display_name: "Guest".into(),
+            is_host: false,
+            file_matched: true,
+            is_buffering: true,
+            ed_pub_hex: String::new(),
+            x_pub_hex: String::new(),
+            friend_save: FriendSaveStatus::None,
+            can_control: true,
+        });
+
+        // Simulate peer having buffered >= 500ms -> pause (toggle #1)
+        host.buffering_peers
+            .insert("g-1".into(), Instant::now() - Duration::from_millis(600));
+        tick_engine(&mut host, &tx);
+        assert!(host.paused_by_buffering);
+        assert_eq!(host.buffer_toggle_times.len(), 1);
+
+        // Peer recovers -> resume (toggle #2)
+        host.buffering_peers.clear();
+        tick_engine(&mut host, &tx);
+        assert!(!host.paused_by_buffering);
+        assert_eq!(host.buffer_toggle_times.len(), 2);
+
+        // Second buffer stall within the same 10s window must NOT trigger a 3rd toggle
+        host.host_playing = true;
+        host.buffering_peers
+            .insert("g-1".into(), Instant::now() - Duration::from_millis(600));
+        tick_engine(&mut host, &tx);
+        assert!(
+            !host.paused_by_buffering,
+            "must suppress re-pausing within 10s after pause+resume"
+        );
+        assert_eq!(host.buffer_toggle_times.len(), 2);
     }
 }

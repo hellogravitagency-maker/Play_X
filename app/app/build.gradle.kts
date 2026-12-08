@@ -80,6 +80,37 @@ android {
         }
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Compress native .so libraries inside the APK download (cuts OTA download size dramatically).
+            useLegacyPackaging = true
+            excludes += setOf(
+                "**/mips/**",
+                "**/mips64/**",
+                "**/armeabi/**"
+            )
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "DebugProbesKt.bin"
+            )
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -92,6 +123,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests.all {
+            it.useJUnitPlatform()
+        }
     }
 
     sourceSets {
@@ -111,6 +148,7 @@ val buildGxCryptoNative by tasks.registering(Exec::class) {
     workingDir = rootProject.projectDir
     inputs.dir(gxCryptoCrateDir.dir("src"))
     inputs.file(gxCryptoCrateDir.file("Cargo.toml"))
+    inputs.file(rootProject.layout.projectDirectory.file("Cargo.toml"))
     inputs.file(rootProject.layout.projectDirectory.file("Cargo.lock"))
     outputs.dir(jniLibsDir)
 
@@ -199,7 +237,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.google.zxing:core:3.5.4")
 
     // GX Jam Phase 5: Room + KSP + SQLCipher + Firebase Messaging
@@ -212,6 +249,9 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("junit:junit:4.13.2")

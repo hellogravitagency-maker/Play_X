@@ -245,13 +245,200 @@ data class UdpChunkFragmentPayload(
 
 @OptIn(ExperimentalSerializationApi::class)
 object JamCborCodec {
+    const val MAX_SUBTITLE_SHARE_BYTES: Int = 2 * 1024 * 1024
+    const val MAX_CBOR_FRAME_BYTES: Int = MAX_SUBTITLE_SHARE_BYTES + 16 * 1024
+    const val MAX_AEAD_FRAME_BYTES: Int = MAX_CBOR_FRAME_BYTES + 48
+    const val MAX_CBOR_DEPTH: Int = 16
+
     val cbor = Cbor { ignoreUnknownKeys = true }
+
+    private const val KIND_DEF_ARRAY = 0
+    private const val KIND_DEF_MAP = 1
+    private const val KIND_INDEF_ARRAY = 2
+    private const val KIND_INDEF_MAP = 3
+    private const val KIND_TAG = 4
+
+    fun requireBoundedAeadFrame(bytes: ByteArray): ByteArray {
+        require(bytes.size <= MAX_AEAD_FRAME_BYTES) {
+            "AEAD frame exceeds max size (${bytes.size} > $MAX_AEAD_FRAME_BYTES)"
+        }
+        return bytes
+    }
+
+    fun validateCborLimits(bytes: ByteArray) {
+        require(bytes.isNotEmpty()) { "Empty CBOR buffer" }
+        require(bytes.size <= MAX_CBOR_FRAME_BYTES) {
+            "CBOR frame exceeds max size (${bytes.size} > $MAX_CBOR_FRAME_BYTES)"
+        }
+
+        val kindStack = IntArray(MAX_CBOR_DEPTH)
+        val remStack = IntArray(MAX_CBOR_DEPTH)
+        val mapNeedVal = BooleanArray(MAX_CBOR_DEPTH)
+        var sp = 0
+        var pos = 0
+        var expectRoot = true
+
+        fun readArg(ai: Int): Long {
+            return when {
+                ai in 0..23 -> ai.toLong()
+                ai == 24 -> {
+                    require(pos < bytes.size) { "Truncated CBOR uint8" }
+                    (bytes[pos++].toInt() and 0xFF).toLong()
+                }
+                ai == 25 -> {
+                    require(pos + 2 <= bytes.size) { "Truncated CBOR uint16" }
+                    val v = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
+                    pos += 2
+                    v.toLong()
+                }
+                ai == 26 -> {
+                    require(pos + 4 <= bytes.size) { "Truncated CBOR uint32" }
+                    var v = 0L
+                    for (i in 0 until 4) {
+                        v = (v shl 8) or (bytes[pos + i].toInt() and 0xFF).toLong()
+                    }
+                    pos += 4
+                    v
+                }
+                ai == 27 -> {
+                    require(pos + 8 <= bytes.size) { "Truncated CBOR uint64" }
+                    val b0 = bytes[pos].toInt() and 0xFF
+                    require(b0 < 0x80) { "CBOR uint64 length overflow" }
+                    var v = 0L
+                    for (i in 0 until 8) {
+                        v = (v shl 8) or (bytes[pos + i].toInt() and 0xFF).toLong()
+                    }
+                    pos += 8
+                    v
+                }
+                ai == 31 -> -1L
+                else -> throw IllegalArgumentException("Reserved CBOR additional info")
+            }
+        }
+
+        fun finishItem() {
+            while (true) {
+                if (sp == 0) {
+                    expectRoot = false
+                    break
+                }
+                val top = sp - 1
+                when (kindStack[top]) {
+                    KIND_TAG -> sp--
+                    KIND_DEF_ARRAY, KIND_DEF_MAP -> {
+                        val rem = remStack[top] - 1
+                        remStack[top] = rem
+                        if (rem == 0) sp-- else break
+                    }
+                    KIND_INDEF_ARRAY -> break
+                    KIND_INDEF_MAP -> {
+                        mapNeedVal[top] = !mapNeedVal[top]
+                        break
+                    }
+                }
+            }
+        }
+
+        while (expectRoot || sp > 0) {
+            require(pos < bytes.size) { "Unexpected EOF in CBOR stream" }
+            val initial = bytes[pos++].toInt() and 0xFF
+            if (initial == 0xFF) {
+                require(sp > 0) { "Unexpected CBOR break byte" }
+                val top = sp - 1
+                val validBreak = kindStack[top] == KIND_INDEF_ARRAY ||
+                    (kindStack[top] == KIND_INDEF_MAP && !mapNeedVal[top])
+                require(validBreak) { "Unexpected CBOR break byte" }
+                sp--
+                finishItem()
+                continue
+            }
+
+            val major = initial ushr 5
+            val ai = initial and 0x1F
+            val arg = readArg(ai)
+
+            when (major) {
+                0, 1, 7 -> {
+                    require(arg >= 0L) { "Indefinite length invalid for CBOR scalar" }
+                    finishItem()
+                }
+                2, 3 -> {
+                    if (arg >= 0L) {
+                        require(arg <= (bytes.size - pos).toLong()) { "Truncated CBOR byte/text string" }
+                        pos += arg.toInt()
+                    } else {
+                        require(sp < MAX_CBOR_DEPTH) { "CBOR nesting depth exceeds $MAX_CBOR_DEPTH" }
+                        while (true) {
+                            require(pos < bytes.size) { "Unterminated indefinite CBOR string" }
+                            val chunkHdr = bytes[pos++].toInt() and 0xFF
+                            if (chunkHdr == 0xFF) break
+                            require((chunkHdr ushr 5) == major) { "Mismatched chunk type inside indefinite CBOR string" }
+                            val chunkLen = readArg(chunkHdr and 0x1F)
+                            require(chunkLen >= 0L) { "Nested indefinite CBOR string chunk" }
+                            require(chunkLen <= (bytes.size - pos).toLong()) { "Truncated indefinite CBOR string chunk" }
+                            pos += chunkLen.toInt()
+                        }
+                    }
+                    finishItem()
+                }
+                4 -> {
+                    require(sp < MAX_CBOR_DEPTH) { "CBOR nesting depth exceeds $MAX_CBOR_DEPTH" }
+                    when {
+                        arg == 0L -> finishItem()
+                        arg > 0L -> {
+                            require(arg <= (bytes.size - pos).toLong()) { "CBOR array count exceeds remaining bytes" }
+                            kindStack[sp] = KIND_DEF_ARRAY
+                            remStack[sp] = arg.toInt()
+                            sp++
+                        }
+                        else -> {
+                            kindStack[sp] = KIND_INDEF_ARRAY
+                            sp++
+                        }
+                    }
+                }
+                5 -> {
+                    require(sp < MAX_CBOR_DEPTH) { "CBOR nesting depth exceeds $MAX_CBOR_DEPTH" }
+                    when {
+                        arg == 0L -> finishItem()
+                        arg > 0L -> {
+                            val remLong = (bytes.size - pos).toLong()
+                            require(arg <= remLong / 2L) { "CBOR map entry count exceeds remaining bytes" }
+                            kindStack[sp] = KIND_DEF_MAP
+                            remStack[sp] = (arg * 2L).toInt()
+                            sp++
+                        }
+                        else -> {
+                            kindStack[sp] = KIND_INDEF_MAP
+                            mapNeedVal[sp] = false
+                            sp++
+                        }
+                    }
+                }
+                6 -> {
+                    require(arg >= 0L) { "Indefinite length invalid for CBOR tag" }
+                    require(sp < MAX_CBOR_DEPTH) { "CBOR nesting depth exceeds $MAX_CBOR_DEPTH" }
+                    kindStack[sp] = KIND_TAG
+                    sp++
+                }
+                else -> throw IllegalArgumentException("Unsupported CBOR major type")
+            }
+        }
+
+        require(pos == bytes.size) { "Trailing bytes after CBOR root value" }
+    }
 
     fun encodeFrame(frame: JamFrame): ByteArray = cbor.encodeToByteArray(frame)
 
-    fun decodeFrame(bytes: ByteArray): JamFrame = cbor.decodeFromByteArray(bytes)
+    fun decodeFrame(bytes: ByteArray): JamFrame {
+        validateCborLimits(bytes)
+        return cbor.decodeFromByteArray(bytes)
+    }
 
     inline fun <reified T> encodePayload(value: T): ByteArray = cbor.encodeToByteArray(value)
 
-    inline fun <reified T> decodePayload(bytes: ByteArray): T = cbor.decodeFromByteArray(bytes)
+    inline fun <reified T> decodePayload(bytes: ByteArray): T {
+        validateCborLimits(bytes)
+        return cbor.decodeFromByteArray(bytes)
+    }
 }

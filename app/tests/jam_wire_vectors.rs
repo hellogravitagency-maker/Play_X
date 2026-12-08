@@ -1,0 +1,477 @@
+use std::path::{Path, PathBuf};
+
+use playx::jam::{
+    decode_cbor, encode_cbor, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
+    FileFingerprintPayload, FriendSavePayload, HelloPayload, JamControlMode, JamFrame,
+    JamFrameType, ParticipantSummary, ReactPayload, ReqRatePayload, ReqSeekPayload,
+    RoomStatePayload, SealedFriendInvitePayload, StreamChunkDataPayload, StreamChunkReqPayload,
+    StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload,
+    UdpOfferPayload,
+};
+
+fn vectors_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .join("tests")
+        .join("vectors")
+        .join("jam")
+}
+
+struct VectorSpec {
+    file: &'static str,
+    bytes: Vec<u8>,
+}
+
+fn build_all_canonical_vectors() -> Vec<VectorSpec> {
+    let ed_host = "11".repeat(32);
+    let x_host = "22".repeat(32);
+    let ed_friend = "33".repeat(32);
+    let x_friend = "44".repeat(32);
+    let sha_file = "aa".repeat(32);
+
+    let frame = |seq: i64, frame_type: JamFrameType, sent_at: i64, payload: Vec<u8>| -> Vec<u8> {
+        encode_cbor(&JamFrame {
+            v: 1,
+            seq,
+            frame_type,
+            sent_at,
+            payload,
+        })
+        .expect("encode JamFrame")
+    };
+
+    vec![
+        VectorSpec {
+            file: "01_hello.cbor",
+            bytes: frame(
+                1,
+                JamFrameType::HELLO,
+                1_700_000_000_100,
+                encode_cbor(&HelloPayload {
+                    participant_id: "host-01".into(),
+                    display_name: "Alice".into(),
+                    avatar_color: -1,
+                    ed_pub_hex: ed_host.clone(),
+                    x_pub_hex: x_host.clone(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "02_file_fp.cbor",
+            bytes: frame(
+                2,
+                JamFrameType::FILE_FP,
+                1_700_000_000_200,
+                encode_cbor(&FileFingerprintPayload {
+                    sha256_hex: sha_file,
+                    size_bytes: 734_003_200,
+                    duration_ms: 5_400_000,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "03_clock_ping.cbor",
+            bytes: frame(
+                3,
+                JamFrameType::CLOCK_PING,
+                1_700_000_000_300,
+                encode_cbor(&ClockPingPayload {
+                    ping_id: 7,
+                    t0_ms: 10_000,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "04_clock_pong.cbor",
+            bytes: frame(
+                4,
+                JamFrameType::CLOCK_PONG,
+                1_700_000_000_400,
+                encode_cbor(&ClockPongPayload {
+                    ping_id: 7,
+                    t0_ms: 10_000,
+                    host_recv_ms: 10_024,
+                    host_send_ms: 10_025,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "05_state.cbor",
+            bytes: frame(
+                5,
+                JamFrameType::STATE,
+                1_700_000_000_500,
+                encode_cbor(&RoomStatePayload {
+                    playing: true,
+                    position_ms: 42_500,
+                    rate: 1.25f32,
+                    host_time_ms: 100_000,
+                    scheduled_start_host_ms: Some(100_180),
+                    control_mode: JamControlMode::HOST_ONLY,
+                    waiting_for_name: Some("Bob".into()),
+                    state_seq: 9,
+                    participants: vec![ParticipantSummary {
+                        id: "host-01".into(),
+                        display_name: "Alice".into(),
+                        avatar_color: 0x0A84FF,
+                        is_host: true,
+                        file_matched: true,
+                        is_buffering: false,
+                        can_control: true,
+                    }],
+                    active_source_peer_id: "host-01".into(),
+                    allow_viewer_video_change: true,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "06_req_play.cbor",
+            bytes: frame(6, JamFrameType::REQ_PLAY, 1_700_000_000_600, vec![]),
+        },
+        VectorSpec {
+            file: "07_req_pause.cbor",
+            bytes: frame(7, JamFrameType::REQ_PAUSE, 1_700_000_000_700, vec![]),
+        },
+        VectorSpec {
+            file: "08_req_seek.cbor",
+            bytes: frame(
+                8,
+                JamFrameType::REQ_SEEK,
+                1_700_000_000_800,
+                encode_cbor(&ReqSeekPayload {
+                    position_ms: 85_000,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "09_req_rate.cbor",
+            bytes: frame(
+                9,
+                JamFrameType::REQ_RATE,
+                1_700_000_000_900,
+                encode_cbor(&ReqRatePayload { rate: 1.5f32 }).unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "10_buffering.cbor",
+            bytes: frame(10, JamFrameType::BUFFERING, 1_700_000_001_000, vec![]),
+        },
+        VectorSpec {
+            file: "11_ready.cbor",
+            bytes: frame(11, JamFrameType::READY, 1_700_000_001_100, vec![]),
+        },
+        VectorSpec {
+            file: "12_chat.cbor",
+            bytes: frame(
+                12,
+                JamFrameType::CHAT,
+                1_700_000_001_200,
+                encode_cbor(&ChatPayload {
+                    message_id: "msg-1".into(),
+                    sender_id: "guest-01".into(),
+                    sender_name: "Bob".into(),
+                    text: "Hello Jam".into(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "13_react.cbor",
+            bytes: frame(
+                13,
+                JamFrameType::REACT,
+                1_700_000_001_300,
+                encode_cbor(&ReactPayload {
+                    reaction_id: 77,
+                    sender_id: "guest-01".into(),
+                    sender_name: "Bob".into(),
+                    symbol: "👏".into(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "14_friend_save.cbor",
+            bytes: frame(
+                14,
+                JamFrameType::FRIEND_SAVE,
+                1_700_000_001_400,
+                encode_cbor(&FriendSavePayload {
+                    ed_pub_hex: ed_friend,
+                    x_pub_hex: x_friend,
+                    display_name: "Bob".into(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "15_stream_meta.cbor",
+            bytes: frame(
+                15,
+                JamFrameType::STREAM_META,
+                1_700_000_001_500,
+                encode_cbor(&StreamMetaPayload {
+                    stream_id: "4821".into(),
+                    file_size_bytes: 734_003_200,
+                    chunk_size_bytes: 131_072,
+                    mime_type: "video/mp4".into(),
+                    duration_ms: 5_400_000,
+                    title_hint: "Movie.mkv".into(),
+                    resolution_label: "1080p".into(),
+                    bitrate_bps: 4_500_000,
+                    poster_webp_b64: "UklGRg==".into(),
+                    stream_limit_reached: false,
+                    source_peer_id: "host-01".into(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "16_stream_req.cbor",
+            bytes: frame(
+                16,
+                JamFrameType::STREAM_REQ,
+                1_700_000_001_600,
+                encode_cbor(&StreamChunkReqPayload {
+                    stream_id: "4821".into(),
+                    offset_bytes: 262_144,
+                    length_bytes: 65_536,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "17_stream_data.cbor",
+            bytes: frame(
+                17,
+                JamFrameType::STREAM_DATA,
+                1_700_000_001_700,
+                encode_cbor(&StreamChunkDataPayload {
+                    stream_id: "4821".into(),
+                    offset_bytes: 262_144,
+                    data: vec![0xDE, 0xAD, 0xBE, 0xEF],
+                    eof: true,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "18_stream_ready.cbor",
+            bytes: frame(
+                18,
+                JamFrameType::STREAM_READY,
+                1_700_000_001_800,
+                encode_cbor(&StreamReadyPayload {
+                    stream_id: "4821".into(),
+                    buffered_bytes: 2_097_152,
+                    buffered_ms: 10_000,
+                    ready: true,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "19_subtitle_share.cbor",
+            bytes: frame(
+                19,
+                JamFrameType::SUBTITLE_SHARE,
+                1_700_000_001_900,
+                encode_cbor(&SubtitleSharePayload {
+                    file_name: "en.srt".into(),
+                    content: "1\n00:00:01,000 --> 00:00:03,000\nHello".into(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "20_direct_offer.cbor",
+            bytes: frame(
+                20,
+                JamFrameType::DIRECT_OFFER,
+                1_700_000_002_000,
+                encode_cbor(&DirectOfferPayload {
+                    endpoints: vec!["192.168.1.10:42000".into()],
+                    auth_token_hex: "ab".repeat(16),
+                    stream_secret_b64: "AQIDBAUGBwg=".into(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "21_udp_offer.cbor",
+            bytes: frame(
+                21,
+                JamFrameType::UDP_OFFER,
+                1_700_000_002_100,
+                encode_cbor(&UdpOfferPayload {
+                    endpoints: vec!["192.168.1.10:42001".into()],
+                    auth_token_hex: "ab".repeat(16),
+                    stream_secret_b64: "AQIDBAUGBwg=".into(),
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "22_req_change_video.cbor",
+            bytes: frame(
+                22,
+                JamFrameType::REQ_CHANGE_VIDEO,
+                1_700_000_002_200,
+                vec![],
+            ),
+        },
+        VectorSpec {
+            file: "23_bye.cbor",
+            bytes: frame(23, JamFrameType::BYE, 1_700_000_002_300, vec![]),
+        },
+        VectorSpec {
+            file: "24_sealed_friend_invite.cbor",
+            bytes: encode_cbor(&SealedFriendInvitePayload {
+                nameplate: "4821".into(),
+                host_uid: "host-01".into(),
+                host_ed_pub_hex: ed_host,
+                host_x_pub_hex: x_host,
+                host_name: "Alice".into(),
+                video_title: "Film.mkv".into(),
+                ts_ms: 1_700_000_002_400,
+                nonce_hex: "55".repeat(16),
+            })
+            .unwrap(),
+        },
+        VectorSpec {
+            file: "25_udp_chunk_fragment.cbor",
+            bytes: encode_cbor(&UdpChunkFragmentPayload {
+                stream_id: "4821".into(),
+                offset_bytes: 131_072,
+                total_len: 4096,
+                frag_idx: 1,
+                frag_count: 4,
+                data: vec![1, 2, 3, 4],
+                eof: false,
+            })
+            .unwrap(),
+        },
+    ]
+}
+
+fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, String> {
+    let re_payload = match frame.frame_type {
+        JamFrameType::HELLO => encode_cbor(&decode_cbor::<HelloPayload>(&frame.payload)?)?,
+        JamFrameType::FILE_FP => {
+            encode_cbor(&decode_cbor::<FileFingerprintPayload>(&frame.payload)?)?
+        }
+        JamFrameType::CLOCK_PING => encode_cbor(&decode_cbor::<ClockPingPayload>(&frame.payload)?)?,
+        JamFrameType::CLOCK_PONG => encode_cbor(&decode_cbor::<ClockPongPayload>(&frame.payload)?)?,
+        JamFrameType::STATE => encode_cbor(&decode_cbor::<RoomStatePayload>(&frame.payload)?)?,
+        JamFrameType::REQ_PLAY
+        | JamFrameType::REQ_PAUSE
+        | JamFrameType::BUFFERING
+        | JamFrameType::READY
+        | JamFrameType::REQ_CHANGE_VIDEO
+        | JamFrameType::BYE => {
+            assert!(frame.payload.is_empty());
+            Vec::new()
+        }
+        JamFrameType::REQ_SEEK => encode_cbor(&decode_cbor::<ReqSeekPayload>(&frame.payload)?)?,
+        JamFrameType::REQ_RATE => encode_cbor(&decode_cbor::<ReqRatePayload>(&frame.payload)?)?,
+        JamFrameType::CHAT => encode_cbor(&decode_cbor::<ChatPayload>(&frame.payload)?)?,
+        JamFrameType::REACT => encode_cbor(&decode_cbor::<ReactPayload>(&frame.payload)?)?,
+        JamFrameType::FRIEND_SAVE => {
+            encode_cbor(&decode_cbor::<FriendSavePayload>(&frame.payload)?)?
+        }
+        JamFrameType::STREAM_META => {
+            encode_cbor(&decode_cbor::<StreamMetaPayload>(&frame.payload)?)?
+        }
+        JamFrameType::STREAM_REQ => {
+            encode_cbor(&decode_cbor::<StreamChunkReqPayload>(&frame.payload)?)?
+        }
+        JamFrameType::STREAM_DATA => {
+            encode_cbor(&decode_cbor::<StreamChunkDataPayload>(&frame.payload)?)?
+        }
+        JamFrameType::STREAM_READY => {
+            encode_cbor(&decode_cbor::<StreamReadyPayload>(&frame.payload)?)?
+        }
+        JamFrameType::SUBTITLE_SHARE => {
+            encode_cbor(&decode_cbor::<SubtitleSharePayload>(&frame.payload)?)?
+        }
+        JamFrameType::DIRECT_OFFER => {
+            encode_cbor(&decode_cbor::<DirectOfferPayload>(&frame.payload)?)?
+        }
+        JamFrameType::UDP_OFFER => encode_cbor(&decode_cbor::<UdpOfferPayload>(&frame.payload)?)?,
+    };
+    assert_eq!(
+        re_payload, frame.payload,
+        "inner payload mismatch for {:?}",
+        frame.frame_type
+    );
+    encode_cbor(&JamFrame {
+        v: frame.v,
+        seq: frame.seq,
+        frame_type: frame.frame_type,
+        sent_at: frame.sent_at,
+        payload: re_payload,
+    })
+}
+
+#[test]
+fn golden_jam_wire_vectors_decode_and_reencode_byte_for_byte() {
+    let dir = vectors_dir();
+    if std::env::var_os("GX_WRITE_JAM_VECTORS").is_some() {
+        std::fs::create_dir_all(&dir).expect("create vectors dir");
+        for spec in build_all_canonical_vectors() {
+            std::fs::write(dir.join(spec.file), &spec.bytes).expect("write vector");
+        }
+    }
+
+    for spec in build_all_canonical_vectors() {
+        let path = dir.join(spec.file);
+        let on_disk = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("missing vector {}: {e}", path.display()));
+        match spec.file {
+            "24_sealed_friend_invite.cbor" => {
+                let decoded: SealedFriendInvitePayload =
+                    decode_cbor(&on_disk).expect("decode sealed invite");
+                let reencoded = encode_cbor(&decoded).expect("reencode sealed invite");
+                assert_eq!(reencoded, on_disk, "{}", spec.file);
+            }
+            "25_udp_chunk_fragment.cbor" => {
+                let decoded: UdpChunkFragmentPayload =
+                    decode_cbor(&on_disk).expect("decode udp chunk frag");
+                let reencoded = encode_cbor(&decoded).expect("reencode udp chunk frag");
+                assert_eq!(reencoded, on_disk, "{}", spec.file);
+            }
+            _ => {
+                let decoded: JamFrame = decode_cbor(&on_disk)
+                    .unwrap_or_else(|e| panic!("decode {} failed: {e}", spec.file));
+                let reencoded = verify_and_reencode_payload(&decoded)
+                    .unwrap_or_else(|e| panic!("payload {} failed: {e}", spec.file));
+                assert_eq!(reencoded, on_disk, "byte mismatch for {}", spec.file);
+            }
+        }
+    }
+
+    // Document default-value cross-language divergence without changing wire behavior:
+    // Rust StreamMetaPayload omits nothing and defaults mime_type to "".
+    let default_meta = StreamMetaPayload {
+        stream_id: "s1".into(),
+        file_size_bytes: 100,
+        chunk_size_bytes: 65_536,
+        mime_type: String::new(),
+        duration_ms: 0,
+        title_hint: String::new(),
+        resolution_label: String::new(),
+        bitrate_bps: 0,
+        poster_webp_b64: String::new(),
+        stream_limit_reached: false,
+        source_peer_id: String::new(),
+    };
+    let dec: StreamMetaPayload = decode_cbor(&encode_cbor(&default_meta).unwrap()).unwrap();
+    assert_eq!(dec.mime_type, "");
+}
