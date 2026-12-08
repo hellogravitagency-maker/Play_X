@@ -1,5 +1,8 @@
 //! GitHub OTA update checker & verified `.exe` downloader for GX Player Desktop.
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
+use gx_crypto::identity::verify_ed25519;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -12,9 +15,24 @@ pub const GITHUB_OWNER: &str = "hellogravitagency-maker";
 pub const GITHUB_REPO: &str = "Play_X";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Embedded Ed25519 verifying key for `version.json.sig` (32-byte public key hex).
+pub const MANIFEST_VERIFYING_KEY_HEX: &str =
+    "56fcb077192aa48054e339be084de99c708f180a037987164d758164ea33c53b";
+
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
-const TRUSTED_BASE_HOSTS: &[&str] = &["github.com", "githubusercontent.com", "githubassets.com", "cdn.jsdelivr.net"];
-const TRUSTED_CDN_HOSTS: &[&str] = &["s3.amazonaws.com", "blob.core.windows.net", "fastly.net", "cloudfront.net"];
+const MAX_SIG_BYTES: usize = 1024;
+const TRUSTED_BASE_HOSTS: &[&str] = &[
+    "github.com",
+    "githubusercontent.com",
+    "githubassets.com",
+    "cdn.jsdelivr.net",
+];
+const TRUSTED_CDN_HOSTS: &[&str] = &[
+    "s3.amazonaws.com",
+    "blob.core.windows.net",
+    "fastly.net",
+    "cloudfront.net",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowsUpdateInfo {
@@ -108,7 +126,11 @@ pub fn is_newer_version(remote: &str, current: &str) -> bool {
     !r_pre && c_pre
 }
 
-fn open_trusted_get(start_url: &str, allow_cdn_redirects: bool, extra_headers: &[(&str, &str)]) -> Result<ureq::Response, String> {
+fn open_trusted_get(
+    start_url: &str,
+    allow_cdn_redirects: bool,
+    extra_headers: &[(&str, &str)],
+) -> Result<ureq::Response, String> {
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout_connect(Duration::from_secs(8))
@@ -119,9 +141,10 @@ fn open_trusted_get(start_url: &str, allow_cdn_redirects: bool, extra_headers: &
         if !is_trusted_update_url(&current, allow_cdn_redirects) {
             return Err("Blocked untrusted update host or non-HTTPS URL".into());
         }
-        let mut req = agent
-            .get(&current)
-            .set("User-Agent", &format!("GXPlayer-Windows-Updater/{CURRENT_VERSION}"));
+        let mut req = agent.get(&current).set(
+            "User-Agent",
+            &format!("GXPlayer-Windows-Updater/{CURRENT_VERSION}"),
+        );
         for (k, v) in extra_headers {
             req = req.set(k, v);
         }
@@ -158,14 +181,108 @@ fn open_trusted_get(start_url: &str, allow_cdn_redirects: bool, extra_headers: &
     Err("Too many redirects".into())
 }
 
-fn read_bounded_string(resp: ureq::Response, max_bytes: usize) -> Result<String, String> {
+fn read_bounded_bytes(resp: ureq::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
     let mut reader = resp.into_reader().take((max_bytes + 1) as u64);
     let mut buf = Vec::new();
     reader.read_to_end(&mut buf).map_err(|e| e.to_string())?;
     if buf.len() > max_bytes {
         return Err("Update response exceeded size limit".into());
     }
-    String::from_utf8(buf).map_err(|e| e.to_string())
+    Ok(buf)
+}
+
+fn decode_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || !trimmed.len().is_multiple_of(2) {
+        return Err("Invalid hex string length".into());
+    }
+    let mut out = Vec::with_capacity(trimmed.len() / 2);
+    let (chunks, _) = trimmed.as_bytes().as_chunks::<2>();
+    for chunk in chunks {
+        let hi = (chunk[0] as char)
+            .to_digit(16)
+            .ok_or_else(|| "Invalid hex character".to_string())?;
+        let lo = (chunk[1] as char)
+            .to_digit(16)
+            .ok_or_else(|| "Invalid hex character".to_string())?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Ok(out)
+}
+
+fn decode_manifest_signature(sig_bytes: &[u8]) -> Result<[u8; 64], String> {
+    if sig_bytes.is_empty() {
+        return Err("Missing update manifest signature".into());
+    }
+    if let Ok(text) = std::str::from_utf8(sig_bytes) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err("Empty update manifest signature".into());
+        }
+        if let Ok(decoded) = B64.decode(trimmed) {
+            if let Ok(arr) = <[u8; 64]>::try_from(decoded.as_slice()) {
+                return Ok(arr);
+            }
+        }
+        if let Ok(decoded) = decode_hex_bytes(trimmed) {
+            if let Ok(arr) = <[u8; 64]>::try_from(decoded.as_slice()) {
+                return Ok(arr);
+            }
+        }
+    }
+    <[u8; 64]>::try_from(sig_bytes)
+        .map_err(|_| "Invalid Ed25519 signature encoding in version.json.sig".into())
+}
+
+/// Verifies `version.json` bytes against `version.json.sig` using an explicit 32-byte Ed25519 public key.
+pub fn verify_manifest_signature_with_pubkey(
+    manifest_bytes: &[u8],
+    sig_bytes: &[u8],
+    pubkey_bytes: &[u8],
+) -> Result<(), String> {
+    let sig = decode_manifest_signature(sig_bytes)?;
+    let valid = verify_ed25519(pubkey_bytes.to_vec(), manifest_bytes.to_vec(), sig.to_vec())
+        .map_err(|_| "Invalid Ed25519 verifying key or signature".to_string())?;
+    if !valid {
+        return Err("Update manifest signature verification failed".into());
+    }
+    Ok(())
+}
+
+/// Verifies `version.json` bytes against `version.json.sig` using the embedded release public key.
+pub fn verify_manifest_signature(manifest_bytes: &[u8], sig_bytes: &[u8]) -> Result<(), String> {
+    let pubkey = decode_hex_bytes(MANIFEST_VERIFYING_KEY_HEX)?;
+    verify_manifest_signature_with_pubkey(manifest_bytes, sig_bytes, &pubkey)
+}
+
+/// Verifies the detached Ed25519 manifest signature before parsing `version.json`.
+pub fn verify_and_parse_signed_manifest(
+    manifest_bytes: &[u8],
+    sig_bytes: &[u8],
+    current_version: &str,
+) -> Result<Option<WindowsUpdateInfo>, String> {
+    verify_manifest_signature(manifest_bytes, sig_bytes)?;
+    let body = std::str::from_utf8(manifest_bytes)
+        .map_err(|e| format!("Invalid UTF-8 in signed version.json: {e}"))?;
+    parse_version_json(body, current_version)
+}
+
+/// Verifies a hex-encoded SHA-256 digest against the expected value (case-insensitive).
+pub fn verify_sha256_digest(actual_hex: &str, expected_sha256: &str) -> Result<(), String> {
+    let expected = expected_sha256.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Missing or malformed SHA-256 digest for Windows update".into());
+    }
+    if actual_hex.trim().to_ascii_lowercase() != expected {
+        return Err("Downloaded update failed SHA-256 integrity verification".into());
+    }
+    Ok(())
+}
+
+/// Computes and verifies the SHA-256 digest of in-memory update bytes.
+pub fn verify_exe_sha256_bytes(bytes: &[u8], expected_sha256: &str) -> Result<(), String> {
+    let actual = format!("{:x}", Sha256::digest(bytes));
+    verify_sha256_digest(&actual, expected_sha256)
 }
 
 pub fn parse_release_info_any(body: &str) -> Result<WindowsUpdateInfo, String> {
@@ -193,8 +310,15 @@ pub fn parse_release_info_any(body: &str) -> Result<WindowsUpdateInfo, String> {
         .and_then(|x| x.as_str())
         .unwrap_or("Bug fixes and improvements.")
         .to_string();
-    let mandatory = v.get("mandatory").and_then(|x| x.as_bool()).unwrap_or(false);
-    let published_at = v.get("publishedAt").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let mandatory = v
+        .get("mandatory")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    let published_at = v
+        .get("publishedAt")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
 
     let win_url = v
         .get("windowsDownloadUrl")
@@ -207,7 +331,10 @@ pub fn parse_release_info_any(body: &str) -> Result<WindowsUpdateInfo, String> {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    let win_size = v.get("windowsExeSize").and_then(|x| x.as_u64()).unwrap_or(0);
+    let win_size = v
+        .get("windowsExeSize")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
 
     if !win_url.is_empty() && is_own_release_asset(win_url) {
         return Ok(WindowsUpdateInfo {
@@ -224,7 +351,8 @@ pub fn parse_release_info_any(body: &str) -> Result<WindowsUpdateInfo, String> {
         });
     }
 
-    let fallback_page = format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tag/v{remote_version}");
+    let fallback_page =
+        format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tag/v{remote_version}");
     Ok(WindowsUpdateInfo {
         version_name: remote_version,
         version_code,
@@ -239,7 +367,10 @@ pub fn parse_release_info_any(body: &str) -> Result<WindowsUpdateInfo, String> {
     })
 }
 
-pub fn parse_version_json(body: &str, current_version: &str) -> Result<Option<WindowsUpdateInfo>, String> {
+pub fn parse_version_json(
+    body: &str,
+    current_version: &str,
+) -> Result<Option<WindowsUpdateInfo>, String> {
     let info = parse_release_info_any(body)?;
     if !is_newer_version(&info.version_name, current_version) {
         return Ok(None);
@@ -272,115 +403,64 @@ pub fn bundled_current_release() -> WindowsUpdateInfo {
     }
 }
 
+fn fetch_and_verify_mirror(
+    manifest_url: &str,
+    sig_url: &str,
+    current_version: &str,
+    headers: &[(&str, &str)],
+) -> Result<Option<WindowsUpdateInfo>, String> {
+    let manifest_resp = open_trusted_get(manifest_url, false, headers)?;
+    if manifest_resp.status() != 200 {
+        return Err(format!("Manifest HTTP {}", manifest_resp.status()));
+    }
+    let manifest_bytes = read_bounded_bytes(manifest_resp, MAX_JSON_BYTES)?;
+
+    let sig_resp = open_trusted_get(sig_url, false, headers)
+        .map_err(|e| format!("Failed to fetch version.json.sig ({e})"))?;
+    if sig_resp.status() != 200 {
+        return Err(format!("Signature HTTP {}", sig_resp.status()));
+    }
+    let sig_bytes = read_bounded_bytes(sig_resp, MAX_SIG_BYTES)?;
+
+    verify_and_parse_signed_manifest(&manifest_bytes, &sig_bytes, current_version)
+}
+
 pub fn check_for_updates(current_version: &str) -> Result<Option<WindowsUpdateInfo>, String> {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let no_cache = [("Cache-Control", "no-cache, no-store, must-revalidate"), ("Pragma", "no-cache")];
+    let no_cache = [
+        ("Cache-Control", "no-cache, no-store, must-revalidate"),
+        ("Pragma", "no-cache"),
+    ];
 
-    let cdn_url = format!("https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@main/version.json?t={ts}");
-    if let Ok(resp) = open_trusted_get(&cdn_url, false, &no_cache) {
-        if resp.status() == 200 {
-            if let Ok(text) = read_bounded_string(resp, MAX_JSON_BYTES) {
-                if let Ok(outcome) = parse_version_json(&text, current_version) {
-                    return Ok(outcome);
-                }
-            }
+    let mirrors = [
+        (
+            format!(
+                "https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@main/version.json?t={ts}"
+            ),
+            format!(
+                "https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@main/version.json.sig?t={ts}"
+            ),
+        ),
+        (
+            format!(
+                "https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/main/version.json?t={ts}"
+            ),
+            format!(
+                "https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/main/version.json.sig?t={ts}"
+            ),
+        ),
+    ];
+
+    let mut last_err = String::from("Unable to verify signed update manifest");
+    for (manifest_url, sig_url) in mirrors {
+        match fetch_and_verify_mirror(&manifest_url, &sig_url, current_version, &no_cache) {
+            Ok(outcome) => return Ok(outcome),
+            Err(err) => last_err = err,
         }
     }
-
-    let raw_url = format!("https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/main/version.json?t={ts}");
-    if let Ok(resp) = open_trusted_get(&raw_url, false, &no_cache) {
-        if resp.status() == 200 {
-            if let Ok(text) = read_bounded_string(resp, MAX_JSON_BYTES) {
-                if let Ok(outcome) = parse_version_json(&text, current_version) {
-                    return Ok(outcome);
-                }
-            }
-        }
-    }
-
-    let api_url = format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
-    let resp = match open_trusted_get(&api_url, false, &[("Accept", "application/vnd.github.v3+json")]) {
-        Ok(r) => r,
-        Err(e) if e.contains("HTTP 404") => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let text = read_bounded_string(resp, MAX_JSON_BYTES)?;
-    let json: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let tag = json
-        .get("tag_name")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .to_string();
-    if tag.is_empty() || !is_newer_version(&tag, current_version) {
-        return Ok(None);
-    }
-
-    let title = json
-        .get("name")
-        .and_then(|x| x.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(&tag)
-        .to_string();
-    let notes = json
-        .get("body")
-        .and_then(|x| x.as_str())
-        .unwrap_or("No changelog provided.")
-        .to_string();
-    let published_at = json.get("published_at").and_then(|x| x.as_str()).unwrap_or("").to_string();
-
-    let mut exe_url = String::new();
-    let mut exe_size = 0u64;
-    if let Some(assets) = json.get("assets").and_then(|x| x.as_array()) {
-        for asset in assets {
-            let name = asset.get("name").and_then(|x| x.as_str()).unwrap_or("");
-            if name.to_ascii_lowercase().ends_with(".exe") {
-                let candidate = asset.get("browser_download_url").and_then(|x| x.as_str()).unwrap_or("");
-                if is_own_release_asset(candidate) {
-                    exe_url = candidate.to_string();
-                    exe_size = asset.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
-                    break;
-                }
-            }
-        }
-    }
-
-    if !exe_url.is_empty() {
-        return Ok(Some(WindowsUpdateInfo {
-            version_name: tag,
-            version_code: 0,
-            release_title: title,
-            release_notes: notes,
-            download_url: exe_url,
-            has_direct_exe: true,
-            exe_size,
-            sha256: String::new(),
-            mandatory: false,
-            published_at,
-        }));
-    }
-
-    let html_url = json
-        .get("html_url")
-        .and_then(|x| x.as_str())
-        .filter(|u| is_own_release_page(u))
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"));
-    Ok(Some(WindowsUpdateInfo {
-        version_name: tag,
-        version_code: 0,
-        release_title: title,
-        release_notes: notes,
-        download_url: html_url,
-        has_direct_exe: false,
-        exe_size: 0,
-        sha256: String::new(),
-        mandatory: false,
-        published_at,
-    }))
+    Err(last_err)
 }
 
 pub fn updates_dir() -> PathBuf {
@@ -424,7 +504,9 @@ pub fn download_exe_update(
         hasher.update(&buf[..n]);
         downloaded += n as u64;
         if total > 0 {
-            let _ = tx.send(UpdateEvent::DownloadProgress((downloaded as f32 / total as f32).clamp(0.0, 1.0)));
+            let _ = tx.send(UpdateEvent::DownloadProgress(
+                (downloaded as f32 / total as f32).clamp(0.0, 1.0),
+            ));
         }
     }
     out.flush().map_err(|e| e.to_string())?;
@@ -435,13 +517,10 @@ pub fn download_exe_update(
         return Err("Downloaded update file is unexpectedly small".into());
     }
 
-    let expected = expected_sha256.trim().to_ascii_lowercase();
-    if !expected.is_empty() {
-        let actual = format!("{:x}", hasher.finalize());
-        if actual != expected {
-            let _ = std::fs::remove_file(&tmp);
-            return Err("Downloaded update failed SHA-256 integrity verification".into());
-        }
+    let actual = format!("{:x}", hasher.finalize());
+    if let Err(err) = verify_sha256_digest(&actual, expected_sha256) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
     }
 
     if dest.exists() {
@@ -537,9 +616,18 @@ mod tests {
         assert!(!is_own_release_asset(
             "https://github.com/hellogravitagency-maker/Play_X/releases/download/../gx-player.exe"
         ));
-        assert!(is_trusted_update_url("https://objects.githubusercontent.com/file", false));
-        assert!(is_trusted_update_url("https://release-assets.githubusercontent.com/file", true));
-        assert!(!is_trusted_update_url("https://evil.example.com/file", true));
+        assert!(is_trusted_update_url(
+            "https://objects.githubusercontent.com/file",
+            false
+        ));
+        assert!(is_trusted_update_url(
+            "https://release-assets.githubusercontent.com/file",
+            true
+        ));
+        assert!(!is_trusted_update_url(
+            "https://evil.example.com/file",
+            true
+        ));
     }
 
     #[test]
@@ -576,5 +664,59 @@ mod tests {
         let cur = bundled_current_release();
         assert_eq!(cur.version_name, CURRENT_VERSION);
         assert!(!cur.release_notes.trim().is_empty());
+    }
+
+    #[test]
+    fn checked_in_version_json_and_sig_verify_cleanly() {
+        let manifest = include_bytes!("../../version.json");
+        let sig = include_bytes!("../../version.json.sig");
+        verify_manifest_signature(manifest, sig).expect("checked-in version.json.sig must verify");
+
+        let info = verify_and_parse_signed_manifest(manifest, sig, "1.0.7")
+            .expect("verified manifest must parse")
+            .expect("1.0.8 must be newer than 1.0.7");
+        assert_eq!(info.version_name, "1.0.8");
+        assert!(info.has_direct_exe);
+    }
+
+    #[test]
+    fn tampered_version_json_is_rejected() {
+        let mut tampered = include_bytes!("../../version.json").to_vec();
+        let needle = b"\"1.0.8\"";
+        let pos = tampered
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("version literal present");
+        tampered[pos + 5] = b'9';
+        let sig = include_bytes!("../../version.json.sig");
+
+        assert!(verify_manifest_signature(&tampered, sig).is_err());
+        assert!(verify_and_parse_signed_manifest(&tampered, sig, "1.0.7").is_err());
+    }
+
+    #[test]
+    fn missing_bad_or_wrong_key_signature_is_rejected() {
+        let manifest = include_bytes!("../../version.json");
+        let sig = include_bytes!("../../version.json.sig");
+
+        assert!(verify_manifest_signature(manifest, b"").is_err());
+        assert!(verify_manifest_signature(manifest, b"   \n").is_err());
+        assert!(verify_manifest_signature(manifest, b"not-a-signature").is_err());
+
+        let mut bad_sig = sig.to_vec();
+        bad_sig[0] = if bad_sig[0] == b'A' { b'B' } else { b'A' };
+        assert!(verify_manifest_signature(manifest, &bad_sig).is_err());
+
+        let wrong_pubkey = [0x11u8; 32];
+        assert!(verify_manifest_signature_with_pubkey(manifest, sig, &wrong_pubkey).is_err());
+    }
+
+    #[test]
+    fn exe_sha256_check_accepts_match_and_rejects_mismatch_or_empty() {
+        let payload = b"synthetic-gx-player-binary";
+        let digest = format!("{:x}", Sha256::digest(payload));
+        assert!(verify_exe_sha256_bytes(payload, &digest).is_ok());
+        assert!(verify_exe_sha256_bytes(payload, "").is_err());
+        assert!(verify_exe_sha256_bytes(b"tampered-binary", &digest).is_err());
     }
 }

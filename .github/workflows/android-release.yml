@@ -85,11 +85,32 @@ jobs:
       - name: Generate Checksums
         run: |
           mkdir -p artifacts
-          cp app/app/build/outputs/apk/release/app-release.apk artifacts/GX-Player.apk
+          APK_OUT="app/app/build/outputs/apk/release"
+          if [ -f "$APK_OUT/app-universal-release.apk" ]; then
+            cp "$APK_OUT/app-universal-release.apk" artifacts/GX-Player.apk
+          elif [ -f "$APK_OUT/app-release.apk" ]; then
+            cp "$APK_OUT/app-release.apk" artifacts/GX-Player.apk
+          fi
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            if [ -f "$APK_OUT/app-${abi}-release.apk" ]; then
+              cp "$APK_OUT/app-${abi}-release.apk" "artifacts/GX-Player-${abi}.apk"
+            fi
+          done
           cp app/app/build/outputs/mapping/release/mapping.txt artifacts/mapping.txt || true
+          cp version.json artifacts/version.json
+          if [ -n "$GX_MANIFEST_SIGNING_KEY" ]; then
+            cargo run --manifest-path tools/sign-manifest/Cargo.toml -- --input artifacts/version.json --output artifacts/version.json.sig
+          elif [ "$HAS_RELEASE_KEYSTORE" = "true" ] && ( [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/* ]] ); then
+            echo "::error::GX_MANIFEST_SIGNING_KEY secret is required to sign version.json for releases."
+            exit 1
+          elif [ -f version.json.sig ]; then
+            cp version.json.sig artifacts/version.json.sig
+          fi
           cd artifacts
-          sha256sum GX-Player.apk > checksums.txt
+          sha256sum GX-Player*.apk > checksums.txt
           cat checksums.txt
+        env:
+          GX_MANIFEST_SIGNING_KEY: ${{ secrets.GX_MANIFEST_SIGNING_KEY }}
 
       - name: Create GitHub Release & Upload Assets
         uses: softprops/action-gh-release@v2
@@ -100,8 +121,10 @@ jobs:
           prerelease: false
           generate_release_notes: true
           files: |
-            artifacts/GX-Player.apk
+            artifacts/GX-Player*.apk
             artifacts/checksums.txt
             artifacts/mapping.txt
+            artifacts/version.json
+            artifacts/version.json.sig
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

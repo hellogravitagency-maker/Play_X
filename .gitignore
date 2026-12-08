@@ -2,6 +2,8 @@
 app/.gradle/
 app/.kotlin/
 app/target/
+app/fuzz/target/
+tools/sign-manifest/target/
 app/*/build/
 app/build/
 **/build/
