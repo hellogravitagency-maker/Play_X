@@ -547,8 +547,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                val volumes by produceState(initialValue = emptyList(), videos) {
-                    value = if (videos.size <= 80) {
+                var volumes by remember { mutableStateOf<List<com.playx.player.model.StorageVolumeSummary>>(emptyList()) }
+                LaunchedEffect(videos) {
+                    volumes = if (videos.size <= 80) {
                         mediaRepository.groupIntoVolumes(videos)
                     } else {
                         withContext(Dispatchers.Default) {
@@ -874,8 +875,9 @@ class MainActivity : ComponentActivity() {
                     val friendsList by remember(repo) {
                         repo?.observeAllFriends() ?: flowOf(emptyList())
                     }.collectAsState(initial = emptyList())
-                    val myIdentity by produceState<com.playx.player.jam.crypto.JamPublicIdentity?>(null, repo) {
-                        value = if (repo == null) null else withContext(Dispatchers.IO) {
+                    var myIdentity by remember { mutableStateOf<com.playx.player.jam.crypto.JamPublicIdentity?>(null) }
+                    LaunchedEffect(repo) {
+                        myIdentity = if (repo == null) null else withContext(Dispatchers.IO) {
                             runCatching { repo.getPublicIdentity() }.getOrNull()
                         }
                     }

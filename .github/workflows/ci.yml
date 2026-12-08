@@ -1,0 +1,189 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  rust:
+    name: Rust Fmt, Clippy, Test, Audit & Deny
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            libgtk-3-dev \
+            libssl-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            pkg-config
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      - name: Check formatting
+        run: |
+          cargo fmt --manifest-path app/Cargo.toml --all -- --check
+          cargo fmt --manifest-path tools/sign-manifest/Cargo.toml --check
+          cargo fmt --manifest-path app/fuzz/Cargo.toml --check
+
+      - name: Run Clippy
+        run: |
+          cargo clippy --manifest-path app/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo clippy --manifest-path tools/sign-manifest/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust unit & integration tests
+        run: |
+          cargo test --manifest-path app/Cargo.toml --workspace
+          cargo test --manifest-path tools/sign-manifest/Cargo.toml
+
+      - name: Run cargo audit
+        run: |
+          cargo audit --file app/Cargo.lock
+          cargo audit --file tools/sign-manifest/Cargo.lock
+
+      - name: Run cargo deny
+        run: |
+          cargo deny check
+          cargo deny --manifest-path ../tools/sign-manifest/Cargo.toml check --config deny.toml
+        working-directory: app
+
+      - name: Scan local.properties & Linux binaries for service secrets
+        run: |
+          set -euo pipefail
+          for f in local.properties app/local.properties; do
+            if [ -f "$f" ] && grep -Eiaq "service_role|sb_secret" "$f"; then
+              echo "::error::Forbidden Supabase secret found in $f"
+              exit 1
+            fi
+          done
+          cargo build --manifest-path app/Cargo.toml --release --bin GX-Player
+          if grep -Eiaq "service_role|sb_secret" app/target/release/GX-Player; then
+            echo "::error::Forbidden Supabase secret embedded in GX-Player binary"
+            exit 1
+          fi
+
+  windows:
+    name: Windows Build, Test & Secret Scan
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      - name: Run Windows tests & build release binary
+        working-directory: app
+        run: |
+          cargo test --workspace
+          cargo build --release --bin GX-Player
+
+      - name: Scan Windows release binary & local.properties for secrets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in @('local.properties', 'app/local.properties')) {
+            if (Test-Path $f) {
+              $hit = Select-String -Path $f -Pattern 'service_role|sb_secret'
+              if ($hit) { throw "Forbidden Supabase secret found in $f" }
+            }
+          }
+          $bytes = [System.IO.File]::ReadAllBytes('app/target/release/GX-Player.exe')
+          $latin1 = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
+          $utf16 = [System.Text.Encoding]::Unicode.GetString($bytes)
+          if ($latin1 -imatch 'service_role|sb_secret' -or $utf16 -imatch 'service_role|sb_secret') {
+            throw 'Forbidden Supabase secret embedded in GX-Player.exe'
+          }
+
+  android:
+    name: Android Lint, Unit Tests & Secret Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Rust & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant Execute Permission for Gradlew
+        run: chmod +x gradlew
+        working-directory: app
+
+      - name: Run Android Lint, Unit Tests & Debug APK Build
+        working-directory: app
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=512m" -Pkotlin.daemon.jvmargs="-Xmx2560m" :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Scan local.properties, JNI libs & APKs for secrets
+        run: |
+          set -euo pipefail
+          for f in local.properties app/local.properties; do
+            if [ -f "$f" ] && grep -Eiaq "service_role|sb_secret" "$f"; then
+              echo "::error::Forbidden Supabase secret found in $f"
+              exit 1
+            fi
+          done
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+          while IFS= read -r -d '' apk; do
+            if grep -Eiaq "service_role|sb_secret" "$apk"; then
+              echo "::error::Forbidden Supabase secret found in $apk"
+              exit 1
+            fi
+            unzip -q -o "$apk" -d "$tmp_dir/apk"
+            if grep -RIniaE "service_role|sb_secret" "$tmp_dir/apk"; then
+              echo "::error::Forbidden Supabase secret found inside extracted $apk"
+              exit 1
+            fi
+            rm -rf "$tmp_dir/apk"
+          done < <(find app/app/build/outputs/apk -type f -name '*.apk' -print0)
+          while IFS= read -r -d '' lib; do
+            if grep -Eiaq "service_role|sb_secret" "$lib"; then
+              echo "::error::Forbidden Supabase secret found in native library $lib"
+              exit 1
+            fi
+          done < <(find app/app/src/main/jniLibs app/app/build -type f -name '*.so' -print0)
