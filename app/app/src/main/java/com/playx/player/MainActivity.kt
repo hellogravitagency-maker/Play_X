@@ -145,6 +145,13 @@ class MainActivity : ComponentActivity() {
             if (intent.getBooleanExtra(EXTRA_BENCHMARK_OPEN_VIDEOS_TAB, false)) {
                 benchmarkOpenVideosTab = true
             }
+            if (intent.hasExtra(com.playx.player.player.PlaybackService.EXTRA_DYNAMIC_SCHEDULING)) {
+                com.playx.player.player.PlaybackService.dynamicSchedulingDebugOverride =
+                    intent.getBooleanExtra(
+                        com.playx.player.player.PlaybackService.EXTRA_DYNAMIC_SCHEDULING,
+                        false
+                    )
+            }
         }
         extractDeepLinkJamCode(intent)?.let { pendingDeepLinkCode = it }
         when (intent?.action) {

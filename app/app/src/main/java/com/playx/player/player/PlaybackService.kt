@@ -31,6 +31,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.playx.player.BuildConfig
 import com.playx.player.R
 import com.playx.player.jam.net.JamSessionCoordinator
 import com.playx.player.jam.player.JamEncryptedCacheManager
@@ -100,10 +101,21 @@ class StereoModeAudioProcessor : BaseAudioProcessor() {
 /**
  * Media3 MediaSessionService enabling background audio playback and system media notification controls.
  */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, androidx.media3.common.util.ExperimentalApi::class)
 class PlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_LOCAL_BIND = "com.playx.player.action.LOCAL_BIND"
+        const val EXTRA_DYNAMIC_SCHEDULING = "extra_dynamic_scheduling"
+
+        @Volatile
+        var dynamicSchedulingDebugOverride: Boolean? = null
+
+        fun isDynamicSchedulingEnabled(): Boolean =
+            if (BuildConfig.ENABLE_BENCHMARK_HOOKS || BuildConfig.DEBUG) {
+                dynamicSchedulingDebugOverride ?: true
+            } else {
+                true
+            }
     }
 
     inner class LocalBinder : Binder() {
@@ -118,6 +130,7 @@ class PlaybackService : MediaSessionService() {
     private var jamWatchingCount: Int? = null
     private var currentDecoderMode: DecoderMode = DecoderMode.HW
     private var currentJamLoadControl: Boolean = false
+    private var currentDynamicScheduling: Boolean = false
     private val stereoProcessor = StereoModeAudioProcessor()
     private var configuredUserAgent: String = "GXPlayer/2.0 (Android)"
     private var hostWifiLock: WifiManager.WifiLock? = null
@@ -273,7 +286,12 @@ class PlaybackService : MediaSessionService() {
 
     fun ensurePlayer(decoderMode: DecoderMode, jamLoadControl: Boolean = currentJamLoadControl): ExoPlayer {
         val existing = exoPlayer
-        if (existing != null && currentDecoderMode == decoderMode && currentJamLoadControl == jamLoadControl) {
+        val dynamicScheduling = isDynamicSchedulingEnabled()
+        if (existing != null &&
+            currentDecoderMode == decoderMode &&
+            currentJamLoadControl == jamLoadControl &&
+            currentDynamicScheduling == dynamicScheduling
+        ) {
             return existing
         }
         val wasPlaying = existing?.playWhenReady == true
@@ -361,7 +379,9 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }
 
-        val player = ExoPlayer.Builder(this, renderersFactory)
+        val dynamicScheduling = isDynamicSchedulingEnabled()
+        currentDynamicScheduling = dynamicScheduling
+        val builder = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(
@@ -373,7 +393,34 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setSeekParameters(if (jamLoadControl) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
-            .build()
+        if (dynamicScheduling) {
+            builder.experimentalSetDynamicSchedulingEnabled(true)
+        }
+        val player = builder.build()
+        if (BuildConfig.ENABLE_BENCHMARK_HOOKS) {
+            player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onDroppedVideoFrames(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    droppedFrames: Int,
+                    elapsedMs: Long
+                ) {
+                    android.util.Log.i(
+                        "GXDynamicSchedAB",
+                        "droppedFrames+=$droppedFrames dynamic=$dynamicScheduling"
+                    )
+                }
+
+                override fun onVideoDisabled(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    decoderCounters: androidx.media3.exoplayer.DecoderCounters
+                ) {
+                    android.util.Log.i(
+                        "GXDynamicSchedAB",
+                        "summary dynamic=$dynamicScheduling rendered=${decoderCounters.renderedOutputBufferCount} dropped=${decoderCounters.droppedBufferCount} skipped=${decoderCounters.skippedOutputBufferCount}"
+                    )
+                }
+            })
+        }
         underlyingExoPlayer = player
         mediaSession = MediaSession.Builder(this, player).build()
         return player
