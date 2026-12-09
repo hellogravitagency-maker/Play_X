@@ -126,6 +126,7 @@ class SettingsRepository(context: Context) {
                 alignment = alignment,
                 fadeOut = prefs.getBoolean("subtitle_fadeout", true)
             ),
+            preferredSubtitleLanguage = prefs.getString("preferred_subtitle_lang", "") ?: "",
             loopMode = loopMode,
             shuffleEnabled = prefs.getBoolean("shuffle", false),
             lockTarget = prefs.getInt("lock_target", LockTarget.TOUCH),
@@ -220,6 +221,7 @@ class SettingsRepository(context: Context) {
             putBoolean("subtitle_border_enabled", updated.subtitleStyle.borderEnabled)
             putInt("subtitle_alignment", updated.subtitleStyle.alignment.code)
             putBoolean("subtitle_fadeout", updated.subtitleStyle.fadeOut)
+            putString("preferred_subtitle_lang", updated.preferredSubtitleLanguage)
             putString("loop_mode", updated.loopMode.name)
             putBoolean("shuffle", updated.shuffleEnabled)
             putInt("lock_target", updated.lockTarget)

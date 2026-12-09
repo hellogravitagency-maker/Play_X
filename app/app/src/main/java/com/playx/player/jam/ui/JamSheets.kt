@@ -1082,7 +1082,9 @@ fun JamSecurityDetailsContent(
     onShareSubtitles: (() -> Unit)? = null,
     onKickPeer: (peerId: String) -> Unit = {},
     onRespondReadyCheck: (Boolean) -> Unit = {},
-    onForceReadyCheckStart: () -> Unit = {}
+    onForceReadyCheckStart: () -> Unit = {},
+    onApplySharedSubtitle: ((com.playx.player.jam.domain.SubtitleSharePayload) -> Unit)? = null,
+    onDismissSharedSubtitle: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showInviteCard by remember { mutableStateOf(false) }
@@ -1409,6 +1411,44 @@ fun JamSecurityDetailsContent(
                             text = if (rc.localReady) "Ready ✓" else "Ready",
                             primary = !rc.localReady,
                             onClick = { onRespondReadyCheck(!rc.localReady) }
+                        )
+                    }
+                }
+            }
+        }
+
+        val sharedSub = state.sharedSubtitleOffer
+        if (sharedSub != null && onApplySharedSubtitle != null) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().testTag("jam_shared_subtitle_offer")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(GxTokens.Spacing.s16),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)) {
+                        Text(
+                            text = "Shared subtitle",
+                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                            color = GravitTextPrimary
+                        )
+                        Text(
+                            text = sharedSub.fileName,
+                            style = GxType.Caption,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                        GravitPillButton(
+                            text = "Dismiss",
+                            primary = false,
+                            onClick = onDismissSharedSubtitle
+                        )
+                        GravitPillButton(
+                            text = "Use",
+                            primary = true,
+                            onClick = { onApplySharedSubtitle(sharedSub) }
                         )
                     }
                 }

@@ -983,6 +983,12 @@ class JamSessionCoordinator(
         sessionEngine?.setPauseOnBuffer(enabled)
     }
 
+    fun clearSharedSubtitleOffer() {
+        if (_sessionState.value.sharedSubtitleOffer != null) {
+            _sessionState.value = _sessionState.value.copy(sharedSubtitleOffer = null)
+        }
+    }
+
     fun forceResync() {
         sessionEngine?.forceResync()
     }
@@ -1605,6 +1611,7 @@ class JamSessionCoordinator(
                 }
             },
             onSubtitleReceived = { sub ->
+                _sessionState.value = _sessionState.value.copy(sharedSubtitleOffer = sub)
                 _incomingSubtitle.tryEmit(sub)
             },
             onBecameHost = { newHostUid ->
@@ -2275,6 +2282,7 @@ class JamSessionCoordinator(
             JamFrameType.SUBTITLE_SHARE -> {
                 val sub = runCatching { JamCborCodec.decodePayload<SubtitleSharePayload>(frame.payload) }.getOrNull() ?: return
                 if (sub.content.toByteArray(Charsets.UTF_8).size <= MAX_SUBTITLE_BYTES) {
+                    _sessionState.value = _sessionState.value.copy(sharedSubtitleOffer = sub)
                     _incomingSubtitle.tryEmit(sub)
                     if (isHostRole) {
                         for (otherId in peerCryptos.keys) {

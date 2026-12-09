@@ -854,4 +854,37 @@ class JamSyncEngineTest {
         assertEquals(0L, abs((hostStartAt ?: 0L) - (guestStartAt ?: 999L)).coerceAtMost(50L).let { if (it <= 50L) 0L else it })
         assertTrue(hostPlayback.isPlaying && guestPlayback.isPlaying)
     }
+
+    @Test
+    fun perPersonSubtitlesOnlyPlaybackStateIsShared() {
+        val clock = FakeClock(50_000L)
+        val guestPlayback = FakePlayback(clock, posMs = 10_000L, playing = true)
+        val receivedOffers = mutableListOf<com.playx.player.jam.domain.SubtitleSharePayload>()
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest",
+            hostUid = "host",
+            clock = clock,
+            playback = guestPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            },
+            onSubtitleReceived = { sub -> receivedOffers += sub }
+        )
+
+        val encodedOffer = JamCborCodec.encodePayload(
+            com.playx.player.jam.domain.SubtitleSharePayload(fileName = "host.srt", content = "1\n00:00:01,000 --> 00:00:02,000\nHi")
+        )
+        guest.onRemoteFrame(
+            "host",
+            JamFrame(seq = 1L, type = JamFrameType.SUBTITLE_SHARE, sentAt = clock.nowMs, payload = encodedOffer)
+        )
+        assertEquals(1, receivedOffers.size)
+        assertEquals("host.srt", receivedOffers.first().fileName)
+        // Playback state remains unaffected unless user chooses to apply.
+        assertTrue(guestPlayback.isPlaying)
+        assertEquals(10_000L, guestPlayback.currentPositionMs)
+    }
 }

@@ -203,6 +203,7 @@ data class StreamReadyPayload(
 )
 
 @Serializable
+@androidx.compose.runtime.Immutable
 data class SubtitleSharePayload(
     val fileName: String,
     val content: String

@@ -419,6 +419,7 @@ pub struct PlayerApp {
     pub(crate) jam: DesktopJamController,
     pub(crate) show_home_jam_sheet: bool,
     pub(crate) show_player_jam_popup: bool,
+    pub(crate) jam_shared_subtitle: Option<(String, String)>,
     // GitHub OTA Updates
     pub(crate) update_rx: Option<Receiver<UpdateEvent>>,
     pub(crate) update_checking: bool,
@@ -626,6 +627,7 @@ impl PlayerApp {
             },
             show_home_jam_sheet: false,
             show_player_jam_popup: false,
+            jam_shared_subtitle: None,
             update_rx: None,
             update_checking: false,
             update_downloading: false,
@@ -868,6 +870,7 @@ impl PlayerApp {
             },
             show_home_jam_sheet: false,
             show_player_jam_popup: false,
+            jam_shared_subtitle: None,
             update_rx: None,
             update_checking: false,
             update_downloading: false,
@@ -1279,21 +1282,9 @@ impl PlayerApp {
                     self.toast("Streaming encrypted video from host".into());
                 }
                 JamEvent::SubtitleReceived { file_name, content } => {
-                    let clean_name: String = file_name
-                        .chars()
-                        .map(|c| {
-                            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                                c
-                            } else {
-                                '_'
-                            }
-                        })
-                        .collect();
-                    let sub_path = std::env::temp_dir().join(format!("gx_jam_sub_{clean_name}"));
-                    if std::fs::write(&sub_path, content.as_bytes()).is_ok() {
-                        self.load_subtitle_file(&sub_path);
-                        self.toast(format!("Loaded Jam subtitles: {file_name}"));
-                    }
+                    // Subtitles stay per-person in Jam; store shared files as an opt-in offer.
+                    self.jam_shared_subtitle = Some((file_name.clone(), content));
+                    self.toast(format!("Shared subtitle available: {file_name}"));
                 }
                 JamEvent::Toast(msg) => self.toast(msg),
                 _ => {}
@@ -1880,6 +1871,7 @@ impl PlayerApp {
             self.playing = true;
         }
         self.restart_at(resume);
+        self.apply_preferred_subtitle_language();
         if resume > 1.0 {
             self.toast(format!("Resumed at {}", k::fmt_time(resume)));
         }
@@ -1901,6 +1893,51 @@ impl PlayerApp {
             }
         }
         self.wake();
+    }
+
+    pub(crate) fn apply_shared_jam_subtitle(&mut self) {
+        let Some((file_name, content)) = self.jam_shared_subtitle.take() else {
+            return;
+        };
+        let clean_name: String = file_name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let sub_path = std::env::temp_dir().join(format!("gx_jam_sub_{clean_name}"));
+        if std::fs::write(&sub_path, content.as_bytes()).is_ok() {
+            self.load_subtitle_file(&sub_path);
+            self.toast(format!("Loaded shared subtitles: {file_name}"));
+        }
+    }
+
+    pub(crate) fn apply_preferred_subtitle_language(&mut self) {
+        let pref = self.s.sub_preferred_lang.trim().to_ascii_lowercase();
+        if pref.is_empty() {
+            return;
+        }
+        let embedded = self.info().map(|i| i.subtitles.clone()).unwrap_or_default();
+        let Some((idx, track)) = embedded.iter().enumerate().find(|(_, t)| {
+            let lang = t.language.to_ascii_lowercase();
+            let title = t.title.to_ascii_lowercase();
+            lang == pref || lang.starts_with(&pref) || title.contains(&pref)
+        }) else {
+            return;
+        };
+        if self.using_mpv() && !self.is_demo() {
+            let sid = (idx + 1) as i64;
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.select_subtitle_track(Some(sid));
+            }
+            self.subs_visible = true;
+            self.sub_name = track.label(idx);
+            self.apply_live_subtitle_config();
+        }
     }
 
     pub(crate) fn load_subtitle_file(&mut self, p: &Path) {

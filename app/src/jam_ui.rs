@@ -1553,10 +1553,15 @@ impl PlayerApp {
                         }
                     }
                     if k::chip(ui, "Share Subs", false)
-                        .on_hover_text("Share active or picked subtitle file")
+                        .on_hover_text("Offer active or picked subtitle file")
                         .clicked()
                     {
                         self.share_active_subtitles_in_jam();
+                    }
+                    if let Some((shared_name, _)) = self.jam_shared_subtitle.clone() {
+                        if k::chip(ui, &format!("Use: {shared_name}"), false).clicked() {
+                            self.apply_shared_jam_subtitle();
+                        }
                     }
                     if k::pill_button(
                         ui,

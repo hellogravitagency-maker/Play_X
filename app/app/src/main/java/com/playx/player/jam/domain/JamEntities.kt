@@ -169,5 +169,6 @@ data class JamSessionState(
     val statusBanner: String? = null,
     val diagnostics: JamDiagnosticsUi? = null,
     val readyCheck: JamReadyCheckUi? = null,
-    val countdownSec: Int? = null
+    val countdownSec: Int? = null,
+    val sharedSubtitleOffer: SubtitleSharePayload? = null
 )

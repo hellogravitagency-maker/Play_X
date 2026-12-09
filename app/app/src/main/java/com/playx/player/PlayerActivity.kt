@@ -314,9 +314,6 @@ class PlayerActivity : ComponentActivity() {
                         }.getOrNull()
                         if (rawText != null) {
                             externalCues = SubtitleParser.parseText(rawText, fileName)
-                            if (jamSessionState.active && jamSessionState.isHost) {
-                                jamCoordinator?.shareExternalSubtitle(fileName, rawText)
-                            }
                         } else {
                             externalCues = SubtitleParser.parseFromUri(this, uri)
                         }
@@ -347,11 +344,10 @@ class PlayerActivity : ComponentActivity() {
                 LaunchedEffect(jamCoordinator) {
                     val coord = jamCoordinator ?: return@LaunchedEffect
                     coord.incomingSubtitle.collect { sharedSub ->
-                        externalCues = SubtitleParser.parseText(sharedSub.content, sharedSub.fileName)
-                        subVisible = true
+                        // Subtitles stay per-person; surface shared file as an opt-in offer.
                         Toast.makeText(
                             this@PlayerActivity,
-                            "Host shared subtitles (${externalCues.size} cues)",
+                            "Shared subtitle available: ${sharedSub.fileName}",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -489,10 +485,11 @@ class PlayerActivity : ComponentActivity() {
                     player.volume = if (muted) 0f else 1f
                 }
 
-                LaunchedEffect(player, videoTrackOff) {
+                LaunchedEffect(player, videoTrackOff, settings.preferredSubtitleLanguage) {
                     player.trackSelectionParameters = player.trackSelectionParameters
                         .buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, videoTrackOff)
+                        .setPreferredTextLanguage(settings.preferredSubtitleLanguage.ifBlank { null })
                         .build()
                 }
 
@@ -1237,7 +1234,18 @@ class PlayerActivity : ComponentActivity() {
                                     },
                                     onKickPeer = { peerId -> jamCoordinator?.kickPeer(peerId) },
                                     onRespondReadyCheck = { ready -> jamCoordinator?.respondReadyCheck(ready) },
-                                    onForceReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() }
+                                    onForceReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() },
+                                    onApplySharedSubtitle = { sharedSub ->
+                                        externalCues = SubtitleParser.parseText(sharedSub.content, sharedSub.fileName)
+                                        subVisible = true
+                                        jamCoordinator?.clearSharedSubtitleOffer()
+                                        Toast.makeText(
+                                            this@PlayerActivity,
+                                            "Loaded ${externalCues.size} subtitle cues",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onDismissSharedSubtitle = { jamCoordinator?.clearSharedSubtitleOffer() }
                                 )
                             }
                         }

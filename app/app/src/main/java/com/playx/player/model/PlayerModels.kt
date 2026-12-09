@@ -251,6 +251,7 @@ data class PlayerSettings(
     val nightModeStrength: Float = 0.28f,
     val defaultDecoderMode: DecoderMode = DecoderMode.HW,
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    val preferredSubtitleLanguage: String = "",
     val loopMode: LoopMode = LoopMode.OFF,
     val shuffleEnabled: Boolean = false,
     val lockTarget: Int = LockTarget.TOUCH,

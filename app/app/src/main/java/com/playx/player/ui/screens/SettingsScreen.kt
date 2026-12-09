@@ -686,6 +686,28 @@ fun SettingsScreen(
                                         onCheckedChange = { c -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(fadeOut = c)) } }
                                     )
                                     SettingsInsetDivider()
+                                    SettingsPickerRow(
+                                        title = "Preferred language",
+                                        description = "Used locally for embedded subtitle tracks",
+                                        options = listOf("", "en", "es", "fr", "de", "ja", "ko", "hi", "ar"),
+                                        selected = settings.preferredSubtitleLanguage,
+                                        labelOf = { code ->
+                                            when (code) {
+                                                "" -> "Default"
+                                                "en" -> "English"
+                                                "es" -> "Español"
+                                                "fr" -> "Français"
+                                                "de" -> "Deutsch"
+                                                "ja" -> "日本語"
+                                                "ko" -> "한국어"
+                                                "hi" -> "हिन्दी"
+                                                "ar" -> "العربية"
+                                                else -> code.uppercase()
+                                            }
+                                        },
+                                        onSelect = { code -> onUpdateSettings { it.copy(preferredSubtitleLanguage = code) } }
+                                    )
+                                    SettingsInsetDivider()
                                     SubtitleColorPickerRow(
                                         selectedArgb = sub.textColorArgb,
                                         onSelect = { argb ->

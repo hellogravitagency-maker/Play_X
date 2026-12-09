@@ -255,6 +255,8 @@ pub struct Settings {
     pub http_user_agent: String,
     #[serde(default = "default_true")]
     pub sub_fade_out: bool,
+    #[serde(default)]
+    pub sub_preferred_lang: String,
     pub audio_fade_in: bool,
     pub dialogue_boost: bool,
     pub spatial_audio: bool,
@@ -361,6 +363,7 @@ impl Default for Settings {
             show_remaining_time: false,
             http_user_agent: default_user_agent(),
             sub_fade_out: true,
+            sub_preferred_lang: String::new(),
             audio_fade_in: true,
             dialogue_boost: false,
             spatial_audio: false,
@@ -542,5 +545,6 @@ mod tests {
         assert!(s.jam_show_reactions);
         assert!(s.jam_show_hud_chip);
         assert!(!s.jam_default_host_only);
+        assert!(s.sub_preferred_lang.is_empty());
     }
 }

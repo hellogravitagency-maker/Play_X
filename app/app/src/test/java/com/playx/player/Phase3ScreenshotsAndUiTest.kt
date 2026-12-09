@@ -735,6 +735,38 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals(1, sheetReadyClicks)
     }
 
+    @Test
+    fun ui_jam_shared_subtitle_offer_requires_opt_in_click() {
+        var appliedName: String? = null
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamModalSheet(
+                    title = "GX Jam Session",
+                    subtitle = "End-to-end encrypted playback",
+                    onDismiss = {}
+                ) {
+                    JamSecurityDetailsContent(
+                        state = sampleJamSession.copy(
+                            isHost = false,
+                            sharedSubtitleOffer = com.playx.player.jam.domain.SubtitleSharePayload(
+                                fileName = "japanese_custom.srt",
+                                content = "1\n00:00:01,000 --> 00:00:02,000\nHi"
+                            )
+                        ),
+                        onToggleControlMode = {},
+                        onLeaveOrEnd = {},
+                        onApplySharedSubtitle = { appliedName = it.fileName }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_shared_subtitle_offer").assertIsDisplayed()
+        assertEquals(null, appliedName)
+        composeRule.onNodeWithText("Use").performClick()
+        assertEquals("japanese_custom.srt", appliedName)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

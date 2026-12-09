@@ -981,7 +981,7 @@ impl PlayerApp {
         if !embedded.is_empty() {
             k::section(ui, "EMBEDDED TRACKS");
             for (i, t) in embedded.iter().enumerate() {
-                if k::chip(ui, &t.label(i), false).clicked() {
+                if k::chip(ui, &t.label(i), self.sub_name == t.label(i)).clicked() {
                     if self.using_mpv() && !self.is_demo() {
                         let sid = (i + 1) as i64;
                         if let Some(mpv) = &mut self.mpv {
@@ -1003,6 +1003,32 @@ impl PlayerApp {
                         self.toast("Extracting embedded subtitle track…".into());
                     }
                 }
+            }
+        }
+        k::section(ui, "LANGUAGE");
+        ui.horizontal_wrapped(|ui| {
+            for (code, label) in [
+                ("", "Default"),
+                ("en", "English"),
+                ("es", "Español"),
+                ("fr", "Français"),
+                ("de", "Deutsch"),
+                ("ja", "日本語"),
+                ("ko", "한국어"),
+                ("hi", "हिन्दी"),
+            ] {
+                let selected = self.s.sub_preferred_lang.eq_ignore_ascii_case(code);
+                if k::chip(ui, label, selected).clicked() {
+                    self.s.sub_preferred_lang = code.to_string();
+                    self.s.save();
+                    self.apply_preferred_subtitle_language();
+                }
+            }
+        });
+        if let Some((shared_name, _)) = self.jam_shared_subtitle.clone() {
+            ui.add_space(6.0);
+            if k::chip(ui, &format!("Use shared: {shared_name}"), false).clicked() {
+                self.apply_shared_jam_subtitle();
             }
         }
         k::section(ui, "CUE NAVIGATION");

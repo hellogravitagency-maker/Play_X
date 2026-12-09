@@ -1136,3 +1136,45 @@ fn ready_check_countdown_starts_all_clients_within_50ms_and_supports_15s_force_s
         "all clients must start within 50 ms: host={hs}, g1={s1}, g2={s2}"
     );
 }
+
+#[test]
+fn per_person_subtitles_only_playback_state_is_shared() {
+    let mut net = FakeNetwork::new(0x5B71_6002, 15, 2, 0.0);
+    let t0 = 60_000i64;
+    let peers = ["host", "g1"];
+    let mut host = SansIoJamSession::new(make_cfg("host", "Host", "host", true, false), t0);
+    let mut host_pb = SimPlayback::new(0, true);
+    let mut g1 = SansIoJamSession::new(make_cfg("g1", "Guest", "host", false, false), t0);
+    let mut g1_pb = SimPlayback::new(0, true);
+
+    let h_hello = host.build_hello_frame(t0);
+    let g_hello = g1.build_hello_frame(t0);
+    let _ = host.on_remote_frame("g1", g_hello, false, 64, t0);
+    let _ = g1.on_remote_frame("host", h_hello, false, 64, t0);
+
+    // Host seeks & broadcasts playback STATE; frame payload contains no subtitle track state
+    let seek_out = host.on_local_seek_request(42_000, t0 + 100);
+    let state_frames: Vec<_> = seek_out
+        .iter()
+        .filter_map(|o| match o {
+            JamOutput::BroadcastFrame { frame } if frame.frame_type == JamFrameType::STATE => {
+                Some(frame.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!state_frames.is_empty());
+    host_pb.apply_outputs("host", &peers, seek_out, t0 + 100, &mut net);
+    for pkt in net.drain_ready(t0 + 200) {
+        if pkt.to == "g1" {
+            let out = g1
+                .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t0 + 200)
+                .unwrap();
+            assert!(!out
+                .iter()
+                .any(|o| matches!(o, JamOutput::SubtitleReceived { .. })));
+            g1_pb.apply_outputs("g1", &peers, out, t0 + 200, &mut net);
+        }
+    }
+    assert_eq!(g1_pb.pos_ms, 42_000);
+}
