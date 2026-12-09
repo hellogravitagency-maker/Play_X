@@ -181,6 +181,7 @@ class PlaybackService : MediaSessionService() {
 
     fun attachJamWrapper(): Player? {
         val exo = underlyingExoPlayer ?: return null
+        exo.setSeekParameters(SeekParameters.EXACT)
         if (jamForwardingPlayer == null) {
             val reqs = jamCoordinator.buildSessionRequests()
             jamForwardingPlayer = JamForwardingPlayer(
@@ -204,6 +205,7 @@ class PlaybackService : MediaSessionService() {
         val exo = underlyingExoPlayer
         jamForwardingPlayer = null
         if (exo != null) {
+            exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (exo.playbackParameters.speed != 1.0f) {
                 exo.playbackParameters = PlaybackParameters(1.0f)
             }
@@ -327,7 +329,7 @@ class PlaybackService : MediaSessionService() {
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(stereoProcessor))
                     .build()
             }
@@ -342,10 +344,10 @@ class PlaybackService : MediaSessionService() {
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 8_000,
                     /* maxBufferMs = */ 60_000,
-                    /* bufferForPlaybackMs = */ 800,
-                    /* bufferForPlaybackAfterRebufferMs = */ 1_500
+                    /* bufferForPlaybackMs = */ 600,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1_200
                 )
-                .setBackBuffer(8_000, true)
+                .setBackBuffer(10_000, true)
                 .build()
         } else {
             DefaultLoadControl.Builder()
@@ -370,7 +372,7 @@ class PlaybackService : MediaSessionService() {
                 true
             )
             .setHandleAudioBecomingNoisy(true)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setSeekParameters(if (jamLoadControl) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
             .build()
         underlyingExoPlayer = player
         mediaSession = MediaSession.Builder(this, player).build()
