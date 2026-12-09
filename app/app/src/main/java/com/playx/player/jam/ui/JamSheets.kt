@@ -1080,7 +1080,9 @@ fun JamSecurityDetailsContent(
     onSeekBy: ((Long) -> Unit)? = null,
     onChangeSpeed: ((Float) -> Unit)? = null,
     onShareSubtitles: (() -> Unit)? = null,
-    onKickPeer: (peerId: String) -> Unit = {}
+    onKickPeer: (peerId: String) -> Unit = {},
+    onRespondReadyCheck: (Boolean) -> Unit = {},
+    onForceReadyCheckStart: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showInviteCard by remember { mutableStateOf(false) }
@@ -1368,6 +1370,46 @@ fun JamSecurityDetailsContent(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        val rc = state.readyCheck
+        if (rc != null) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().testTag("jam_ready_check_sheet_card")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(GxTokens.Spacing.s16),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)) {
+                        Text(
+                            text = "Ready? (${rc.readyCount}/${rc.totalCount})",
+                            style = GxType.Headline,
+                            color = GravitTextPrimary
+                        )
+                        val hint = if (rc.canForceStart) {
+                            "You can start playback now."
+                        } else {
+                            "Force start in ${rc.remainingWaitSec} s"
+                        }
+                        Text(hint, style = GxType.Footnote, color = GravitTextSecondaryAccessible)
+                    }
+                    Spacer(Modifier.width(GxTokens.Spacing.s8))
+                    if (state.isHost) {
+                        GravitPillButton(
+                            text = "Start",
+                            primary = rc.canForceStart,
+                            onClick = { if (rc.canForceStart) onForceReadyCheckStart() },
+                            modifier = if (rc.canForceStart) Modifier else Modifier.alpha(0.5f)
+                        )
+                    } else {
+                        GravitPillButton(
+                            text = if (rc.localReady) "Ready ✓" else "Ready",
+                            primary = !rc.localReady,
+                            onClick = { onRespondReadyCheck(!rc.localReady) }
+                        )
                     }
                 }
             }

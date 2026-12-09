@@ -127,6 +127,8 @@ fun JamPlayerOverlayHud(
     onSaveFriend: (peerId: String) -> Unit,
     onIgnoreFriend: (peerId: String) -> Unit,
     onForceResync: () -> Unit,
+    onRespondReadyCheck: (Boolean) -> Unit = {},
+    onForceReadyCheckStart: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
@@ -258,6 +260,64 @@ fun JamPlayerOverlayHud(
                         contentDescription = "Send reaction",
                         tint = GxTokens.Colors.VideoHud.text,
                         modifier = Modifier.size(GxTokens.Spacing.s20)
+                    )
+                }
+            }
+        }
+
+        val rc = sessionState.readyCheck
+        if (rc != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(GxTokens.Radius.dock))
+                    .background(hudFill)
+                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
+                    .testTag("jam_ready_check_hud"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+            ) {
+                Text(
+                    text = "Ready? (${rc.readyCount}/${rc.totalCount})",
+                    style = GxType.Caption,
+                    color = GxTokens.Colors.VideoHud.text
+                )
+                val btnEnabled = if (sessionState.isHost) rc.canForceStart else true
+                val btnLabel = when {
+                    sessionState.isHost -> "Start"
+                    rc.localReady -> "Ready ✓"
+                    else -> "Ready"
+                }
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
+                        .clip(RoundedCornerShape(GxTokens.Radius.dock))
+                        .background(
+                            if (btnEnabled && !(!sessionState.isHost && rc.localReady)) {
+                                GxTokens.Colors.VideoHud.text
+                            } else {
+                                GxTokens.Colors.VideoHud.border
+                            }
+                        )
+                        .clickable(enabled = btnEnabled) {
+                            if (sessionState.isHost) {
+                                onForceReadyCheckStart()
+                            } else {
+                                onRespondReadyCheck(!rc.localReady)
+                            }
+                        }
+                        .padding(horizontal = GxTokens.Spacing.s12)
+                        .testTag("jam_ready_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = btnLabel,
+                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (btnEnabled && !(!sessionState.isHost && rc.localReady)) {
+                            GxTokens.Colors.VideoHud.solidFallback
+                        } else {
+                            GxTokens.Colors.VideoHud.text
+                        }
                     )
                 }
             }
@@ -404,6 +464,31 @@ fun JamFloatingChatOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun JamReadyCountdownOverlay(
+    countdownSec: Int?,
+    modifier: Modifier = Modifier
+) {
+    if (countdownSec == null) return
+    val reduceTransparency = rememberReduceTransparency()
+    val fill = if (reduceTransparency) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.glass
+    Box(
+        modifier = modifier
+            .size(GxTokens.Spacing.s48 * 2)
+            .clip(CircleShape)
+            .background(fill)
+            .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, CircleShape)
+            .testTag("jam_countdown_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = countdownSec.toString(),
+            style = GxType.LargeTitle,
+            color = GxTokens.Colors.VideoHud.text
+        )
     }
 }
 

@@ -230,6 +230,7 @@ fn make_cfg(
         initial_control_mode: JamControlMode::EVERYONE,
         manual_control_mode: false,
         allow_viewer_video_change: false,
+        ready_check_on_play: false,
     }
 }
 
@@ -955,4 +956,183 @@ fn str0m_relay_only_enforces_no_host_or_srflx_candidates_and_loopback_datachanne
     }
 
     assert_eq!(delivered_to_answerer, vec![b"gx-jam-str0m-ok".to_vec()]);
+}
+
+#[test]
+fn ready_check_countdown_starts_all_clients_within_50ms_and_supports_15s_force_start() {
+    let mut net = FakeNetwork::new(0xCAFE_6001, 25, 8, 0.0);
+    let t_base = 50_000i64;
+    let g1_skew = -3_200i64;
+    let g2_skew = 4_800i64;
+    let peers = ["host", "g1", "g2"];
+
+    let mut host_cfg = make_cfg("host", "Host", "host", true, false);
+    host_cfg.ready_check_on_play = true;
+    let mut host = SansIoJamSession::new(host_cfg, t_base);
+    let mut host_pb = SimPlayback::new(0, false);
+
+    let mut g1 = SansIoJamSession::new(
+        make_cfg("g1", "Guest1", "host", false, false),
+        t_base + g1_skew,
+    );
+    let mut g1_pb = SimPlayback::new(0, false);
+
+    let mut g2 = SansIoJamSession::new(
+        make_cfg("g2", "Guest2", "host", false, false),
+        t_base + g2_skew,
+    );
+    let mut g2_pb = SimPlayback::new(0, false);
+
+    for (gid, guest) in [("g1", &mut g1), ("g2", &mut g2)] {
+        let h_hello = host.build_hello_frame(t_base);
+        let g_hello = guest.build_hello_frame(t_base);
+        let _ = host.on_remote_frame(gid, g_hello, false, 64, t_base);
+        let _ = guest.on_remote_frame("host", h_hello, false, 64, t_base);
+    }
+
+    let step_all = |t_h: i64,
+                    host: &mut SansIoJamSession,
+                    host_pb: &mut SimPlayback,
+                    g1: &mut SansIoJamSession,
+                    g1_pb: &mut SimPlayback,
+                    g2: &mut SansIoJamSession,
+                    g2_pb: &mut SimPlayback,
+                    net: &mut FakeNetwork| {
+        let dt = 20;
+        host_pb.advance(dt);
+        g1_pb.advance(dt);
+        g2_pb.advance(dt);
+        host.update_local_player(host_pb.pos_ms, host_pb.playing, host_pb.rate, true);
+        g1.update_local_player(g1_pb.pos_ms, g1_pb.playing, g1_pb.rate, true);
+        g2.update_local_player(g2_pb.pos_ms, g2_pb.playing, g2_pb.rate, true);
+
+        let h_acts = host.on_tick(t_h);
+        host_pb.apply_outputs("host", &peers, h_acts, t_h, net);
+        let g1_acts = g1.on_tick(t_h + g1_skew);
+        g1_pb.apply_outputs("g1", &peers, g1_acts, t_h, net);
+        let g2_acts = g2.on_tick(t_h + g2_skew);
+        g2_pb.apply_outputs("g2", &peers, g2_acts, t_h, net);
+
+        for pkt in net.drain_ready(t_h) {
+            match pkt.to.as_str() {
+                "host" => {
+                    let out = host
+                        .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t_h)
+                        .unwrap();
+                    host_pb.apply_outputs("host", &peers, out, t_h, net);
+                }
+                "g1" => {
+                    let out = g1
+                        .on_remote_frame(
+                            &pkt.from,
+                            pkt.frame,
+                            pkt.from_aead_relay,
+                            64,
+                            t_h + g1_skew,
+                        )
+                        .unwrap();
+                    g1_pb.apply_outputs("g1", &peers, out, t_h, net);
+                }
+                "g2" => {
+                    let out = g2
+                        .on_remote_frame(
+                            &pkt.from,
+                            pkt.frame,
+                            pkt.from_aead_relay,
+                            64,
+                            t_h + g2_skew,
+                        )
+                        .unwrap();
+                    g2_pb.apply_outputs("g2", &peers, out, t_h, net);
+                }
+                _ => {}
+            }
+        }
+    };
+
+    let mut t_h = t_base;
+    for _ in 0..75 {
+        t_h += 20;
+        step_all(
+            t_h,
+            &mut host,
+            &mut host_pb,
+            &mut g1,
+            &mut g1_pb,
+            &mut g2,
+            &mut g2_pb,
+            &mut net,
+        );
+    }
+    assert!(g1.clock_sync.is_synced && g2.clock_sync.is_synced);
+
+    // 1. Host taps Play -> triggers Ready Check ("Ready?")
+    let play_out = host.on_local_play_request(t_h);
+    host_pb.apply_outputs("host", &peers, play_out, t_h, &mut net);
+    for _ in 0..10 {
+        t_h += 20;
+        step_all(
+            t_h,
+            &mut host,
+            &mut host_pb,
+            &mut g1,
+            &mut g1_pb,
+            &mut g2,
+            &mut g2_pb,
+            &mut net,
+        );
+    }
+    assert!(host.snapshot(t_h).ready_check.is_some());
+    assert!(g1.snapshot(t_h + g1_skew).ready_check.is_some());
+    assert!(g2.snapshot(t_h + g2_skew).ready_check.is_some());
+    assert!(host.force_ready_check_start(t_h).is_empty());
+
+    // Advance 15.1 s; g1 clicks Ready, g2 stays unready -> host forces start
+    let ack = g1.respond_ready_check(true, t_h + g1_skew);
+    g1_pb.apply_outputs("g1", &peers, ack, t_h, &mut net);
+    for _ in 0..755 {
+        t_h += 20;
+        step_all(
+            t_h,
+            &mut host,
+            &mut host_pb,
+            &mut g1,
+            &mut g1_pb,
+            &mut g2,
+            &mut g2_pb,
+            &mut net,
+        );
+    }
+    assert!(host.snapshot(t_h).ready_check.unwrap().can_force_start);
+    let force_out = host.force_ready_check_start(t_h);
+    assert!(!force_out.is_empty());
+    host_pb.apply_outputs("host", &peers, force_out, t_h, &mut net);
+
+    let mut saw_countdown = false;
+    for _ in 0..200 {
+        t_h += 20;
+        step_all(
+            t_h,
+            &mut host,
+            &mut host_pb,
+            &mut g1,
+            &mut g1_pb,
+            &mut g2,
+            &mut g2_pb,
+            &mut net,
+        );
+        if host.snapshot(t_h).countdown_sec.is_some()
+            && g1.snapshot(t_h + g1_skew).countdown_sec.is_some()
+        {
+            saw_countdown = true;
+        }
+    }
+    assert!(saw_countdown, "expected 3-2-1 synced countdown");
+    let hs = *host_pb.play_times_ms.first().expect("host must start");
+    let s1 = *g1_pb.play_times_ms.first().expect("g1 must start");
+    let s2 = *g2_pb.play_times_ms.first().expect("g2 must start");
+    assert!(
+        (hs - s1).abs() <= 50 && (hs - s2).abs() <= 50 && (s1 - s2).abs() <= 50,
+        "all clients must start within 50 ms: host={hs}, g1={s1}, g2={s2}"
+    );
 }

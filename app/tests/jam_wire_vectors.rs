@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use playx::jam::{
     decode_cbor, encode_cbor, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
     FileFingerprintPayload, FriendSavePayload, HelloPayload, JamControlMode, JamFrame,
-    JamFrameType, ParticipantSummary, ReactPayload, ReqRatePayload, ReqSeekPayload,
-    RoomStatePayload, SealedFriendInvitePayload, StreamChunkDataPayload, StreamChunkReqPayload,
-    StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload,
-    UdpOfferPayload,
+    JamFrameType, ParticipantSummary, ReactPayload, ReadyAckPayload, ReadyCheckPayload,
+    ReqRatePayload, ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload,
+    StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload,
+    SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
 };
 
 fn vectors_dir() -> PathBuf {
@@ -362,6 +362,37 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
             })
             .unwrap(),
         },
+        VectorSpec {
+            file: "26_ready_check.cbor",
+            bytes: frame(
+                26,
+                JamFrameType::READY_CHECK,
+                1_700_000_002_600,
+                encode_cbor(&ReadyCheckPayload {
+                    check_id: "rc-1".into(),
+                    initiated_by: "host-01".into(),
+                    active: true,
+                    deadline_host_ms: 1_700_000_017_600,
+                    ready_peer_ids: vec!["host-01".into()],
+                    countdown_start_host_ms: None,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "27_ready_ack.cbor",
+            bytes: frame(
+                27,
+                JamFrameType::READY_ACK,
+                1_700_000_002_700,
+                encode_cbor(&ReadyAckPayload {
+                    check_id: "rc-1".into(),
+                    participant_id: "guest-01".into(),
+                    ready: true,
+                })
+                .unwrap(),
+            ),
+        },
     ]
 }
 
@@ -409,6 +440,10 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::erro
             encode_cbor(&decode_cbor::<DirectOfferPayload>(&frame.payload)?)?
         }
         JamFrameType::UDP_OFFER => encode_cbor(&decode_cbor::<UdpOfferPayload>(&frame.payload)?)?,
+        JamFrameType::READY_CHECK => {
+            encode_cbor(&decode_cbor::<ReadyCheckPayload>(&frame.payload)?)?
+        }
+        JamFrameType::READY_ACK => encode_cbor(&decode_cbor::<ReadyAckPayload>(&frame.payload)?)?,
     };
     assert_eq!(
         re_payload, frame.payload,

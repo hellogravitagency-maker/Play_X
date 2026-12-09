@@ -31,6 +31,8 @@ enum class JamFrameType {
     DIRECT_OFFER,
     UDP_OFFER,
     REQ_CHANGE_VIDEO,
+    READY_CHECK,
+    READY_ACK,
     BYE
 }
 
@@ -234,6 +236,23 @@ data class UdpOfferPayload(
     val endpoints: List<String> = emptyList(),
     val authTokenHex: String = "",
     val streamSecretB64: String = ""
+)
+
+@Serializable
+data class ReadyCheckPayload(
+    val checkId: String,
+    val initiatedBy: String = "",
+    val active: Boolean = false,
+    val deadlineHostMs: Long = 0L,
+    val readyPeerIds: List<String> = emptyList(),
+    val countdownStartHostMs: Long? = null
+)
+
+@Serializable
+data class ReadyAckPayload(
+    val checkId: String,
+    val participantId: String,
+    val ready: Boolean = false
 )
 
 @OptIn(ExperimentalSerializationApi::class)

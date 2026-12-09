@@ -120,6 +120,17 @@ data class JamDiagnosticsUi(
 )
 
 @Immutable
+data class JamReadyCheckUi(
+    val checkId: String = "",
+    val localReady: Boolean = false,
+    val readyCount: Int = 0,
+    val totalCount: Int = 0,
+    val readyPeerIds: List<String> = emptyList(),
+    val remainingWaitSec: Int = 15,
+    val canForceStart: Boolean = false
+)
+
+@Immutable
 data class JamSessionState(
     val active: Boolean = false,
     val isHost: Boolean = false,
@@ -156,5 +167,7 @@ data class JamSessionState(
     val allowViewerVideoChange: Boolean = false,
     val activeSourcePeerId: String = "",
     val statusBanner: String? = null,
-    val diagnostics: JamDiagnosticsUi? = null
+    val diagnostics: JamDiagnosticsUi? = null,
+    val readyCheck: JamReadyCheckUi? = null,
+    val countdownSec: Int? = null
 )

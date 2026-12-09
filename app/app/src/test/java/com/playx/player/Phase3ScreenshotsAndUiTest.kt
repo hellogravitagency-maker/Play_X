@@ -46,10 +46,13 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.playx.player.jam.domain.JamChatMessage
 import com.playx.player.jam.domain.JamConnectionKind
 import com.playx.player.jam.domain.JamParticipant
+import com.playx.player.jam.domain.JamReadyCheckUi
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.friends.FriendEntity
 import com.playx.player.jam.ui.JamJoinSheetContent
 import com.playx.player.jam.ui.JamModalSheet
+import com.playx.player.jam.ui.JamPlayerOverlayHud
+import com.playx.player.jam.ui.JamSecurityDetailsContent
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.AspectMode
@@ -658,6 +661,78 @@ class Phase3ScreenshotsAndUiTest {
         }
         composeRule.onNodeWithTag("settings_list").assertIsDisplayed()
         assertTouchTargetsAndButtonLabels(composeRule)
+    }
+
+    @Test
+    fun ui_jam_ready_check_hud_triggers() {
+        var hudReadyClicks = 0
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamPlayerOverlayHud(
+                    sessionState = sampleJamSession.copy(
+                        isHost = false,
+                        readyCheck = JamReadyCheckUi(
+                            checkId = "rc-ui",
+                            localReady = false,
+                            readyCount = 1,
+                            totalCount = 2,
+                            readyPeerIds = listOf("p1"),
+                            remainingWaitSec = 12,
+                            canForceStart = false
+                        )
+                    ),
+                    unreadChatCount = 0,
+                    showHudChip = true,
+                    onOpenSecuritySheet = {},
+                    onOpenChat = {},
+                    onSendReaction = {},
+                    onSaveFriend = {},
+                    onIgnoreFriend = {},
+                    onForceResync = {},
+                    onRespondReadyCheck = { if (it) hudReadyClicks++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_ready_check_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_ready_button").performClick()
+        assertEquals(1, hudReadyClicks)
+    }
+
+    @Test
+    fun ui_jam_ready_check_sheet_renders_and_triggers() {
+        var sheetReadyClicks = 0
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamModalSheet(
+                    title = "GX Jam Session",
+                    subtitle = "End-to-end encrypted playback",
+                    onDismiss = {}
+                ) {
+                    JamSecurityDetailsContent(
+                        state = sampleJamSession.copy(
+                            isHost = false,
+                            readyCheck = JamReadyCheckUi(
+                                checkId = "rc-ui",
+                                localReady = false,
+                                readyCount = 1,
+                                totalCount = 2,
+                                readyPeerIds = listOf("p1"),
+                                remainingWaitSec = 12,
+                                canForceStart = false
+                            )
+                        ),
+                        onToggleControlMode = {},
+                        onLeaveOrEnd = {},
+                        onRespondReadyCheck = { if (it) sheetReadyClicks++ }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_ready_check_sheet_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Ready").performClick()
+        assertEquals(1, sheetReadyClicks)
     }
 
     private fun renderLibraryHost(

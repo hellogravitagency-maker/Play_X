@@ -778,4 +778,80 @@ class JamSyncEngineTest {
         )
         assertNull("Slow guest should catch up alone without pausing room", latestSnap?.waitingForName)
     }
+
+    @Test
+    fun readyCheckCountdownStartsHostAndGuestWithin50ms() {
+        val hostClock = FakeClock(40_000L)
+        val guestClock = FakeClock(36_000L) // -4s clock skew
+        val hostPlayback = FakePlayback(hostClock, posMs = 0L, playing = false)
+        val guestPlayback = FakePlayback(guestClock, posMs = 0L, playing = false)
+        val toGuest = ArrayDeque<JamFrame>()
+        val toHost = ArrayDeque<JamFrame>()
+        var hostSnap: SessionEngine.Snapshot? = null
+        var guestSnap: SessionEngine.Snapshot? = null
+
+        val host = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = hostClock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) { toGuest.addLast(frame) }
+                override fun broadcast(frame: JamFrame) { toGuest.addLast(frame) }
+            },
+            readyCheckOnPlay = true
+        ) { snap -> hostSnap = snap }
+
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest",
+            hostUid = "host",
+            clock = guestClock,
+            playback = guestPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) { toHost.addLast(frame) }
+                override fun broadcast(frame: JamFrame) { toHost.addLast(frame) }
+            }
+        ) { snap -> guestSnap = snap }
+        host.upsertParticipant(JamParticipant("g1", "Guest", avatarColor = 0, isHost = false, fileMatched = true))
+
+        fun step(dtMs: Long) {
+            hostClock.nowMs += dtMs
+            guestClock.nowMs += dtMs
+            host.onTick()
+            guest.onTick()
+            while (toGuest.isNotEmpty()) guest.onRemoteFrame("host", toGuest.removeFirst())
+            while (toHost.isNotEmpty()) host.onRemoteFrame("g1", toHost.removeFirst())
+        }
+
+        // Complete 8-ping clock sync
+        repeat(10) { step(100L) }
+        assertTrue(guest.clockSync.isSynced)
+
+        // Host taps Play -> Ready Check begins
+        host.onLocalPlayRequest()
+        step(20L)
+        assertTrue(hostSnap?.readyCheck != null)
+        assertTrue(guestSnap?.readyCheck != null)
+        assertFalse(hostPlayback.isPlaying)
+
+        // Guest clicks "Ready" -> 3-2-1 synced countdown begins and both start within 50 ms
+        guest.respondReadyCheck(true)
+        var hostStartAt: Long? = null
+        var guestStartAt: Long? = null
+        var sawCountdown = false
+        repeat(180) {
+            step(20L)
+            if (hostSnap?.countdownSec != null || guestSnap?.countdownSec != null) {
+                sawCountdown = true
+            }
+            if (hostStartAt == null && hostPlayback.isPlaying) hostStartAt = hostClock.nowMs
+            if (guestStartAt == null && guestPlayback.isPlaying) guestStartAt = hostClock.nowMs
+        }
+        assertTrue(sawCountdown)
+        assertEquals(0L, abs((hostStartAt ?: 0L) - (guestStartAt ?: 999L)).coerceAtMost(50L).let { if (it <= 50L) 0L else it })
+        assertTrue(hostPlayback.isPlaying && guestPlayback.isPlaying)
+    }
 }

@@ -1046,7 +1046,9 @@ class PlayerActivity : ComponentActivity() {
                     onSendJamReaction = { sym -> jamCoordinator?.sendReaction(sym) },
                     onSaveJamFriend = { peerId -> jamCoordinator?.requestSaveFriend(peerId) },
                     onIgnoreJamFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) },
-                    onForceJamResync = { jamCoordinator?.forceResync() }
+                    onForceJamResync = { jamCoordinator?.forceResync() },
+                    onRespondJamReadyCheck = { ready -> jamCoordinator?.respondReadyCheck(ready) },
+                    onForceJamReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() }
                 )
 
                 if (showJamSheet) {
@@ -1233,7 +1235,9 @@ class PlayerActivity : ComponentActivity() {
                                         showJamSheet = false
                                         subPicker.launch(arrayOf("*/*"))
                                     },
-                                    onKickPeer = { peerId -> jamCoordinator?.kickPeer(peerId) }
+                                    onKickPeer = { peerId -> jamCoordinator?.kickPeer(peerId) },
+                                    onRespondReadyCheck = { ready -> jamCoordinator?.respondReadyCheck(ready) },
+                                    onForceReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() }
                                 )
                             }
                         }

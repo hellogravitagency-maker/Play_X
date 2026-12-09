@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use crate::error::JamError;
 
 pub const PROTOCOL_VERSION_MAJOR: u16 = 1;
-pub const PROTOCOL_VERSION_MINOR: u16 = 0;
+pub const PROTOCOL_VERSION_MINOR: u16 = 1;
 
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
@@ -90,6 +90,8 @@ pub enum JamFrameType {
     DIRECT_OFFER,
     UDP_OFFER,
     REQ_CHANGE_VIDEO,
+    READY_CHECK,
+    READY_ACK,
     BYE,
 }
 
@@ -230,6 +232,31 @@ pub struct ReqRatePayload {
 #[serde(rename_all = "camelCase")]
 pub struct BufferingPayload {
     pub buffering: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyCheckPayload {
+    pub check_id: String,
+    #[serde(default)]
+    pub initiated_by: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub deadline_host_ms: i64,
+    #[serde(default)]
+    pub ready_peer_ids: Vec<String>,
+    #[serde(default)]
+    pub countdown_start_host_ms: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyAckPayload {
+    pub check_id: String,
+    pub participant_id: String,
+    #[serde(default)]
+    pub ready: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

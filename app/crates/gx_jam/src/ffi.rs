@@ -11,7 +11,8 @@ use crate::protocol::{
     VERSION_MISMATCH_MESSAGE,
 };
 use crate::session::{
-    JamDiagnostics, JamOutput, JamSessionPhase, SansIoJamSession, SessionConfig, SessionSnapshot,
+    JamDiagnostics, JamOutput, JamSessionPhase, ReadyCheckStatus, SansIoJamSession, SessionConfig,
+    SessionSnapshot,
 };
 use crate::transport::{JamConnectionKind, RelayFallbackTracker};
 
@@ -109,9 +110,12 @@ pub struct FfiSessionSnapshot {
     pub local_can_control: bool,
     pub participants: Vec<FfiParticipant>,
     pub diagnostics: JamDiagnostics,
+    pub ready_check: Option<ReadyCheckStatus>,
+    pub countdown_sec: Option<i32>,
 }
 
 #[derive(Clone, Debug, uniffi::Enum)]
+#[allow(clippy::large_enum_variant)]
 pub enum FfiJamAction {
     SendFrameToPeer {
         peer_id: String,
@@ -197,6 +201,8 @@ fn convert_snapshot(snap: SessionSnapshot) -> FfiSessionSnapshot {
             })
             .collect(),
         diagnostics: snap.diagnostics,
+        ready_check: snap.ready_check,
+        countdown_sec: snap.countdown_sec,
     }
 }
 
@@ -306,6 +312,7 @@ impl GxJamSession {
             initial_control_mode,
             manual_control_mode,
             allow_viewer_video_change: false,
+            ready_check_on_play: false,
         };
         Self {
             inner: Mutex::new(SansIoJamSession::new(cfg, now_ms)),
@@ -415,6 +422,26 @@ impl GxJamSession {
     pub fn set_transport_path(&self, kind: JamConnectionKind, now_ms: i64) -> Vec<FfiJamAction> {
         let mut g = self.inner.lock().unwrap();
         convert_outputs(g.set_transport_path(kind, now_ms))
+    }
+
+    pub fn set_ready_check_on_play(&self, enabled: bool) {
+        let mut g = self.inner.lock().unwrap();
+        g.set_ready_check_on_play(enabled);
+    }
+
+    pub fn start_ready_check(&self, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.start_ready_check(now_ms))
+    }
+
+    pub fn respond_ready_check(&self, ready: bool, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.respond_ready_check(ready, now_ms))
+    }
+
+    pub fn force_ready_check_start(&self, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.force_ready_check_start(now_ms))
     }
 
     pub fn on_network_disconnected(&self, now_ms: i64) -> Vec<FfiJamAction> {

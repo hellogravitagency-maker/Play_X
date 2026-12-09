@@ -25,17 +25,18 @@ pub use gx_jam::protocol::{
     compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
     validate_cbor_limits, BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload,
     DirectOfferPayload, FileFingerprintPayload, FileMatchResult, FriendSavePayload, HelloPayload,
-    JamControlMode, JamFrame, JamFrameType, ParticipantSummary, ReactPayload, ReqRatePayload,
-    ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload, StreamChunkDataPayload,
-    StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload,
-    UdpChunkFragmentPayload, UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG,
-    MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
-    MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    JamControlMode, JamFrame, JamFrameType, ParticipantSummary, ReactPayload, ReadyAckPayload,
+    ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload,
+    StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload,
+    SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG,
+    HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS,
+    MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
     RECONNECTING_STATUS_MSG, STREAM_CHUNK_BYTES, VERSION_MISMATCH_MESSAGE,
 };
 pub use gx_jam::session::{CorrectionEntry, SESSION_RESUME_WINDOW_MS};
 use gx_jam::session::{
-    HOST_HANDOFF_GRACE_MS, MAX_DIAGNOSTIC_CORRECTIONS, SLOW_GUEST_STALL_LIMIT, SLOW_GUEST_WINDOW_MS,
+    HOST_HANDOFF_GRACE_MS, MAX_DIAGNOSTIC_CORRECTIONS, READY_CHECK_COUNTDOWN_MS,
+    READY_CHECK_TIMEOUT_MS, SLOW_GUEST_STALL_LIMIT, SLOW_GUEST_WINDOW_MS,
 };
 use gx_jam::transport::JamConnectionKind;
 use gx_jam::webrtc_peer::TurnIceServerSpec;
@@ -229,6 +230,12 @@ fn try_decode_frame_payload(frame: &JamFrame) {
         }
         JamFrameType::UDP_OFFER => {
             let _ = decode_cbor::<UdpOfferPayload>(&frame.payload);
+        }
+        JamFrameType::READY_CHECK => {
+            let _ = decode_cbor::<ReadyCheckPayload>(&frame.payload);
+        }
+        JamFrameType::READY_ACK => {
+            let _ = decode_cbor::<ReadyAckPayload>(&frame.payload);
         }
     }
 }
@@ -535,6 +542,17 @@ pub enum JamPhaseView {
     Error(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JamReadyCheckView {
+    pub check_id: String,
+    pub local_ready: bool,
+    pub ready_count: usize,
+    pub total_count: usize,
+    pub ready_peer_ids: Vec<String>,
+    pub remaining_wait_sec: i32,
+    pub can_force_start: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct JamUiSnapshot {
     pub active: bool,
@@ -573,6 +591,8 @@ pub struct JamUiSnapshot {
     pub clock_synced: bool,
     pub pause_on_buffer: bool,
     pub video_title: String,
+    pub ready_check: Option<JamReadyCheckView>,
+    pub countdown_sec: Option<i32>,
 }
 
 impl Default for JamUiSnapshot {
@@ -612,6 +632,8 @@ impl Default for JamUiSnapshot {
             clock_synced: false,
             pause_on_buffer: true,
             video_title: String::new(),
+            ready_check: None,
+            countdown_sec: None,
         }
     }
 }
@@ -668,6 +690,9 @@ pub enum JamCmd {
     },
     StartModeBStream,
     EnterPlayer,
+    StartReadyCheck,
+    RespondReadyCheck(bool),
+    ForceReadyCheckStart,
     SetControlMode(JamControlMode),
     SetPeerControl {
         peer_id: String,
@@ -1022,6 +1047,10 @@ struct WorkerState {
     scheduled_play_at: Option<Instant>,
     scheduled_play_pos: i64,
     follower_scheduled_play_at: Option<Instant>,
+    ready_check: Option<ReadyCheckPayload>,
+    countdown_start_host_ms: Option<i64>,
+    last_countdown_sec: Option<i32>,
+    last_ready_check_key: Option<i32>,
     follower_pos_ms: i64,
     follower_drift_ms: i64,
     last_applied_playing: Option<bool>,
@@ -1558,6 +1587,10 @@ impl WorkerState {
         self.last_known_host_state = None;
         self.scheduled_play_at = None;
         self.follower_scheduled_play_at = None;
+        self.ready_check = None;
+        self.countdown_start_host_ms = None;
+        self.last_countdown_sec = None;
+        self.last_ready_check_key = None;
         self.last_applied_playing = None;
         self.last_applied_rate = None;
         self.local_buffering = false;
@@ -1719,6 +1752,26 @@ impl WorkerState {
                     .filter(|&d| d > 0)
             })
             .unwrap_or(0);
+        let ready_check = self.ready_check.as_ref().filter(|rc| rc.active).map(|rc| {
+            let host_now = if self.is_host {
+                self.now_ms()
+            } else if self.clock_sync.is_synced {
+                self.clock_sync.local_to_host_ms(self.now_ms())
+            } else {
+                self.now_ms()
+            };
+            let rem_ms = (rc.deadline_host_ms - host_now).max(0);
+            JamReadyCheckView {
+                check_id: rc.check_id.clone(),
+                local_ready: rc.ready_peer_ids.contains(&self.local_uid),
+                ready_count: rc.ready_peer_ids.len(),
+                total_count: self.participants.len().max(rc.ready_peer_ids.len()),
+                ready_peer_ids: rc.ready_peer_ids.clone(),
+                remaining_wait_sec: ((rem_ms + 999) / 1000) as i32,
+                can_force_start: self.is_host && host_now >= rc.deadline_host_ms,
+            }
+        });
+        let countdown_sec = self.current_countdown_sec();
         let _ = tx.send(JamEvent::Snapshot(JamUiSnapshot {
             active: self.active,
             is_host: self.is_host,
@@ -1766,7 +1819,92 @@ impl WorkerState {
             clock_synced: self.is_host || self.clock_sync.is_synced,
             pause_on_buffer: self.pause_on_buffer,
             video_title: self.current_video_title(),
+            ready_check,
+            countdown_sec,
         }));
+    }
+
+    fn current_countdown_sec(&self) -> Option<i32> {
+        let sched = self.countdown_start_host_ms?;
+        let host_now = if self.is_host {
+            self.now_ms()
+        } else if self.clock_sync.is_synced {
+            self.clock_sync.local_to_host_ms(self.now_ms())
+        } else {
+            return None;
+        };
+        let rem_ms = sched - host_now;
+        if rem_ms <= 0 {
+            None
+        } else {
+            Some(((rem_ms + 999) / 1000).clamp(1, 3) as i32)
+        }
+    }
+
+    fn all_ready_for_check(&self, rc: &ReadyCheckPayload) -> bool {
+        self.participants
+            .iter()
+            .all(|p| rc.ready_peer_ids.contains(&p.id))
+    }
+
+    fn start_ready_check_host(&mut self, pos_ms: i64) {
+        if !self.is_host {
+            return;
+        }
+        let now_ms = self.now_ms();
+        let rc = ReadyCheckPayload {
+            check_id: format!("rc-{now_ms}-{}", self.state_seq + 1),
+            initiated_by: self.local_uid.clone(),
+            active: true,
+            deadline_host_ms: now_ms + READY_CHECK_TIMEOUT_MS,
+            ready_peer_ids: vec![self.local_uid.clone()],
+            countdown_start_host_ms: None,
+        };
+        self.scheduled_play_pos = pos_ms.max(0);
+        self.ready_check = Some(rc.clone());
+        self.countdown_start_host_ms = None;
+        self.last_countdown_sec = None;
+        self.last_ready_check_key = None;
+        if let Ok(payload) = encode_cbor(&rc) {
+            let f = self.make_frame(JamFrameType::READY_CHECK, payload);
+            self.broadcast_encrypted(&f);
+        }
+        if self.participants.len() <= 1 || self.all_ready_for_check(&rc) {
+            self.begin_ready_countdown_host();
+        }
+    }
+
+    fn begin_ready_countdown_host(&mut self) {
+        let prev = self.ready_check.take();
+        let now_ms = self.now_ms();
+        let sched_ms = now_ms + READY_CHECK_COUNTDOWN_MS;
+        let pos = self.scheduled_play_pos.max(self.host_pos_ms).max(0);
+        self.countdown_start_host_ms = Some(sched_ms);
+        self.scheduled_play_at =
+            Some(Instant::now() + Duration::from_millis(READY_CHECK_COUNTDOWN_MS as u64));
+        self.scheduled_play_pos = pos;
+        self.host_playing = true;
+        self.host_pos_ms = pos;
+        self.host_pos_updated_at = Some(Instant::now());
+        self.paused_by_buffering = false;
+        self.resume_after_buffer = false;
+        self.waiting_for = None;
+        self.host_override_until =
+            Some(Instant::now() + Duration::from_millis((READY_CHECK_COUNTDOWN_MS + 600) as u64));
+
+        let done_rc = ReadyCheckPayload {
+            check_id: prev.map_or_else(|| format!("rc-{now_ms}"), |p| p.check_id),
+            initiated_by: self.local_uid.clone(),
+            active: false,
+            deadline_host_ms: now_ms,
+            ready_peer_ids: self.participants.iter().map(|p| p.id.clone()).collect(),
+            countdown_start_host_ms: Some(sched_ms),
+        };
+        if let Ok(payload) = encode_cbor(&done_rc) {
+            let f = self.make_frame(JamFrameType::READY_CHECK, payload);
+            self.broadcast_encrypted(&f);
+        }
+        self.broadcast_host_state(Some(sched_ms), pos, true);
     }
 
     fn can_peer_control(&self, peer_id: &str) -> bool {
@@ -2169,6 +2307,10 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         scheduled_play_at: None,
         scheduled_play_pos: 0,
         follower_scheduled_play_at: None,
+        ready_check: None,
+        countdown_start_host_ms: None,
+        last_countdown_sec: None,
+        last_ready_check_key: None,
         follower_pos_ms: 0,
         follower_drift_ms: 0,
         last_applied_playing: None,
@@ -2834,9 +2976,73 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.emit_snapshot(tx);
             }
         }
+        JamCmd::StartReadyCheck => {
+            if st.is_host {
+                let p = st.live_host_pos_ms();
+                st.start_ready_check_host(p);
+                st.emit_snapshot(tx);
+            }
+        }
+        JamCmd::RespondReadyCheck(ready) => {
+            if let Some(mut rc) = st.ready_check.clone() {
+                if rc.active {
+                    let uid = st.local_uid.clone();
+                    if ready {
+                        if !rc.ready_peer_ids.contains(&uid) {
+                            rc.ready_peer_ids.push(uid.clone());
+                        }
+                    } else {
+                        rc.ready_peer_ids.retain(|id| id != &uid);
+                    }
+                    if st.is_host {
+                        st.ready_check = Some(rc.clone());
+                        if st.all_ready_for_check(&rc) {
+                            st.begin_ready_countdown_host();
+                        } else if let Ok(p) = encode_cbor(&rc) {
+                            let f = st.make_frame(JamFrameType::READY_CHECK, p);
+                            st.broadcast_encrypted(&f);
+                        }
+                    } else {
+                        st.ready_check = Some(rc.clone());
+                        if let Ok(p) = encode_cbor(&ReadyAckPayload {
+                            check_id: rc.check_id,
+                            participant_id: uid,
+                            ready,
+                        }) {
+                            let f = st.make_frame(JamFrameType::READY_ACK, p);
+                            let h = st.host_uid.clone();
+                            st.send_encrypted_to(&h, &f);
+                        }
+                    }
+                    st.emit_snapshot(tx);
+                }
+            }
+        }
+        JamCmd::ForceReadyCheckStart => {
+            if st.is_host {
+                let can_force = st
+                    .ready_check
+                    .as_ref()
+                    .is_some_and(|rc| rc.active && st.now_ms() >= rc.deadline_host_ms);
+                if can_force {
+                    st.begin_ready_countdown_host();
+                    st.emit_snapshot(tx);
+                }
+            }
+        }
         JamCmd::ReqPlay(pos_ms) => {
             let p = pos_ms.max(0);
             if st.is_host {
+                if !st.host_playing
+                    && !st.paused_by_buffering
+                    && st.scheduled_play_at.is_none()
+                    && st.participants.len() > 1
+                    && st.ready_check.is_none()
+                {
+                    st.start_ready_check_host(p);
+                    st.emit_snapshot(tx);
+                    return;
+                }
                 let sched_ms = st.now_ms() + 180;
                 st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(180));
                 st.scheduled_play_pos = p;
@@ -2858,6 +3064,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         JamCmd::ReqPause(pos_ms) => {
             let p = pos_ms.max(0);
             if st.is_host {
+                st.ready_check = None;
+                st.countdown_start_host_ms = None;
                 st.scheduled_play_at = None;
                 st.host_playing = false;
                 st.host_pos_ms = p;
@@ -3936,7 +4144,7 @@ fn handle_decrypted_frame_with_origin(
                         let delta = if st.clock_sync.is_synced {
                             st.clock_sync.host_to_local_ms(sched) - st.now_ms()
                         } else {
-                            (sched - state.host_time_ms).clamp(0, 350)
+                            (sched - state.host_time_ms).clamp(0, READY_CHECK_COUNTDOWN_MS + 500)
                         };
                         if delta > 20 {
                             st.follower_scheduled_play_at =
@@ -4420,6 +4628,57 @@ fn handle_decrypted_frame_with_origin(
                 }
             }
         }
+        JamFrameType::READY_CHECK if !st.is_host => {
+            if let Ok(rc) = decode_cbor::<ReadyCheckPayload>(&frame.payload) {
+                if rc.active {
+                    st.ready_check = Some(rc);
+                    st.countdown_start_host_ms = None;
+                } else {
+                    st.ready_check = None;
+                    if let Some(sched) = rc.countdown_start_host_ms {
+                        st.countdown_start_host_ms = Some(sched);
+                        let delta = if st.clock_sync.is_synced {
+                            st.clock_sync.host_to_local_ms(sched) - st.now_ms()
+                        } else {
+                            (sched - frame.sent_at).clamp(0, READY_CHECK_COUNTDOWN_MS + 500)
+                        };
+                        if delta > 20 {
+                            st.follower_scheduled_play_at =
+                                Some(Instant::now() + Duration::from_millis(delta as u64));
+                        }
+                    }
+                }
+                st.emit_snapshot(tx);
+            }
+        }
+        JamFrameType::READY_ACK if st.is_host => {
+            if let Ok(ack) = decode_cbor::<ReadyAckPayload>(&frame.payload) {
+                if let Some(mut rc) = st.ready_check.clone() {
+                    if rc.active && rc.check_id == ack.check_id {
+                        let pid = if ack.participant_id.is_empty() {
+                            peer_id.to_string()
+                        } else {
+                            ack.participant_id
+                        };
+                        if ack.ready {
+                            if !rc.ready_peer_ids.contains(&pid) {
+                                rc.ready_peer_ids.push(pid);
+                            }
+                        } else {
+                            rc.ready_peer_ids.retain(|id| id != &pid);
+                        }
+                        st.ready_check = Some(rc.clone());
+                        if st.all_ready_for_check(&rc) {
+                            st.begin_ready_countdown_host();
+                        } else if let Ok(p) = encode_cbor(&rc) {
+                            let f = st.make_frame(JamFrameType::READY_CHECK, p);
+                            st.broadcast_encrypted(&f);
+                        }
+                        st.emit_snapshot(tx);
+                    }
+                }
+            }
+        }
         JamFrameType::BYE => {
             if !st.is_host {
                 st.handle_host_handoff(peer_id, tx);
@@ -4640,6 +4899,41 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     if st.last_snapshot_at.elapsed() >= Duration::from_millis(250) {
         st.last_snapshot_at = Instant::now();
         st.emit_snapshot(tx);
+    } else {
+        let mut emit_rc_tick = false;
+        if let Some(ref rc) = st.ready_check {
+            if rc.active {
+                let host_now = if st.is_host || !st.clock_sync.is_synced {
+                    st.now_ms()
+                } else {
+                    st.clock_sync.local_to_host_ms(st.now_ms())
+                };
+                let rem_s = (((rc.deadline_host_ms - host_now).max(0) + 999) / 1000) as i32;
+                let key = if st.is_host && host_now >= rc.deadline_host_ms {
+                    -1
+                } else {
+                    rem_s
+                };
+                if st.last_ready_check_key != Some(key) {
+                    st.last_ready_check_key = Some(key);
+                    emit_rc_tick = true;
+                }
+            }
+        } else if st.last_ready_check_key.is_some() {
+            st.last_ready_check_key = None;
+            emit_rc_tick = true;
+        }
+        let cur_cd = st.current_countdown_sec();
+        if cur_cd.is_none() {
+            st.countdown_start_host_ms = None;
+        }
+        if st.last_countdown_sec != cur_cd {
+            st.last_countdown_sec = cur_cd;
+            emit_rc_tick = true;
+        }
+        if emit_rc_tick {
+            st.emit_snapshot(tx);
+        }
     }
 }
 
@@ -4854,6 +5148,10 @@ mod tests {
             scheduled_play_at: None,
             scheduled_play_pos: 0,
             follower_scheduled_play_at: None,
+            ready_check: None,
+            countdown_start_host_ms: None,
+            last_countdown_sec: None,
+            last_ready_check_key: None,
             follower_pos_ms: 0,
             follower_drift_ms: 0,
             last_applied_playing: None,
@@ -6073,5 +6371,77 @@ mod tests {
         let (rtx, _rrx) = mpsc::channel();
         tick_engine(&mut resumer, &rtx);
         assert!(matches!(resumer.phase, JamPhaseView::Error(_)));
+    }
+
+    #[test]
+    fn desktop_ready_check_starts_synced_countdown_when_peers_ready() {
+        let mut host = make_test_worker(true);
+        let mut guest = make_test_worker(false);
+        let (tx, _rx) = mpsc::channel();
+        let (gtx, _grx) = mpsc::channel();
+        host.participants = vec![
+            JamParticipantView {
+                id: "host-1".into(),
+                display_name: "Host".into(),
+                is_host: true,
+                file_matched: true,
+                is_buffering: false,
+                ed_pub_hex: String::new(),
+                x_pub_hex: String::new(),
+                friend_save: FriendSaveStatus::None,
+                can_control: true,
+                catching_up: false,
+            },
+            JamParticipantView {
+                id: "guest-1".into(),
+                display_name: "Guest".into(),
+                is_host: false,
+                file_matched: true,
+                is_buffering: false,
+                ed_pub_hex: String::new(),
+                x_pub_hex: String::new(),
+                friend_save: FriendSaveStatus::None,
+                can_control: true,
+                catching_up: false,
+            },
+        ];
+
+        handle_cmd(&mut host, JamCmd::ReqPlay(0), &tx);
+        let rc = host
+            .ready_check
+            .clone()
+            .expect("ready check should be active");
+        assert!(rc.active);
+        assert_eq!(rc.ready_peer_ids, vec!["host-1".to_string()]);
+        assert!(host.scheduled_play_at.is_none());
+
+        let rc_frame = encode_cbor(&JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::READY_CHECK,
+            sent_at: 100,
+            payload: encode_cbor(&rc).unwrap(),
+        })
+        .unwrap();
+        handle_decrypted_frame(&mut guest, "host-1", &rc_frame, &gtx);
+        assert!(guest.ready_check.is_some());
+
+        let ack_frame = encode_cbor(&JamFrame {
+            v: 1,
+            seq: 2,
+            frame_type: JamFrameType::READY_ACK,
+            sent_at: 110,
+            payload: encode_cbor(&ReadyAckPayload {
+                check_id: rc.check_id,
+                participant_id: "guest-1".into(),
+                ready: true,
+            })
+            .unwrap(),
+        })
+        .unwrap();
+        handle_decrypted_frame(&mut host, "guest-1", &ack_frame, &tx);
+        assert!(host.ready_check.is_none());
+        assert!(host.countdown_start_host_ms.is_some());
+        assert!(host.scheduled_play_at.is_some());
     }
 }

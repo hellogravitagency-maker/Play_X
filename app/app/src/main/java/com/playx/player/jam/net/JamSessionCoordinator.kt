@@ -987,6 +987,14 @@ class JamSessionCoordinator(
         sessionEngine?.forceResync()
     }
 
+    fun respondReadyCheck(ready: Boolean) {
+        sessionEngine?.respondReadyCheck(ready)
+    }
+
+    fun forceReadyCheckStart() {
+        sessionEngine?.forceReadyCheckStart()
+    }
+
     fun syncHostFromPlayer(positionMs: Long, playing: Boolean, rate: Float) {
         sessionEngine?.initializeHostFromCurrentPlayback(positionMs, playing, rate)
     }
@@ -1577,6 +1585,7 @@ class JamSessionCoordinator(
             localAvatarColor = localAvatarColor,
             hostUid = if (isHost) localUid else hostUid,
             relayOnly = activeRelayOnly,
+            readyCheckOnPlay = true,
             clock = elapsedClock,
             playback = port,
             transport = transport,
@@ -1649,7 +1658,9 @@ class JamSessionCoordinator(
                 allowViewerVideoChange = snap.allowViewerVideoChange,
                 activeSourcePeerId = snap.activeSourcePeerId,
                 statusBanner = snap.statusBanner,
-                diagnostics = snap.diagnostics
+                diagnostics = snap.diagnostics,
+                readyCheck = snap.readyCheck,
+                countdownSec = snap.countdownSec
             )
             onNotificationUpdate?.invoke(snap.participants.size.coerceAtLeast(1))
         }

@@ -13,6 +13,8 @@ import com.playx.player.jam.domain.JamControlMode
 import com.playx.player.jam.domain.JamFrame
 import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.ReactPayload
+import com.playx.player.jam.domain.ReadyAckPayload
+import com.playx.player.jam.domain.ReadyCheckPayload
 import com.playx.player.jam.domain.ReqRatePayload
 import com.playx.player.jam.domain.ReqSeekPayload
 import com.playx.player.jam.domain.RoomStatePayload
@@ -80,7 +82,9 @@ class JamWireVectorsTest {
             "22_req_change_video.cbor",
             "23_bye.cbor",
             "24_sealed_friend_invite.cbor",
-            "25_udp_chunk_fragment.cbor"
+            "25_udp_chunk_fragment.cbor",
+            "26_ready_check.cbor",
+            "27_ready_ack.cbor"
         )
 
         val mismatches = mutableListOf<String>()
@@ -277,6 +281,22 @@ class JamWireVectorsTest {
                 assertEquals(listOf("192.168.1.10:42001"), p.endpoints)
                 val re = JamCborCodec.encodePayload(p)
                 assertEquals(p, JamCborCodec.decodePayload<UdpOfferPayload>(re))
+                re
+            }
+            JamFrameType.READY_CHECK -> {
+                val p = JamCborCodec.decodePayload<ReadyCheckPayload>(frame.payload)
+                assertEquals("rc-1", p.checkId)
+                assertTrue(p.active)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<ReadyCheckPayload>(re))
+                re
+            }
+            JamFrameType.READY_ACK -> {
+                val p = JamCborCodec.decodePayload<ReadyAckPayload>(frame.payload)
+                assertEquals("rc-1", p.checkId)
+                assertTrue(p.ready)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<ReadyAckPayload>(re))
                 re
             }
         }

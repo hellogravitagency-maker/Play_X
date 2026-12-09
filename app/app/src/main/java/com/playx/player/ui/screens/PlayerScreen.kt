@@ -142,6 +142,7 @@ import com.playx.player.jam.ui.JamFloatingReactionsOverlay
 import com.playx.player.jam.ui.JamLandscapeChatDrawer
 import com.playx.player.jam.ui.JamModalSheet
 import com.playx.player.jam.ui.JamPlayerOverlayHud
+import com.playx.player.jam.ui.JamReadyCountdownOverlay
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AspectMode
 import com.playx.player.model.DecoderMode
@@ -287,7 +288,9 @@ fun PlayerScreen(
     onSendJamReaction: (String) -> Unit = {},
     onSaveJamFriend: (String) -> Unit = {},
     onIgnoreJamFriend: (String) -> Unit = {},
-    onForceJamResync: () -> Unit = {}
+    onForceJamResync: () -> Unit = {},
+    onRespondJamReadyCheck: (Boolean) -> Unit = {},
+    onForceJamReadyCheckStart: () -> Unit = {}
 ) {
     val recompositionProbe = LocalPlayerRecompositionProbe.current
     if (recompositionProbe != null) {
@@ -1401,6 +1404,8 @@ fun PlayerScreen(
                 onSaveFriend = onSaveJamFriend,
                 onIgnoreFriend = onIgnoreJamFriend,
                 onForceResync = onForceJamResync,
+                onRespondReadyCheck = onRespondJamReadyCheck,
+                onForceReadyCheckStart = onForceJamReadyCheckStart,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
@@ -1430,6 +1435,10 @@ fun PlayerScreen(
                         .padding(end = GxTokens.Spacing.s20, bottom = floatingBottomOffset)
                 )
             }
+            JamReadyCountdownOverlay(
+                countdownSec = jamSessionState.countdownSec,
+                modifier = Modifier.align(Alignment.Center)
+            )
 
             if (!showJamChat) {
                 JamFloatingChatOverlay(

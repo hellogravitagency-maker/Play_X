@@ -30,6 +30,8 @@ Each `.cbor` fixture in this directory contains a canonical definite-length CBOR
 | `23_bye.cbor` | `JamFrameType::BYE` | *(empty)* | Clean session leave / host shutdown notification |
 | `24_sealed_friend_invite.cbor` | *(standalone)* | `SealedFriendInvitePayload` | Direct friend room invite sealed in Ed25519+X25519 envelope |
 | `25_udp_chunk_fragment.cbor` | *(standalone)* | `UdpChunkFragmentPayload` | UDP chunk fragment envelope reassembled into `STREAM_DATA` |
+| `26_ready_check.cbor` | `JamFrameType::READY_CHECK` | `ReadyCheckPayload` | Host-initiated `"Ready?"` check, participant readiness list, and synced 3-2-1 countdown start timestamp |
+| `27_ready_ack.cbor` | `JamFrameType::READY_ACK` | `ReadyAckPayload` | Peer response marking readiness for the active `checkId` |
 
 ## Cross-Platform Protocol Divergences Found (`JamProtocol.kt` vs `app/src/jam.rs`)
 

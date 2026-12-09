@@ -10,13 +10,16 @@ use crate::protocol::{
     compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
     BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload, FileFingerprintPayload,
     FileMatchResult, HelloPayload, JamControlMode, JamFrame, JamFrameType, ParticipantSummary,
-    ReactPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, SubtitleSharePayload,
-    HOST_LEFT_WAITING_MSG, MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR,
-    PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
+    ReactPayload, ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload,
+    RoomStatePayload, SubtitleSharePayload, HOST_LEFT_WAITING_MSG, MAX_PARTICIPANTS,
+    MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
 };
 use crate::transport::JamConnectionKind;
 
 pub const PLAY_SCHEDULE_DELAY_MS: i64 = 180;
+pub const READY_CHECK_TIMEOUT_MS: i64 = 15_000;
+pub const READY_CHECK_COUNTDOWN_MS: i64 = 3_000;
 pub const HEARTBEAT_INTERVAL_MS: i64 = 500;
 pub const BUFFER_PAUSE_THRESHOLD_MS: i64 = 500;
 pub const BUFFER_TOGGLE_WINDOW_MS: i64 = 10_000;
@@ -76,6 +79,18 @@ pub struct ParticipantState {
     pub resume_token_hex: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReadyCheckStatus {
+    pub check_id: String,
+    pub active: bool,
+    pub local_ready: bool,
+    pub ready_count: u32,
+    pub total_count: u32,
+    pub ready_peer_ids: Vec<String>,
+    pub remaining_wait_sec: i32,
+    pub can_force_start: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionConfig {
     pub is_host: bool,
@@ -89,6 +104,7 @@ pub struct SessionConfig {
     pub initial_control_mode: JamControlMode,
     pub manual_control_mode: bool,
     pub allow_viewer_video_change: bool,
+    pub ready_check_on_play: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -114,9 +130,12 @@ pub struct SessionSnapshot {
     pub local_can_control: bool,
     pub participants: Vec<ParticipantState>,
     pub diagnostics: JamDiagnostics,
+    pub ready_check: Option<ReadyCheckStatus>,
+    pub countdown_sec: Option<i32>,
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum JamOutput {
     SendFrameToPeer {
         peer_id: String,
@@ -196,6 +215,12 @@ pub struct SansIoJamSession {
     last_heartbeat_at_ms: i64,
     host_scheduled_play_at_ms: Option<i64>,
     host_scheduled_play_pos_ms: i64,
+
+    // Ready check & synced countdown
+    ready_check_state: Option<ReadyCheckPayload>,
+    countdown_start_host_ms: Option<i64>,
+    last_emitted_countdown_sec: Option<i32>,
+    last_emitted_ready_wait_sec: Option<i32>,
 
     // Buffering gate & slow guest isolation
     buffering_started_at: HashMap<String, i64>,
@@ -309,6 +334,10 @@ impl SansIoJamSession {
             last_heartbeat_at_ms: i64::MIN,
             host_scheduled_play_at_ms: None,
             host_scheduled_play_pos_ms: 0,
+            ready_check_state: None,
+            countdown_start_host_ms: None,
+            last_emitted_countdown_sec: None,
+            last_emitted_ready_wait_sec: None,
             buffering_started_at: HashMap::new(),
             stall_history: HashMap::new(),
             buffer_toggle_times: VecDeque::new(),
@@ -367,6 +396,103 @@ impl SansIoJamSession {
     pub fn set_tight_sync(&mut self, tight: bool) {
         self.cfg.tight_sync = tight;
         self.drift_controller.tight_sync = tight;
+    }
+
+    pub fn set_ready_check_on_play(&mut self, enabled: bool) {
+        self.cfg.ready_check_on_play = enabled;
+    }
+
+    pub fn start_ready_check(&mut self, now_ms: i64) -> Vec<JamOutput> {
+        let mut out = Vec::new();
+        if !self.cfg.is_host {
+            return out;
+        }
+        let check_id = format!("rc-{now_ms}-{}", self.room_state_seq + 1);
+        let rc = ReadyCheckPayload {
+            check_id,
+            initiated_by: self.cfg.local_uid.clone(),
+            active: true,
+            deadline_host_ms: now_ms + READY_CHECK_TIMEOUT_MS,
+            ready_peer_ids: vec![self.cfg.local_uid.clone()],
+            countdown_start_host_ms: None,
+        };
+        self.ready_check_state = Some(rc.clone());
+        self.countdown_start_host_ms = None;
+        self.last_emitted_ready_wait_sec = None;
+        self.last_emitted_countdown_sec = None;
+        if let Ok(payload) = encode_cbor(&rc) {
+            let frame = self.next_frame(JamFrameType::READY_CHECK, payload, now_ms);
+            out.push(JamOutput::BroadcastFrame { frame });
+        }
+        if self.all_participants_ready(&rc) && self.participants.len() <= 1 {
+            self.begin_ready_check_countdown(now_ms, &mut out);
+        }
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    pub fn respond_ready_check(&mut self, ready: bool, now_ms: i64) -> Vec<JamOutput> {
+        let mut out = Vec::new();
+        let Some(ref mut rc) = self.ready_check_state else {
+            return out;
+        };
+        if !rc.active {
+            return out;
+        }
+        let local_uid = self.cfg.local_uid.clone();
+        if ready {
+            if !rc.ready_peer_ids.contains(&local_uid) {
+                rc.ready_peer_ids.push(local_uid.clone());
+            }
+        } else {
+            rc.ready_peer_ids.retain(|id| id != &local_uid);
+        }
+        let check_id = rc.check_id.clone();
+
+        if self.cfg.is_host {
+            let snapshot_rc = rc.clone();
+            if self.all_participants_ready(&snapshot_rc) {
+                self.begin_ready_check_countdown(now_ms, &mut out);
+            } else {
+                if let Ok(payload) = encode_cbor(&snapshot_rc) {
+                    let frame = self.next_frame(JamFrameType::READY_CHECK, payload, now_ms);
+                    out.push(JamOutput::BroadcastFrame { frame });
+                }
+                out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+            }
+        } else {
+            let ack = ReadyAckPayload {
+                check_id,
+                participant_id: local_uid,
+                ready,
+            };
+            if let Ok(payload) = encode_cbor(&ack) {
+                let frame = self.next_frame(JamFrameType::READY_ACK, payload, now_ms);
+                let host = self.cfg.host_uid.clone();
+                out.push(JamOutput::SendFrameToPeer {
+                    peer_id: host,
+                    frame,
+                });
+            }
+            out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        }
+        out
+    }
+
+    pub fn force_ready_check_start(&mut self, now_ms: i64) -> Vec<JamOutput> {
+        let mut out = Vec::new();
+        if !self.cfg.is_host {
+            return out;
+        }
+        let Some(ref rc) = self.ready_check_state else {
+            return out;
+        };
+        if !rc.active || now_ms < rc.deadline_host_ms {
+            return out;
+        }
+        self.begin_ready_check_countdown(now_ms, &mut out);
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
     }
 
     pub fn set_control_mode(&mut self, mode: JamControlMode, now_ms: i64) -> Vec<JamOutput> {
@@ -660,6 +786,15 @@ impl SansIoJamSession {
     pub fn on_local_play_request(&mut self, now_ms: i64) -> Vec<JamOutput> {
         let mut out = Vec::new();
         if self.cfg.is_host {
+            if self.cfg.ready_check_on_play
+                && !self.host_state.playing
+                && !self.paused_by_buffering
+                && self.host_scheduled_play_at_ms.is_none()
+                && self.participants.len() > 1
+                && self.ready_check_state.is_none()
+            {
+                return self.start_ready_check(now_ms);
+            }
             self.schedule_host_play(self.local_player_pos_ms.max(0), now_ms, &mut out);
         } else if self.can_local_control() {
             let frame = self.next_frame(JamFrameType::REQ_PLAY, Vec::new(), now_ms);
@@ -994,7 +1129,33 @@ impl SansIoJamSession {
             }
         }
 
-        if self.last_snapshot_at_ms == i64::MIN
+        let mut force_snapshot = false;
+        if let Some(rc_snap) = self.ready_check_status(now_ms) {
+            let key = if rc_snap.can_force_start {
+                -1
+            } else {
+                rc_snap.remaining_wait_sec
+            };
+            if self.last_emitted_ready_wait_sec != Some(key) {
+                self.last_emitted_ready_wait_sec = Some(key);
+                force_snapshot = true;
+            }
+        } else if self.last_emitted_ready_wait_sec.is_some() {
+            self.last_emitted_ready_wait_sec = None;
+            force_snapshot = true;
+        }
+
+        let cur_countdown = self.current_countdown_sec(now_ms);
+        if cur_countdown.is_none() {
+            self.countdown_start_host_ms = None;
+        }
+        if self.last_emitted_countdown_sec != cur_countdown {
+            self.last_emitted_countdown_sec = cur_countdown;
+            force_snapshot = true;
+        }
+
+        if force_snapshot
+            || self.last_snapshot_at_ms == i64::MIN
             || now_ms.saturating_sub(self.last_snapshot_at_ms) >= SNAPSHOT_TICK_MS
         {
             self.last_snapshot_at_ms = now_ms;
@@ -1161,7 +1322,7 @@ impl SansIoJamSession {
                         let local_start = if self.clock_sync.is_synced {
                             self.clock_sync.host_to_local_ms(sched_host)
                         } else {
-                            now_ms + (sched_host - state.host_time_ms).clamp(0, 350)
+                            now_ms + (sched_host - state.host_time_ms).clamp(0, 3_500)
                         };
                         if (self.local_player_pos_ms - state.position_ms).abs() > 250 {
                             self.emit_follower_seek(now_ms, state.position_ms, true, 0, &mut out);
@@ -1370,12 +1531,71 @@ impl SansIoJamSession {
                     }
                 }
             }
+            JamFrameType::READY_CHECK if !self.cfg.is_host => {
+                let rc = decode_cbor::<ReadyCheckPayload>(&frame.payload)?;
+                if rc.active {
+                    self.ready_check_state = Some(rc);
+                    self.countdown_start_host_ms = None;
+                } else {
+                    self.ready_check_state = None;
+                    if let Some(sched) = rc.countdown_start_host_ms {
+                        self.countdown_start_host_ms = Some(sched);
+                        let local_start = if self.clock_sync.is_synced {
+                            self.clock_sync.host_to_local_ms(sched)
+                        } else {
+                            now_ms
+                                + (sched - frame.sent_at).clamp(0, READY_CHECK_COUNTDOWN_MS + 500)
+                        };
+                        if local_start > now_ms {
+                            self.follower_scheduled_play_at_ms = Some(local_start);
+                        }
+                    }
+                }
+            }
+            JamFrameType::READY_ACK if self.cfg.is_host => {
+                let ack = decode_cbor::<ReadyAckPayload>(&frame.payload)?;
+                let mut should_start_countdown = false;
+                let mut updated_rc: Option<ReadyCheckPayload> = None;
+                if let Some(ref mut rc) = self.ready_check_state {
+                    if rc.active && rc.check_id == ack.check_id {
+                        let pid = if ack.participant_id.is_empty() {
+                            peer_id.to_string()
+                        } else {
+                            ack.participant_id
+                        };
+                        if ack.ready {
+                            if !rc.ready_peer_ids.contains(&pid) {
+                                rc.ready_peer_ids.push(pid);
+                            }
+                        } else {
+                            rc.ready_peer_ids.retain(|id| id != &pid);
+                        }
+                        updated_rc = Some(rc.clone());
+                    }
+                }
+                if let Some(rc_val) = updated_rc {
+                    if self.all_participants_ready(&rc_val) {
+                        should_start_countdown = true;
+                    } else if let Ok(payload) = encode_cbor(&rc_val) {
+                        let bcast = self.next_frame(JamFrameType::READY_CHECK, payload, now_ms);
+                        out.push(JamOutput::BroadcastFrame { frame: bcast });
+                    }
+                }
+                if should_start_countdown {
+                    self.begin_ready_check_countdown(now_ms, &mut out);
+                }
+            }
             JamFrameType::BYE => {
                 if !self.cfg.is_host && peer_id == self.cfg.host_uid {
                     return Ok(self.on_host_left(now_ms));
                 } else if self.cfg.is_host {
                     self.participants.retain(|p| p.id != peer_id);
                     self.buffering_started_at.remove(peer_id);
+                    if let Some(rc_val) = self.ready_check_state.clone() {
+                        if rc_val.active && self.all_participants_ready(&rc_val) {
+                            self.begin_ready_check_countdown(now_ms, &mut out);
+                        }
+                    }
                     self.evaluate_buffering_gate(now_ms, &mut out);
                     self.broadcast_current_host_state(true, now_ms, &mut out);
                 }
@@ -1617,6 +1837,8 @@ impl SansIoJamSession {
             active_source_peer_id: self.active_source_peer_id.clone(),
             local_can_control: self.can_local_control(),
             participants: self.participants.clone(),
+            ready_check: self.ready_check_status(now_ms),
+            countdown_sec: self.current_countdown_sec(now_ms),
             diagnostics: JamDiagnostics {
                 path_type: self.path_type,
                 rtt_ms: if self.cfg.is_host {
@@ -1818,7 +2040,102 @@ impl SansIoJamSession {
         out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
     }
 
+    fn all_participants_ready(&self, rc: &ReadyCheckPayload) -> bool {
+        self.participants
+            .iter()
+            .filter(|p| p.connected)
+            .all(|p| rc.ready_peer_ids.contains(&p.id))
+    }
+
+    fn ready_check_status(&self, now_ms: i64) -> Option<ReadyCheckStatus> {
+        let rc = self.ready_check_state.as_ref()?;
+        if !rc.active {
+            return None;
+        }
+        let host_now = if self.cfg.is_host {
+            now_ms
+        } else if self.clock_sync.is_synced {
+            self.clock_sync.local_to_host_ms(now_ms)
+        } else {
+            now_ms
+        };
+        let remaining_ms = (rc.deadline_host_ms - host_now).max(0);
+        let remaining_wait_sec = ((remaining_ms + 999) / 1000) as i32;
+        let can_force_start = self.cfg.is_host && host_now >= rc.deadline_host_ms;
+        let total_count = self.participants.len().max(rc.ready_peer_ids.len()) as u32;
+        Some(ReadyCheckStatus {
+            check_id: rc.check_id.clone(),
+            active: true,
+            local_ready: rc.ready_peer_ids.contains(&self.cfg.local_uid),
+            ready_count: rc.ready_peer_ids.len() as u32,
+            total_count,
+            ready_peer_ids: rc.ready_peer_ids.clone(),
+            remaining_wait_sec,
+            can_force_start,
+        })
+    }
+
+    fn current_countdown_sec(&self, now_ms: i64) -> Option<i32> {
+        let target_host_ms = self.countdown_start_host_ms?;
+        let host_now = if self.cfg.is_host {
+            now_ms
+        } else if self.clock_sync.is_synced {
+            self.clock_sync.local_to_host_ms(now_ms)
+        } else {
+            return None;
+        };
+        let rem_ms = target_host_ms - host_now;
+        if rem_ms <= 0 {
+            None
+        } else {
+            Some(((rem_ms + 999) / 1000).clamp(1, 3) as i32)
+        }
+    }
+
+    fn begin_ready_check_countdown(&mut self, now_ms: i64, out: &mut Vec<JamOutput>) {
+        let prev = self.ready_check_state.take();
+        let sched = now_ms + READY_CHECK_COUNTDOWN_MS;
+        let pos = self.local_player_pos_ms.max(0);
+        self.countdown_start_host_ms = Some(sched);
+        self.host_scheduled_play_at_ms = Some(sched);
+        self.host_scheduled_play_pos_ms = pos;
+        if (self.local_player_pos_ms - pos).abs() > 250 {
+            out.push(JamOutput::PlayerSeek { position_ms: pos });
+        }
+        if self.local_player_playing {
+            out.push(JamOutput::PlayerPause);
+            self.local_player_playing = false;
+        }
+        self.paused_by_buffering = false;
+        self.resume_after_buffer = false;
+        self.waiting_for_peer_id = None;
+        self.waiting_for_name = None;
+        self.room_state_seq += 1;
+        self.host_state.playing = true;
+        self.host_state.position_ms = pos;
+        self.host_state.host_time_ms = now_ms;
+        self.host_state.scheduled_start_host_ms = Some(sched);
+        self.host_state.waiting_for_name = None;
+        self.host_state.state_seq = self.room_state_seq;
+
+        let finished_rc = ReadyCheckPayload {
+            check_id: prev.map_or_else(|| format!("rc-{now_ms}"), |p| p.check_id),
+            initiated_by: self.cfg.local_uid.clone(),
+            active: false,
+            deadline_host_ms: now_ms,
+            ready_peer_ids: self.participants.iter().map(|p| p.id.clone()).collect(),
+            countdown_start_host_ms: Some(sched),
+        };
+        if let Ok(payload) = encode_cbor(&finished_rc) {
+            let frame = self.next_frame(JamFrameType::READY_CHECK, payload, now_ms);
+            out.push(JamOutput::BroadcastFrame { frame });
+        }
+        self.broadcast_state_frame(now_ms, out);
+    }
+
     fn apply_host_pause(&mut self, position_ms: i64, now_ms: i64, out: &mut Vec<JamOutput>) {
+        self.ready_check_state = None;
+        self.countdown_start_host_ms = None;
         self.host_scheduled_play_at_ms = None;
         self.paused_by_buffering = false;
         self.resume_after_buffer = false;

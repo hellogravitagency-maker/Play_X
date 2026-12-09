@@ -19,6 +19,7 @@ import com.playx.player.jam.domain.JamFrame
 import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamPlaybackPort
+import com.playx.player.jam.domain.JamReadyCheckUi
 import com.playx.player.jam.domain.JamTransportPort
 import com.playx.player.jam.domain.SubtitleSharePayload
 import java.util.concurrent.ConcurrentHashMap
@@ -40,6 +41,7 @@ class SessionEngine(
     initialTightSync: Boolean = false,
     hostUid: String = if (isHost) localParticipantId else "host",
     relayOnly: Boolean = false,
+    readyCheckOnPlay: Boolean = false,
     private val onChatMessage: (JamChatMessage) -> Unit = {},
     private val onFloatingReaction: (JamFloatingReaction) -> Unit = {},
     private val onSubtitleReceived: (SubtitleSharePayload) -> Unit = {},
@@ -73,7 +75,9 @@ class SessionEngine(
         val clockSynced: Boolean = true,
         val pauseOnBuffer: Boolean = true,
         val statusBanner: String? = null,
-        val diagnostics: JamDiagnosticsUi? = null
+        val diagnostics: JamDiagnosticsUi? = null,
+        val readyCheck: JamReadyCheckUi? = null,
+        val countdownSec: Int? = null
     )
 
     private data class ParticipantExtra(
@@ -98,7 +102,9 @@ class SessionEngine(
         },
         manualControlMode = initialManualControlMode,
         nowMs = clock.elapsedRealtimeMs()
-    )
+    ).apply {
+        if (readyCheckOnPlay) setReadyCheckOnPlay(true)
+    }
 
     private val participantExtras = ConcurrentHashMap<String, ParticipantExtra>()
     private var currentHostUid: String = hostUid
@@ -176,6 +182,17 @@ class SessionEngine(
             bytesIn = s.diagnostics.bytesIn.toLong(),
             bytesOut = s.diagnostics.bytesOut.toLong()
         )
+        val rcUi = s.readyCheck?.let { rc ->
+            JamReadyCheckUi(
+                checkId = rc.checkId,
+                localReady = rc.localReady,
+                readyCount = rc.readyCount.toInt(),
+                totalCount = rc.totalCount.toInt(),
+                readyPeerIds = rc.readyPeerIds,
+                remainingWaitSec = rc.remainingWaitSec,
+                canForceStart = rc.canForceStart
+            )
+        }
         return Snapshot(
             roomPlaying = s.roomPlaying,
             roomRate = s.roomRate,
@@ -195,7 +212,9 @@ class SessionEngine(
             clockSynced = s.clockSynced,
             pauseOnBuffer = s.pauseOnBuffer,
             statusBanner = s.statusBanner,
-            diagnostics = diag
+            diagnostics = diag,
+            readyCheck = rcUi,
+            countdownSec = s.countdownSec
         )
     }
 
@@ -324,6 +343,21 @@ class SessionEngine(
     fun setTightSync(enabled: Boolean) {
         driftController.tightSync = enabled
         rust.setTightSync(enabled)
+    }
+
+    fun startReadyCheck() {
+        pushPlayerState()
+        dispatchActions(rust.startReadyCheck(clock.elapsedRealtimeMs()))
+    }
+
+    fun respondReadyCheck(ready: Boolean) {
+        pushPlayerState()
+        dispatchActions(rust.respondReadyCheck(ready, clock.elapsedRealtimeMs()))
+    }
+
+    fun forceReadyCheckStart() {
+        pushPlayerState()
+        dispatchActions(rust.forceReadyCheckStart(clock.elapsedRealtimeMs()))
     }
 
     fun forceResync() {

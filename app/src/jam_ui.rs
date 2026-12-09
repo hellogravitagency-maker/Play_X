@@ -1203,6 +1203,47 @@ impl PlayerApp {
                 });
 
                 ui.add_space(8.0);
+                if let Some(rc) = &snap.ready_check {
+                    flat_section_frame().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Ready? ({}/{})",
+                                        rc.ready_count, rc.total_count
+                                    ))
+                                    .size(14.0)
+                                    .strong()
+                                    .color(k::text()),
+                                );
+                                let hint = if rc.can_force_start {
+                                    "You can start playback now.".to_string()
+                                } else {
+                                    format!("Start available in {} s", rc.remaining_wait_sec)
+                                };
+                                ui.label(RichText::new(hint).size(11.5).color(k::text2()));
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if snap.is_host {
+                                    ui.add_enabled_ui(rc.can_force_start, |ui| {
+                                        if k::pill_button(ui, None, "Start", true).clicked() {
+                                            self.jam.send(JamCmd::ForceReadyCheckStart);
+                                        }
+                                    });
+                                } else {
+                                    let btn_lbl =
+                                        if rc.local_ready { "Ready ✓" } else { "Ready" };
+                                    if k::pill_button(ui, None, btn_lbl, !rc.local_ready).clicked()
+                                    {
+                                        self.jam.send(JamCmd::RespondReadyCheck(!rc.local_ready));
+                                    }
+                                }
+                            });
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
+
                 // Compact Invite Code & Toggleable QR Card
                 let qr_open_id = egui::Id::new("jam-qr-expanded");
                 let mut show_qr = ui.ctx().data(|d| {
@@ -2037,6 +2078,92 @@ impl PlayerApp {
                     self.jam.send(JamCmd::ForceResync);
                 }
             }
+        }
+
+        let p = ui.painter();
+        if let Some(rc) = self.jam.snap.ready_check.clone() {
+            let prompt_txt = if let Some(sec) = self.jam.snap.countdown_sec {
+                format!("Starting in {sec}")
+            } else {
+                format!("Ready? ({}/{})", rc.ready_count, rc.total_count)
+            };
+            let btn_lbl = if self.jam.snap.is_host {
+                if rc.can_force_start {
+                    "Start"
+                } else {
+                    "Ready"
+                }
+            } else if rc.local_ready {
+                "Ready ✓"
+            } else {
+                "Ready"
+            };
+            let rc_rect =
+                Rect::from_center_size(pos2(rect.center().x, hud_pos.y + 54.0), vec2(240.0, 36.0));
+            p.rect_filled(rc_rect, 18.0, Color32::from_black_alpha(216));
+            p.text(
+                pos2(rc_rect.left() + 16.0, rc_rect.center().y),
+                Align2::LEFT_CENTER,
+                prompt_txt,
+                FontId::proportional(13.0),
+                k::CINEMA_INK,
+            );
+            let btn_rect = Rect::from_min_size(
+                pos2(rc_rect.right() - 84.0, rc_rect.top() + 4.0),
+                vec2(78.0, 28.0),
+            );
+            let btn_enabled = if self.jam.snap.is_host {
+                rc.can_force_start
+            } else {
+                true
+            };
+            let btn_resp = ui.interact(
+                btn_rect,
+                egui::Id::new("player-jam-hud-ready-btn"),
+                if btn_enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            );
+            let bp = ui.painter();
+            let btn_fill = if !btn_enabled || (!self.jam.snap.is_host && rc.local_ready) {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+            } else {
+                Color32::WHITE
+            };
+            let btn_fg = if !btn_enabled || (!self.jam.snap.is_host && rc.local_ready) {
+                k::CINEMA_INK
+            } else {
+                Color32::BLACK
+            };
+            bp.rect_filled(btn_rect, 14.0, btn_fill);
+            bp.text(
+                btn_rect.center(),
+                Align2::CENTER_CENTER,
+                btn_lbl,
+                FontId::proportional(12.0),
+                btn_fg,
+            );
+            if btn_enabled && btn_resp.clicked() {
+                if self.jam.snap.is_host {
+                    self.jam.send(JamCmd::ForceReadyCheckStart);
+                } else {
+                    self.jam.send(JamCmd::RespondReadyCheck(!rc.local_ready));
+                }
+            }
+        }
+
+        if let Some(sec) = self.jam.snap.countdown_sec {
+            let circle_center = pos2(rect.center().x, rect.center().y - 24.0);
+            p.circle_filled(circle_center, 38.0, Color32::from_black_alpha(205));
+            p.text(
+                circle_center,
+                Align2::CENTER_CENTER,
+                sec.to_string(),
+                FontId::proportional(32.0),
+                Color32::WHITE,
+            );
         }
 
         let p = ui.painter();
