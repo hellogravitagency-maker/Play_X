@@ -64,6 +64,7 @@ import com.playx.player.jam.ui.JamJoiningPreviewContent
 import com.playx.player.jam.ui.JamJoinSheetContent
 import com.playx.player.jam.ui.JamModalSheet
 import com.playx.player.jam.ui.JamProgressContent
+import com.playx.player.jam.ui.JamQrScannerBox
 import com.playx.player.jam.ui.JamSecurityDetailsContent
 import com.playx.player.jam.ui.JamTranscodingProgressContent
 import com.playx.player.jam.ui.extractJamCodeFromDeepLinkOrText
@@ -89,6 +90,7 @@ import com.playx.player.ui.screens.SettingsScreen
 import com.playx.player.ui.theme.GravitIsDark
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
+import com.playx.player.ui.theme.GxTokens
 import com.playx.player.ui.theme.PlayXTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -97,8 +99,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -233,6 +233,7 @@ class MainActivity : ComponentActivity() {
             PlayXTheme(
                 themeMode = settings.themeMode,
                 reduceMotionOverride = settings.reduceMotion,
+                reduceTransparencyOverride = settings.reduceTransparency,
                 accentColorArgb = settings.accentColorArgb
             ) {
                 val isDark = GravitIsDark
@@ -258,6 +259,7 @@ class MainActivity : ComponentActivity() {
                 }
                 var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
                 var isLoading by remember { mutableStateOf(true) }
+                var libraryErrorMessage by remember { mutableStateOf<String?>(null) }
                 var verifiedCustomFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
                 var refreshJob by remember { mutableStateOf<Job?>(null) }
                 var bootPreloadConsumed by remember { mutableStateOf(false) }
@@ -266,6 +268,7 @@ class MainActivity : ComponentActivity() {
                 var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
                 var showHostPickerSheet by remember { mutableStateOf(false) }
                 var showJoinSheet by remember { mutableStateOf(false) }
+                var showScanQrSheet by remember { mutableStateOf(false) }
                 var showFriendsSheet by remember { mutableStateOf(false) }
                 var showActiveSessionSheet by remember { mutableStateOf(false) }
                 var invitingFriend by remember { mutableStateOf<FriendEntity?>(null) }
@@ -380,32 +383,40 @@ class MainActivity : ComponentActivity() {
                         reversed == bootSettings.sortReversed
                     bootPreloadConsumed = true
                     refreshJob = scope.launch {
-                        if (videos.isEmpty()) {
-                            val cached = if (useBootPreload) {
-                                preloadCacheDeferred.await()
-                            } else {
-                                mediaRepository.loadCachedSnapshot(order, reversed)
+                        libraryErrorMessage = null
+                        try {
+                            if (videos.isEmpty()) {
+                                val cached = if (useBootPreload) {
+                                    preloadCacheDeferred.await()
+                                } else {
+                                    mediaRepository.loadCachedSnapshot(order, reversed)
+                                }
+                                if (cached.isNotEmpty()) {
+                                    videos = cached
+                                    isLoading = false
+                                } else {
+                                    isLoading = true
+                                }
                             }
-                            if (cached.isNotEmpty()) {
-                                videos = cached
-                                isLoading = false
+                            val fast = if (useBootPreload) {
+                                preloadFastDeferred.await()
                             } else {
-                                isLoading = true
+                                mediaRepository.loadLibraryFast(order, showHidden, reversed)
                             }
-                        }
-                        val fast = if (useBootPreload) {
-                            preloadFastDeferred.await()
-                        } else {
-                            mediaRepository.loadLibraryFast(order, showHidden, reversed)
-                        }
-                        if (fast != videos || isLoading) {
-                            videos = fast
-                        }
-                        isLoading = false
+                            if (fast != videos || isLoading) {
+                                videos = fast
+                            }
+                            isLoading = false
 
-                        val supplemented = mediaRepository.loadLibrarySupplement(fast, order, showHidden, reversed)
-                        if (supplemented != null && supplemented != videos) {
-                            videos = supplemented
+                            val supplemented = mediaRepository.loadLibrarySupplement(fast, order, showHidden, reversed)
+                            if (supplemented != null && supplemented != videos) {
+                                videos = supplemented
+                            }
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            libraryErrorMessage = "Unable to scan your video folders."
+                            isLoading = false
                         }
                     }
                 }
@@ -619,6 +630,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val jamFriendsRepo = jamCoordinator?.friendRepository
+                val mainFriendsList by remember(jamFriendsRepo) {
+                    jamFriendsRepo?.observeAllFriends() ?: flowOf(emptyList())
+                }.collectAsState(initial = emptyList())
+
                 BackHandler(enabled = showSettingsScreen) {
                     showSettingsScreen = false
                 }
@@ -676,6 +692,7 @@ class MainActivity : ComponentActivity() {
                             sortReversed = settings.sortReversed,
                             foldersFirst = settings.foldersFirst,
                             isLoading = isLoading,
+                            libraryErrorMessage = libraryErrorMessage,
                             viewMode = settings.libraryViewMode,
                             displayMode = settings.displayMode,
                             favoriteUris = settings.favoriteUris,
@@ -683,6 +700,9 @@ class MainActivity : ComponentActivity() {
                             recentStreams = settings.recentStreams,
                             httpUserAgent = settings.httpUserAgent,
                             isDarkTheme = isDark,
+                            profileDisplayName = settings.jamDisplayName,
+                            profileAvatarStyle = settings.profileAvatarStyle,
+                            profileColorArgb = settings.profileColorArgb,
                             availableUpdateVersion = availableLiveUpdate?.versionName,
                             onOpenAvailableUpdate = {
                                 if (availableLiveUpdate != null) showLiveUpdateDialog = true
@@ -830,6 +850,7 @@ class MainActivity : ComponentActivity() {
                             jamAvailable = jamAvailable,
                             jamActive = jamSession?.active == true,
                             jamIsHost = jamSession?.isHost == true,
+                            jamFriends = mainFriendsList,
                             onStartJam = {
                                 maybeRequestJamNotifications()
                                 if (jamPhase == JamUiPhase.InSession) {
@@ -844,6 +865,23 @@ class MainActivity : ComponentActivity() {
                                     showActiveSessionSheet = true
                                 } else {
                                     showJoinSheet = true
+                                }
+                            },
+                            onScanJamQr = {
+                                maybeRequestJamNotifications()
+                                if (jamPhase == JamUiPhase.InSession) {
+                                    showActiveSessionSheet = true
+                                } else {
+                                    showScanQrSheet = true
+                                }
+                            },
+                            onInviteJamFriend = { friend ->
+                                maybeRequestJamNotifications()
+                                invitingFriend = friend
+                            },
+                            onCheckPendingJamInvites = {
+                                scope.launch(Dispatchers.IO) {
+                                    JamFirebaseMessagingService.fetchDecryptAndNotify(applicationContext)
                                 }
                             },
                             onOpenJamFriends = {
@@ -934,11 +972,38 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (showScanQrSheet && jamAvailable && jamPhase == JamUiPhase.Idle) {
+                    JamModalSheet(
+                        title = "Scan QR code",
+                        subtitle = "Point the camera at the host's party code",
+                        onDismiss = { showScanQrSheet = false }
+                    ) {
+                        JamQrScannerBox(
+                            onCodeScanned = { raw ->
+                                val code = extractJamCodeFromDeepLinkOrText(raw)
+                                showScanQrSheet = false
+                                if (code.length == 12) {
+                                    pendingDeepLinkCode = code
+                                    showJoinSheet = true
+                                } else {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "No valid watch party code found",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onClose = {
+                                showScanQrSheet = false
+                                showJoinSheet = true
+                            }
+                        )
+                    }
+                }
+
                 if (showFriendsSheet && jamAvailable) {
                     val repo = jamCoordinator?.friendRepository
-                    val friendsList by remember(repo) {
-                        repo?.observeAllFriends() ?: flowOf(emptyList())
-                    }.collectAsState(initial = emptyList())
+                    val friendsList = mainFriendsList
                     var myIdentity by remember { mutableStateOf<com.playx.player.jam.crypto.JamPublicIdentity?>(null) }
                     LaunchedEffect(repo) {
                         myIdentity = if (repo == null) null else withContext(Dispatchers.IO) {
@@ -1222,7 +1287,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(GxTokens.Spacing.s12))
                                 JamSecurityDetailsContent(
                                     state = jamSession,
                                     onToggleControlMode = { mode -> jamCoordinator?.setControlMode(mode) },
