@@ -6,6 +6,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.playx.player.audio.AudioDspController
+import com.playx.player.jam.domain.JamClock
+import com.playx.player.jam.domain.JamPlaybackPort
+import com.playx.player.jam.net.JamSessionCoordinator
+import com.playx.player.jam.net.JamUiPhase
+import kotlinx.coroutines.delay
+import org.junit.Assume
+import kotlin.math.abs
 import com.playx.player.jam.crypto.JamCrypto
 import com.playx.player.jam.crypto.JamRole
 import com.playx.player.jam.crypto.toHexString
@@ -558,5 +565,126 @@ class GxJamIntegrationTest {
         Thread.sleep(150L)
         JamTranscoder.cleanupStaleFiles(context)
         org.junit.Assert.assertFalse(dir.exists())
+    }
+
+    @Test
+    fun nightlyJoinRoomByCodeAndAssertDriftWithin90ms() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        val roomCode = args.getString("jam_room_code")?.trim().orEmpty()
+        Assume.assumeTrue("Nightly room code instrumentation arg not supplied", roomCode.isNotEmpty())
+        val durationSec = args.getString("nightly_duration_sec")?.toLongOrNull() ?: 60L
+        val displayName = args.getString("jam_display_name")?.ifBlank { "AndroidNightlyGuest" }
+            ?: "AndroidNightlyGuest"
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val modeAFile = File(context.cacheDir, "jam_nightly_mode_a.bin")
+        RandomAccessFile(modeAFile, "rw").use { raf ->
+            raf.setLength(16L * 1024L * 1024L)
+            raf.seek(0)
+            raf.write(byteArrayOf(1, 2, 3, 4))
+            raf.seek(8L * 1024L * 1024L)
+            raf.write(byteArrayOf(5, 6, 7, 8))
+            raf.seek(16L * 1024L * 1024L - 4)
+            raf.write(byteArrayOf(9, 10, 11, 12))
+        }
+
+        val clock = object : JamClock {
+            override fun elapsedRealtimeMs(): Long = System.currentTimeMillis()
+        }
+        var simPlaying = false
+        var simPosMs = 0L
+        var simRate = 1.0f
+        var lastAdvanceMs = clock.elapsedRealtimeMs()
+        val port = object : JamPlaybackPort {
+            override val isPlaying: Boolean
+                get() {
+                    advance()
+                    return simPlaying
+                }
+            override val currentPositionMs: Long
+                get() {
+                    advance()
+                    return simPosMs
+                }
+            override val durationMs: Long = 120_000L
+            override val playbackSpeed: Float get() = simRate
+
+            private fun advance() {
+                val now = clock.elapsedRealtimeMs()
+                val dt = (now - lastAdvanceMs).coerceAtLeast(0L)
+                if (simPlaying) {
+                    simPosMs += (dt * simRate).toLong()
+                }
+                lastAdvanceMs = now
+            }
+
+            override fun applyPlay() {
+                advance()
+                simPlaying = true
+            }
+
+            override fun applyPause() {
+                advance()
+                simPlaying = false
+            }
+
+            override fun applySeek(positionMs: Long) {
+                advance()
+                simPosMs = positionMs.coerceAtLeast(0L)
+            }
+
+            override fun applyPlaybackSpeed(speed: Float) {
+                advance()
+                simRate = speed.coerceIn(0.25f, 4.0f)
+            }
+        }
+
+        val coordinator = JamSessionCoordinator(context)
+        coordinator.attachPlaybackHooks(
+            port = port,
+            onNotificationCountChanged = {},
+            onSessionEnded = {}
+        )
+        try {
+            coordinator.joinByCode(roomCode, displayName, relayOnly = false)
+            var matchedSelected = false
+            val joinDeadline = System.currentTimeMillis() + 60_000L
+            while (System.currentTimeMillis() < joinDeadline) {
+                when (val phase = coordinator.phase.value) {
+                    is JamUiPhase.JoiningPreview, is JamUiPhase.NeedsVideoSelection -> {
+                        if (!matchedSelected) {
+                            matchedSelected = true
+                            coordinator.selectGuestVideoAndVerify(Uri.fromFile(modeAFile), "ModeA", 120_000L)
+                        }
+                    }
+                    is JamUiPhase.FileCheckReady -> {
+                        coordinator.enterPlayerInSession()
+                    }
+                    is JamUiPhase.InSession -> break
+                    is JamUiPhase.Error -> throw AssertionError("Nightly join failed: ${phase.message}")
+                    else -> {}
+                }
+                delay(200L)
+            }
+            assertEquals(JamUiPhase.InSession, coordinator.phase.value)
+
+            val runStart = System.currentTimeMillis()
+            var maxSteadyDriftMs = 0L
+            while (System.currentTimeMillis() - runStart < durationSec * 1000L) {
+                val elapsed = System.currentTimeMillis() - runStart
+                val state = coordinator.sessionState.value
+                if (elapsed >= 20_000L && state.clockSynced && state.roomPlaying) {
+                    maxSteadyDriftMs = maxOf(maxSteadyDriftMs, abs(state.driftMs))
+                }
+                delay(250L)
+            }
+            assertTrue(
+                "Expected steady-state drift < 90 ms over ${durationSec}s Mode A playback, got ${maxSteadyDriftMs}ms",
+                maxSteadyDriftMs < 90L
+            )
+        } finally {
+            coordinator.leaveOrEndSession()
+            modeAFile.delete()
+        }
     }
 }

@@ -181,6 +181,12 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set up Android SDK & NDK 26.1.10909125
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned NDK for cargo-ndk
+        run: sdkmanager "ndk;26.1.10909125"
+
       - name: Set up Rust & Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
