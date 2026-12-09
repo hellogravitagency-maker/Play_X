@@ -4,15 +4,38 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.playx.player.jam.crypto.JamIdentityStore
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
-@Database(entities = [FriendEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [FriendEntity::class, FriendWatchHistoryEntity::class],
+    version = 2,
+    exportSchema = false
+)
 abstract class FriendsDatabase : RoomDatabase() {
     abstract fun friendDao(): FriendDao
 
     companion object {
         private const val DB_NAME = "jam_friends.db"
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `friend_watch_history` (
+                        `entryId` TEXT NOT NULL PRIMARY KEY,
+                        `friendId` TEXT NOT NULL,
+                        `videoTitle` TEXT NOT NULL,
+                        `videoUri` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `watchedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         @Volatile
         private var instance: FriendsDatabase? = null
@@ -30,6 +53,7 @@ abstract class FriendsDatabase : RoomDatabase() {
                     DB_NAME
                 )
                     .openHelperFactory(factory)
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

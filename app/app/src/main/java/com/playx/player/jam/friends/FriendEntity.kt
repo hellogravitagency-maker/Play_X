@@ -16,3 +16,14 @@ data class FriendEntity(
     val verified: Boolean = false,
     val blocked: Boolean = false
 )
+
+@Immutable
+@Entity(tableName = "friend_watch_history")
+data class FriendWatchHistoryEntity(
+    @PrimaryKey val entryId: String,
+    val friendId: String,
+    val videoTitle: String,
+    val videoUri: String = "",
+    val durationMs: Long = 0L,
+    val watchedAtMs: Long
+)

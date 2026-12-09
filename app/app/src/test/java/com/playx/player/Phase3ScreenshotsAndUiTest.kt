@@ -920,6 +920,61 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals(1, queueOpens)
     }
 
+    @Test
+    fun ui_jam_friend_watch_history_and_watch_again_work() {
+        var watchAgainTitle: String? = null
+        val friend = FriendEntity(
+            friendId = "GX-1122-3344",
+            displayName = "Aria",
+            edPubHex = "11".repeat(32),
+            xPubHex = "22".repeat(32),
+            mailboxId = "mb-1",
+            addedAt = 1_000L,
+            verified = true,
+            blocked = false
+        )
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                com.playx.player.jam.ui.JamFriendsSheetContent(
+                    myIdentity = null,
+                    myVerifyQrPayload = "",
+                    friends = listOf(friend),
+                    safetyNumberProvider = { "12345 67890" },
+                    onInviteFriend = {},
+                    onCheckPendingInvites = {},
+                    onVerifyFriendByQr = { _, _ -> true },
+                    onToggleVerified = { _, _ -> },
+                    onRenameFriend = { _, _ -> },
+                    onToggleBlocked = { _, _ -> },
+                    onRemoveFriend = {},
+                    watchHistoryProvider = {
+                        kotlinx.coroutines.flow.flowOf(
+                            listOf(
+                                com.playx.player.jam.friends.FriendWatchHistoryEntity(
+                                    entryId = "GX-1122-3344:arrival",
+                                    friendId = "GX-1122-3344",
+                                    videoTitle = "Arrival",
+                                    videoUri = "file:///movies/Arrival.mkv",
+                                    durationMs = 7_000_000L,
+                                    watchedAtMs = 1_760_000_000_000L
+                                )
+                            )
+                        )
+                    },
+                    onWatchAgain = { _, entry -> watchAgainTitle = entry.videoTitle },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Aria").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_friend_watch_history").assertIsDisplayed()
+        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_watch_again_GX-1122-3344:arrival").performClick()
+        assertEquals("Arrival", watchAgainTitle)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

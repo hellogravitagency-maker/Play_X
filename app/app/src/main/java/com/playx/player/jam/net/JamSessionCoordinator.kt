@@ -1735,6 +1735,24 @@ class JamSessionCoordinator(
                 localUid = localUid
             )
             onNotificationUpdate?.invoke(snap.participants.size.coerceAtLeast(1))
+            if (snap.participants.size > 1 && currentTitle.isNotBlank() && snap.roomPlaying) {
+                val peerEds = snap.participants
+                    .filter { it.id != localUid && it.edPubHex.isNotBlank() }
+                    .map { it.edPubHex }
+                if (peerEds.isNotEmpty()) {
+                    val safeUri = selectedVideoUri?.takeIf { it.scheme != "gxstream" }?.toString().orEmpty()
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            friendRepository.recordWatchedTogether(
+                                friendEdPubKeys = peerEds,
+                                videoTitle = currentTitle,
+                                videoUri = safeUri,
+                                durationMs = currentDurMs
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

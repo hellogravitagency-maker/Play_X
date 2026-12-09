@@ -1052,6 +1052,30 @@ class MainActivity : ComponentActivity() {
                             onRemoveFriend = { friendId ->
                                 scope.launch { repo?.removeFriend(friendId) }
                             },
+                            watchHistoryProvider = { friendId ->
+                                repo?.observeWatchHistory(friendId) ?: flowOf(emptyList())
+                            },
+                            onWatchAgain = { friend, entry ->
+                                showFriendsSheet = false
+                                val parsedUri = entry.videoUri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                val matchedVideo = videos.firstOrNull {
+                                    (parsedUri != null && it.uri == parsedUri) || it.title == entry.videoTitle
+                                }
+                                val launchUri = matchedVideo?.uri ?: parsedUri
+                                if (launchUri != null && jamPhase == JamUiPhase.Idle) {
+                                    jamCoordinator?.inviteFriend(
+                                        friend = friend,
+                                        displayName = settings.jamDisplayName,
+                                        videoUri = launchUri,
+                                        videoTitle = matchedVideo?.title ?: entry.videoTitle,
+                                        durationHintMs = matchedVideo?.durationMs ?: entry.durationMs,
+                                        relayOnly = settings.jamRelayOnly,
+                                        hostStreamEnabled = settings.jamHostStreamEnabled
+                                    )
+                                } else {
+                                    invitingFriend = friend
+                                }
+                            },
                             onClose = { showFriendsSheet = false }
                         )
                     }

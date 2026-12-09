@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +53,9 @@ import com.playx.player.ui.theme.GxTokens
 import com.playx.player.jam.crypto.JamPublicIdentity
 import com.playx.player.jam.domain.PendingFriendInvite
 import com.playx.player.jam.friends.FriendEntity
+import com.playx.player.jam.friends.FriendWatchHistoryEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitPillButton
 import com.playx.player.ui.components.GravitTextField
@@ -78,6 +83,8 @@ fun JamFriendsSheetContent(
     onRenameFriend: (friendId: String, newName: String) -> Unit,
     onToggleBlocked: (friendId: String, blocked: Boolean) -> Unit,
     onRemoveFriend: (friendId: String) -> Unit,
+    watchHistoryProvider: (friendId: String) -> Flow<List<FriendWatchHistoryEntity>> = { flowOf(emptyList()) },
+    onWatchAgain: (FriendEntity, FriendWatchHistoryEntity) -> Unit = { _, _ -> },
     onClose: () -> Unit
 ) {
     var selectedFriendId by remember { mutableStateOf<String?>(null) }
@@ -85,15 +92,20 @@ fun JamFriendsSheetContent(
 
     val selectedFriend = friends.firstOrNull { it.friendId == selectedFriendId }
     if (selectedFriend != null) {
+        val watchHistory by remember(selectedFriend.friendId) {
+            watchHistoryProvider(selectedFriend.friendId)
+        }.collectAsState(initial = emptyList())
         JamFriendDetailView(
             friend = selectedFriend,
             myVerifyQrPayload = myVerifyQrPayload,
             safetyNumber = safetyNumberProvider(selectedFriend),
+            watchHistory = watchHistory,
             onBack = { selectedFriendId = null },
             onVerifyQr = { scanned -> onVerifyFriendByQr(selectedFriend.friendId, scanned) },
             onToggleVerified = { v -> onToggleVerified(selectedFriend.friendId, v) },
             onRename = { name -> onRenameFriend(selectedFriend.friendId, name) },
             onToggleBlocked = { b -> onToggleBlocked(selectedFriend.friendId, b) },
+            onWatchAgain = { entry -> onWatchAgain(selectedFriend, entry) },
             onRemove = {
                 onRemoveFriend(selectedFriend.friendId)
                 selectedFriendId = null
@@ -226,11 +238,13 @@ private fun JamFriendDetailView(
     friend: FriendEntity,
     myVerifyQrPayload: String,
     safetyNumber: String,
+    watchHistory: List<FriendWatchHistoryEntity> = emptyList(),
     onBack: () -> Unit,
     onVerifyQr: (String) -> Boolean,
     onToggleVerified: (Boolean) -> Unit,
     onRename: (String) -> Unit,
     onToggleBlocked: (Boolean) -> Unit,
+    onWatchAgain: (FriendWatchHistoryEntity) -> Unit = {},
     onRemove: () -> Unit
 ) {
     var nameDraft by remember(friend.friendId, friend.displayName) { mutableStateOf(friend.displayName) }
@@ -330,6 +344,67 @@ private fun JamFriendDetailView(
                         modifier = Modifier.weight(1f)
                     )
                     GravitPillButton(text = "Save", onClick = { onRename(nameDraft) })
+                }
+            }
+        }
+
+        Spacer(Modifier.height(GxTokens.Spacing.s4))
+
+        GravitBentoCard(
+            fillColor = gravitSheetCardFill(),
+            modifier = Modifier.fillMaxWidth().testTag("jam_friend_watch_history")
+        ) {
+            Column(
+                modifier = Modifier.padding(GxTokens.Spacing.s16),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+            ) {
+                Text(
+                    "Watched together",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GravitTextSecondary
+                )
+                if (watchHistory.isEmpty()) {
+                    Text(
+                        "No watch history with ${friend.displayName} yet.",
+                        fontSize = 13.sp,
+                        color = GravitTextMuted
+                    )
+                } else {
+                    watchHistory.take(10).forEach { entry ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.videoTitle,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val dateStr = android.text.format.DateFormat.format("MMM d", entry.watchedAtMs).toString()
+                                Text(
+                                    text = dateStr,
+                                    style = GravitMonoStyle,
+                                    fontSize = 11.sp,
+                                    color = GravitTextMuted
+                                )
+                            }
+                            if (!friend.blocked) {
+                                Spacer(Modifier.width(GxTokens.Spacing.s8))
+                                GravitPillButton(
+                                    text = "Watch again",
+                                    primary = true,
+                                    onClick = { onWatchAgain(entry) },
+                                    modifier = Modifier.testTag("jam_watch_again_${entry.entryId}")
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

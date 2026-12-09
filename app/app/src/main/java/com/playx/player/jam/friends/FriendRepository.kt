@@ -88,5 +88,40 @@ class FriendRepository(context: Context) {
 
     suspend fun setBlocked(friendId: String, blocked: Boolean) = dao.setBlocked(friendId, blocked)
 
-    suspend fun removeFriend(friendId: String) = dao.deleteById(friendId)
+    suspend fun removeFriend(friendId: String) {
+        dao.deleteWatchHistoryForFriend(friendId)
+        dao.deleteById(friendId)
+    }
+
+    fun observeWatchHistory(friendId: String): Flow<List<FriendWatchHistoryEntity>> =
+        dao.observeWatchHistory(friendId)
+
+    suspend fun listWatchHistory(friendId: String): List<FriendWatchHistoryEntity> =
+        dao.listWatchHistory(friendId)
+
+    suspend fun recordWatchedTogether(
+        friendEdPubKeys: List<String>,
+        videoTitle: String,
+        videoUri: String,
+        durationMs: Long,
+        watchedAtMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanTitle = videoTitle.trim().take(120)
+        if (cleanTitle.isEmpty()) return
+        for (rawEd in friendEdPubKeys.distinct()) {
+            val friend = dao.getByEdPub(rawEd.trim().lowercase()) ?: continue
+            val keyTitle = cleanTitle.lowercase()
+            val entryId = "${friend.friendId}:$keyTitle"
+            dao.upsertWatchHistory(
+                FriendWatchHistoryEntity(
+                    entryId = entryId,
+                    friendId = friend.friendId,
+                    videoTitle = cleanTitle,
+                    videoUri = videoUri,
+                    durationMs = durationMs.coerceAtLeast(0L),
+                    watchedAtMs = watchedAtMs
+                )
+            )
+        }
+    }
 }

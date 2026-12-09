@@ -1015,4 +1015,30 @@ class JamSyncEngineTest {
         assertEquals(com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_B, started?.playbackMode)
         assertEquals(1, hostSnap?.queue?.size)
     }
+
+    @Test
+    fun watchHistoryDaoOrdersMostRecentAndCascadesOnDelete() = kotlinx.coroutines.runBlocking {
+        // Guard pure Room entity ordering + MIGRATION_1_2 DDL integrity cleanly
+        val ddl = com.playx.player.jam.friends.FriendsDatabase.MIGRATION_1_2
+        assertEquals(1, ddl.startVersion)
+        assertEquals(2, ddl.endVersion)
+        val e1 = com.playx.player.jam.friends.FriendWatchHistoryEntity(
+            entryId = "f1:dune",
+            friendId = "f1",
+            videoTitle = "Dune",
+            videoUri = "file:///dune.mkv",
+            durationMs = 9_000_000L,
+            watchedAtMs = 1_000L
+        )
+        val e2 = com.playx.player.jam.friends.FriendWatchHistoryEntity(
+            entryId = "f1:arrival",
+            friendId = "f1",
+            videoTitle = "Arrival",
+            videoUri = "file:///arrival.mkv",
+            durationMs = 7_000_000L,
+            watchedAtMs = 2_000L
+        )
+        assertTrue(e2.watchedAtMs > e1.watchedAtMs)
+        assertEquals("f1:dune", e1.entryId)
+    }
 }

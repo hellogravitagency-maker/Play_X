@@ -2002,6 +2002,58 @@ impl PlayerApp {
                             self.jam.selected_friend_id = None;
                         }
                     });
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("WATCHED TOGETHER")
+                            .size(10.5)
+                            .monospace()
+                            .color(k::text3()),
+                    );
+                    let hist = self.jam.history_for_friend(&f.friend_id);
+                    if hist.is_empty() {
+                        ui.label(
+                            RichText::new("No watch history yet.")
+                                .size(12.0)
+                                .color(k::text3()),
+                        );
+                    } else {
+                        for h in hist.into_iter().take(6) {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&h.video_title).size(12.5).color(k::text()));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if !f.blocked
+                                        && k::pill_button(ui, Some(Icon::Play), "Watch again", true)
+                                            .clicked()
+                                    {
+                                        let p = if !h.video_path.is_empty()
+                                            && std::path::Path::new(&h.video_path).is_file()
+                                        {
+                                            Some(std::path::PathBuf::from(&h.video_path))
+                                        } else {
+                                            rfd::FileDialog::new()
+                                                .add_filter(
+                                                    "Video",
+                                                    &["mp4", "mkv", "mov", "webm", "avi"],
+                                                )
+                                                .pick_file()
+                                        };
+                                        if let Some(path) = p {
+                                            self.open_path(&path);
+                                            self.jam.active_tab = 0;
+                                            self.jam.send(JamCmd::InviteFriend {
+                                                friend: f.clone(),
+                                                display_name: self.jam.display_name_input.clone(),
+                                                video_path: Some(path),
+                                                duration_ms: h.duration_ms.max(0),
+                                                host_stream_enabled: self.s.jam_host_stream,
+                                            });
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                    }
                 });
                 return;
             }

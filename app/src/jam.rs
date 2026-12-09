@@ -464,6 +464,69 @@ pub fn save_friends(friends: &[DesktopFriend]) {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct FriendWatchHistoryEntry {
+    pub entry_id: String,
+    pub friend_id: String,
+    pub video_title: String,
+    pub video_path: String,
+    pub duration_ms: i64,
+    pub watched_at_ms: i64,
+}
+
+fn watch_history_key(identity: &StoredIdentity) -> Vec<u8> {
+    let mut h = Sha256::new();
+    h.update(b"gx-jam-watch-history-v1|");
+    h.update(identity.ed_priv_hex.as_bytes());
+    h.update(b"|");
+    h.update(identity.x_priv_hex.as_bytes());
+    h.finalize().to_vec()
+}
+
+pub fn load_encrypted_watch_history_at(
+    path: &Path,
+    identity: &StoredIdentity,
+) -> Vec<FriendWatchHistoryEntry> {
+    let Ok(raw) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(cipher) =
+        gx_crypto::channel::create_stream_cipher(JamRole::Guest, watch_history_key(identity))
+    else {
+        return Vec::new();
+    };
+    let Ok(dec) = cipher.decrypt_frame(raw) else {
+        return Vec::new();
+    };
+    serde_json::from_slice(&dec.plaintext).unwrap_or_default()
+}
+
+pub fn save_encrypted_watch_history_at(
+    path: &Path,
+    identity: &StoredIdentity,
+    entries: &[FriendWatchHistoryEntry],
+) {
+    let Ok(json) = serde_json::to_vec(entries) else {
+        return;
+    };
+    let Ok(cipher) =
+        gx_crypto::channel::create_stream_cipher(JamRole::Host, watch_history_key(identity))
+    else {
+        return;
+    };
+    let Ok(sealed) = cipher.encrypt_frame(json) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, sealed);
+}
+
+fn watch_history_path() -> PathBuf {
+    jam_data_dir().join("jam_watch_history.enc")
+}
+
 pub fn format_safety_number(my_ed_pub_hex: &str, peer_ed_pub_hex: &str) -> String {
     let Ok(a) = hex_decode(my_ed_pub_hex) else {
         return String::new();
@@ -615,6 +678,7 @@ pub struct JamUiSnapshot {
     pub local_can_add_queue: bool,
     pub queue_allow_members: bool,
     pub local_uid: String,
+    pub local_video_path: Option<String>,
 }
 
 impl Default for JamUiSnapshot {
@@ -661,6 +725,7 @@ impl Default for JamUiSnapshot {
             local_can_add_queue: true,
             queue_allow_members: false,
             local_uid: String::new(),
+            local_video_path: None,
         }
     }
 }
@@ -792,6 +857,7 @@ pub enum JamEvent {
 pub struct DesktopJamController {
     pub identity: StoredIdentity,
     pub friends: Vec<DesktopFriend>,
+    pub watch_history: Vec<FriendWatchHistoryEntry>,
     pub snap: JamUiSnapshot,
     pub chat: Vec<JamChatItem>,
     pub unread_chat: usize,
@@ -818,6 +884,7 @@ impl DesktopJamController {
     pub fn new() -> Self {
         let identity = load_or_create_identity();
         let friends = load_friends();
+        let watch_history = load_encrypted_watch_history_at(&watch_history_path(), &identity);
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
 
@@ -829,6 +896,7 @@ impl DesktopJamController {
         Self {
             identity,
             friends,
+            watch_history,
             snap: JamUiSnapshot::default(),
             chat: Vec::new(),
             unread_chat: 0,
@@ -869,6 +937,13 @@ impl DesktopJamController {
             match &ev {
                 JamEvent::Snapshot(s) => {
                     self.snap = s.clone();
+                    if s.active
+                        && s.room_playing
+                        && s.participants.len() > 1
+                        && !s.video_title.trim().is_empty()
+                    {
+                        self.record_watched_snapshot(s);
+                    }
                     if !s.active {
                         self.chat.clear();
                         self.unread_chat = 0;
@@ -948,8 +1023,97 @@ impl DesktopJamController {
 
     pub fn remove_friend(&mut self, friend_id: &str) {
         self.friends.retain(|x| x.friend_id != friend_id);
+        self.watch_history.retain(|h| h.friend_id != friend_id);
         save_friends(&self.friends);
+        save_encrypted_watch_history_at(&watch_history_path(), &self.identity, &self.watch_history);
         self.send(JamCmd::SyncFriends(self.friends.clone()));
+    }
+
+    pub fn history_for_friend(&self, friend_id: &str) -> Vec<FriendWatchHistoryEntry> {
+        let mut items: Vec<_> = self
+            .watch_history
+            .iter()
+            .filter(|h| h.friend_id == friend_id)
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse(a.watched_at_ms));
+        items.truncate(20);
+        items
+    }
+
+    pub fn record_watched_with_friend(
+        &mut self,
+        friend_id: &str,
+        video_title: &str,
+        video_path: &str,
+        duration_ms: i64,
+        watched_at_ms: i64,
+    ) {
+        let clean_title = video_title.trim();
+        if clean_title.is_empty() {
+            return;
+        }
+        let entry_id = format!("{friend_id}:{}", clean_title.to_ascii_lowercase());
+        if let Some(existing) = self
+            .watch_history
+            .iter_mut()
+            .find(|h| h.entry_id == entry_id)
+        {
+            if (watched_at_ms - existing.watched_at_ms).abs() < 10_000
+                && existing.video_path == video_path
+            {
+                return;
+            }
+            existing.video_title = clean_title.to_string();
+            if !video_path.is_empty() {
+                existing.video_path = video_path.to_string();
+            }
+            existing.duration_ms = duration_ms.max(0);
+            existing.watched_at_ms = watched_at_ms;
+        } else {
+            self.watch_history.push(FriendWatchHistoryEntry {
+                entry_id,
+                friend_id: friend_id.to_string(),
+                video_title: clean_title.to_string(),
+                video_path: video_path.to_string(),
+                duration_ms: duration_ms.max(0),
+                watched_at_ms,
+            });
+        }
+        self.watch_history
+            .sort_by_key(|a| std::cmp::Reverse(a.watched_at_ms));
+        if self.watch_history.len() > 200 {
+            self.watch_history.truncate(200);
+        }
+        save_encrypted_watch_history_at(&watch_history_path(), &self.identity, &self.watch_history);
+    }
+
+    fn record_watched_snapshot(&mut self, snap: &JamUiSnapshot) {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let path_str = snap.local_video_path.as_deref().unwrap_or("");
+        let matching_fids: Vec<String> = snap
+            .participants
+            .iter()
+            .filter(|p| p.id != snap.local_uid && !p.ed_pub_hex.is_empty())
+            .filter_map(|p| {
+                self.friends
+                    .iter()
+                    .find(|f| f.ed_pub_hex.eq_ignore_ascii_case(&p.ed_pub_hex))
+                    .map(|f| f.friend_id.clone())
+            })
+            .collect();
+        for fid in matching_fids {
+            self.record_watched_with_friend(
+                &fid,
+                &snap.video_title,
+                path_str,
+                snap.room_duration_ms,
+                now_ms,
+            );
+        }
     }
 }
 
@@ -1890,6 +2054,10 @@ impl WorkerState {
             local_can_add_queue: self.can_peer_add_queue(&self.local_uid),
             queue_allow_members: self.queue_allow_members,
             local_uid: self.local_uid.clone(),
+            local_video_path: self
+                .local_video_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
         }));
     }
 
@@ -7060,5 +7228,46 @@ mod tests {
             JamEvent::QueueItemStarted { item, .. }
                 if item.item_id == "q-2" && item.playback_mode == JamQueuePlaybackMode::MODE_B
         )));
+    }
+
+    #[test]
+    fn watch_history_is_encrypted_on_disk_and_supports_watch_again() {
+        let tmp = std::env::temp_dir().join("gx_jam_watch_history_test.enc");
+        let _ = std::fs::remove_file(&tmp);
+
+        let kp = generate_identity();
+        let identity = StoredIdentity {
+            ed_pub_hex: hex_encode(&kp.ed_pub),
+            ed_priv_hex: hex_encode(&kp.ed_priv),
+            x_pub_hex: hex_encode(&kp.x_pub),
+            x_priv_hex: hex_encode(&kp.x_priv),
+        };
+        let entries = vec![FriendWatchHistoryEntry {
+            entry_id: "friend-1:secret movie title".into(),
+            friend_id: "friend-1".into(),
+            video_title: "Secret Movie Title".into(),
+            video_path: "D:\\Videos\\SecretMovie.mkv".into(),
+            duration_ms: 5_400_000,
+            watched_at_ms: 1_760_000_000_000,
+        }];
+        save_encrypted_watch_history_at(&tmp, &identity, &entries);
+
+        let raw_bytes = std::fs::read(&tmp).expect("encrypted watch history should exist");
+        let raw_text = String::from_utf8_lossy(&raw_bytes);
+        assert!(!raw_text.contains("Secret Movie Title"));
+        assert!(!raw_text.contains("SecretMovie.mkv"));
+
+        let loaded = load_encrypted_watch_history_at(&tmp, &identity);
+        assert_eq!(loaded, entries);
+
+        let wrong_kp = generate_identity();
+        let wrong_id = StoredIdentity {
+            ed_pub_hex: hex_encode(&wrong_kp.ed_pub),
+            ed_priv_hex: hex_encode(&wrong_kp.ed_priv),
+            x_pub_hex: hex_encode(&wrong_kp.x_pub),
+            x_priv_hex: hex_encode(&wrong_kp.x_priv),
+        };
+        assert!(load_encrypted_watch_history_at(&tmp, &wrong_id).is_empty());
+        let _ = std::fs::remove_file(&tmp);
     }
 }

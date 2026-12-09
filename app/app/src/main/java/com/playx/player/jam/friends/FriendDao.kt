@@ -34,4 +34,16 @@ interface FriendDao {
 
     @Query("DELETE FROM friends WHERE friendId = :friendId")
     suspend fun deleteById(friendId: String)
+
+    @Query("SELECT * FROM friend_watch_history WHERE friendId = :friendId ORDER BY watchedAtMs DESC LIMIT 50")
+    fun observeWatchHistory(friendId: String): Flow<List<FriendWatchHistoryEntity>>
+
+    @Query("SELECT * FROM friend_watch_history WHERE friendId = :friendId ORDER BY watchedAtMs DESC LIMIT 50")
+    suspend fun listWatchHistory(friendId: String): List<FriendWatchHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWatchHistory(entry: FriendWatchHistoryEntity)
+
+    @Query("DELETE FROM friend_watch_history WHERE friendId = :friendId")
+    suspend fun deleteWatchHistoryForFriend(friendId: String)
 }
