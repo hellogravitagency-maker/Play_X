@@ -1,5 +1,11 @@
 package com.playx.player.ui.components
 
+import androidx.media3.common.MediaItem
+import androidx.media3.effect.Presentation
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.inspector.frame.FrameExtractor
+import kotlinx.coroutines.guava.await
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -128,19 +134,12 @@ object ThumbnailCache {
                     }
                 }
 
-                val rawBitmap: Bitmap? = runCatching {
-                    when (uri.scheme?.lowercase()) {
-                        "content" -> {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                appContext.contentResolver.loadThumbnail(uri, Size(targetWidth, targetHeight), null)
-                            } else {
-                                extractScaledFrame(appContext, uri, targetWidth, targetHeight)
-                            }
-                        }
-                        "file", null -> extractScaledFrame(appContext, uri, targetWidth, targetHeight)
-                        else -> null
-                    }
-                }.getOrNull()
+                val rawBitmap: Bitmap? = extractThumbnailBitmap(
+                    appContext = appContext,
+                    uri = uri,
+                    targetWidth = targetWidth,
+                    targetHeight = targetHeight
+                )
 
                 if (rawBitmap != null) {
                     val scaled = downscaleIfLarger(rawBitmap, targetWidth, targetHeight)
@@ -162,6 +161,72 @@ object ThumbnailCache {
             null
         } finally {
             inFlight.remove(key, deferred)
+        }
+    }
+
+    private suspend fun extractThumbnailBitmap(
+        appContext: Context,
+        uri: Uri,
+        targetWidth: Int,
+        targetHeight: Int
+    ): Bitmap? {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "content" && scheme != "file" && scheme != null) {
+            return null
+        }
+
+        // Primary path: Media3 FrameExtractor (hardware/GL downscale via Presentation).
+        extractWithFrameExtractor(appContext, uri, targetWidth, targetHeight)?.let { return it }
+
+        // Secondary fallback if ExoPlayer cannot extract from an exotic container or virtual URI.
+        if (scheme == "content" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                appContext.contentResolver.loadThumbnail(uri, Size(targetWidth, targetHeight), null)
+            }.getOrNull()?.let { return it }
+        }
+        return runCatching { extractScaledFrame(appContext, uri, targetWidth, targetHeight) }.getOrNull()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal suspend fun extractWithFrameExtractor(
+        context: Context,
+        uri: Uri,
+        reqW: Int,
+        reqH: Int
+    ): Bitmap? {
+        val mediaUri = if (uri.scheme == null && uri.path != null) {
+            Uri.fromFile(java.io.File(uri.path!!))
+        } else {
+            uri
+        }
+        val shortSide = minOf(reqW, reqH).coerceAtLeast(1)
+        val extractor = try {
+            FrameExtractor.Builder(context.applicationContext, MediaItem.fromUri(mediaUri))
+                .setEffects(listOf(Presentation.createForShortSide(shortSide)))
+                .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                .build()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return null
+        }
+        return try {
+            val frame = try {
+                extractor.getFrame(2_000L).await()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                try {
+                    extractor.getThumbnail().await()
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            frame?.bitmap
+        } finally {
+            runCatching { extractor.close() }
         }
     }
 
