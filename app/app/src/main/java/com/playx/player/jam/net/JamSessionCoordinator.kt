@@ -2,6 +2,7 @@ package com.playx.player.jam.net
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
@@ -249,6 +250,9 @@ class JamSessionCoordinator(
 
     private var playbackPort: JamPlaybackPort? = null
     private var sessionEngine: SessionEngine? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var networkLostDuringSession: Boolean = false
     private var onSessionEndedCallback: (() -> Unit)? = null
     private var onNotificationUpdate: ((Int?) -> Unit)? = null
     private var onHostServingLocksChanged: ((Boolean) -> Unit)? = null
@@ -476,6 +480,7 @@ class JamSessionCoordinator(
                 activeRooms.add(channel)
 
                 setupEngine(isHost = true)
+                sessionEngine?.setLocalVideoFingerprint(computedFp)
                 val initialControl = if (settingsRepo.settings.value.jamDefaultHostOnly) {
                     JamControlMode.HOST_ONLY
                 } else {
@@ -676,6 +681,7 @@ class JamSessionCoordinator(
         scope.launch {
             val localFp = FileFingerprintCalculator.compute(appContext, uri, durationHintMs)
             localFingerprint = localFp
+            sessionEngine?.setLocalVideoFingerprint(localFp)
             selectedVideoUri = uri
             selectedVideoTitle = title
 
@@ -716,6 +722,7 @@ class JamSessionCoordinator(
         scope.launch {
             val localFp = localFingerprint ?: FileFingerprintCalculator.compute(appContext, uri, remoteHostFingerprint?.durationMs ?: 0L)
             localFingerprint = localFp
+            sessionEngine?.setLocalVideoFingerprint(localFp)
             sendFrameToHost(JamFrameType.FILE_FP, JamCborCodec.encodePayload(localFp))
             sendFrameToHost(
                 JamFrameType.STREAM_READY,
@@ -776,6 +783,7 @@ class JamSessionCoordinator(
             modeBStreamActive = if (hostRelayedOnly) false else _sessionState.value.modeBStreamActive,
             streamBlockedReason = nextBlockedReason
         )
+        sessionEngine?.setTransportPath(kind, activeRelayOnly)
         val curPhase = _phase.value
         if (curPhase is JamUiPhase.JoiningPreview) {
             val hasStreamMeta = remoteHostStreamMeta?.streamId?.isNotBlank() == true
@@ -1042,6 +1050,7 @@ class JamSessionCoordinator(
             runCatching {
                 val computedFp = FileFingerprintCalculator.compute(appContext, videoUri, durationHintMs)
                 localFingerprint = computedFp
+                engine.setLocalVideoFingerprint(computedFp)
                 val visualMeta = FileFingerprintCalculator.extractHostVisualMeta(
                     appContext, videoUri, computedFp.durationMs, computedFp.sizeBytes
                 )
@@ -1358,6 +1367,7 @@ class JamSessionCoordinator(
                 activeRoom = channel
                 activeRooms.add(channel)
                 setupEngine(isHost = true)
+                sessionEngine?.setLocalVideoFingerprint(computedFp)
                 val initialControl = if (settingsRepo.settings.value.jamDefaultHostOnly) {
                     JamControlMode.HOST_ONLY
                 } else {
@@ -1559,11 +1569,14 @@ class JamSessionCoordinator(
 
         val savedPrefs = settingsRepo.settings.value
         val defaultHostOnly = isHost && savedPrefs.jamDefaultHostOnly
+        ensureNetworkCallbackRegistered()
         sessionEngine = SessionEngine(
             isHost = isHost,
             localParticipantId = localUid,
             localDisplayName = localDisplayName,
             localAvatarColor = localAvatarColor,
+            hostUid = if (isHost) localUid else hostUid,
+            relayOnly = activeRelayOnly,
             clock = elapsedClock,
             playback = port,
             transport = transport,
@@ -1581,6 +1594,35 @@ class JamSessionCoordinator(
                     delay(1500L)
                     _floatingReactions.value = _floatingReactions.value.filterNot { it.id == reaction.id }
                 }
+            },
+            onSubtitleReceived = { sub ->
+                _incomingSubtitle.tryEmit(sub)
+            },
+            onBecameHost = { newHostUid ->
+                if (newHostUid == localUid && !isHostRole) {
+                    isHostRole = true
+                    hostUid = localUid
+                    guestMatchJob?.cancel()
+                    guestMatchJob = null
+                    if (selectedVideoUri != null && selectedVideoUri?.scheme != "gxstream") {
+                        activeSourcePeerId = localUid
+                    }
+                    _sessionState.value = _sessionState.value.copy(
+                        isHost = true,
+                        hostDisplayName = localDisplayName
+                    )
+                } else if (newHostUid.isNotBlank() && newHostUid != localUid) {
+                    hostUid = newHostUid
+                }
+            },
+            onWaitingForHost = { message ->
+                _sessionState.value = _sessionState.value.copy(
+                    statusBanner = message
+                )
+            },
+            onVersionMismatch = { message ->
+                endSessionInternal(sendBye = false)
+                _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, message)
             }
         ) { snap ->
             val currentTitle = selectedVideoTitle.ifBlank { remoteHostStreamMeta?.titleHint.orEmpty() }
@@ -1603,9 +1645,11 @@ class JamSessionCoordinator(
                 rttMs = snap.rttMs,
                 participants = snap.participants,
                 canControlPlayback = snap.localCanControl,
-                canChangeVideo = isHost || (snap.allowViewerVideoChange && snap.localCanControl),
+                canChangeVideo = isHostRole || (snap.allowViewerVideoChange && snap.localCanControl),
                 allowViewerVideoChange = snap.allowViewerVideoChange,
-                activeSourcePeerId = snap.activeSourcePeerId
+                activeSourcePeerId = snap.activeSourcePeerId,
+                statusBanner = snap.statusBanner,
+                diagnostics = snap.diagnostics
             )
             onNotificationUpdate?.invoke(snap.participants.size.coerceAtLeast(1))
         }
@@ -1836,8 +1880,7 @@ class JamSessionCoordinator(
                             handleDecryptedControl(pkt.fromUid, dec.plaintext, fromAeadRelay = true)
                         }
                         "HOST_BYE" -> {
-                            endSessionInternal(sendBye = false)
-                            _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam session.")
+                            handleIncomingHostDeparture(pkt.fromUid)
                         }
                     }
                 }.onFailure { err ->
@@ -1892,8 +1935,7 @@ class JamSessionCoordinator(
                             handleDecryptedControl(pkt.fromUid, dec.plaintext, fromAeadRelay = true)
                         }
                         "HOST_BYE" -> {
-                            endSessionInternal(sendBye = false)
-                            _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam session.")
+                            handleIncomingHostDeparture(pkt.fromUid)
                         }
                     }
                 }.onFailure { err ->
@@ -1998,13 +2040,20 @@ class JamSessionCoordinator(
         ensureDirectTransport()?.sendOffersToPeer(peerId)
         val pub = runCatching { friendRepository.getPublicIdentity() }.getOrNull()
         val effectiveColor = if (localAvatarColor != 0) localAvatarColor else localUid.hashCode()
+        val engineHello = sessionEngine?.buildHelloFrame()
+        val basePayload = engineHello?.let {
+            runCatching { JamCborCodec.decodePayload<HelloPayload>(it.payload) }.getOrNull()
+        }
         val hello = JamCborCodec.encodePayload(
             HelloPayload(
                 participantId = localUid,
                 displayName = localDisplayName,
                 avatarColor = effectiveColor,
                 edPubHex = pub?.edPubHex.orEmpty(),
-                xPubHex = pub?.xPubHex.orEmpty()
+                xPubHex = pub?.xPubHex.orEmpty(),
+                protocolMajor = basePayload?.protocolMajor ?: 1,
+                protocolMinor = basePayload?.protocolMinor ?: 0,
+                resumeTokenHex = basePayload?.resumeTokenHex
             )
         )
         sendEncryptedFrame(peerId, JamFrame(seq = 0L, type = JamFrameType.HELLO, sentAt = elapsedClock.elapsedRealtimeMs(), payload = hello))
@@ -2054,6 +2103,8 @@ class JamSessionCoordinator(
         when (frame.type) {
             JamFrameType.HELLO -> {
                 val hello = JamCborCodec.decodePayload<HelloPayload>(frame.payload)
+                sessionEngine?.onRemoteFrame(peerId, frame, fromAeadRelay)
+                if (sessionEngine == null) return
                 scope.launch {
                     val savedFriend = if (hello.edPubHex.isNotBlank()) {
                         runCatching { friendRepository.getFriendByEdPub(hello.edPubHex) }.getOrNull()
@@ -2073,12 +2124,18 @@ class JamSessionCoordinator(
                         localFriendSaveRequests[peerId] == true -> FriendSaveState.LOCAL_REQUESTED
                         else -> FriendSaveState.NONE
                     }
+                    val existing = _sessionState.value.participants.firstOrNull { it.id == peerId }
                     sessionEngine?.upsertParticipant(
                         JamParticipant(
                             id = peerId,
                             displayName = resolvedName,
                             avatarColor = hello.avatarColor,
-                            isHost = !isHostRole,
+                            isHost = existing?.isHost ?: (!isHostRole && peerId == hostUid),
+                            fileMatched = existing?.fileMatched ?: false,
+                            isBuffering = existing?.isBuffering ?: false,
+                            catchingUp = existing?.catchingUp ?: false,
+                            driftMs = existing?.driftMs ?: 0L,
+                            canControl = existing?.canControl ?: false,
                             edPubHex = hello.edPubHex,
                             xPubHex = hello.xPubHex,
                             friendSaveState = initialSaveState
@@ -2234,15 +2291,13 @@ class JamSessionCoordinator(
                 handleDecryptedMedia(peerId, cborBytes)
             }
             JamFrameType.BYE -> {
-                if (!isHostRole) {
-                    val capture = _sessionState.value.participants.count { it.id != localUid && it.edPubHex.isNotBlank() } > 0
-                    endSessionInternal(sendBye = false, captureSummary = capture)
-                    _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam.")
+                if (!isHostRole && peerId == hostUid) {
+                    handleIncomingHostDeparture(peerId)
                 } else {
                     removePeerResources(peerId)
                 }
             }
-            else -> sessionEngine?.onRemoteFrame(peerId, frame)
+            else -> sessionEngine?.onRemoteFrame(peerId, frame, fromAeadRelay)
         }
     }
 
@@ -2583,6 +2638,69 @@ class JamSessionCoordinator(
         }
     }
 
+    private fun handleIncomingHostDeparture(oldHostId: String) {
+        if (isHostRole) return
+        val engine = sessionEngine
+        if (engine == null) {
+            val capture = _sessionState.value.participants.count { it.id != localUid && it.edPubHex.isNotBlank() } > 0
+            endSessionInternal(sendBye = false, captureSummary = capture)
+            _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, "Host ended the Jam.")
+            return
+        }
+        val departingId = oldHostId.ifBlank { hostUid }
+        directTransport?.removePeer(departingId)
+        directLabels.remove(departingId)
+        relayTransport.removePeer(departingId)
+        peerTransports.remove(departingId)?.close()
+        peerCryptos.remove(departingId)
+        peerChannels.remove(departingId)
+        streamingGuestIds.remove(departingId)
+        readyStreamingGuestIds.remove(departingId)
+        fileServer.removePeer(departingId)
+        engine.onHostLeft()
+    }
+
+    private fun ensureNetworkCallbackRegistered() {
+        if (networkCallback != null) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                mainHandler.post {
+                    if (sessionEngine != null && !hasInternet()) {
+                        networkLostDuringSession = true
+                        sessionEngine?.onNetworkDisconnected()
+                    }
+                }
+            }
+
+            override fun onAvailable(network: Network) {
+                mainHandler.post {
+                    if (networkLostDuringSession && sessionEngine != null) {
+                        networkLostDuringSession = false
+                        val kind = relayTransport.overallConnectionKind(activeRelayOnly)
+                        sessionEngine?.onNetworkReconnected(kind)
+                        refreshConnectionStatus()
+                        scope.launch {
+                            activeRooms.forEach { ch -> runCatching { ch.subscribe() } }
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        networkLostDuringSession = false
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
     private fun endSessionInternal(sendBye: Boolean, captureSummary: Boolean = false) {
         if (captureSummary) {
             val remoteParticipants = _sessionState.value.participants.filter {
@@ -2612,6 +2730,7 @@ class JamSessionCoordinator(
         }
         countdownJob?.cancel()
         tickJob?.cancel()
+        unregisterNetworkCallback()
         servingJob?.cancel()
         servingJob = null
         cancelTranscodeHandle?.invoke()

@@ -148,6 +148,7 @@ android {
             all {
                 it.useJUnitPlatform()
                 it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
+                it.systemProperties["jna.library.path"] = rootProject.layout.projectDirectory.dir("target/debug").asFile.absolutePath
             }
         }
     }
@@ -172,6 +173,7 @@ androidComponents {
 val uniffiOutDir = layout.buildDirectory.dir("generated/source/uniffi/main/kotlin")
 val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs")
 val gxCryptoCrateDir = rootProject.layout.projectDirectory.dir("crates/gx_crypto")
+val gxJamCrateDir = rootProject.layout.projectDirectory.dir("crates/gx_jam")
 
 val buildGxCryptoNative = tasks.register<Exec>("buildGxCryptoNative") {
     group = "rust"
@@ -181,7 +183,9 @@ val buildGxCryptoNative = tasks.register<Exec>("buildGxCryptoNative") {
     inputs.file(gxCryptoCrateDir.file("Cargo.toml"))
     inputs.file(rootProject.layout.projectDirectory.file("Cargo.toml"))
     inputs.file(rootProject.layout.projectDirectory.file("Cargo.lock"))
-    outputs.dir(jniLibsDir)
+    outputs.file(jniLibsDir.file("arm64-v8a/libgx_crypto.so"))
+    outputs.file(jniLibsDir.file("armeabi-v7a/libgx_crypto.so"))
+    outputs.file(jniLibsDir.file("x86_64/libgx_crypto.so"))
 
     val ndkPath = resolvedNdkDir
     if (!ndkPath.isNullOrBlank()) {
@@ -211,7 +215,7 @@ val generateGxCryptoBindings = tasks.register<Exec>("generateGxCryptoBindings") 
     workingDir = rootProject.projectDir
     inputs.file(jniLibsDir.file("arm64-v8a/libgx_crypto.so"))
     inputs.file(gxCryptoCrateDir.file("uniffi.toml"))
-    outputs.dir(uniffiOutDir)
+    outputs.file(uniffiOutDir.map { it.file("uniffi/gx_crypto/gx_crypto.kt") })
 
     if (!cargoBinDir.isNullOrBlank()) {
         val currentPath = System.getenv("PATH") ?: ""
@@ -232,8 +236,92 @@ val generateGxCryptoBindings = tasks.register<Exec>("generateGxCryptoBindings") 
     )
 }
 
+val buildGxJamNative = tasks.register<Exec>("buildGxJamNative") {
+    group = "rust"
+    description = "Cross-compiles gx_jam for Android ABIs using cargo-ndk"
+    workingDir = rootProject.projectDir
+    inputs.dir(gxJamCrateDir.dir("src"))
+    inputs.file(gxJamCrateDir.file("Cargo.toml"))
+    inputs.file(rootProject.layout.projectDirectory.file("Cargo.toml"))
+    inputs.file(rootProject.layout.projectDirectory.file("Cargo.lock"))
+    outputs.file(jniLibsDir.file("arm64-v8a/libgx_jam.so"))
+    outputs.file(jniLibsDir.file("armeabi-v7a/libgx_jam.so"))
+    outputs.file(jniLibsDir.file("x86_64/libgx_jam.so"))
+
+    val ndkPath = resolvedNdkDir
+    if (!ndkPath.isNullOrBlank()) {
+        environment("ANDROID_NDK_HOME", ndkPath)
+    }
+    if (!cargoBinDir.isNullOrBlank()) {
+        val currentPath = System.getenv("PATH") ?: ""
+        environment("PATH", "$cargoBinDir${File.pathSeparator}$currentPath")
+    }
+    commandLine(
+        resolvedCargoBin,
+        "ndk",
+        "-t", "arm64-v8a",
+        "-t", "armeabi-v7a",
+        "-t", "x86_64",
+        "-o", jniLibsDir.asFile.absolutePath,
+        "build",
+        "-p", "gx_jam",
+        "--release"
+    )
+}
+
+val generateGxJamBindings = tasks.register<Exec>("generateGxJamBindings") {
+    group = "rust"
+    description = "Generates UniFFI Kotlin bindings for gx_jam"
+    dependsOn(buildGxJamNative)
+    workingDir = rootProject.projectDir
+    inputs.file(jniLibsDir.file("arm64-v8a/libgx_jam.so"))
+    inputs.file(gxJamCrateDir.file("uniffi.toml"))
+    outputs.file(uniffiOutDir.map { it.file("com/playx/player/jam/core/gx_jam.kt") })
+
+    if (!cargoBinDir.isNullOrBlank()) {
+        val currentPath = System.getenv("PATH") ?: ""
+        environment("PATH", "$cargoBinDir${File.pathSeparator}$currentPath")
+    }
+    commandLine(
+        resolvedCargoBin,
+        "run",
+        "-p", "gx_jam",
+        "--features", "bindgen",
+        "--bin", "uniffi-bindgen",
+        "--",
+        "generate",
+        "--library", jniLibsDir.file("arm64-v8a/libgx_jam.so").asFile.absolutePath,
+        "--crate", "gx_jam",
+        "--language", "kotlin",
+        "--config", gxJamCrateDir.file("uniffi.toml").asFile.absolutePath,
+        "--out-dir", uniffiOutDir.get().asFile.absolutePath
+    )
+}
+
+val buildGxRustHost = tasks.register<Exec>("buildGxRustHost") {
+    group = "rust"
+    description = "Builds host gx_crypto and gx_jam CDylibs for JVM unit tests via JNA"
+    workingDir = rootProject.projectDir
+    inputs.dir(gxCryptoCrateDir.dir("src"))
+    inputs.dir(gxJamCrateDir.dir("src"))
+    if (!cargoBinDir.isNullOrBlank()) {
+        val currentPath = System.getenv("PATH") ?: ""
+        environment("PATH", "$cargoBinDir${File.pathSeparator}$currentPath")
+    }
+    commandLine(
+        resolvedCargoBin,
+        "build",
+        "-p", "gx_crypto",
+        "-p", "gx_jam"
+    )
+}
+
 tasks.named("preBuild") {
-    dependsOn(generateGxCryptoBindings)
+    dependsOn(generateGxCryptoBindings, generateGxJamBindings)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildGxRustHost)
 }
 
 dependencies {
@@ -286,6 +374,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("net.java.dev.jna:jna:5.15.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")

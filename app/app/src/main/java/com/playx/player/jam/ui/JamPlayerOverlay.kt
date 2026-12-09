@@ -98,6 +98,9 @@ private enum class ParticipantSyncState(val label: String) {
 }
 
 private fun participantSyncState(p: JamParticipant, sessionState: JamSessionState): ParticipantSyncState {
+    if (p.catchingUp) {
+        return ParticipantSyncState.CATCHING_UP
+    }
     if (p.isBuffering || (!p.isHost && abs(p.driftMs) > 300L)) {
         return ParticipantSyncState.STALLED
     }
@@ -257,6 +260,25 @@ fun JamPlayerOverlayHud(
                         modifier = Modifier.size(GxTokens.Spacing.s20)
                     )
                 }
+            }
+        }
+
+        val banner = sessionState.statusBanner
+        if (!banner.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                    .background(hudFill)
+                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.chip))
+                    .clickable(onClick = onOpenSecuritySheet)
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
+                    .testTag("jam_status_banner")
+            ) {
+                Text(
+                    text = banner,
+                    style = GxType.Caption,
+                    color = GxTokens.Colors.VideoHud.text
+                )
             }
         }
 

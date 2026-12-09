@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -95,9 +97,11 @@ import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GxTokens
 import com.playx.player.ui.theme.GxType
+import com.playx.player.BuildConfig
 import com.playx.player.jam.domain.FriendSaveState
 import com.playx.player.jam.domain.JamConnectionKind
 import com.playx.player.jam.domain.JamControlMode
+import com.playx.player.jam.domain.JamDiagnosticsUi
 import com.playx.player.jam.domain.JamFileMatchResult
 import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamSessionState
@@ -268,6 +272,20 @@ fun JamHostLobbySheetContent(
             }
         }
 
+        val banner = sessionState.statusBanner
+        if (!banner.isNullOrBlank()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = GxTokens.Spacing.s12)) {
+                Row(
+                    modifier = Modifier.padding(GxTokens.Spacing.s12),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    Icon(Icons.Default.WarningAmber, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Spacing.s16))
+                    Text(banner, style = GxType.Footnote.copy(fontWeight = FontWeight.Medium), color = GravitTextPrimary)
+                }
+            }
+        }
+
         val bwWarn = sessionState.bandwidthWarning
         if (!bwWarn.isNullOrBlank()) {
             GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().padding(bottom = GxTokens.Spacing.s12)) {
@@ -408,12 +426,15 @@ fun JamHostLobbySheetContent(
                                 )
                                 if (p.isHost) {
                                     JamRolePill(text = "HOST", prominent = true)
+                                } else if (p.catchingUp) {
+                                    JamRolePill(text = "Catching up", prominent = false)
                                 }
                             }
                         }
                         Text(
                             when {
                                 p.isHost -> "Host"
+                                p.catchingUp -> "Catching up"
                                 p.isBuffering -> "Buffering"
                                 p.fileMatched -> "Synced"
                                 else -> "Streaming"
@@ -1063,8 +1084,24 @@ fun JamSecurityDetailsContent(
 ) {
     val context = LocalContext.current
     var showInviteCard by remember { mutableStateOf(false) }
+    var roomTitleTaps by remember { mutableIntStateOf(0) }
+    var showDiagnostics by remember { mutableStateOf(BuildConfig.DEBUG) }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)) {
+        val banner = state.statusBanner
+        if (!banner.isNullOrBlank()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(GxTokens.Spacing.s12),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.WarningAmber, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Spacing.s16))
+                    Text(banner, style = GxType.Footnote.copy(fontWeight = FontWeight.Medium), color = GravitTextPrimary)
+                }
+            }
+        }
+
         val invNotice = state.inviteStatusNotice
         if (!invNotice.isNullOrBlank()) {
             GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
@@ -1099,7 +1136,17 @@ fun JamSecurityDetailsContent(
                             style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
                             color = GravitTextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                roomTitleTaps++
+                                if (roomTitleTaps >= 5) {
+                                    roomTitleTaps = 0
+                                    showDiagnostics = !showDiagnostics
+                                }
+                            }
                         )
                         val stateWord = when {
                             !state.waitingForName.isNullOrBlank() -> "Buffering"
@@ -1326,6 +1373,11 @@ fun JamSecurityDetailsContent(
             }
         }
 
+        val diag = state.diagnostics
+        if (showDiagnostics && diag != null) {
+            JamDiagnosticsCard(diagnostics = diag)
+        }
+
         GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(GxTokens.Spacing.s16)) {
                 Text("Participants (${state.participants.size}/8)", style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold), color = GravitTextSecondaryAccessible)
@@ -1346,11 +1398,14 @@ fun JamSecurityDetailsContent(
                                 )
                                 if (p.isHost) {
                                     JamRolePill(text = "HOST", prominent = true)
+                                } else if (p.catchingUp) {
+                                    JamRolePill(text = "Catching up", prominent = false)
                                 }
                             }
                             Text(
                                 when {
                                     p.isHost -> "Room Host"
+                                    p.catchingUp -> "Catching up"
                                     p.isBuffering -> "Buffering…"
                                     p.canControl && state.controlMode == JamControlMode.HOST_ONLY -> "Controller"
                                     p.fileMatched -> "Synced"
@@ -1462,6 +1517,72 @@ fun JamSecurityDetailsContent(
             onClick = onLeaveOrEnd,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+fun JamDiagnosticsCard(
+    diagnostics: JamDiagnosticsUi,
+    modifier: Modifier = Modifier
+) {
+    GravitBentoCard(
+        fillColor = gravitSheetCardFill(),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("jam_diagnostics_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(GxTokens.Spacing.s16),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+        ) {
+            Text(
+                text = "Diagnostics",
+                style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                color = GravitTextPrimary
+            )
+            Text(
+                text = "Path: ${diagnostics.pathType} · RTT: ${diagnostics.rttMs} ms",
+                style = GravitMonoStyle,
+                fontSize = 11.5.sp,
+                color = GravitTextSecondaryAccessible
+            )
+            Text(
+                text = "Clock offset: ${diagnostics.clockOffsetMs} ms · Drift: ${diagnostics.currentDriftMs} ms",
+                style = GravitMonoStyle,
+                fontSize = 11.5.sp,
+                color = GravitTextSecondaryAccessible
+            )
+            Text(
+                text = "Bytes in: ${diagnostics.bytesIn} · Bytes out: ${diagnostics.bytesOut}",
+                style = GravitMonoStyle,
+                fontSize = 11.5.sp,
+                color = GravitTextSecondaryAccessible
+            )
+            Text(
+                text = "Last corrections:",
+                style = GxType.Caption.copy(fontWeight = FontWeight.Medium),
+                color = GravitTextPrimary,
+                modifier = Modifier.padding(top = GxTokens.Spacing.s4)
+            )
+            val entries = diagnostics.lastCorrections.takeLast(10)
+            if (entries.isEmpty()) {
+                Text(
+                    text = "None yet",
+                    style = GravitMonoStyle,
+                    fontSize = 11.sp,
+                    color = GravitTextSecondaryAccessible
+                )
+            } else {
+                entries.forEach { entry ->
+                    Text(
+                        text = entry,
+                        style = GravitMonoStyle,
+                        fontSize = 11.sp,
+                        color = GravitTextSecondaryAccessible
+                    )
+                }
+            }
+        }
     }
 }
 

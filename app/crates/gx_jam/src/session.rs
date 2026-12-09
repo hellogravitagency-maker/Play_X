@@ -254,7 +254,7 @@ impl SansIoJamSession {
             is_host: cfg.is_host,
             file_matched: cfg.is_host,
             is_buffering: false,
-            can_control: cfg.is_host || cfg.initial_control_mode == JamControlMode::EVERYONE,
+            can_control: cfg.is_host,
             catching_up: false,
             joined_order: 0,
             connected: true,
@@ -1250,17 +1250,36 @@ impl SansIoJamSession {
                     chat.message_id.clone()
                 };
                 if self.seen_chats.insert(msg_id.clone()) {
-                    let sender_name = self
-                        .participants
-                        .iter()
-                        .find(|p| p.id == peer_id)
-                        .map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| chat.sender_name.clone());
+                    let (sender_id, sender_name) = if self.cfg.is_host {
+                        let name = self
+                            .participants
+                            .iter()
+                            .find(|p| p.id == peer_id)
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| chat.sender_name.clone());
+                        (peer_id.to_string(), name)
+                    } else {
+                        let sid = if chat.sender_id.trim().is_empty() {
+                            peer_id.to_string()
+                        } else {
+                            chat.sender_id.clone()
+                        };
+                        let sname = if chat.sender_name.trim().is_empty() {
+                            self.participants
+                                .iter()
+                                .find(|p| p.id == sid)
+                                .map(|p| p.display_name.clone())
+                                .unwrap_or_else(|| sid.clone())
+                        } else {
+                            chat.sender_name.clone()
+                        };
+                        (sid, sname)
+                    };
                     let text: String = chat.text.chars().take(500).collect();
-                    if chat.sender_id != self.cfg.local_uid {
+                    if sender_id != self.cfg.local_uid {
                         out.push(JamOutput::ChatReceived {
                             id: msg_id.clone(),
-                            sender_id: peer_id.to_string(),
+                            sender_id: sender_id.clone(),
                             sender_name: sender_name.clone(),
                             text: text.clone(),
                             sent_at_ms: now_ms,
@@ -1270,7 +1289,7 @@ impl SansIoJamSession {
                     if self.cfg.is_host {
                         let relay_payload = encode_cbor(&ChatPayload {
                             message_id: msg_id,
-                            sender_id: peer_id.to_string(),
+                            sender_id,
                             sender_name,
                             text,
                         })?;
@@ -1287,17 +1306,36 @@ impl SansIoJamSession {
                     frame.sent_at
                 };
                 if self.seen_reactions.insert(rid) {
-                    let sender_name = self
-                        .participants
-                        .iter()
-                        .find(|p| p.id == peer_id)
-                        .map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| react.sender_name.clone());
+                    let (sender_id, sender_name) = if self.cfg.is_host {
+                        let name = self
+                            .participants
+                            .iter()
+                            .find(|p| p.id == peer_id)
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| react.sender_name.clone());
+                        (peer_id.to_string(), name)
+                    } else {
+                        let sid = if react.sender_id.trim().is_empty() {
+                            peer_id.to_string()
+                        } else {
+                            react.sender_id.clone()
+                        };
+                        let sname = if react.sender_name.trim().is_empty() {
+                            self.participants
+                                .iter()
+                                .find(|p| p.id == sid)
+                                .map(|p| p.display_name.clone())
+                                .unwrap_or_else(|| sid.clone())
+                        } else {
+                            react.sender_name.clone()
+                        };
+                        (sid, sname)
+                    };
                     let sym: String = react.symbol.chars().take(8).collect();
-                    if react.sender_id != self.cfg.local_uid {
+                    if sender_id != self.cfg.local_uid {
                         out.push(JamOutput::ReactionReceived {
                             id: rid,
-                            sender_id: peer_id.to_string(),
+                            sender_id: sender_id.clone(),
                             sender_name: sender_name.clone(),
                             symbol: sym.clone(),
                             sent_at_ms: now_ms,
@@ -1306,7 +1344,7 @@ impl SansIoJamSession {
                     if self.cfg.is_host {
                         let relay_payload = encode_cbor(&ReactPayload {
                             reaction_id: rid,
-                            sender_id: peer_id.to_string(),
+                            sender_id,
                             sender_name,
                             symbol: sym,
                         })?;
@@ -1358,6 +1396,171 @@ impl SansIoJamSession {
 
     pub fn can_local_control(&self) -> bool {
         self.can_peer_control(&self.cfg.local_uid)
+    }
+
+    pub fn is_peer_authorized_for_video_change(&self, peer_id: &str) -> bool {
+        let p = self.participants.iter().find(|x| x.id == peer_id);
+        if p.is_some_and(|x| x.is_host) || (self.cfg.is_host && peer_id == self.cfg.local_uid) {
+            return true;
+        }
+        self.allow_viewer_video_change && self.can_peer_control(peer_id)
+    }
+
+    pub fn is_local_authorized_for_video_change(&self) -> bool {
+        self.cfg.is_host || self.is_peer_authorized_for_video_change(&self.cfg.local_uid)
+    }
+
+    pub fn can_accept_participant(&self, participant_id: &str) -> bool {
+        self.participants.iter().any(|p| p.id == participant_id)
+            || self.participants.len() < MAX_PARTICIPANTS
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_participant(
+        &mut self,
+        id: String,
+        display_name: String,
+        avatar_color: i32,
+        is_host: bool,
+        file_matched: bool,
+        can_control: bool,
+        now_ms: i64,
+    ) -> (bool, Vec<JamOutput>) {
+        if self.cfg.is_host && !self.can_accept_participant(&id) {
+            return (false, Vec::new());
+        }
+        if let Some(existing) = self.participants.iter_mut().find(|p| p.id == id) {
+            existing.display_name = display_name;
+            existing.avatar_color = avatar_color;
+            existing.is_host = is_host;
+            existing.file_matched = file_matched;
+            existing.can_control = can_control;
+            existing.connected = true;
+            existing.disconnected_at_ms = None;
+        } else {
+            let order = self.next_join_order;
+            self.next_join_order += 1;
+            self.participants.push(ParticipantState {
+                id,
+                display_name,
+                avatar_color,
+                is_host,
+                file_matched,
+                is_buffering: false,
+                can_control,
+                catching_up: false,
+                joined_order: order,
+                connected: true,
+                disconnected_at_ms: None,
+                resume_token_hex: String::new(),
+            });
+        }
+        let mut out = Vec::new();
+        if self.cfg.is_host {
+            if !self.control_manually_set
+                && self.participants.len() >= 3
+                && self.control_mode != JamControlMode::HOST_ONLY
+            {
+                self.control_mode = JamControlMode::HOST_ONLY;
+            }
+            self.broadcast_current_host_state(true, now_ms, &mut out);
+        }
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        (true, out)
+    }
+
+    pub fn remove_participant(&mut self, peer_id: &str, now_ms: i64) -> Vec<JamOutput> {
+        self.participants.retain(|p| p.id != peer_id);
+        self.buffering_started_at.remove(peer_id);
+        let mut out = Vec::new();
+        if self.cfg.is_host {
+            self.evaluate_buffering_gate(now_ms, &mut out);
+            self.broadcast_current_host_state(true, now_ms, &mut out);
+        }
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    pub fn set_peer_control(
+        &mut self,
+        peer_id: &str,
+        allowed: bool,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
+        if !self.cfg.is_host || peer_id == self.cfg.local_uid {
+            return Vec::new();
+        }
+        let Some(p) = self.participants.iter_mut().find(|p| p.id == peer_id) else {
+            return Vec::new();
+        };
+        if p.can_control == allowed {
+            return Vec::new();
+        }
+        p.can_control = allowed;
+        let mut out = Vec::new();
+        self.broadcast_current_host_state(true, now_ms, &mut out);
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    pub fn set_allow_viewer_video_change(&mut self, allowed: bool, now_ms: i64) -> Vec<JamOutput> {
+        if !self.cfg.is_host || self.allow_viewer_video_change == allowed {
+            return Vec::new();
+        }
+        self.allow_viewer_video_change = allowed;
+        let mut out = Vec::new();
+        self.broadcast_current_host_state(true, now_ms, &mut out);
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    pub fn reset_for_media_switch(
+        &mut self,
+        source_peer_id: String,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
+        if !self.cfg.is_host {
+            return Vec::new();
+        }
+        self.active_source_peer_id = source_peer_id;
+        self.host_scheduled_play_at_ms = None;
+        self.paused_by_buffering = false;
+        self.resume_after_buffer = false;
+        self.waiting_for_peer_id = None;
+        self.waiting_for_name = None;
+        self.buffering_started_at.clear();
+        for p in &mut self.participants {
+            p.is_buffering = false;
+        }
+        self.local_player_playing = false;
+        self.local_player_pos_ms = 0;
+        self.room_state_seq += 1;
+        self.host_state = RoomStatePayload {
+            playing: false,
+            position_ms: 0,
+            rate: self.host_state.rate,
+            host_time_ms: now_ms,
+            scheduled_start_host_ms: None,
+            control_mode: self.control_mode,
+            waiting_for_name: None,
+            state_seq: self.room_state_seq,
+            participants: Vec::new(),
+            active_source_peer_id: self.active_source_peer_id.clone(),
+            allow_viewer_video_change: self.allow_viewer_video_change,
+        };
+        let mut out = vec![
+            JamOutput::PlayerPause,
+            JamOutput::PlayerSeek { position_ms: 0 },
+        ];
+        self.broadcast_state_frame(now_ms, &mut out);
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    pub fn reset_follower_drift_for_switch(&mut self) {
+        self.follower_scheduled_play_at_ms = None;
+        self.drift_controller.reset();
+        self.last_drift_ms = 0;
     }
 
     pub fn record_bytes_out(&mut self, bytes: u64) {

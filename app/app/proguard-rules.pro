@@ -6,9 +6,10 @@
     public static int d(...);
 }
 
-# UniFFI + JNA native bindings for gx_crypto (R8 full mode safe)
+# UniFFI + JNA native bindings for gx_crypto and gx_jam (R8 full mode safe)
 -keep class uniffi.** { *; }
 -keep class com.playx.player.jam.crypto.** { *; }
+-keep class com.playx.player.jam.core.** { *; }
 -keep class com.sun.jna.** { *; }
 -keep class com.sun.jna.ptr.** { *; }
 -keep interface com.sun.jna.** { *; }

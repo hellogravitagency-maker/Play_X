@@ -1,9 +1,13 @@
 package com.playx.player
 
+import com.playx.player.jam.domain.BufferingPayload
 import com.playx.player.jam.domain.ClockPongPayload
+import com.playx.player.jam.domain.FileFingerprintPayload
+import com.playx.player.jam.domain.HelloPayload
 import com.playx.player.jam.domain.JamCborCodec
 import com.playx.player.jam.domain.JamChatMessage
 import com.playx.player.jam.domain.JamClock
+import com.playx.player.jam.domain.JamConnectionKind
 import com.playx.player.jam.domain.JamControlMode
 import com.playx.player.jam.domain.JamFloatingReaction
 import com.playx.player.jam.domain.JamFrame
@@ -17,6 +21,7 @@ import com.playx.player.jam.sync.DriftController
 import com.playx.player.jam.sync.SessionEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -526,5 +531,251 @@ class JamSyncEngineTest {
             guest.onTick()
         }
         assertEquals("Expected HardSeek cooldown to avoid seek spam", 1, seekCount)
+    }
+
+    @Test
+    fun sessionEngineSkipsDriftSeekUntilPlayerAttached() {
+        val clock = FakeClock(30_000L)
+        var attached = false
+        var seekCount = 0
+        val playback = object : JamPlaybackPort {
+            override val hasAttachedPlayer: Boolean get() = attached
+            override val isPlaying: Boolean = true
+            override val currentPositionMs: Long = 0L
+            override val durationMs: Long = 600_000L
+            override val playbackSpeed: Float = 1.0f
+            override fun applyPlay() {}
+            override fun applyPause() {}
+            override fun applySeek(positionMs: Long) { seekCount++ }
+            override fun applyPlaybackSpeed(speed: Float) {}
+        }
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest",
+            clock = clock,
+            playback = playback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            }
+        )
+        guest.clockSync.onPong(ClockPongPayload(1L, clock.nowMs - 10L, clock.nowMs - 5L, clock.nowMs - 5L), clock.nowMs)
+        guest.onRemoteFrame(
+            "host",
+            JamFrame(
+                v = 1,
+                seq = 1L,
+                type = JamFrameType.STATE,
+                sentAt = clock.nowMs,
+                payload = JamCborCodec.encodePayload(
+                    RoomStatePayload(playing = true, positionMs = 45_000L, rate = 1.0f, hostTimeMs = clock.nowMs, stateSeq = 1L)
+                )
+            )
+        )
+        guest.onTick()
+        assertEquals("Seek must not burn cooldown while player is detached", 0, seekCount)
+
+        attached = true
+        guest.onTick()
+        assertEquals("Seek should fire once player attaches", 1, seekCount)
+    }
+
+    @Test
+    fun clockSyncHandlesPartialBurstUnderPacketLoss() {
+        val sync = ClockSync()
+        var now = 1_000L
+        // Initial burst gets 5 of 8 pongs at offset 4000ms
+        for (i in 0 until 5) {
+            val (id, t0) = sync.nextPingIfDue(now)!!
+            sync.onPong(ClockPongPayload(id, t0, t0 + 4005L, t0 + 4005L), t0 + 10L)
+            now += 100L
+        }
+        assertEquals(4000L, sync.offsetMs)
+
+        // Advance past resync interval with 4 pongs at shifted 4100ms
+        now += 9_000L
+        for (i in 0 until 4) {
+            val (id, t0) = sync.nextPingIfDue(now)!!
+            sync.onPong(ClockPongPayload(id, t0, t0 + 4104L, t0 + 4104L), t0 + 8L)
+            now += 100L
+        }
+        // Trigger next burst cycle which commits partial 4-sample EWMA update
+        now += 9_000L
+        sync.nextPingIfDue(now)
+        assertTrue("Expected partial burst EWMA shift toward 4100ms, got ${sync.offsetMs}", sync.offsetMs > 4000L)
+    }
+
+    @Test
+    fun driftControllerStrictModeTightensDeadband() {
+        val balanced = DriftController(tightSync = false)
+        val strict = DriftController(tightSync = true)
+        val state = RoomStatePayload(playing = true, positionMs = 10_000L, rate = 1.0f, hostTimeMs = 1000L)
+
+        assertTrue(balanced.evaluate(state, hostNowMs = 1000L, localPositionMs = 10_070L) is DriftController.Correction.None)
+        assertTrue(strict.evaluate(state, hostNowMs = 1000L, localPositionMs = 10_070L) is DriftController.Correction.RateNudge)
+    }
+
+    @Test
+    fun protocolMajorVersionMismatchEmitsUpdatePrompt() {
+        val clock = FakeClock(1_000L)
+        var mismatchMsg: String? = null
+        val engine = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = clock,
+            playback = FakePlayback(clock),
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            },
+            onVersionMismatch = { msg -> mismatchMsg = msg }
+        )
+
+        val peerHello = HelloPayload(
+            participantId = "g1",
+            displayName = "Future Peer",
+            avatarColor = 0,
+            protocolMajor = 99,
+            protocolMinor = 0
+        )
+        engine.onRemoteFrame(
+            "g1",
+            JamFrame(
+                seq = 1L,
+                type = JamFrameType.HELLO,
+                sentAt = clock.nowMs,
+                payload = JamCborCodec.encodePayload(peerHello)
+            )
+        )
+        assertEquals("Ask your friend to update GX Player", mismatchMsg)
+    }
+
+    @Test
+    fun networkDisconnectAndReconnectWithin60sResumesSession() {
+        val clock = FakeClock(2_000L)
+        var latestSnap: SessionEngine.Snapshot? = null
+        val engine = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest",
+            hostUid = "host",
+            clock = clock,
+            playback = FakePlayback(clock),
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            }
+        ) { snap -> latestSnap = snap }
+
+        engine.onNetworkDisconnected()
+        assertEquals("Reconnecting...", latestSnap?.statusBanner)
+
+        clock.nowMs += 15_000L
+        engine.onNetworkReconnected(JamConnectionKind.TURN)
+        assertNull(latestSnap?.statusBanner)
+        assertEquals("WEB_RTC_TURN", latestSnap?.diagnostics?.pathType)
+    }
+
+    @Test
+    fun hostLeaveHandsOffModeAGuestAndPausesModeB() {
+        val clock = FakeClock(5_000L)
+        var newHost: String? = null
+        val modeAGuest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest A",
+            hostUid = "host",
+            clock = clock,
+            playback = FakePlayback(clock),
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            },
+            onBecameHost = { promoted -> newHost = promoted }
+        )
+        modeAGuest.setLocalVideoFingerprint(FileFingerprintPayload(sha256Hex = "abc", sizeBytes = 100L, durationMs = 60_000L))
+        modeAGuest.upsertParticipant(JamParticipant(id = "host", displayName = "Host", avatarColor = 0, isHost = true, fileMatched = true))
+        modeAGuest.onHostLeft()
+        assertEquals("g1", newHost)
+
+        var waitingMsg: String? = null
+        val modeBPlayback = FakePlayback(clock, playing = true)
+        val modeBGuest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g2",
+            localDisplayName = "Guest B",
+            hostUid = "host",
+            clock = clock,
+            playback = modeBPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            },
+            onWaitingForHost = { msg -> waitingMsg = msg }
+        )
+        modeBGuest.upsertParticipant(JamParticipant(id = "host", displayName = "Host", avatarColor = 0, isHost = true, fileMatched = true))
+        modeBGuest.onHostLeft()
+        assertEquals("The host left. Waiting for a new host...", waitingMsg)
+        assertFalse(modeBPlayback.isPlaying)
+    }
+
+    @Test
+    fun slowGuestMarkedCatchingUpAfterThreeStalls() {
+        val clock = FakeClock(10_000L)
+        var latestSnap: SessionEngine.Snapshot? = null
+        val hostPlayback = FakePlayback(clock, playing = true)
+        val host = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = clock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            },
+            initialPauseOnBuffer = true
+        ) { snap -> latestSnap = snap }
+        host.upsertParticipant(JamParticipant(id = "g1", displayName = "Slow Guest", avatarColor = 0, isHost = false, fileMatched = true))
+
+        repeat(3) { idx ->
+            clock.nowMs += 5_000L
+            host.onRemoteFrame(
+                "g1",
+                JamFrame(
+                    seq = (idx * 2 + 1).toLong(),
+                    type = JamFrameType.BUFFERING,
+                    sentAt = clock.nowMs,
+                    payload = JamCborCodec.encodePayload(BufferingPayload(buffering = true))
+                )
+            )
+            clock.nowMs += 500L
+            host.onRemoteFrame(
+                "g1",
+                JamFrame(
+                    seq = (idx * 2 + 2).toLong(),
+                    type = JamFrameType.READY,
+                    sentAt = clock.nowMs,
+                    payload = JamCborCodec.encodePayload(BufferingPayload(buffering = false))
+                )
+            )
+        }
+        val slowPeer = latestSnap?.participants?.firstOrNull { it.id == "g1" }
+        assertTrue("Expected catchingUp=true after 3 stalls", slowPeer?.catchingUp == true)
+
+        // 4th stall should no longer set waitingForName to Slow Guest
+        clock.nowMs += 2_000L
+        host.onRemoteFrame(
+            "g1",
+            JamFrame(
+                seq = 10L,
+                type = JamFrameType.BUFFERING,
+                sentAt = clock.nowMs,
+                payload = JamCborCodec.encodePayload(BufferingPayload(buffering = true))
+            )
+        )
+        assertNull("Slow guest should catch up alone without pausing room", latestSnap?.waitingForName)
     }
 }

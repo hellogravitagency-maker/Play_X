@@ -72,7 +72,10 @@ data class HelloPayload(
     val displayName: String,
     val avatarColor: Int,
     val edPubHex: String = "",
-    val xPubHex: String = ""
+    val xPubHex: String = "",
+    val protocolMajor: Int? = null,
+    val protocolMinor: Int? = null,
+    val resumeTokenHex: String? = null
 )
 
 @Serializable
@@ -104,7 +107,8 @@ data class ParticipantSummary(
     val isHost: Boolean = false,
     val fileMatched: Boolean = false,
     val isBuffering: Boolean = false,
-    val canControl: Boolean = false
+    val canControl: Boolean = false,
+    val catchingUp: Boolean = false
 )
 
 @Serializable

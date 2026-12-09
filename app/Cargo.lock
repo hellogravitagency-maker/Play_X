@@ -3993,6 +3993,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "gx_crypto",
+ "gx_jam",
  "image",
  "libmpv2",
  "qrcode",

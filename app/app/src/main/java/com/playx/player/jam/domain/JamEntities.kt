@@ -35,7 +35,8 @@ data class JamParticipant(
     val edPubHex: String = "",
     val xPubHex: String = "",
     val friendSaveState: FriendSaveState = FriendSaveState.NONE,
-    val canControl: Boolean = false
+    val canControl: Boolean = false,
+    val catchingUp: Boolean = false
 )
 
 @Immutable
@@ -108,6 +109,17 @@ data class JamSessionSummary(
 )
 
 @Immutable
+data class JamDiagnosticsUi(
+    val pathType: String = "AeadRelay",
+    val rttMs: Long = 0L,
+    val clockOffsetMs: Long = 0L,
+    val currentDriftMs: Long = 0L,
+    val lastCorrections: List<String> = emptyList(),
+    val bytesIn: Long = 0L,
+    val bytesOut: Long = 0L
+)
+
+@Immutable
 data class JamSessionState(
     val active: Boolean = false,
     val isHost: Boolean = false,
@@ -142,5 +154,7 @@ data class JamSessionState(
     val canControlPlayback: Boolean = true,
     val canChangeVideo: Boolean = false,
     val allowViewerVideoChange: Boolean = false,
-    val activeSourcePeerId: String = ""
+    val activeSourcePeerId: String = "",
+    val statusBanner: String? = null,
+    val diagnostics: JamDiagnosticsUi? = null
 )

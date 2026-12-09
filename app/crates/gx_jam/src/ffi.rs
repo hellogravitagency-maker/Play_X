@@ -5,10 +5,14 @@ use crate::drift::{DriftController, DriftCorrection};
 use crate::error::JamError;
 use crate::protocol::{
     decode_cbor, encode_cbor, frame_allowed_over_aead_relay, FileFingerprintPayload,
-    JamControlMode, JamFrame, JamFrameType, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    JamControlMode, JamFrame, JamFrameType, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG,
+    MAX_AEAD_FRAME_BYTES, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
+    PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG,
     VERSION_MISMATCH_MESSAGE,
 };
-use crate::session::{JamDiagnostics, JamOutput, JamSessionPhase, SansIoJamSession, SessionConfig};
+use crate::session::{
+    JamDiagnostics, JamOutput, JamSessionPhase, SansIoJamSession, SessionConfig, SessionSnapshot,
+};
 use crate::transport::{JamConnectionKind, RelayFallbackTracker};
 
 #[uniffi::export]
@@ -29,6 +33,41 @@ pub fn jam_version_mismatch_message() -> String {
 #[uniffi::export]
 pub fn jam_frame_allowed_over_relay(frame_type: JamFrameType) -> bool {
     frame_allowed_over_aead_relay(frame_type)
+}
+
+#[uniffi::export]
+pub fn jam_max_participants() -> u32 {
+    MAX_PARTICIPANTS as u32
+}
+
+#[uniffi::export]
+pub fn jam_max_guests() -> u32 {
+    MAX_GUESTS as u32
+}
+
+#[uniffi::export]
+pub fn jam_max_cbor_frame_bytes() -> u64 {
+    MAX_CBOR_FRAME_BYTES as u64
+}
+
+#[uniffi::export]
+pub fn jam_max_aead_frame_bytes() -> u64 {
+    MAX_AEAD_FRAME_BYTES as u64
+}
+
+#[uniffi::export]
+pub fn jam_reconnecting_message() -> String {
+    RECONNECTING_STATUS_MSG.to_string()
+}
+
+#[uniffi::export]
+pub fn jam_host_left_waiting_message() -> String {
+    HOST_LEFT_WAITING_MSG.to_string()
+}
+
+#[uniffi::export]
+pub fn jam_aead_relay_stream_blocked_message() -> String {
+    AEAD_RELAY_STREAM_BLOCKED_MSG.to_string()
 }
 
 #[uniffi::export]
@@ -124,6 +163,43 @@ pub enum FfiJamAction {
     },
 }
 
+fn convert_snapshot(snap: SessionSnapshot) -> FfiSessionSnapshot {
+    FfiSessionSnapshot {
+        phase: snap.phase,
+        is_host: snap.is_host,
+        host_uid: snap.host_uid,
+        status_banner: snap.status_banner,
+        error_message: snap.error_message,
+        room_playing: snap.room_playing,
+        room_rate: snap.room_rate,
+        room_position_ms: snap.room_position_ms,
+        control_mode: snap.control_mode,
+        waiting_for_name: snap.waiting_for_name,
+        drift_ms: snap.drift_ms,
+        rtt_ms: snap.rtt_ms,
+        clock_synced: snap.clock_synced,
+        pause_on_buffer: snap.pause_on_buffer,
+        allow_viewer_video_change: snap.allow_viewer_video_change,
+        active_source_peer_id: snap.active_source_peer_id,
+        local_can_control: snap.local_can_control,
+        participants: snap
+            .participants
+            .into_iter()
+            .map(|p| FfiParticipant {
+                id: p.id,
+                display_name: p.display_name,
+                avatar_color: p.avatar_color,
+                is_host: p.is_host,
+                file_matched: p.file_matched,
+                is_buffering: p.is_buffering,
+                can_control: p.can_control,
+                catching_up: p.catching_up,
+            })
+            .collect(),
+        diagnostics: snap.diagnostics,
+    }
+}
+
 fn convert_outputs(items: Vec<JamOutput>) -> Vec<FfiJamAction> {
     items
         .into_iter()
@@ -190,40 +266,7 @@ fn convert_outputs(items: Vec<JamOutput>) -> Vec<FfiJamAction> {
                 Some(FfiJamAction::VersionMismatch { message })
             }
             JamOutput::SnapshotUpdated(snap) => Some(FfiJamAction::SnapshotUpdated {
-                snapshot: FfiSessionSnapshot {
-                    phase: snap.phase,
-                    is_host: snap.is_host,
-                    host_uid: snap.host_uid,
-                    status_banner: snap.status_banner,
-                    error_message: snap.error_message,
-                    room_playing: snap.room_playing,
-                    room_rate: snap.room_rate,
-                    room_position_ms: snap.room_position_ms,
-                    control_mode: snap.control_mode,
-                    waiting_for_name: snap.waiting_for_name,
-                    drift_ms: snap.drift_ms,
-                    rtt_ms: snap.rtt_ms,
-                    clock_synced: snap.clock_synced,
-                    pause_on_buffer: snap.pause_on_buffer,
-                    allow_viewer_video_change: snap.allow_viewer_video_change,
-                    active_source_peer_id: snap.active_source_peer_id,
-                    local_can_control: snap.local_can_control,
-                    participants: snap
-                        .participants
-                        .into_iter()
-                        .map(|p| FfiParticipant {
-                            id: p.id,
-                            display_name: p.display_name,
-                            avatar_color: p.avatar_color,
-                            is_host: p.is_host,
-                            file_matched: p.file_matched,
-                            is_buffering: p.is_buffering,
-                            can_control: p.can_control,
-                            catching_up: p.catching_up,
-                        })
-                        .collect(),
-                    diagnostics: snap.diagnostics,
-                },
+                snapshot: convert_snapshot(snap),
             }),
         })
         .collect()
@@ -406,6 +449,137 @@ impl GxJamSession {
     pub fn record_bytes_out(&self, bytes: u64) {
         let mut g = self.inner.lock().unwrap();
         g.record_bytes_out(bytes);
+    }
+
+    pub fn snapshot(&self, now_ms: i64) -> FfiSessionSnapshot {
+        let g = self.inner.lock().unwrap();
+        convert_snapshot(g.snapshot(now_ms))
+    }
+
+    pub fn can_accept_participant(&self, participant_id: String) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .can_accept_participant(&participant_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_participant(
+        &self,
+        id: String,
+        display_name: String,
+        avatar_color: i32,
+        is_host: bool,
+        file_matched: bool,
+        can_control: bool,
+        now_ms: i64,
+    ) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        let (_, out) = g.upsert_participant(
+            id,
+            display_name,
+            avatar_color,
+            is_host,
+            file_matched,
+            can_control,
+            now_ms,
+        );
+        convert_outputs(out)
+    }
+
+    pub fn remove_participant(&self, peer_id: String, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.remove_participant(&peer_id, now_ms))
+    }
+
+    pub fn can_peer_control(&self, peer_id: String) -> bool {
+        self.inner.lock().unwrap().can_peer_control(&peer_id)
+    }
+
+    pub fn can_local_control(&self) -> bool {
+        self.inner.lock().unwrap().can_local_control()
+    }
+
+    pub fn is_peer_authorized_for_video_change(&self, peer_id: String) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .is_peer_authorized_for_video_change(&peer_id)
+    }
+
+    pub fn is_local_authorized_for_video_change(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .is_local_authorized_for_video_change()
+    }
+
+    pub fn set_peer_control(
+        &self,
+        peer_id: String,
+        allowed: bool,
+        now_ms: i64,
+    ) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.set_peer_control(&peer_id, allowed, now_ms))
+    }
+
+    pub fn set_allow_viewer_video_change(&self, allowed: bool, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.set_allow_viewer_video_change(allowed, now_ms))
+    }
+
+    pub fn set_tight_sync(&self, tight: bool) {
+        self.inner.lock().unwrap().set_tight_sync(tight);
+    }
+
+    pub fn reset_for_media_switch(&self, source_peer_id: String, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.reset_for_media_switch(source_peer_id, now_ms))
+    }
+
+    pub fn reset_follower_drift_for_switch(&self) {
+        self.inner.lock().unwrap().reset_follower_drift_for_switch();
+    }
+
+    pub fn clock_sync_is_synced(&self) -> bool {
+        self.inner.lock().unwrap().clock_sync.is_synced
+    }
+
+    pub fn clock_sync_offset_ms(&self) -> i64 {
+        self.inner.lock().unwrap().clock_sync.offset_ms
+    }
+
+    pub fn clock_sync_best_rtt_ms(&self) -> i64 {
+        self.inner.lock().unwrap().clock_sync.best_rtt_ms
+    }
+
+    pub fn clock_sync_local_to_host_ms(&self, local_now_ms: i64) -> i64 {
+        self.inner
+            .lock()
+            .unwrap()
+            .clock_sync
+            .local_to_host_ms(local_now_ms)
+    }
+
+    pub fn clock_sync_host_to_local_ms(&self, host_ms: i64) -> i64 {
+        self.inner
+            .lock()
+            .unwrap()
+            .clock_sync
+            .host_to_local_ms(host_ms)
+    }
+
+    pub fn clock_sync_reset_burst_keep_synced(&self) {
+        self.inner
+            .lock()
+            .unwrap()
+            .clock_sync
+            .reset_burst_keep_synced();
+    }
+
+    pub fn clock_sync_reset(&self) {
+        self.inner.lock().unwrap().clock_sync.reset();
     }
 }
 
@@ -595,6 +769,34 @@ impl GxDriftController {
 
     pub fn reset(&self) {
         self.inner.lock().unwrap().reset();
+    }
+
+    pub fn set_tight_sync(&self, tight: bool) {
+        self.inner.lock().unwrap().tight_sync = tight;
+    }
+
+    pub fn expected_position_ms(
+        &self,
+        playing: bool,
+        position_ms: i64,
+        rate: f32,
+        host_time_ms: i64,
+        host_now_ms: i64,
+    ) -> i64 {
+        let st = crate::protocol::RoomStatePayload {
+            playing,
+            position_ms,
+            rate,
+            host_time_ms,
+            scheduled_start_host_ms: None,
+            control_mode: JamControlMode::EVERYONE,
+            waiting_for_name: None,
+            state_seq: 0,
+            participants: Vec::new(),
+            active_source_peer_id: String::new(),
+            allow_viewer_video_change: false,
+        };
+        DriftController::expected_position_ms(&st, host_now_ms)
     }
 }
 
