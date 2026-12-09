@@ -22,6 +22,7 @@ import com.playx.player.jam.domain.ReadyCheckPayload
 import com.playx.player.jam.domain.ReqRatePayload
 import com.playx.player.jam.domain.ReqSeekPayload
 import com.playx.player.jam.domain.RoomStatePayload
+import com.playx.player.jam.domain.ScheduledPartyPayload
 import com.playx.player.jam.domain.SealedFriendInvitePayload
 import com.playx.player.jam.domain.StreamChunkDataPayload
 import com.playx.player.jam.domain.StreamChunkReqPayload
@@ -91,7 +92,8 @@ class JamWireVectorsTest {
             "27_ready_ack.cbor",
             "28_react_timestamped.cbor",
             "29_queue_state.cbor",
-            "30_queue_op.cbor"
+            "30_queue_op.cbor",
+            "31_scheduled_party.cbor"
         )
 
         val mismatches = mutableListOf<String>()
@@ -326,6 +328,15 @@ class JamWireVectorsTest {
                 assertEquals(JamQueuePlaybackMode.MODE_B, p.playbackMode)
                 val re = JamCborCodec.encodePayload(p)
                 assertEquals(p, JamCborCodec.decodePayload<QueueOpPayload>(re))
+                re
+            }
+            JamFrameType.SCHEDULED_INVITE -> {
+                val p = JamCborCodec.decodePayload<ScheduledPartyPayload>(frame.payload)
+                assertEquals("party-1", p.partyId)
+                assertEquals("Blade Runner 2049.mkv", p.videoTitle)
+                assertEquals(1_760_003_600_000L, p.scheduledStartEpochMs)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<ScheduledPartyPayload>(re))
                 re
             }
         }

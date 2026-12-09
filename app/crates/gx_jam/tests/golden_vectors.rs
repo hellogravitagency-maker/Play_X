@@ -4,10 +4,10 @@ use gx_jam::protocol::{
     decode_cbor, encode_cbor, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
     FileFingerprintPayload, FriendSavePayload, HelloPayload, JamFrame, JamFrameType,
     QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload, ReadyCheckPayload,
-    ReqRatePayload, ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload,
-    StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload,
-    SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload, PROTOCOL_VERSION_MAJOR,
-    PROTOCOL_VERSION_MINOR,
+    ReqRatePayload, ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload,
+    SealedFriendInvitePayload, StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload,
+    StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
+    PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
 };
 
 fn vectors_dir() -> PathBuf {
@@ -122,6 +122,10 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, String> {
             encode_cbor(&decode_cbor::<QueueOpPayload>(&frame.payload).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?
         }
+        JamFrameType::SCHEDULED_INVITE => encode_cbor(
+            &decode_cbor::<ScheduledPartyPayload>(&frame.payload).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?,
     };
     assert_eq!(
         re_payload, frame.payload,
@@ -150,8 +154,8 @@ fn all_phase1_golden_vectors_roundtrip_byte_for_byte_through_gx_jam() {
 
     assert_eq!(
         entries.len(),
-        30,
-        "expected 30 golden vectors in {}",
+        31,
+        "expected 31 golden vectors in {}",
         dir.display()
     );
 

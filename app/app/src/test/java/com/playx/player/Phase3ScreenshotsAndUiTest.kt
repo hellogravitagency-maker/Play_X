@@ -975,6 +975,46 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals("Arrival", watchAgainTitle)
     }
 
+    @Test
+    fun ui_jam_schedule_watch_party_selects_friends_date_and_submits() {
+        var scheduledCount = 0
+        var scheduledTitle = ""
+        val friend = FriendEntity(
+            friendId = "GX-1122-3344",
+            displayName = "Aria",
+            edPubHex = "11".repeat(32),
+            xPubHex = "22".repeat(32),
+            mailboxId = "mb-1",
+            addedAt = 1_000L
+        )
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamModalSheet(
+                    title = "Schedule watch party",
+                    subtitle = "E2EE invite with a 10-minute reminder",
+                    onDismiss = {}
+                ) {
+                    com.playx.player.jam.ui.JamScheduleWatchPartyContent(
+                        friends = listOf(friend),
+                        initialTitle = "Blade Runner 2049",
+                        baseEpochMs = 1_760_000_000_000L,
+                        onSchedule = { chosen, title, _ ->
+                            scheduledCount = chosen.size
+                            scheduledTitle = title
+                        },
+                        onCancel = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_schedule_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("+1 day").performClick()
+        composeRule.onNodeWithTag("jam_schedule_submit").performClick()
+        assertEquals(1, scheduledCount)
+        assertEquals("Blade Runner 2049", scheduledTitle)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

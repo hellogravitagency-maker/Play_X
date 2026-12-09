@@ -35,6 +35,7 @@ Each `.cbor` fixture in this directory contains a canonical definite-length CBOR
 | `28_react_timestamped.cbor` | `JamFrameType::REACT` | `ReactPayload` | Floating emoji reaction pinned to a specific video timestamp (`positionMs`) |
 | `29_queue_state.cbor` | `JamFrameType::QUEUE_STATE` | `QueueStatePayload` | Authoritative shared room queue (`items`, vote counts, Mode A/B choice, member add permission) |
 | `30_queue_op.cbor` | `JamFrameType::QUEUE_OP` | `QueueOpPayload` | Shared queue operation (add, upvote, remove, advance, mode select, permission update) |
+| `31_scheduled_party.cbor` | `JamFrameType::SCHEDULED_INVITE` | `ScheduledPartyPayload` | E2EE scheduled watch party invite with target start epoch (`scheduledStartEpochMs`) |
 
 ## Cross-Platform Protocol Divergences Found (`JamProtocol.kt` vs `app/src/jam.rs`)
 

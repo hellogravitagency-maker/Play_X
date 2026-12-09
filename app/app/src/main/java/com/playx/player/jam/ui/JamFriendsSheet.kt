@@ -54,6 +54,7 @@ import com.playx.player.jam.crypto.JamPublicIdentity
 import com.playx.player.jam.domain.PendingFriendInvite
 import com.playx.player.jam.friends.FriendEntity
 import com.playx.player.jam.friends.FriendWatchHistoryEntity
+import com.playx.player.jam.net.ScheduledWatchParty
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import com.playx.player.ui.components.GravitBentoCard
@@ -85,6 +86,8 @@ fun JamFriendsSheetContent(
     onRemoveFriend: (friendId: String) -> Unit,
     watchHistoryProvider: (friendId: String) -> Flow<List<FriendWatchHistoryEntity>> = { flowOf(emptyList()) },
     onWatchAgain: (FriendEntity, FriendWatchHistoryEntity) -> Unit = { _, _ -> },
+    scheduledParties: List<ScheduledWatchParty> = emptyList(),
+    onOpenScheduleSheet: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     var selectedFriendId by remember { mutableStateOf<String?>(null) }
@@ -146,6 +149,33 @@ fun JamFriendsSheetContent(
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             JamQrCodeCard(content = myVerifyQrPayload)
                         }
+                    }
+                    if (onOpenScheduleSheet != null && friends.any { !it.blocked }) {
+                        GravitPillButton(
+                            text = "Schedule watch party",
+                            primary = false,
+                            onClick = onOpenScheduleSheet,
+                            modifier = Modifier.fillMaxWidth().testTag("jam_open_schedule_button")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (scheduledParties.isNotEmpty()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().testTag("jam_scheduled_list")) {
+                Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    Text("Upcoming watch parties", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                    scheduledParties.forEach { sp ->
+                        val whenStr = android.text.format.DateFormat.format("MMM d, h:mm a", sp.scheduledStartEpochMs).toString()
+                        Text(
+                            text = "${sp.videoTitle} · $whenStr",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -480,6 +510,111 @@ fun JamIncomingInviteContent(
                 text = "Accept",
                 onClick = onAccept,
                 modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+fun JamScheduleWatchPartyContent(
+    friends: List<FriendEntity>,
+    initialTitle: String = "",
+    baseEpochMs: Long = System.currentTimeMillis(),
+    onSchedule: (selectedFriends: List<FriendEntity>, videoTitle: String, scheduledStartEpochMs: Long) -> Unit,
+    onCancel: () -> Unit
+) {
+    val eligible = remember(friends) { friends.filter { !it.blocked } }
+    var selectedIds by remember(eligible) { mutableStateOf(eligible.take(1).map { it.friendId }.toSet()) }
+    var videoTitle by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var offsetMinutes by remember { mutableIntStateOf(60) }
+    val targetEpochMs = baseEpochMs + offsetMinutes.toLong() * 60_000L
+    val formattedTarget = remember(targetEpochMs) {
+        android.text.format.DateFormat.format("EEE, MMM d · h:mm a", targetEpochMs).toString()
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("jam_schedule_sheet"),
+        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+    ) {
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                Text("Date and time", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                Text(formattedTarget, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    GravitPillButton(
+                        text = "+30 min",
+                        primary = offsetMinutes == 30,
+                        onClick = { offsetMinutes = 30 },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GravitPillButton(
+                        text = "+1 hour",
+                        primary = offsetMinutes == 60,
+                        onClick = { offsetMinutes = 60 },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GravitPillButton(
+                        text = "+1 day",
+                        primary = offsetMinutes == 1440,
+                        onClick = { offsetMinutes = 1440 },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text("Reminder set 10 minutes before start", fontSize = 12.sp, color = GravitTextMuted)
+            }
+        }
+
+        GravitTextField(
+            value = videoTitle,
+            onValueChange = { videoTitle = it.take(120) },
+            placeholder = "Movie or show title",
+            fillColor = GravitTitanium,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (eligible.isNotEmpty()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    Text("Friends (${selectedIds.size} selected)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+                    eligible.take(7).forEach { f ->
+                        val picked = f.friendId in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedIds = if (picked) selectedIds - f.friendId else selectedIds + f.friendId
+                                }
+                                .padding(vertical = GxTokens.Spacing.s4),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(f.displayName, fontSize = 14.sp, color = GravitTextPrimary)
+                            GravitPillButton(
+                                text = if (picked) "Selected" else "Select",
+                                primary = picked,
+                                onClick = {
+                                    selectedIds = if (picked) selectedIds - f.friendId else selectedIds + f.friendId
+                                },
+                                modifier = Modifier.testTag("jam_schedule_friend_${f.friendId}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+            GravitPillButton(text = "Cancel", primary = false, onClick = onCancel, modifier = Modifier.weight(1f))
+            GravitPillButton(
+                text = "Schedule",
+                primary = selectedIds.isNotEmpty(),
+                onClick = {
+                    val chosen = eligible.filter { it.friendId in selectedIds }
+                    if (chosen.isNotEmpty()) {
+                        onSchedule(chosen, videoTitle.trim(), targetEpochMs)
+                    }
+                },
+                modifier = Modifier.weight(1f).testTag("jam_schedule_submit")
             )
         }
     }

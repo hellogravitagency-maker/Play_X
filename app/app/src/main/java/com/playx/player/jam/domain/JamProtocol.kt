@@ -35,6 +35,7 @@ enum class JamFrameType {
     READY_ACK,
     QUEUE_STATE,
     QUEUE_OP,
+    SCHEDULED_INVITE,
     BYE
 }
 
@@ -177,6 +178,19 @@ data class SealedFriendInvitePayload(
     val hostXPubHex: String,
     val hostName: String,
     val videoTitle: String = "",
+    val tsMs: Long = 0L,
+    val nonceHex: String = ""
+)
+
+@Serializable
+data class ScheduledPartyPayload(
+    val partyId: String,
+    val hostUid: String,
+    val hostEdPubHex: String,
+    val hostXPubHex: String,
+    val hostName: String,
+    val videoTitle: String = "",
+    val scheduledStartEpochMs: Long,
     val tsMs: Long = 0L,
     val nonceHex: String = ""
 )

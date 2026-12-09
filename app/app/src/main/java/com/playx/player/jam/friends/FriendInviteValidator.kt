@@ -2,6 +2,7 @@ package com.playx.player.jam.friends
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.playx.player.jam.domain.ScheduledPartyPayload
 import com.playx.player.jam.domain.SealedFriendInvitePayload
 import kotlin.math.abs
 
@@ -84,6 +85,23 @@ object FriendInviteValidator {
 
         val scopedKey = "$cleanAuthEd|$cleanNonce"
         return nonceStore.recordIfUnused(scopedKey, nowMs)
+    }
+
+    fun validateScheduled(
+        payload: ScheduledPartyPayload,
+        authenticatedInviterEdHex: String,
+        nonceStore: NonceStore,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (payload.partyId.isBlank() || payload.hostUid.isBlank()) return false
+        if (payload.scheduledStartEpochMs <= nowMs) return false
+        val cleanAuthEd = authenticatedInviterEdHex.trim().lowercase()
+        val cleanPayloadEd = payload.hostEdPubHex.trim().lowercase()
+        if (cleanAuthEd.isBlank() || cleanAuthEd != cleanPayloadEd) return false
+        if (payload.tsMs <= 0L || abs(nowMs - payload.tsMs) > MAX_INVITE_AGE_MS) return false
+        val cleanNonce = payload.nonceHex.trim().lowercase()
+        if (cleanNonce.length < 16) return false
+        return nonceStore.recordIfUnused("$cleanAuthEd|sched|$cleanNonce", nowMs)
     }
 
     /**

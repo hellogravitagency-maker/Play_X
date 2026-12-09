@@ -4,9 +4,9 @@ use crate::clock_sync::ClockSync;
 use crate::drift::{DriftController, DriftCorrection};
 use crate::error::JamError;
 use crate::protocol::{
-    decode_cbor, encode_cbor, frame_allowed_over_aead_relay, FileFingerprintPayload,
-    JamControlMode, JamFrame, JamFrameType, JamQueuePlaybackMode, SharedQueueItem,
-    AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES,
+    decode_cbor, encode_cbor, frame_allowed_over_aead_relay, scheduled_reminder_trigger_ms,
+    FileFingerprintPayload, JamControlMode, JamFrame, JamFrameType, JamQueuePlaybackMode,
+    SharedQueueItem, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES,
     MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS, PROTOCOL_VERSION_MAJOR,
     PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
 };
@@ -75,6 +75,14 @@ pub fn jam_aead_relay_stream_blocked_message() -> String {
 pub fn jam_validate_cbor_frame(cbor_bytes: Vec<u8>) -> Result<(), JamError> {
     let _: JamFrame = decode_cbor(&cbor_bytes)?;
     Ok(())
+}
+
+#[uniffi::export]
+pub fn jam_scheduled_reminder_trigger_ms(
+    scheduled_start_epoch_ms: i64,
+    now_ms: i64,
+) -> Option<i64> {
+    scheduled_reminder_trigger_ms(scheduled_start_epoch_ms, now_ms)
 }
 
 #[derive(Clone, Debug, uniffi::Record)]

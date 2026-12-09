@@ -41,6 +41,7 @@ import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.domain.JamSessionSummary
 import com.playx.player.jam.domain.JamTransportPort
 import com.playx.player.jam.domain.PendingFriendInvite
+import com.playx.player.jam.domain.ScheduledPartyPayload
 import com.playx.player.jam.domain.SealedFriendInvitePayload
 import com.playx.player.jam.domain.SharedQueueItem
 import com.playx.player.jam.domain.StreamChunkDataPayload
@@ -1283,6 +1284,74 @@ class JamSessionCoordinator(
                 )
                 delay(200L)
                 ch.close()
+            }
+        }
+    }
+
+    fun scheduleWatchParty(
+        friends: List<FriendEntity>,
+        videoTitle: String,
+        scheduledStartEpochMs: Long,
+        displayName: String,
+        onScheduled: (ScheduledWatchParty) -> Unit = {}
+    ) {
+        if (!JamCrypto.isAvailable || !signaling.isConfigured) return
+        val eligibleFriends = friends.filter { !it.blocked }.take(SessionEngine.MAX_GUESTS)
+        if (eligibleFriends.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val uid = localUid.ifBlank { signaling.ensureSignedIn() }
+                val myId = friendRepository.identityStore.getOrCreateIdentity()
+                val myPub = friendRepository.getPublicIdentity()
+                val nowMs = System.currentTimeMillis()
+                val partyId = "sp-${nowMs}-${ByteArray(4).also { SecureRandom().nextBytes(it) }.toHexString()}"
+                val cleanTitle = videoTitle.trim().ifBlank { "Watch party" }.take(120)
+                val cleanName = displayName.ifBlank { "Host" }.take(32)
+
+                for (friend in eligibleFriends) {
+                    val nonceHex = ByteArray(16).also { SecureRandom().nextBytes(it) }.toHexString()
+                    val payload = ScheduledPartyPayload(
+                        partyId = partyId,
+                        hostUid = uid,
+                        hostEdPubHex = myPub.edPubHex,
+                        hostXPubHex = myPub.xPubHex,
+                        hostName = cleanName,
+                        videoTitle = cleanTitle,
+                        scheduledStartEpochMs = scheduledStartEpochMs,
+                        tsMs = nowMs,
+                        nonceHex = nonceHex
+                    )
+                    val frame = JamFrame(
+                        seq = 1L,
+                        type = JamFrameType.SCHEDULED_INVITE,
+                        sentAt = nowMs,
+                        payload = JamCborCodec.encodePayload(payload)
+                    )
+                    val sealed = JamCrypto.sealFriendInvite(
+                        inviterEdPriv = myId.edPriv,
+                        receiverXPub = friend.xPubHex.hexToByteArray(),
+                        payload = JamCborCodec.encodeFrame(frame)
+                    )
+                    signaling.sendInvite(friend.mailboxId, sealed.toB64())
+                }
+
+                val saved = ScheduledWatchPartyManager.saveAndScheduleReminder(
+                    context = appContext,
+                    party = ScheduledWatchParty(
+                        partyId = partyId,
+                        hostName = cleanName,
+                        videoTitle = cleanTitle,
+                        scheduledStartEpochMs = scheduledStartEpochMs,
+                        reminderTriggerMs = ScheduledWatchPartyManager.computeReminderTriggerMs(scheduledStartEpochMs, nowMs)
+                            ?: scheduledStartEpochMs,
+                        friendNames = eligibleFriends.map { it.displayName },
+                        isHost = true
+                    ),
+                    nowMs = nowMs
+                )
+                mainHandler.post { onScheduled(saved) }
+            }.onFailure { err ->
+                JamLogger.w("Failed to send scheduled watch party invite", err)
             }
         }
     }

@@ -5,9 +5,9 @@ use playx::jam::{
     FileFingerprintPayload, FriendSavePayload, HelloPayload, JamControlMode, JamFrame,
     JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary, QueueOpPayload,
     QueueStatePayload, ReactPayload, ReadyAckPayload, ReadyCheckPayload, ReqRatePayload,
-    ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload, SharedQueueItem,
-    StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload,
-    SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
+    ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload, SealedFriendInvitePayload,
+    SharedQueueItem, StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload,
+    StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
 };
 
 fn vectors_dir() -> PathBuf {
@@ -342,8 +342,8 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
             bytes: encode_cbor(&SealedFriendInvitePayload {
                 nameplate: "4821".into(),
                 host_uid: "host-01".into(),
-                host_ed_pub_hex: ed_host,
-                host_x_pub_hex: x_host,
+                host_ed_pub_hex: ed_host.clone(),
+                host_x_pub_hex: x_host.clone(),
                 host_name: "Alice".into(),
                 video_title: "Film.mkv".into(),
                 ts_ms: 1_700_000_002_400,
@@ -451,6 +451,26 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                 .unwrap(),
             ),
         },
+        VectorSpec {
+            file: "31_scheduled_party.cbor",
+            bytes: frame(
+                31,
+                JamFrameType::SCHEDULED_INVITE,
+                1_700_000_003_100,
+                encode_cbor(&ScheduledPartyPayload {
+                    party_id: "party-1".into(),
+                    host_uid: "host-01".into(),
+                    host_ed_pub_hex: ed_host.clone(),
+                    host_x_pub_hex: x_host.clone(),
+                    host_name: "Alice".into(),
+                    video_title: "Blade Runner 2049.mkv".into(),
+                    scheduled_start_epoch_ms: 1_760_003_600_000,
+                    ts_ms: 1_700_000_003_100,
+                    nonce_hex: "66".repeat(16),
+                })
+                .unwrap(),
+            ),
+        },
     ]
 }
 
@@ -506,6 +526,9 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::erro
             encode_cbor(&decode_cbor::<QueueStatePayload>(&frame.payload)?)?
         }
         JamFrameType::QUEUE_OP => encode_cbor(&decode_cbor::<QueueOpPayload>(&frame.payload)?)?,
+        JamFrameType::SCHEDULED_INVITE => {
+            encode_cbor(&decode_cbor::<ScheduledPartyPayload>(&frame.payload)?)?
+        }
     };
     assert_eq!(
         re_payload, frame.payload,

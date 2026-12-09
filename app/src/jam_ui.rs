@@ -2068,6 +2068,71 @@ impl PlayerApp {
                 .color(k::text2()),
             );
         } else {
+            let active_friends: Vec<_> = self
+                .jam
+                .friends
+                .iter()
+                .filter(|f| !f.blocked)
+                .cloned()
+                .collect();
+            if !active_friends.is_empty() {
+                k::bento_frame().show(ui, |ui| {
+                    ui.label(
+                        RichText::new("SCHEDULE WATCH PARTY")
+                            .size(10.5)
+                            .monospace()
+                            .color(k::text3()),
+                    );
+                    ui.add_space(4.0);
+                    let title_hint = self
+                        .current
+                        .as_ref()
+                        .map(|c| c.title.clone())
+                        .unwrap_or_else(|| "Watch party".into());
+                    ui.horizontal(|ui| {
+                        if k::chip(ui, "In 1 hour", false).clicked() {
+                            let start_ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as i64)
+                                .unwrap_or(0)
+                                + 3_600_000;
+                            self.jam.send(JamCmd::ScheduleWatchParty {
+                                friends: active_friends.clone(),
+                                display_name: self.jam.display_name_input.clone(),
+                                video_title: title_hint.clone(),
+                                scheduled_start_epoch_ms: start_ms,
+                            });
+                        }
+                        if k::chip(ui, "Tomorrow", false).clicked() {
+                            let start_ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as i64)
+                                .unwrap_or(0)
+                                + 86_400_000;
+                            self.jam.send(JamCmd::ScheduleWatchParty {
+                                friends: active_friends,
+                                display_name: self.jam.display_name_input.clone(),
+                                video_title: title_hint,
+                                scheduled_start_epoch_ms: start_ms,
+                            });
+                        }
+                    });
+                    if !self.jam.scheduled_parties.is_empty() {
+                        ui.add_space(6.0);
+                        for sp in self.jam.scheduled_parties.iter().take(4) {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · host {}",
+                                    sp.video_title, sp.host_name
+                                ))
+                                .size(11.5)
+                                .color(k::text2()),
+                            );
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
             let friends = self.jam.friends.clone();
             for f in friends {
                 k::bento_frame().show(ui, |ui| {

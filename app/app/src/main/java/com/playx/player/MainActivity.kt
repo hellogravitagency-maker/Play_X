@@ -270,6 +270,7 @@ class MainActivity : ComponentActivity() {
                 var showJoinSheet by remember { mutableStateOf(false) }
                 var showScanQrSheet by remember { mutableStateOf(false) }
                 var showFriendsSheet by remember { mutableStateOf(false) }
+                var showSchedulePartySheet by remember { mutableStateOf(false) }
                 var showActiveSessionSheet by remember { mutableStateOf(false) }
                 var invitingFriend by remember { mutableStateOf<FriendEntity?>(null) }
                 var pendingSystemFileInviteFriend by remember { mutableStateOf<FriendEntity?>(null) }
@@ -1013,6 +1014,9 @@ class MainActivity : ComponentActivity() {
                     val myVerifyQr = remember(myIdentity, repo) {
                         if (myIdentity == null || repo == null) "" else runCatching { repo.buildVerificationQrPayload() }.getOrDefault("")
                     }
+                    val scheduledParties = remember(showFriendsSheet, showSchedulePartySheet) {
+                        com.playx.player.jam.net.ScheduledWatchPartyManager.listScheduledParties(applicationContext)
+                    }
                     JamModalSheet(
                         title = "Friends",
                         subtitle = "End-to-end encrypted Noise KK Jam invites",
@@ -1076,7 +1080,41 @@ class MainActivity : ComponentActivity() {
                                     invitingFriend = friend
                                 }
                             },
+                            scheduledParties = scheduledParties,
+                            onOpenScheduleSheet = {
+                                showFriendsSheet = false
+                                showSchedulePartySheet = true
+                            },
                             onClose = { showFriendsSheet = false }
+                        )
+                    }
+                }
+
+                if (showSchedulePartySheet && jamAvailable) {
+                    JamModalSheet(
+                        title = "Schedule watch party",
+                        subtitle = "E2EE invite with a 10-minute reminder",
+                        onDismiss = { showSchedulePartySheet = false }
+                    ) {
+                        com.playx.player.jam.ui.JamScheduleWatchPartyContent(
+                            friends = mainFriendsList,
+                            initialTitle = videos.firstOrNull()?.title.orEmpty(),
+                            onSchedule = { chosenFriends, title, epochMs ->
+                                jamCoordinator?.scheduleWatchParty(
+                                    friends = chosenFriends,
+                                    videoTitle = title,
+                                    scheduledStartEpochMs = epochMs,
+                                    displayName = settings.jamDisplayName
+                                ) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Watch party scheduled with reminder 10 min before",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                showSchedulePartySheet = false
+                            },
+                            onCancel = { showSchedulePartySheet = false }
                         )
                     }
                 }

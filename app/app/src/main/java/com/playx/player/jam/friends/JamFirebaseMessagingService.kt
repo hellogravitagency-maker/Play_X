@@ -19,9 +19,14 @@ import com.playx.player.R
 import com.playx.player.jam.crypto.JamCrypto
 import com.playx.player.jam.crypto.toHexString
 import com.playx.player.jam.domain.JamCborCodec
+import com.playx.player.jam.domain.JamFrame
+import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.PendingFriendInvite
+import com.playx.player.jam.domain.ScheduledPartyPayload
 import com.playx.player.jam.domain.SealedFriendInvitePayload
 import com.playx.player.jam.net.JamLogger
+import com.playx.player.jam.net.ScheduledWatchParty
+import com.playx.player.jam.net.ScheduledWatchPartyManager
 import com.playx.player.jam.net.SupabaseSignaling
 import com.playx.player.jam.net.fromB64
 import kotlinx.coroutines.CoroutineScope
@@ -168,11 +173,40 @@ class JamFirebaseMessagingService : FirebaseMessagingService() {
                 return null
             }
 
+            val now = System.currentTimeMillis()
+            val maybeFrame = runCatching { JamCborCodec.decodeFrame(opened.payload) }.getOrNull()
+            if (maybeFrame?.type == JamFrameType.SCHEDULED_INVITE) {
+                val sched = runCatching {
+                    JamCborCodec.decodePayload<ScheduledPartyPayload>(maybeFrame.payload)
+                }.getOrNull() ?: return null
+                val ok = FriendInviteValidator.validateScheduled(
+                    payload = sched,
+                    authenticatedInviterEdHex = inviterEdHex,
+                    nonceStore = FriendInviteValidator.PrefsNonceStore(context),
+                    nowMs = now
+                )
+                if (!ok) return null
+                ScheduledWatchPartyManager.saveAndScheduleReminder(
+                    context = context,
+                    party = ScheduledWatchParty(
+                        partyId = sched.partyId,
+                        hostName = friend.displayName,
+                        videoTitle = sched.videoTitle,
+                        scheduledStartEpochMs = sched.scheduledStartEpochMs,
+                        reminderTriggerMs = ScheduledWatchPartyManager.computeReminderTriggerMs(sched.scheduledStartEpochMs, now)
+                            ?: sched.scheduledStartEpochMs,
+                        friendNames = listOf(friend.displayName),
+                        isHost = false
+                    ),
+                    nowMs = now
+                )
+                return null
+            }
+
             val payload = runCatching {
                 JamCborCodec.decodePayload<SealedFriendInvitePayload>(opened.payload)
             }.getOrNull() ?: return null
 
-            val now = System.currentTimeMillis()
             val valid = FriendInviteValidator.validate(
                 payload = payload,
                 authenticatedInviterEdHex = inviterEdHex,

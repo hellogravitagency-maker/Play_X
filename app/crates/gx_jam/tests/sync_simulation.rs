@@ -1342,3 +1342,46 @@ fn shared_queue_ranks_upvoted_item_first_and_starts_in_chosen_mode() {
     )));
     assert_eq!(host.snapshot(t0 + 500).queue.len(), 1);
 }
+
+#[test]
+fn scheduled_party_computes_10min_reminder_and_roundtrips_e2ee_frame() {
+    use gx_jam::protocol::{
+        decode_cbor, encode_cbor, scheduled_reminder_trigger_ms, JamFrame, JamFrameType,
+        ScheduledPartyPayload, SCHEDULED_REMINDER_LEAD_MS,
+    };
+
+    let now_ms = 1_760_000_000_000i64;
+    let start_ms = now_ms + 3_600_000;
+    assert_eq!(
+        scheduled_reminder_trigger_ms(start_ms, now_ms),
+        Some(start_ms - SCHEDULED_REMINDER_LEAD_MS)
+    );
+    assert_eq!(
+        scheduled_reminder_trigger_ms(now_ms + 60_000, now_ms),
+        Some(now_ms)
+    );
+    assert_eq!(scheduled_reminder_trigger_ms(now_ms, now_ms), None);
+
+    let payload = ScheduledPartyPayload {
+        party_id: "party-sim".into(),
+        host_uid: "host".into(),
+        host_ed_pub_hex: "11".repeat(32),
+        host_x_pub_hex: "22".repeat(32),
+        host_name: "Alice".into(),
+        video_title: "Dune".into(),
+        scheduled_start_epoch_ms: start_ms,
+        ts_ms: now_ms,
+        nonce_hex: "77".repeat(16),
+    };
+    let bytes = encode_cbor(&JamFrame {
+        v: 1,
+        seq: 1,
+        frame_type: JamFrameType::SCHEDULED_INVITE,
+        sent_at: now_ms,
+        payload: encode_cbor(&payload).unwrap(),
+    })
+    .unwrap();
+    let frame: JamFrame = decode_cbor(&bytes).unwrap();
+    let dec: ScheduledPartyPayload = decode_cbor(&frame.payload).unwrap();
+    assert_eq!(dec, payload);
+}

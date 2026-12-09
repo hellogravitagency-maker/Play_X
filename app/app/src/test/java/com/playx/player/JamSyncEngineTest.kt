@@ -1041,4 +1041,34 @@ class JamSyncEngineTest {
         assertTrue(e2.watchedAtMs > e1.watchedAtMs)
         assertEquals("f1:dune", e1.entryId)
     }
+
+    @Test
+    fun scheduledWatchPartyComputes10MinReminderAndValidatesInvite() {
+        val nowMs = 1_760_000_000_000L
+        val startMs = nowMs + 3_600_000L
+        assertEquals(
+            startMs - 10L * 60L * 1000L,
+            com.playx.player.jam.net.ScheduledWatchPartyManager.computeReminderTriggerMs(startMs, nowMs)
+        )
+        assertNull(
+            com.playx.player.jam.net.ScheduledWatchPartyManager.computeReminderTriggerMs(nowMs - 1L, nowMs)
+        )
+
+        val edHex = "11".repeat(32)
+        val payload = com.playx.player.jam.domain.ScheduledPartyPayload(
+            partyId = "sp-1",
+            hostUid = "host-1",
+            hostEdPubHex = edHex,
+            hostXPubHex = "22".repeat(32),
+            hostName = "Alice",
+            videoTitle = "Arrival",
+            scheduledStartEpochMs = startMs,
+            tsMs = nowMs,
+            nonceHex = "88".repeat(16)
+        )
+        val nonces = com.playx.player.jam.friends.FriendInviteValidator.InMemoryNonceStore()
+        assertTrue(com.playx.player.jam.friends.FriendInviteValidator.validateScheduled(payload, edHex, nonces, nowMs + 1_000L))
+        // Nonce replay must be rejected cleanly
+        assertFalse(com.playx.player.jam.friends.FriendInviteValidator.validateScheduled(payload, edHex, nonces, nowMs + 2_000L))
+    }
 }

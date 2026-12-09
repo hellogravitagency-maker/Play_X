@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 use crate::error::JamError;
 
 pub const PROTOCOL_VERSION_MAJOR: u16 = 1;
-pub const PROTOCOL_VERSION_MINOR: u16 = 3;
+pub const PROTOCOL_VERSION_MINOR: u16 = 4;
+pub const SCHEDULED_REMINDER_LEAD_MS: i64 = 10 * 60 * 1000;
 
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
@@ -94,6 +95,7 @@ pub enum JamFrameType {
     READY_ACK,
     QUEUE_STATE,
     QUEUE_OP,
+    SCHEDULED_INVITE,
     BYE,
 }
 
@@ -371,6 +373,34 @@ pub struct SealedFriendInvitePayload {
     pub ts_ms: i64,
     #[serde(default)]
     pub nonce_hex: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledPartyPayload {
+    pub party_id: String,
+    pub host_uid: String,
+    pub host_ed_pub_hex: String,
+    pub host_x_pub_hex: String,
+    pub host_name: String,
+    #[serde(default)]
+    pub video_title: String,
+    pub scheduled_start_epoch_ms: i64,
+    #[serde(default)]
+    pub ts_ms: i64,
+    #[serde(default)]
+    pub nonce_hex: String,
+}
+
+pub fn scheduled_reminder_trigger_ms(scheduled_start_epoch_ms: i64, now_ms: i64) -> Option<i64> {
+    if scheduled_start_epoch_ms <= now_ms {
+        return None;
+    }
+    Some(
+        scheduled_start_epoch_ms
+            .saturating_sub(SCHEDULED_REMINDER_LEAD_MS)
+            .max(now_ms),
+    )
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

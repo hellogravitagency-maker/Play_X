@@ -23,16 +23,17 @@ pub use gx_jam::clock_sync::ClockSync;
 pub use gx_jam::drift::{DriftController, DriftCorrection};
 pub use gx_jam::protocol::{
     compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
-    validate_cbor_limits, BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload,
-    DirectOfferPayload, FileFingerprintPayload, FileMatchResult, FriendSavePayload, HelloPayload,
-    JamControlMode, JamFrame, JamFrameType, JamQueueOpKind, JamQueuePlaybackMode,
-    ParticipantSummary, QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload,
-    ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload,
-    SharedQueueItem, StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload,
-    StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
-    AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH,
-    MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES,
-    PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, STREAM_CHUNK_BYTES,
+    scheduled_reminder_trigger_ms, validate_cbor_limits, BufferingPayload, ChatPayload,
+    ClockPingPayload, ClockPongPayload, DirectOfferPayload, FileFingerprintPayload,
+    FileMatchResult, FriendSavePayload, HelloPayload, JamControlMode, JamFrame, JamFrameType,
+    JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary, QueueOpPayload, QueueStatePayload,
+    ReactPayload, ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload,
+    RoomStatePayload, ScheduledPartyPayload, SealedFriendInvitePayload, SharedQueueItem,
+    StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload,
+    SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG,
+    HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS,
+    MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    RECONNECTING_STATUS_MSG, SCHEDULED_REMINDER_LEAD_MS, STREAM_CHUNK_BYTES,
     VERSION_MISMATCH_MESSAGE,
 };
 pub use gx_jam::session::{CorrectionEntry, SESSION_RESUME_WINDOW_MS};
@@ -102,6 +103,39 @@ pub fn validate_sealed_friend_invite(
         return false;
     }
     let key = format!("{clean_auth}|{clean_nonce}");
+    if seen_nonces.contains_key(&key) {
+        return false;
+    }
+    seen_nonces.insert(key, now_ms);
+    true
+}
+
+pub fn validate_scheduled_party_invite(
+    payload: &ScheduledPartyPayload,
+    authenticated_ed_hex: &str,
+    seen_nonces: &mut HashMap<String, i64>,
+    now_ms: i64,
+) -> bool {
+    seen_nonces.retain(|_, seen_at| now_ms - *seen_at <= NONCE_RETENTION_MS);
+    if payload.party_id.trim().is_empty()
+        || payload.host_uid.trim().is_empty()
+        || payload.scheduled_start_epoch_ms <= now_ms
+    {
+        return false;
+    }
+    let clean_auth = authenticated_ed_hex.trim().to_ascii_lowercase();
+    let clean_payload_ed = payload.host_ed_pub_hex.trim().to_ascii_lowercase();
+    if clean_auth.is_empty() || clean_auth != clean_payload_ed {
+        return false;
+    }
+    if payload.ts_ms <= 0 || (now_ms - payload.ts_ms).abs() > MAX_INVITE_AGE_MS {
+        return false;
+    }
+    let clean_nonce = payload.nonce_hex.trim().to_ascii_lowercase();
+    if clean_nonce.len() < 16 {
+        return false;
+    }
+    let key = format!("{clean_auth}|sched|{clean_nonce}");
     if seen_nonces.contains_key(&key) {
         return false;
     }
@@ -244,6 +278,9 @@ fn try_decode_frame_payload(frame: &JamFrame) {
         }
         JamFrameType::QUEUE_OP => {
             let _ = decode_cbor::<QueueOpPayload>(&frame.payload);
+        }
+        JamFrameType::SCHEDULED_INVITE => {
+            let _ = decode_cbor::<ScheduledPartyPayload>(&frame.payload);
         }
     }
 }
@@ -525,6 +562,36 @@ pub fn save_encrypted_watch_history_at(
 
 fn watch_history_path() -> PathBuf {
     jam_data_dir().join("jam_watch_history.enc")
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledWatchPartyDesktop {
+    pub party_id: String,
+    pub host_name: String,
+    pub video_title: String,
+    pub scheduled_start_epoch_ms: i64,
+    pub reminder_trigger_ms: i64,
+    pub reminder_fired: bool,
+}
+
+fn scheduled_parties_path() -> PathBuf {
+    jam_data_dir().join("jam_scheduled_parties.json")
+}
+
+pub fn load_scheduled_parties_at(path: &Path) -> Vec<ScheduledWatchPartyDesktop> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_scheduled_parties_at(path: &Path, list: &[ScheduledWatchPartyDesktop]) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_vec_pretty(list) {
+        let _ = std::fs::write(path, json);
+    }
 }
 
 pub fn format_safety_number(my_ed_pub_hex: &str, peer_ed_pub_hex: &str) -> String {
@@ -820,6 +887,12 @@ pub enum JamCmd {
     },
     SetQueueAllowMembers(bool),
     AdvanceQueue(Option<JamQueuePlaybackMode>),
+    ScheduleWatchParty {
+        friends: Vec<DesktopFriend>,
+        display_name: String,
+        video_title: String,
+        scheduled_start_epoch_ms: i64,
+    },
     SaveFriend(String),
     SyncFriends(Vec<DesktopFriend>),
     CheckPendingInvites,
@@ -847,6 +920,7 @@ pub enum JamEvent {
         item: SharedQueueItem,
         local_path: Option<PathBuf>,
     },
+    ScheduledPartyAdded(ScheduledWatchPartyDesktop),
     Toast(String),
 }
 
@@ -858,6 +932,7 @@ pub struct DesktopJamController {
     pub identity: StoredIdentity,
     pub friends: Vec<DesktopFriend>,
     pub watch_history: Vec<FriendWatchHistoryEntry>,
+    pub scheduled_parties: Vec<ScheduledWatchPartyDesktop>,
     pub snap: JamUiSnapshot,
     pub chat: Vec<JamChatItem>,
     pub unread_chat: usize,
@@ -885,6 +960,7 @@ impl DesktopJamController {
         let identity = load_or_create_identity();
         let friends = load_friends();
         let watch_history = load_encrypted_watch_history_at(&watch_history_path(), &identity);
+        let scheduled_parties = load_scheduled_parties_at(&scheduled_parties_path());
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
 
@@ -897,6 +973,7 @@ impl DesktopJamController {
             identity,
             friends,
             watch_history,
+            scheduled_parties,
             snap: JamUiSnapshot::default(),
             chat: Vec::new(),
             unread_chat: 0,
@@ -972,9 +1049,37 @@ impl DesktopJamController {
                 JamEvent::PendingInvite(inv) => {
                     self.pending_invite = Some(inv.clone());
                 }
+                JamEvent::ScheduledPartyAdded(sp) => {
+                    self.scheduled_parties.retain(|x| x.party_id != sp.party_id);
+                    self.scheduled_parties.push(sp.clone());
+                    self.scheduled_parties
+                        .sort_by_key(|x| x.scheduled_start_epoch_ms);
+                    save_scheduled_parties_at(&scheduled_parties_path(), &self.scheduled_parties);
+                }
                 _ => {}
             }
             out.push(ev);
+        }
+        let now_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let mut fired_any = false;
+        for sp in &mut self.scheduled_parties {
+            if !sp.reminder_fired
+                && now_epoch >= sp.reminder_trigger_ms
+                && now_epoch <= sp.scheduled_start_epoch_ms
+            {
+                sp.reminder_fired = true;
+                fired_any = true;
+                out.push(JamEvent::Toast(format!(
+                    "Watch party starts in 10 minutes: {}",
+                    sp.video_title
+                )));
+            }
+        }
+        if fired_any {
+            save_scheduled_parties_at(&scheduled_parties_path(), &self.scheduled_parties);
         }
         out
     }
@@ -3784,6 +3889,90 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             });
             st.emit_snapshot(tx);
         }
+        JamCmd::ScheduleWatchParty {
+            friends,
+            display_name,
+            video_title,
+            scheduled_start_epoch_ms,
+        } => {
+            if friends.is_empty() {
+                return;
+            }
+            let now_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let Some(trigger_ms) = scheduled_reminder_trigger_ms(scheduled_start_epoch_ms, now_ms)
+            else {
+                let _ = tx.send(JamEvent::Toast(
+                    "Choose a future time for the party.".into(),
+                ));
+                return;
+            };
+            let party_id = format!("sp-{now_ms}");
+            let clean_title: String = video_title.trim().chars().take(120).collect();
+            let clean_name = if display_name.trim().is_empty() {
+                "Host".to_string()
+            } else {
+                display_name.trim().chars().take(32).collect()
+            };
+            if st.ensure_signed_in().is_ok() {
+                if let Ok(kp) = st.identity.to_keypair() {
+                    for f in friends.into_iter().filter(|f| !f.blocked).take(MAX_GUESTS) {
+                        let sched = ScheduledPartyPayload {
+                            party_id: party_id.clone(),
+                            host_uid: st.local_uid.clone(),
+                            host_ed_pub_hex: st.identity.ed_pub_hex.clone(),
+                            host_x_pub_hex: st.identity.x_pub_hex.clone(),
+                            host_name: clean_name.clone(),
+                            video_title: clean_title.clone(),
+                            scheduled_start_epoch_ms,
+                            ts_ms: now_ms,
+                            nonce_hex: generate_nonce_hex(),
+                        };
+                        if let Ok(inner) = encode_cbor(&sched) {
+                            let frame = JamFrame {
+                                v: 1,
+                                seq: 1,
+                                frame_type: JamFrameType::SCHEDULED_INVITE,
+                                sent_at: now_ms,
+                                payload: inner,
+                            };
+                            if let (Ok(frame_bytes), Ok(friend_x)) =
+                                (encode_cbor(&frame), hex_decode(&f.x_pub_hex))
+                            {
+                                if let Ok(sealed) =
+                                    seal_invite(kp.ed_priv.clone(), friend_x, frame_bytes)
+                                {
+                                    let _ = st.invoke_fn_raw(
+                                        "send-invite",
+                                        serde_json::json!({
+                                            "toMailbox": f.mailbox_id,
+                                            "ciphertext": B64.encode(sealed)
+                                        }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(JamEvent::ScheduledPartyAdded(ScheduledWatchPartyDesktop {
+                party_id,
+                host_name: clean_name,
+                video_title: if clean_title.is_empty() {
+                    "Watch party".into()
+                } else {
+                    clean_title
+                },
+                scheduled_start_epoch_ms,
+                reminder_trigger_ms: trigger_ms,
+                reminder_fired: false,
+            }));
+            let _ = tx.send(JamEvent::Toast(
+                "Watch party scheduled (10-minute reminder set)".into(),
+            ));
+        }
         JamCmd::SaveFriend(peer_id) => {
             st.local_friend_saves.insert(peer_id.clone());
             if let Ok(p) = encode_cbor(&FriendSavePayload {
@@ -3877,9 +4066,6 @@ fn poll_pending_invites(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     let Ok(opened) = open_invite(kp.x_priv, sealed) else {
         return;
     };
-    let Ok(payload) = decode_cbor::<SealedFriendInvitePayload>(&opened.payload) else {
-        return;
-    };
     let auth_ed_hex: String = opened
         .inviter_ed_pub
         .iter()
@@ -3893,6 +4079,40 @@ fn poll_pending_invites(st: &mut WorkerState, tx: &Sender<JamEvent>) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
+    if let Ok(frame) = decode_cbor::<JamFrame>(&opened.payload) {
+        if frame.frame_type == JamFrameType::SCHEDULED_INVITE {
+            if let Ok(sched) = decode_cbor::<ScheduledPartyPayload>(&frame.payload) {
+                if validate_scheduled_party_invite(
+                    &sched,
+                    &auth_ed_hex,
+                    &mut st.seen_invite_nonces,
+                    now_ms,
+                ) {
+                    if let Some(trig) =
+                        scheduled_reminder_trigger_ms(sched.scheduled_start_epoch_ms, now_ms)
+                    {
+                        let friend_name = known
+                            .map(|f| f.display_name.clone())
+                            .filter(|n| !n.trim().is_empty())
+                            .unwrap_or(sched.host_name);
+                        let _ =
+                            tx.send(JamEvent::ScheduledPartyAdded(ScheduledWatchPartyDesktop {
+                                party_id: sched.party_id,
+                                host_name: friend_name,
+                                video_title: sched.video_title,
+                                scheduled_start_epoch_ms: sched.scheduled_start_epoch_ms,
+                                reminder_trigger_ms: trig,
+                                reminder_fired: false,
+                            }));
+                    }
+                }
+            }
+            return;
+        }
+    }
+    let Ok(payload) = decode_cbor::<SealedFriendInvitePayload>(&opened.payload) else {
+        return;
+    };
     if validate_sealed_friend_invite(&payload, &auth_ed_hex, &mut st.seen_invite_nonces, now_ms) {
         let friend_name = known
             .map(|f| f.display_name.clone())
@@ -7269,5 +7489,61 @@ mod tests {
         };
         assert!(load_encrypted_watch_history_at(&tmp, &wrong_id).is_empty());
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn scheduled_party_invite_seals_opens_and_computes_10min_reminder() {
+        let host_kp = generate_identity();
+        let friend_kp = generate_identity();
+        let host_ed_hex = hex_encode(&host_kp.ed_pub);
+        let host_x_hex = hex_encode(&host_kp.x_pub);
+        let now_ms = 1_760_000_000_000i64;
+        let start_ms = now_ms + 3_600_000;
+
+        assert_eq!(
+            scheduled_reminder_trigger_ms(start_ms, now_ms),
+            Some(start_ms - SCHEDULED_REMINDER_LEAD_MS)
+        );
+        assert_eq!(scheduled_reminder_trigger_ms(now_ms - 1, now_ms), None);
+
+        let sched = ScheduledPartyPayload {
+            party_id: "sp-1".into(),
+            host_uid: "host-1".into(),
+            host_ed_pub_hex: host_ed_hex.clone(),
+            host_x_pub_hex: host_x_hex,
+            host_name: "Alice".into(),
+            video_title: "Arrival.mkv".into(),
+            scheduled_start_epoch_ms: start_ms,
+            ts_ms: now_ms,
+            nonce_hex: "aa".repeat(16),
+        };
+        let frame_bytes = encode_cbor(&JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::SCHEDULED_INVITE,
+            sent_at: now_ms,
+            payload: encode_cbor(&sched).unwrap(),
+        })
+        .unwrap();
+        let sealed = seal_invite(host_kp.ed_priv, friend_kp.x_pub, frame_bytes).unwrap();
+        let opened = open_invite(friend_kp.x_priv, sealed).unwrap();
+        let dec_frame: JamFrame = decode_cbor(&opened.payload).unwrap();
+        assert_eq!(dec_frame.frame_type, JamFrameType::SCHEDULED_INVITE);
+        let dec_sched: ScheduledPartyPayload = decode_cbor(&dec_frame.payload).unwrap();
+        assert_eq!(dec_sched, sched);
+
+        let mut seen = HashMap::new();
+        assert!(validate_scheduled_party_invite(
+            &dec_sched,
+            &host_ed_hex,
+            &mut seen,
+            now_ms + 1_000
+        ));
+        assert!(!validate_scheduled_party_invite(
+            &dec_sched,
+            &host_ed_hex,
+            &mut seen,
+            now_ms + 2_000
+        ));
     }
 }
