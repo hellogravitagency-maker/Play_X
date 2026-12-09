@@ -137,6 +137,7 @@ import com.playx.player.jam.domain.JamChatMessage
 import com.playx.player.jam.domain.JamFloatingReaction
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.ui.JamChatPanelContent
+import com.playx.player.jam.ui.JamFloatingChatOverlay
 import com.playx.player.jam.ui.JamFloatingReactionsOverlay
 import com.playx.player.jam.ui.JamLandscapeChatDrawer
 import com.playx.player.jam.ui.JamModalSheet
@@ -1418,6 +1419,18 @@ fun PlayerScreen(
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
                         .padding(end = GxTokens.Spacing.s20, bottom = GxTokens.Spacing.s92 + GxTokens.Spacing.s20)
+                )
+            }
+
+            if (!showJamChat) {
+                JamFloatingChatOverlay(
+                    messages = jamChatMessages,
+                    reduceMotion = reduceMotion,
+                    onOpenChat = { showJamChat = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = GxTokens.Spacing.s16, bottom = GxTokens.Spacing.s92 + GxTokens.Spacing.s20)
                 )
             }
         }

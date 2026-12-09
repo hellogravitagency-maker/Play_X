@@ -2,12 +2,12 @@ package com.playx.player.jam.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,15 +45,13 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mood
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,429 +59,248 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.playx.player.jam.domain.FriendSaveState
 import com.playx.player.jam.domain.JamChatMessage
 import com.playx.player.jam.domain.JamFloatingReaction
+import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.ui.components.GravitGlassSurface
 import com.playx.player.ui.components.GravitMotion
-import com.playx.player.ui.theme.GravitBorder
-import com.playx.player.ui.theme.GravitBorderSubtle
-import com.playx.player.ui.theme.GravitMonoStyle
+import com.playx.player.ui.components.GravitProfileAvatar
+import com.playx.player.ui.components.GravitTextField
+import com.playx.player.ui.components.rememberReduceMotion
+import com.playx.player.ui.components.rememberReduceTransparency
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
-import com.playx.player.ui.theme.GravitProfileColors
-import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
-import com.playx.player.ui.theme.GravitTextSecondary
+import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GravitTitanium
-import com.playx.player.ui.theme.GravitVoid
+import com.playx.player.ui.theme.GxTokens
+import com.playx.player.ui.theme.GxType
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 val JAM_QUICK_REACTIONS = listOf("♥", "★", "👏", "😂", "😮", "🔥")
 
+private enum class ParticipantSyncState(val label: String) {
+    IN_SYNC("in sync"),
+    CATCHING_UP("catching up"),
+    STALLED("stalled")
+}
+
+private fun participantSyncState(p: JamParticipant, sessionState: JamSessionState): ParticipantSyncState {
+    if (p.isBuffering || (!p.isHost && abs(p.driftMs) > 300L)) {
+        return ParticipantSyncState.STALLED
+    }
+    if (!p.isHost && (!sessionState.clockSynced || abs(p.driftMs) > 80L)) {
+        return ParticipantSyncState.CATCHING_UP
+    }
+    return ParticipantSyncState.IN_SYNC
+}
+
 /**
- * Monochrome in-player overlay layered over `playx_player_view.xml`:
- * - Lock chip + sync indicator dot (`<=80ms` filled / `<=300ms` half / `>300ms` hollow)
- * - Up to 8 participant initials (`+N` overflow pill)
- * - Chat button (with unread badge) & quick Reaction strip
- * - Buffering wait banner ("Waiting for Ravi...")
+ * Minimal top-right Jam overlay:
+ * - Overlapping 28 dp participant avatars (-8 dp overlap), each with a 6 dp sync status dot
+ *   (#34C759 green in sync, #FF9500 orange catching up, #FF3B30 red stalled)
+ * - Chat trigger button and quick reaction trigger
  */
 @Composable
 fun JamPlayerOverlayHud(
     sessionState: JamSessionState,
-    unreadChatCount: Int = 0,
-    showHudChip: Boolean = true,
+    unreadChatCount: Int,
+    showHudChip: Boolean,
     onOpenSecuritySheet: () -> Unit,
-    onOpenChat: () -> Unit = {},
-    onSendReaction: (String) -> Unit = {},
-    onSaveFriend: (peerId: String) -> Unit = {},
-    onIgnoreFriend: (peerId: String) -> Unit = {},
-    onForceResync: () -> Unit = {},
+    onOpenChat: () -> Unit,
+    onSendReaction: (String) -> Unit,
+    onSaveFriend: (peerId: String) -> Unit,
+    onIgnoreFriend: (peerId: String) -> Unit,
+    onForceResync: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
 
-    var showQuickReactions by remember { mutableStateOf(false) }
-
-    val absDrift = abs(sessionState.driftMs)
-    val syncDotMode = when {
-        sessionState.isHost || absDrift <= 80L -> 2 // filled
-        absDrift <= 300L -> 1 // half
-        else -> 0 // hollow
-    }
+    val reduceTransparency = rememberReduceTransparency()
+    val hudFill = if (reduceTransparency) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.glass
+    var showReactionPicker by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
     ) {
         if (showHudChip) {
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xCC0C0C0E),
-                borderColor = if (sessionState.isHost) Color(0x70FFFFFF) else Color(0x38FFFFFF),
-                modifier = Modifier.clickable(onClick = onOpenSecuritySheet)
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                    .clip(RoundedCornerShape(GxTokens.Radius.dock))
+                    .background(hudFill)
+                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                        .clip(RoundedCornerShape(GxTokens.Radius.dock))
+                        .clickable(onClick = onOpenSecuritySheet)
+                        .testTag("jam_participant_cluster")
+                        .padding(horizontal = GxTokens.Spacing.s4),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Jam Encryption Details",
-                        tint = Color(0xFFF5F5F7),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Canvas(modifier = Modifier.size(8.dp)) {
-                        val stroke = Stroke(width = 1.5.dp.toPx())
-                        when (syncDotMode) {
-                            2 -> drawCircle(color = Color(0xFFF5F5F7))
-                            1 -> {
-                                drawCircle(color = Color(0xFFF5F5F7), style = stroke)
-                                drawArc(
-                                    color = Color(0xFFF5F5F7),
-                                    startAngle = 90f,
-                                    sweepAngle = 180f,
-                                    useCenter = true
-                                )
-                            }
-                            else -> drawCircle(color = Color(0xFFF5F5F7), style = stroke)
-                        }
-                    }
-                    if (sessionState.isHost) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xFFF5F5F7))
-                                .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                    if (sessionState.participants.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(-GxTokens.Size.avatarOverlap)
                         ) {
-                            Text(
-                                text = "HOST",
-                                style = GravitMonoStyle,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF000000)
-                            )
-                        }
-                    }
-                    val rateTag = if (abs(sessionState.roomRate - 1.0f) > 0.03f) {
-                        " · %.2f×".format(sessionState.roomRate).replace(".00×", "×")
-                    } else ""
-                    val stateTag = if (!sessionState.roomPlaying) " · Paused" else ""
-                    val prefix = if (sessionState.isHost) "" else "Jam · "
-                    Text(
-                        text = "$prefix${sessionState.participants.size}$rateTag$stateTag",
-                        style = GravitMonoStyle,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFFF5F5F7)
-                    )
-                }
-            }
-
-            if (!sessionState.isHost && absDrift > 250L) {
-                GravitGlassSurface(
-                    shape = CircleShape,
-                    fillColor = Color(0xFFF5F5F7),
-                    borderColor = Color(0xFFF5F5F7),
-                    modifier = Modifier.clickable(onClick = onForceResync)
-                ) {
-                    Text(
-                        text = "Sync",
-                        style = GravitMonoStyle,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF000000),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            // Monochrome participant initial circles (up to 4 visible + overflow badge for 5..8)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val visible = sessionState.participants.take(4)
-                visible.forEach { p ->
-                    val isRemote = p.isHost != sessionState.isHost
-                    val showBadge = isRemote && p.edPubHex.isNotBlank()
-                    val badgeSymbol = when (p.friendSaveState) {
-                        FriendSaveState.MUTUAL_SAVED -> "✓"
-                        FriendSaveState.LOCAL_REQUESTED -> "…"
-                        FriendSaveState.NONE, FriendSaveState.PEER_REQUESTED -> "+"
-                    }
-                    Box(modifier = Modifier.size(28.dp)) {
-                        val customColorArgb = if (p.avatarColor != 0) p.avatarColor.toLong() and 0xFFFFFFFFL else 0L
-                        val avatarBg = when {
-                            customColorArgb != 0L -> Color(customColorArgb)
-                            p.isHost -> Color(0xFFF5F5F7)
-                            else -> Color(0xFF262629)
-                        }
-                        val avatarFg = when {
-                            customColorArgb != 0L -> GravitProfileColors.contrastInk(Color(customColorArgb))
-                            p.isHost -> Color(0xFF000000)
-                            else -> Color(0xFFF5F5F7)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .align(Alignment.BottomStart)
-                                .clip(CircleShape)
-                                .background(avatarBg)
-                                .border(1.dp, Color(0xFF000000), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = p.displayName.take(1).uppercase(),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = avatarFg
-                            )
-                        }
-                        if (showBadge) {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .align(Alignment.TopEnd)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (p.friendSaveState == FriendSaveState.MUTUAL_SAVED) Color(0xFFF5F5F7) else Color(0xFF1A1A1D)
+                            val shown = sessionState.participants.take(5)
+                            shown.forEach { participant ->
+                                val syncState = participantSyncState(participant, sessionState)
+                                val dotColor = when (syncState) {
+                                    ParticipantSyncState.IN_SYNC -> GxTokens.Colors.Light.green
+                                    ParticipantSyncState.CATCHING_UP -> GxTokens.Colors.Light.orange
+                                    ParticipantSyncState.STALLED -> GxTokens.Colors.Light.red
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(GxTokens.Size.jamAvatar)
+                                        .semantics {
+                                            contentDescription = "${participant.displayName}, ${syncState.label}"
+                                        }
+                                ) {
+                                    GravitProfileAvatar(
+                                        displayName = participant.displayName,
+                                        colorArgb = if (participant.avatarColor != 0) participant.avatarColor.toLong() and 0xFFFFFFFFL else 0L,
+                                        size = GxTokens.Size.jamAvatar,
+                                        ringColor = GxTokens.Colors.VideoHud.solidFallback
                                     )
-                                    .border(0.8.dp, Color(0xB3FFFFFF), CircleShape)
-                                    .clickable(
-                                        enabled = p.friendSaveState == FriendSaveState.NONE || p.friendSaveState == FriendSaveState.PEER_REQUESTED
-                                    ) { onSaveFriend(p.id) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = badgeSymbol,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (p.friendSaveState == FriendSaveState.MUTUAL_SAVED) Color(0xFF000000) else Color(0xFFF5F5F7)
-                                )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(GxTokens.Size.syncDot)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                            .border(Dp.Hairline, GxTokens.Colors.VideoHud.solidFallback, CircleShape)
+                                            .testTag("jam_sync_dot_${participant.id}")
+                                    )
+                                }
                             }
                         }
-                    }
-                }
-                if (sessionState.participants.size > 4) {
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1A1A1D))
-                            .border(1.dp, Color(0x38FFFFFF), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+${sessionState.participants.size - 4}",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFF5F5F7)
+                        if (sessionState.participants.size > 5) {
+                            Text(
+                                text = "+${sessionState.participants.size - 5}",
+                                style = GxType.Caption,
+                                color = GxTokens.Colors.VideoHud.text
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Watch party details",
+                            tint = GxTokens.Colors.VideoHud.text,
+                            modifier = Modifier.size(GxTokens.Spacing.s16)
                         )
                     }
                 }
-            }
 
-            // Chat trigger pill
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xCC0C0C0E),
-                borderColor = Color(0x38FFFFFF),
-                modifier = Modifier.clickable(onClick = onOpenChat)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                IconButton(
+                    onClick = onOpenChat,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = GxTokens.Size.touchTargetAndroid,
+                            minHeight = GxTokens.Size.touchTargetAndroid
+                        )
+                        .testTag("jam_chat_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.ChatBubbleOutline,
-                        contentDescription = "Jam Chat",
-                        tint = Color(0xFFF5F5F7),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = if (unreadChatCount > 0) "Chat ($unreadChatCount)" else "Chat",
-                        style = GravitMonoStyle,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFFF5F5F7)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ChatBubbleOutline,
+                            contentDescription = if (unreadChatCount > 0) "Open chat ($unreadChatCount unread)" else "Open chat",
+                            tint = GxTokens.Colors.VideoHud.text,
+                            modifier = Modifier.size(GxTokens.Spacing.s20)
+                        )
+                        if (unreadChatCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(GxTokens.Size.syncDot)
+                                    .clip(CircleShape)
+                                    .background(GxTokens.Colors.Light.orange)
+                            )
+                        }
+                    }
                 }
-            }
 
-            // Quick Reaction toggle pill
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xCC0C0C0E),
-                borderColor = Color(0x38FFFFFF),
-                modifier = Modifier.clickable { showQuickReactions = !showQuickReactions }
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = { showReactionPicker = !showReactionPicker },
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = GxTokens.Size.touchTargetAndroid,
+                            minHeight = GxTokens.Size.touchTargetAndroid
+                        )
+                        .testTag("jam_reactions_toggle")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Mood,
-                        contentDescription = "Send Reaction",
-                        tint = Color(0xFFF5F5F7),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            val waiting = sessionState.waitingForName
-            if (!waiting.isNullOrBlank()) {
-                Spacer(Modifier.width(2.dp))
-                GravitGlassSurface(
-                    shape = CircleShape,
-                    fillColor = Color(0xCC0C0C0E),
-                    borderColor = Color(0x38FFFFFF)
-                ) {
-                    Text(
-                        text = "Waiting for $waiting…",
-                        fontSize = 11.5.sp,
-                        color = Color(0xFFF5F5F7),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        contentDescription = "Send reaction",
+                        tint = GxTokens.Colors.VideoHud.text,
+                        modifier = Modifier.size(GxTokens.Spacing.s20)
                     )
                 }
             }
         }
-        } else if (!sessionState.waitingForName.isNullOrBlank()) {
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xCC0C0C0E),
-                borderColor = Color(0x38FFFFFF)
+
+        if (!sessionState.waitingForName.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                    .background(hudFill)
+                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.chip))
+                    .clickable(onClick = onForceResync)
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
             ) {
                 Text(
-                    text = "Waiting for ${sessionState.waitingForName}…",
-                    fontSize = 11.5.sp,
-                    color = Color(0xFFF5F5F7),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    text = "Buffering: ${sessionState.waitingForName}",
+                    style = GxType.Caption,
+                    color = GxTokens.Colors.VideoHud.text
                 )
             }
         }
 
-        if (showQuickReactions) {
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xCC0C0E10),
-                borderColor = Color(0x38FFFFFF)
+        AnimatedVisibility(visible = showReactionPicker) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(GxTokens.Radius.dock))
+                    .background(hudFill)
+                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
+                    .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    JAM_QUICK_REACTIONS.forEach { sym ->
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    onSendReaction(sym)
-                                    showQuickReactions = false
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = sym, fontSize = 15.sp, color = Color(0xFFF5F5F7))
-                        }
-                    }
-                }
-            }
-        }
-
-        val readyLbl = sessionState.readinessLabel
-        if (!readyLbl.isNullOrBlank()) {
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xCC0C0C0E),
-                borderColor = Color(0x38FFFFFF)
-            ) {
-                Text(
-                    text = readyLbl,
-                    fontSize = 11.5.sp,
-                    color = Color(0xFFF5F5F7),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
-        }
-
-        val bwWarn = sessionState.bandwidthWarning
-        if (!bwWarn.isNullOrBlank()) {
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xCC0C0C0E),
-                borderColor = Color(0x66FFFFFF)
-            ) {
-                Text(
-                    text = bwWarn,
-                    fontSize = 11.sp,
-                    color = Color(0xFFF5F5F7),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
-        }
-
-        val incomingFriendReqs = sessionState.participants.filter {
-            it.isHost != sessionState.isHost && it.friendSaveState == FriendSaveState.PEER_REQUESTED
-        }
-        incomingFriendReqs.forEach { requester ->
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xE60C0C0E),
-                borderColor = Color(0x66FFFFFF)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "${requester.displayName} wants to add you as a friend",
-                        fontSize = 11.5.sp,
-                        color = Color(0xFFF5F5F7)
-                    )
+                JAM_QUICK_REACTIONS.forEach { symbol ->
                     Box(
                         modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                minHeight = GxTokens.Size.touchTargetAndroid
+                            )
                             .clip(CircleShape)
-                            .background(Color(0xFFF5F5F7))
-                            .clickable { onSaveFriend(requester.id) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .clickable {
+                                onSendReaction(symbol)
+                                showReactionPicker = false
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Accept",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF000000)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .border(0.75.dp, Color(0x66FFFFFF), CircleShape)
-                            .clickable { onIgnoreFriend(requester.id) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "Ignore",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFFF5F5F7)
-                        )
+                        Text(text = symbol, style = GxType.Headline, color = GxTokens.Colors.VideoHud.text)
                     }
                 }
             }
@@ -491,65 +309,120 @@ fun JamPlayerOverlayHud(
 }
 
 /**
- * Renders 1.5 s floating monochrome reactions over the bottom-end corner of the video player.
+ * Bottom-left fading chat bubbles over video. Tapping any bubble opens the full chat sheet.
  */
+@Composable
+fun JamFloatingChatOverlay(
+    messages: List<JamChatMessage>,
+    reduceMotion: Boolean,
+    onOpenChat: () -> Unit,
+    modifier: Modifier = Modifier,
+    bubbleLifetimeMs: Long = 4500L
+) {
+    val reduceTransparency = rememberReduceTransparency()
+    val bubbleFill = if (reduceTransparency) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.glass
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(messages.lastOrNull()?.id, bubbleLifetimeMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            val latest = messages.lastOrNull() ?: break
+            val remaining = (latest.sentAtMs + bubbleLifetimeMs) - nowMs
+            if (remaining <= 0L) break
+            delay(remaining.coerceAtMost(500L))
+        }
+    }
+
+    val visibleMessages = remember(messages, nowMs, bubbleLifetimeMs) {
+        messages
+            .filter { msg -> nowMs - msg.sentAtMs < bubbleLifetimeMs }
+            .takeLast(3)
+    }
+
+    AnimatedVisibility(
+        visible = visibleMessages.isNotEmpty(),
+        enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(GxTokens.Motion.fadeDurationMs)),
+        exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(GxTokens.Motion.fadeDurationMs)),
+        modifier = modifier.testTag("jam_floating_chat_overlay")
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = GxTokens.Spacing.s48 * 6),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+            horizontalAlignment = Alignment.Start
+        ) {
+            visibleMessages.forEach { msg ->
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                        .clip(RoundedCornerShape(GxTokens.Radius.card))
+                        .background(bubbleFill)
+                        .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.card))
+                        .clickable(onClick = onOpenChat)
+                        .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8)
+                        .testTag("jam_floating_chat_bubble_${msg.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    Column {
+                        Text(
+                            text = msg.senderName,
+                            style = GxType.Caption,
+                            color = GxTokens.Colors.Light.orange,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = msg.text,
+                            style = GxType.Footnote,
+                            color = GxTokens.Colors.VideoHud.text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun JamFloatingReactionsOverlay(
     reactions: List<JamFloatingReaction>,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (reactions.isEmpty()) return
     Box(modifier = modifier) {
-        reactions.forEachIndexed { index, reaction ->
-            val progress = remember(reaction.id) { Animatable(0f) }
-            LaunchedEffect(reaction.id) {
-                if (reduceMotion) {
-                    progress.snapTo(0.2f)
-                } else {
-                    progress.animateTo(1f, animationSpec = tween(durationMillis = 1450))
+        reactions.forEach { reaction ->
+            val yAnim = remember(reaction.id) { Animatable(0f) }
+            val alphaAnim = remember(reaction.id) { Animatable(1f) }
+            LaunchedEffect(reaction.id, reduceMotion) {
+                if (!reduceMotion) {
+                    yAnim.animateTo(-140f, tween(1500))
                 }
+                alphaAnim.animateTo(0f, tween(if (reduceMotion) 400 else 1500))
             }
-            val risePx = if (reduceMotion) 0 else (-progress.value * 110f).roundToInt()
-            val laneOffset = ((index % 3) * 34).dp
-            val alpha = when {
-                reduceMotion -> 1f
-                progress.value < 0.7f -> 1f
-                else -> ((1f - progress.value) / 0.3f).coerceIn(0f, 1f)
-            }
-            GravitGlassSurface(
-                shape = CircleShape,
-                fillColor = Color(0xD90E0E11),
-                borderColor = Color(0x45FFFFFF),
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = laneOffset)
-                    .offset { IntOffset(0, risePx) }
-                    .alpha(alpha)
+                    .offset { IntOffset(0, yAnim.value.roundToInt()) }
+                    .alpha(alphaAnim.value)
+                    .clip(RoundedCornerShape(GxTokens.Radius.card))
+                    .background(GxTokens.Colors.VideoHud.glass)
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(text = reaction.symbol, fontSize = 15.sp, color = Color(0xFFF5F5F7))
-                    Text(
-                        text = reaction.senderName.take(10),
-                        style = GravitMonoStyle,
-                        fontSize = 10.sp,
-                        color = Color(0xB8F5F5F7),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(reaction.symbol, style = GxType.Title, color = GxTokens.Colors.VideoHud.text)
+                Text(
+                    reaction.senderName,
+                    style = GxType.Caption,
+                    color = GxTokens.Colors.VideoHud.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
-/**
- * Right-side glass drawer used in landscape orientation for live E2EE Jam chat & reactions.
- */
 @Composable
 fun JamLandscapeChatDrawer(
     visible: Boolean,
@@ -563,26 +436,18 @@ fun JamLandscapeChatDrawer(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = if (reduceMotion) fadeIn() else slideInHorizontally(
-            animationSpec = GravitMotion.sheetSpring(),
-            initialOffsetX = { it }
-        ) + fadeIn(),
-        exit = if (reduceMotion) fadeOut() else slideOutHorizontally(
-            animationSpec = GravitMotion.sheetSpring(),
-            targetOffsetX = { it }
-        ) + fadeOut(),
+        enter = if (reduceMotion) fadeIn(snap()) else slideInHorizontally(GravitMotion.sheetSpring()) { it } + fadeIn(GravitMotion.uiSpring()),
+        exit = if (reduceMotion) fadeOut(snap()) else slideOutHorizontally(GravitMotion.sheetSpring()) { it } + fadeOut(GravitMotion.uiSpring()),
         modifier = modifier
+            .fillMaxHeight()
+            .width(GxTokens.Spacing.s48 * 7)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(vertical = GxTokens.Spacing.s12, horizontal = GxTokens.Spacing.s12)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(316.dp)
-                .background(GravitVoid.copy(alpha = 0.94f))
-                .border(0.75.dp, GravitBorderSubtle, RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(14.dp)
+        GravitGlassSurface(
+            shape = RoundedCornerShape(GxTokens.Radius.sheet),
+            modifier = Modifier.fillMaxSize()
         ) {
             JamChatPanelContent(
                 participantCount = participantCount,
@@ -590,15 +455,15 @@ fun JamLandscapeChatDrawer(
                 onSendMessage = onSendMessage,
                 onSendReaction = onSendReaction,
                 onClose = onClose,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(GxTokens.Spacing.s16)
+                    .imePadding()
             )
         }
     }
 }
 
-/**
- * Shared monochrome E2EE chat + reaction composer used inside both the landscape drawer and portrait bottom sheet.
- */
 @Composable
 fun JamChatPanelContent(
     participantCount: Int,
@@ -610,10 +475,15 @@ fun JamChatPanelContent(
 ) {
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val effectiveReduceMotion = rememberReduceMotion()
 
-    LaunchedEffect(messages.size) {
+    LaunchedEffect(messages.size, effectiveReduceMotion) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            if (effectiveReduceMotion) {
+                listState.scrollToItem(messages.lastIndex)
+            } else {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
         }
     }
 
@@ -632,145 +502,130 @@ fun JamChatPanelContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("Watch Together", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = GravitTextMuted)
+                Text("Watch together", style = GxType.Caption, color = GravitTextSecondaryAccessible)
                 Text(
                     "$participantCount watching · encrypted",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
                     color = GravitTextPrimary
                 )
             }
             if (onClose != null) {
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Chat", tint = GravitTextPrimary, modifier = Modifier.size(18.dp))
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = GxTokens.Size.touchTargetAndroid,
+                        minHeight = GxTokens.Size.touchTargetAndroid
+                    )
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close chat", tint = GravitTextPrimary)
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s8))
 
-        // Quick reaction bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
         ) {
             JAM_QUICK_REACTIONS.forEach { sym ->
                 Box(
                     modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = GxTokens.Size.touchTargetAndroid,
+                            minHeight = GxTokens.Size.touchTargetAndroid
+                        )
                         .clip(CircleShape)
                         .background(GravitTitanium)
-                        .border(0.6.dp, GravitBorderSubtle, CircleShape)
-                        .clickable { onSendReaction(sym) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .clickable { onSendReaction(sym) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = sym, fontSize = 14.sp, color = GravitTextPrimary)
+                    Text(sym, style = GxType.Headline, color = GravitTextPrimary)
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s8))
 
-        if (messages.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .heightIn(min = 120.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "Messages are end-to-end encrypted and cleared when the Jam ends.",
-                    fontSize = 12.5.sp,
-                    color = GravitTextSecondary,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .heightIn(min = 140.dp, max = 360.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(vertical = GxTokens.Spacing.s4),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    Text(
+                        "Messages are end-to-end encrypted.",
+                        style = GxType.Footnote,
+                        color = GravitTextSecondaryAccessible,
+                        modifier = Modifier.padding(vertical = GxTokens.Spacing.s16)
+                    )
+                }
+            } else {
                 items(messages, key = { it.id }) { msg ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (msg.isLocal) Arrangement.End else Arrangement.Start
+                    val bg = if (msg.isLocal) GravitPillFill else GravitTitanium
+                    val fg = if (msg.isLocal) GravitPillText else GravitTextPrimary
+                    Column(
+                        horizontalAlignment = if (msg.isLocal) Alignment.End else Alignment.Start,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (msg.isLocal) GravitPillFill else GravitTitanium)
-                                .border(
-                                    0.6.dp,
-                                    if (msg.isLocal) Color.Transparent else GravitBorderSubtle,
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            if (!msg.isLocal) {
-                                Text(
-                                    text = msg.senderName,
-                                    style = GravitMonoStyle,
-                                    fontSize = 10.sp,
-                                    color = GravitTextMuted
-                                )
-                                Spacer(Modifier.height(2.dp))
-                            }
+                        if (!msg.isLocal) {
                             Text(
-                                text = msg.text,
-                                fontSize = 13.5.sp,
-                                color = if (msg.isLocal) GravitPillText else GravitTextPrimary
+                                msg.senderName,
+                                style = GxType.Caption,
+                                color = GravitTextSecondaryAccessible,
+                                modifier = Modifier.padding(start = GxTokens.Spacing.s8, bottom = GxTokens.Spacing.s4)
                             )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                .background(bg)
+                                .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8)
+                        ) {
+                            Text(msg.text, style = GxType.Footnote, color = fg)
                         }
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s8))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
         ) {
-            OutlinedTextField(
+            GravitTextField(
                 value = draft,
                 onValueChange = { draft = it.take(500) },
-                placeholder = { Text("Message room…", fontSize = 13.sp, color = GravitTextMuted) },
-                singleLine = true,
+                placeholder = "Message...",
+                fillColor = GravitTitanium,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { submit() }),
-                shape = CircleShape,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = GravitTextPrimary,
-                    unfocusedBorderColor = GravitBorder,
-                    focusedTextColor = GravitTextPrimary,
-                    unfocusedTextColor = GravitTextPrimary
-                ),
                 modifier = Modifier.weight(1f)
             )
-            Box(
+            IconButton(
+                onClick = { submit() },
+                enabled = draft.isNotBlank(),
                 modifier = Modifier
-                    .size(44.dp)
+                    .defaultMinSize(
+                        minWidth = GxTokens.Size.touchTargetAndroid,
+                        minHeight = GxTokens.Size.touchTargetAndroid
+                    )
                     .clip(CircleShape)
                     .background(if (draft.isNotBlank()) GravitPillFill else GravitTitanium)
-                    .clickable(enabled = draft.isNotBlank()) { submit() },
-                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send",
-                    tint = if (draft.isNotBlank()) GravitPillText else GravitTextMuted,
-                    modifier = Modifier.size(18.dp)
+                    Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send message",
+                    tint = if (draft.isNotBlank()) GravitPillText else GravitTextSecondaryAccessible
                 )
             }
         }
