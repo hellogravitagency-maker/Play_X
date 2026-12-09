@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 gx_crypto = { path = "crates/gx_crypto" }
+gx_jam = { path = "crates/gx_jam" }
 eframe = { version = "0.36.2", default-features = false, features = ["accesskit", "default_fonts", "glow", "links", "wayland", "x11"] }
 libmpv2 = { version = "7.0.1", features = ["render"] }
 rodio = { version = "0.20", default-features = false }

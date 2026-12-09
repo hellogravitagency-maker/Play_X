@@ -22,16 +22,16 @@ fn random_32_bytes() -> Vec<u8> {
     hex_decode(&hex).unwrap_or_else(|_| vec![0x5Au8; 32])
 }
 
-const PREFETCH_AHEAD_CHUNKS: usize = 32;
-const MAX_CACHED_CHUNKS: usize = 512;
-const PINNED_EDGE_CHUNKS: u64 = 16;
-const CHUNK_RETRY_MS: u128 = 900;
+const PREFETCH_AHEAD_CHUNKS: usize = gx_jam::chunk_store::PREFETCH_WINDOWS;
+const MAX_CACHED_CHUNKS: usize = gx_jam::chunk_store::MAX_CACHED_CHUNKS;
+const PINNED_EDGE_CHUNKS: u64 = gx_jam::chunk_store::PINNED_EDGE_CHUNKS;
+const CHUNK_RETRY_MS: u128 = gx_jam::chunk_store::RETRY_WINDOWS_MS as u128;
 const CHUNK_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_TCP_FRAME_BYTES: usize = crate::jam::MAX_AEAD_FRAME_BYTES;
-const UDP_FRAG_BYTES: usize = 1100;
-const UDP_MAGIC_AUTH: u8 = 0x01;
-const UDP_MAGIC_DATA: u8 = 0x02;
-const UDP_MAGIC_FRAG: u8 = 0x03;
+const MAX_TCP_FRAME_BYTES: usize = gx_jam::protocol::MAX_AEAD_FRAME_BYTES;
+const UDP_FRAG_BYTES: usize = gx_jam::transport::UDP_FRAG_BYTES;
+const UDP_MAGIC_AUTH: u8 = gx_jam::transport::UDP_MAGIC_AUTH;
+const UDP_MAGIC_DATA: u8 = gx_jam::transport::UDP_MAGIC_DATA;
+const UDP_MAGIC_FRAG: u8 = gx_jam::transport::UDP_MAGIC_FRAG;
 
 // ---------------------------------------------------------------------------
 // Bounded Sliding-Window Chunk Store (Zero full-file download!)
@@ -1602,6 +1602,296 @@ fn try_upnp_map_port(local_ip: &str, port: u16) -> Option<String> {
         Some(ext_ip.to_string())
     } else {
         None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sans-IO str0m WebRTC Transport (ICE, TURN, Hide My IP, ctrl DataChannel)
+// ---------------------------------------------------------------------------
+
+use gx_jam::transport::JamConnectionKind;
+use gx_jam::webrtc_peer::{
+    filter_ice_servers, EncryptedSignalMessage, SdpPendingOffer, Str0mPeer, TurnIceServerSpec,
+    WebRtcAction,
+};
+
+pub enum DesktopWebRtcEvent {
+    SendSignal {
+        peer_id: String,
+        aead_bytes: Vec<u8>,
+    },
+    Connected {
+        peer_id: String,
+        kind: JamConnectionKind,
+    },
+    Disconnected {
+        peer_id: String,
+    },
+    Frame {
+        peer_id: String,
+        cbor: Vec<u8>,
+    },
+}
+
+struct WebRtcPeerSlot {
+    peer: Str0mPeer,
+    pending_offer: Option<SdpPendingOffer>,
+    crypto: Arc<JamSessionCrypto>,
+    kind: Option<JamConnectionKind>,
+    open: bool,
+    last_timeout_at: Instant,
+}
+
+pub struct DesktopWebRtcTransport {
+    udp: UdpSocket,
+    local_addr: SocketAddr,
+    relay_only: bool,
+    ice_servers: Vec<TurnIceServerSpec>,
+    peers: HashMap<String, WebRtcPeerSlot>,
+    queued_events: Vec<DesktopWebRtcEvent>,
+}
+
+impl DesktopWebRtcTransport {
+    pub fn new(relay_only: bool) -> Option<Self> {
+        let udp = UdpSocket::bind("0.0.0.0:0").ok()?;
+        let _ = udp.set_nonblocking(true);
+        let bound_port = udp.local_addr().ok()?.port();
+        let host_ip = if relay_only {
+            Ipv4Addr::LOCALHOST
+        } else {
+            primary_lan_ipv4()
+                .and_then(|s| s.parse::<Ipv4Addr>().ok())
+                .unwrap_or(Ipv4Addr::LOCALHOST)
+        };
+        let local_addr = SocketAddr::new(std::net::IpAddr::V4(host_ip), bound_port);
+        Some(Self {
+            udp,
+            local_addr,
+            relay_only,
+            ice_servers: Vec::new(),
+            peers: HashMap::new(),
+            queued_events: Vec::new(),
+        })
+    }
+
+    pub fn relay_only(&self) -> bool {
+        self.relay_only
+    }
+
+    pub fn set_ice_servers(&mut self, servers: Vec<TurnIceServerSpec>) {
+        self.ice_servers = filter_ice_servers(&servers, self.relay_only);
+    }
+
+    pub fn add_peer(&mut self, peer_id: &str, is_offerer: bool, crypto: Arc<JamSessionCrypto>) {
+        if self.peers.contains_key(peer_id) {
+            return;
+        }
+        let now = Instant::now();
+        let mut peer = Str0mPeer::new(peer_id.to_string(), is_offerer, self.relay_only, now);
+        if !self.relay_only {
+            if let Some(cand_sig) = peer.add_local_host_candidate(self.local_addr) {
+                if let Ok(json) = serde_json::to_vec(&cand_sig) {
+                    if let Ok(enc) = crypto.encrypt_frame(json) {
+                        self.queued_events.push(DesktopWebRtcEvent::SendSignal {
+                            peer_id: peer_id.to_string(),
+                            aead_bytes: enc,
+                        });
+                    }
+                }
+            }
+        }
+        let mut pending_offer = None;
+        if is_offerer {
+            if let Ok((offer_msg, pending)) = peer.create_offer_pending() {
+                pending_offer = Some(pending);
+                if let Ok(json) = serde_json::to_vec(&offer_msg) {
+                    if let Ok(enc) = crypto.encrypt_frame(json) {
+                        self.queued_events.push(DesktopWebRtcEvent::SendSignal {
+                            peer_id: peer_id.to_string(),
+                            aead_bytes: enc,
+                        });
+                    }
+                }
+            }
+        }
+        self.peers.insert(
+            peer_id.to_string(),
+            WebRtcPeerSlot {
+                peer,
+                pending_offer,
+                crypto,
+                kind: None,
+                open: false,
+                last_timeout_at: now,
+            },
+        );
+    }
+
+    pub fn remove_peer(&mut self, peer_id: &str) {
+        self.peers.remove(peer_id);
+    }
+
+    pub fn is_open(&self, peer_id: &str) -> bool {
+        self.peers
+            .get(peer_id)
+            .is_some_and(|s| s.open && s.peer.is_open())
+    }
+
+    pub fn peer_kind(&self, peer_id: &str) -> Option<JamConnectionKind> {
+        self.peers.get(peer_id).and_then(|s| s.kind)
+    }
+
+    pub fn on_encrypted_signal(&mut self, peer_id: &str, aead_frame: Vec<u8>) {
+        let Some(slot) = self.peers.get_mut(peer_id) else {
+            return;
+        };
+        if aead_frame.len() > MAX_TCP_FRAME_BYTES {
+            return;
+        }
+        let Ok(dec) = slot.crypto.decrypt_frame(aead_frame) else {
+            return;
+        };
+        let Ok(sig) = serde_json::from_slice::<EncryptedSignalMessage>(&dec.plaintext) else {
+            return;
+        };
+        match sig.msg_type.as_str() {
+            "OFFER" => {
+                if !self.relay_only {
+                    if let Some(cand_sig) = slot.peer.add_local_host_candidate(self.local_addr) {
+                        if let Ok(json) = serde_json::to_vec(&cand_sig) {
+                            if let Ok(enc) = slot.crypto.encrypt_frame(json) {
+                                self.queued_events.push(DesktopWebRtcEvent::SendSignal {
+                                    peer_id: peer_id.to_string(),
+                                    aead_bytes: enc,
+                                });
+                            }
+                        }
+                    }
+                }
+                if let Ok(ans) = slot.peer.accept_offer(&sig.sdp) {
+                    if let Ok(json) = serde_json::to_vec(&ans) {
+                        if let Ok(enc) = slot.crypto.encrypt_frame(json) {
+                            self.queued_events.push(DesktopWebRtcEvent::SendSignal {
+                                peer_id: peer_id.to_string(),
+                                aead_bytes: enc,
+                            });
+                        }
+                    }
+                }
+            }
+            "ANSWER" => {
+                if let Some(pending) = slot.pending_offer.take() {
+                    let _ = slot.peer.accept_answer(pending, &sig.sdp);
+                }
+            }
+            "ICE" => {
+                let _ = slot.peer.add_remote_candidate_sdp(&sig.candidate);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn send_frame(&mut self, peer_id: &str, frame: &JamFrame) -> bool {
+        let Some(slot) = self.peers.get_mut(peer_id) else {
+            return false;
+        };
+        if !slot.open || !slot.peer.is_open() {
+            return false;
+        }
+        let Ok(cbor) = encode_cbor(frame) else {
+            return false;
+        };
+        let Ok(aead) = slot.crypto.encrypt_frame(cbor) else {
+            return false;
+        };
+        matches!(slot.peer.send_ctrl(&aead), Ok(true))
+    }
+
+    pub fn pump(&mut self) -> Vec<DesktopWebRtcEvent> {
+        let mut events = std::mem::take(&mut self.queued_events);
+        let now = Instant::now();
+        let mut buf = [0u8; 4096];
+        loop {
+            match self.udp.recv_from(&mut buf) {
+                Ok((n, src)) if n > 0 => {
+                    let pkt = &buf[..n];
+                    for slot in self.peers.values_mut() {
+                        if slot.peer.accepts_packet(now, src, self.local_addr, pkt) {
+                            let _ = slot.peer.handle_receive(now, src, self.local_addr, pkt);
+                            break;
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+
+        let peer_ids: Vec<String> = self.peers.keys().cloned().collect();
+        for pid in peer_ids {
+            let Some(slot) = self.peers.get_mut(&pid) else {
+                continue;
+            };
+            if now >= slot.last_timeout_at {
+                let _ = slot.peer.handle_timeout(now);
+            }
+            for act in slot.peer.poll_actions(now) {
+                match act {
+                    WebRtcAction::TransmitUdp {
+                        destination,
+                        contents,
+                        ..
+                    } => {
+                        let _ = self.udp.send_to(&contents, destination);
+                    }
+                    WebRtcAction::SendSignalJson(json_str) => {
+                        if let Ok(enc) = slot.crypto.encrypt_frame(json_str.into_bytes()) {
+                            events.push(DesktopWebRtcEvent::SendSignal {
+                                peer_id: pid.clone(),
+                                aead_bytes: enc,
+                            });
+                        }
+                    }
+                    WebRtcAction::Connected(kind) => {
+                        slot.kind = Some(kind);
+                        slot.open = slot.peer.is_open();
+                        events.push(DesktopWebRtcEvent::Connected {
+                            peer_id: pid.clone(),
+                            kind,
+                        });
+                    }
+                    WebRtcAction::Disconnected(_) => {
+                        slot.open = false;
+                        events.push(DesktopWebRtcEvent::Disconnected {
+                            peer_id: pid.clone(),
+                        });
+                    }
+                    WebRtcAction::ChannelData(aead_bytes) => {
+                        if aead_bytes.len() <= MAX_TCP_FRAME_BYTES {
+                            if let Ok(dec) = slot.crypto.decrypt_frame(aead_bytes) {
+                                events.push(DesktopWebRtcEvent::Frame {
+                                    peer_id: pid.clone(),
+                                    cbor: dec.plaintext,
+                                });
+                            }
+                        }
+                    }
+                    WebRtcAction::TimeoutAt(next_at) => {
+                        slot.last_timeout_at = next_at;
+                    }
+                }
+            }
+            if !slot.open && slot.peer.is_open() {
+                slot.open = true;
+                let kind = slot.kind.unwrap_or(if self.relay_only {
+                    JamConnectionKind::WebRtcTurn
+                } else {
+                    JamConnectionKind::WebRtcP2p
+                });
+                slot.kind = Some(kind);
+                events.push(DesktopWebRtcEvent::Connected { peer_id: pid, kind });
+            }
+        }
+        events
     }
 }
 

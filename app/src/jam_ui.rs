@@ -442,12 +442,39 @@ impl PlayerApp {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            ui.label(
-                                RichText::new("Watch Together")
-                                    .size(15.5)
-                                    .family(k::semibold())
-                                    .color(k::text()),
+                            let title_resp = ui.add(
+                                egui::Label::new(
+                                    RichText::new("Watch Together")
+                                        .size(15.5)
+                                        .family(k::semibold())
+                                        .color(k::text()),
+                                )
+                                .sense(Sense::click()),
                             );
+                            if title_resp.clicked() {
+                                let clicks_id = egui::Id::new("jam-diag-clicks");
+                                let open_id = egui::Id::new("jam-diag-open");
+                                ui.ctx().data_mut(|d| {
+                                    let n =
+                                        d.get_temp::<u8>(clicks_id).unwrap_or(0).saturating_add(1);
+                                    if n >= 5 {
+                                        let cur = d.get_temp::<bool>(open_id).unwrap_or(false);
+                                        d.insert_temp(open_id, !cur);
+                                        d.insert_temp(clicks_id, 0_u8);
+                                    } else {
+                                        d.insert_temp(clicks_id, n);
+                                    }
+                                });
+                            }
+                            if cfg!(debug_assertions) {
+                                let open_id = egui::Id::new("jam-diag-open");
+                                let diag_on = ui
+                                    .ctx()
+                                    .data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+                                if k::chip(ui, "Diag", diag_on).clicked() {
+                                    ui.ctx().data_mut(|d| d.insert_temp(open_id, !diag_on));
+                                }
+                            }
                             if let Some((badge_txt, prom)) = header_badge {
                                 role_badge(ui, badge_txt, prom);
                             }
@@ -502,6 +529,65 @@ impl PlayerApp {
                     }
                 }
                 ui.add_space(10.0);
+                if let Some(banner) = &snap_ref.status_banner {
+                    flat_section_frame().show(ui, |ui| {
+                        ui.label(
+                            RichText::new(banner)
+                                .size(12.5)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                    });
+                    ui.add_space(8.0);
+                }
+                let diag_open = ui.ctx().data(|d| {
+                    d.get_temp::<bool>(egui::Id::new("jam-diag-open"))
+                        .unwrap_or(false)
+                });
+                if diag_open && snap_ref.active {
+                    flat_section_frame().show(ui, |ui| {
+                        ui.label(
+                            RichText::new("JAM DIAGNOSTICS")
+                                .size(10.0)
+                                .monospace()
+                                .color(k::text3()),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "Path: {}  ·  RTT: {} ms  ·  Offset: {:+} ms",
+                                snap_ref.path_type, snap_ref.rtt_ms, snap_ref.clock_offset_ms
+                            ))
+                            .size(11.0)
+                            .monospace()
+                            .color(k::text2()),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Drift: {:+} ms  ·  In: {} B  ·  Out: {} B",
+                                snap_ref.drift_ms, snap_ref.bytes_in, snap_ref.bytes_out
+                            ))
+                            .size(11.0)
+                            .monospace()
+                            .color(k::text2()),
+                        );
+                        if !snap_ref.last_corrections.is_empty() {
+                            ui.add_space(4.0);
+                            for c in snap_ref.last_corrections.iter().rev().take(10) {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} ({:+} ms): {}",
+                                        c.kind, c.drift_ms, c.detail
+                                    ))
+                                    .size(10.0)
+                                    .monospace()
+                                    .color(k::text3()),
+                                );
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -1310,6 +1396,9 @@ impl PlayerApp {
                             if p.is_host {
                                 role_badge(ui, "HOST", true);
                             }
+                            if p.catching_up {
+                                role_badge(ui, "Catching up", false);
+                            }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if snap.is_host
                                     && !p.is_host
@@ -1362,7 +1451,9 @@ impl PlayerApp {
                                         self.jam.send(JamCmd::SaveFriend(p.id.clone()));
                                     }
                                 }
-                                let st = if p.is_buffering {
+                                let st = if p.catching_up {
+                                    "Catching up"
+                                } else if p.is_buffering {
                                     "Buffering"
                                 } else if !p.is_host
                                     && p.can_control
@@ -1830,7 +1921,9 @@ impl PlayerApp {
         );
 
         if self.s.jam_show_hud_chip {
-            let status_txt = if self.jam.snap.is_host {
+            let status_txt = if let Some(banner) = &self.jam.snap.status_banner {
+                banner.clone()
+            } else if self.jam.snap.is_host {
                 let speed_tag = if (self.jam.snap.room_rate - 1.0).abs() > 0.03 {
                     format!(" · {:.2}×", self.jam.snap.room_rate)
                 } else {

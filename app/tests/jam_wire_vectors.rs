@@ -54,6 +54,9 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                     avatar_color: -1,
                     ed_pub_hex: ed_host.clone(),
                     x_pub_hex: x_host.clone(),
+                    protocol_major: None,
+                    protocol_minor: None,
+                    resume_token_hex: None,
                 })
                 .unwrap(),
             ),
@@ -123,6 +126,7 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                         file_matched: true,
                         is_buffering: false,
                         can_control: true,
+                        catching_up: false,
                     }],
                     active_source_peer_id: "host-01".into(),
                     allow_viewer_video_change: true,
@@ -361,7 +365,7 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
     ]
 }
 
-fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, String> {
+fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::error::JamError> {
     let re_payload = match frame.frame_type {
         JamFrameType::HELLO => encode_cbor(&decode_cbor::<HelloPayload>(&frame.payload)?)?,
         JamFrameType::FILE_FP => {

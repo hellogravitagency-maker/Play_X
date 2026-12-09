@@ -6,6 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+pub use str0m::change::SdpPendingOffer;
 use str0m::channel::ChannelId;
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
@@ -161,6 +162,17 @@ impl Str0mPeer {
 
     pub fn is_open(&self) -> bool {
         self.ctrl_open
+    }
+
+    pub fn accepts_packet(
+        &self,
+        now: Instant,
+        source: SocketAddr,
+        destination: SocketAddr,
+        contents: &[u8],
+    ) -> bool {
+        Receive::new(Protocol::Udp, source, destination, contents)
+            .is_ok_and(|recv| self.rtc.accepts(&Input::Receive(now, recv)))
     }
 
     /// Adds a local host UDP candidate when `relay_only == false`. Suppressed under Hide My IP.

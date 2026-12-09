@@ -6,7 +6,8 @@
 //! - CBOR control frames matching `JamProtocol.kt`
 
 use crate::jam_stream::{
-    DesktopDirectTransport, DesktopStreamStore, DirectTransportMsg, LocalLoopbackStreamServer,
+    DesktopDirectTransport, DesktopStreamStore, DesktopWebRtcEvent, DesktopWebRtcTransport,
+    DirectTransportMsg, LocalLoopbackStreamServer,
 };
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -18,7 +19,27 @@ use gx_crypto::identity::{
 };
 use gx_crypto::noise::NoiseKkSession;
 use gx_crypto::pake::Spake2Session;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+pub use gx_jam::clock_sync::ClockSync;
+pub use gx_jam::drift::{DriftController, DriftCorrection};
+pub use gx_jam::protocol::{
+    compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
+    validate_cbor_limits, BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload,
+    DirectOfferPayload, FileFingerprintPayload, FileMatchResult, FriendSavePayload, HelloPayload,
+    JamControlMode, JamFrame, JamFrameType, ParticipantSummary, ReactPayload, ReqRatePayload,
+    ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload, StreamChunkDataPayload,
+    StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload,
+    UdpChunkFragmentPayload, UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG,
+    MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
+    MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    RECONNECTING_STATUS_MSG, STREAM_CHUNK_BYTES, VERSION_MISMATCH_MESSAGE,
+};
+pub use gx_jam::session::{CorrectionEntry, SESSION_RESUME_WINDOW_MS};
+use gx_jam::session::{
+    HOST_HANDOFF_GRACE_MS, MAX_DIAGNOSTIC_CORRECTIONS, SLOW_GUEST_STALL_LIMIT, SLOW_GUEST_WINDOW_MS,
+};
+use gx_jam::transport::JamConnectionKind;
+use gx_jam::webrtc_peer::TurnIceServerSpec;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -30,24 +51,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tungstenite::Message as WsMessage;
 
-pub const MAX_PARTICIPANTS: usize = 8;
-pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
-pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
-pub const AEAD_RELAY_STREAM_BLOCKED_MSG: &str =
-    "Your connection to the host is relayed, so streaming isn't available. Play your own copy instead.";
-
 /// Returns true iff local direct LAN/UDP transport may be created (disabled under Hide My IP).
 pub fn is_direct_transport_allowed(relay_only: bool) -> bool {
     !relay_only
 }
 
-/// Mode B video traffic (`STREAM_REQ` / `STREAM_DATA`) must never be sent or accepted over `AEAD_RELAY`.
-pub fn frame_allowed_over_aead_relay(frame_type: JamFrameType) -> bool {
-    !matches!(
-        frame_type,
-        JamFrameType::STREAM_REQ | JamFrameType::STREAM_DATA
-    )
-}
 pub const FAST_STREAM_CHUNK_BYTES: usize = 128 * 1024;
 
 pub const MAX_STREAM_GUESTS: usize = 4;
@@ -98,44 +106,6 @@ pub fn validate_sealed_friend_invite(
     true
 }
 
-mod cbor_bytes {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_bytes(bytes)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        struct BytesVisitor;
-        impl<'de> serde::de::Visitor<'de> for BytesVisitor {
-            type Value = Vec<u8>;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("byte string or byte array")
-            }
-            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-                Ok(v.to_vec())
-            }
-            fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<Self::Value, E> {
-                Ok(v)
-            }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<Self::Value, A::Error> {
-                let mut out = Vec::new();
-                while let Some(v) = seq.next_element::<i64>()? {
-                    if !(-128..=255).contains(&v) {
-                        return Err(serde::de::Error::custom("byte value out of range"));
-                    }
-                    out.push(v as u8);
-                }
-                Ok(out)
-            }
-        }
-        d.deserialize_any(BytesVisitor)
-    }
-}
-
 pub fn supabase_url() -> String {
     std::env::var("SUPABASE_URL")
         .ok()
@@ -183,533 +153,6 @@ pub fn sanitize_log(msg: &str) -> String {
     msg.to_string()
 }
 
-// ---------------------------------------------------------------------------
-// CBOR Wire Protocol (matches JamProtocol.kt)
-// ---------------------------------------------------------------------------
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum JamFrameType {
-    HELLO,
-    FILE_FP,
-    CLOCK_PING,
-    CLOCK_PONG,
-    STATE,
-    REQ_PLAY,
-    REQ_PAUSE,
-    REQ_SEEK,
-    REQ_RATE,
-    BUFFERING,
-    READY,
-    CHAT,
-    REACT,
-    FRIEND_SAVE,
-    STREAM_META,
-    STREAM_READY,
-    SUBTITLE_SHARE,
-    STREAM_REQ,
-    STREAM_DATA,
-    DIRECT_OFFER,
-    UDP_OFFER,
-    REQ_CHANGE_VIDEO,
-    BYE,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum JamControlMode {
-    #[default]
-    EVERYONE,
-    HOST_ONLY,
-}
-
-fn default_frame_v() -> i32 {
-    1
-}
-
-fn default_chunk_size() -> i32 {
-    STREAM_CHUNK_BYTES as i32
-}
-
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct JamFrame {
-    #[serde(default = "default_frame_v")]
-    pub v: i32,
-    pub seq: i64,
-    #[serde(rename = "type")]
-    pub frame_type: JamFrameType,
-    pub sent_at: i64,
-    #[serde(default, with = "cbor_bytes")]
-    pub payload: Vec<u8>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct HelloPayload {
-    pub participant_id: String,
-    pub display_name: String,
-    pub avatar_color: i32,
-    #[serde(default)]
-    pub ed_pub_hex: String,
-    #[serde(default)]
-    pub x_pub_hex: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct FileFingerprintPayload {
-    pub sha256_hex: String,
-    pub size_bytes: i64,
-    pub duration_ms: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ClockPingPayload {
-    pub ping_id: i64,
-    pub t0_ms: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ClockPongPayload {
-    pub ping_id: i64,
-    pub t0_ms: i64,
-    pub host_recv_ms: i64,
-    pub host_send_ms: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ParticipantSummary {
-    pub id: String,
-    pub display_name: String,
-    #[serde(default)]
-    pub avatar_color: i32,
-    #[serde(default)]
-    pub is_host: bool,
-    #[serde(default)]
-    pub file_matched: bool,
-    #[serde(default)]
-    pub is_buffering: bool,
-    #[serde(default)]
-    pub can_control: bool,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomStatePayload {
-    pub playing: bool,
-    pub position_ms: i64,
-    pub rate: f32,
-    pub host_time_ms: i64,
-    #[serde(default)]
-    pub scheduled_start_host_ms: Option<i64>,
-    #[serde(default)]
-    pub control_mode: JamControlMode,
-    #[serde(default)]
-    pub waiting_for_name: Option<String>,
-    #[serde(default)]
-    pub state_seq: i64,
-    #[serde(default)]
-    pub participants: Vec<ParticipantSummary>,
-    #[serde(default)]
-    pub active_source_peer_id: String,
-    #[serde(default)]
-    pub allow_viewer_video_change: bool,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ReqSeekPayload {
-    pub position_ms: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ReqRatePayload {
-    pub rate: f32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatPayload {
-    #[serde(default)]
-    pub message_id: String,
-    pub sender_id: String,
-    pub sender_name: String,
-    pub text: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ReactPayload {
-    #[serde(default)]
-    pub reaction_id: i64,
-    pub sender_id: String,
-    pub sender_name: String,
-    pub symbol: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct FriendSavePayload {
-    pub ed_pub_hex: String,
-    pub x_pub_hex: String,
-    pub display_name: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct SealedFriendInvitePayload {
-    pub nameplate: String,
-    pub host_uid: String,
-    pub host_ed_pub_hex: String,
-    pub host_x_pub_hex: String,
-    pub host_name: String,
-    #[serde(default)]
-    pub video_title: String,
-    #[serde(default)]
-    pub ts_ms: i64,
-    #[serde(default)]
-    pub nonce_hex: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct StreamMetaPayload {
-    pub stream_id: String,
-    pub file_size_bytes: i64,
-    #[serde(default = "default_chunk_size")]
-    pub chunk_size_bytes: i32,
-    #[serde(default)]
-    pub mime_type: String,
-    #[serde(default)]
-    pub duration_ms: i64,
-    #[serde(default)]
-    pub title_hint: String,
-    #[serde(default)]
-    pub resolution_label: String,
-    #[serde(default)]
-    pub bitrate_bps: i64,
-    #[serde(default)]
-    pub poster_webp_b64: String,
-    #[serde(default)]
-    pub stream_limit_reached: bool,
-    #[serde(default)]
-    pub source_peer_id: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct StreamReadyPayload {
-    #[serde(default)]
-    pub stream_id: String,
-    #[serde(default)]
-    pub buffered_bytes: i64,
-    #[serde(default)]
-    pub buffered_ms: i64,
-    pub ready: bool,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct SubtitleSharePayload {
-    pub file_name: String,
-    pub content: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct StreamChunkReqPayload {
-    pub stream_id: String,
-    pub offset_bytes: i64,
-    #[serde(default = "default_chunk_size")]
-    pub length_bytes: i32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct StreamChunkDataPayload {
-    pub stream_id: String,
-    pub offset_bytes: i64,
-    #[serde(with = "cbor_bytes")]
-    pub data: Vec<u8>,
-    #[serde(default)]
-    pub eof: bool,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct DirectOfferPayload {
-    #[serde(default)]
-    pub endpoints: Vec<String>,
-    #[serde(default)]
-    pub auth_token_hex: String,
-    #[serde(default)]
-    pub stream_secret_b64: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct UdpOfferPayload {
-    #[serde(default)]
-    pub endpoints: Vec<String>,
-    #[serde(default)]
-    pub auth_token_hex: String,
-    #[serde(default)]
-    pub stream_secret_b64: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct UdpChunkFragmentPayload {
-    pub stream_id: String,
-    pub offset_bytes: i64,
-    pub total_len: i32,
-    pub frag_idx: i32,
-    pub frag_count: i32,
-    #[serde(with = "cbor_bytes")]
-    pub data: Vec<u8>,
-    #[serde(default)]
-    pub eof: bool,
-}
-
-pub const MAX_SUBTITLE_SHARE_BYTES: usize = 2 * 1024 * 1024;
-/// Maximum plaintext CBOR Jam frame size (derived from 2 MiB `SUBTITLE_SHARE` + framing overhead).
-pub const MAX_CBOR_FRAME_BYTES: usize = MAX_SUBTITLE_SHARE_BYTES + 16 * 1024;
-/// Maximum AEAD wire frame size (24B XNonce + 8B seq + plaintext CBOR + 16B Poly1305 tag).
-pub const MAX_AEAD_FRAME_BYTES: usize = MAX_CBOR_FRAME_BYTES + 48;
-/// Maximum CBOR container/tag nesting depth permitted before decoding.
-pub const MAX_CBOR_DEPTH: usize = 16;
-
-#[derive(Clone, Copy)]
-enum CborContainerFrame {
-    DefArray(usize),
-    DefMap(usize),
-    IndefArray,
-    IndefMap { need_value: bool },
-    Tag,
-}
-
-fn read_cbor_arg(bytes: &[u8], pos: &mut usize, ai: u8) -> Result<Option<u64>, String> {
-    match ai {
-        0..=23 => Ok(Some(ai as u64)),
-        24 => {
-            let b = *bytes
-                .get(*pos)
-                .ok_or_else(|| "Truncated CBOR uint8".to_string())?;
-            *pos += 1;
-            Ok(Some(b as u64))
-        }
-        25 => {
-            let s = bytes
-                .get(*pos..*pos + 2)
-                .ok_or_else(|| "Truncated CBOR uint16".to_string())?;
-            *pos += 2;
-            Ok(Some(u16::from_be_bytes([s[0], s[1]]) as u64))
-        }
-        26 => {
-            let s = bytes
-                .get(*pos..*pos + 4)
-                .ok_or_else(|| "Truncated CBOR uint32".to_string())?;
-            *pos += 4;
-            Ok(Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as u64))
-        }
-        27 => {
-            let s = bytes
-                .get(*pos..*pos + 8)
-                .ok_or_else(|| "Truncated CBOR uint64".to_string())?;
-            *pos += 8;
-            Ok(Some(u64::from_be_bytes([
-                s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
-            ])))
-        }
-        31 => Ok(None),
-        _ => Err("Reserved CBOR additional info".to_string()),
-    }
-}
-
-fn finish_cbor_item(stack: &mut Vec<CborContainerFrame>, expect_root: &mut bool) {
-    loop {
-        match stack.last_mut() {
-            None => {
-                *expect_root = false;
-                break;
-            }
-            Some(CborContainerFrame::Tag) => {
-                stack.pop();
-            }
-            Some(CborContainerFrame::DefArray(rem)) | Some(CborContainerFrame::DefMap(rem)) => {
-                *rem -= 1;
-                if *rem == 0 {
-                    stack.pop();
-                } else {
-                    break;
-                }
-            }
-            Some(CborContainerFrame::IndefArray) => break,
-            Some(CborContainerFrame::IndefMap { need_value }) => {
-                *need_value = !*need_value;
-                break;
-            }
-        }
-    }
-}
-
-/// Validates CBOR size and container nesting depth iteratively before invoking `ciborium`.
-pub fn validate_cbor_limits(bytes: &[u8]) -> Result<(), String> {
-    if bytes.is_empty() {
-        return Err("Empty CBOR buffer".to_string());
-    }
-    if bytes.len() > MAX_CBOR_FRAME_BYTES {
-        return Err(format!(
-            "CBOR frame exceeds max size ({} > {} bytes)",
-            bytes.len(),
-            MAX_CBOR_FRAME_BYTES
-        ));
-    }
-
-    let mut pos = 0usize;
-    let mut expect_root = true;
-    let mut stack: Vec<CborContainerFrame> = Vec::with_capacity(MAX_CBOR_DEPTH);
-
-    while expect_root || !stack.is_empty() {
-        let initial = *bytes
-            .get(pos)
-            .ok_or_else(|| "Unexpected EOF in CBOR stream".to_string())?;
-        pos += 1;
-
-        if initial == 0xff {
-            match stack.last() {
-                Some(CborContainerFrame::IndefArray) => {
-                    stack.pop();
-                    finish_cbor_item(&mut stack, &mut expect_root);
-                    continue;
-                }
-                Some(CborContainerFrame::IndefMap { need_value: false }) => {
-                    stack.pop();
-                    finish_cbor_item(&mut stack, &mut expect_root);
-                    continue;
-                }
-                _ => return Err("Unexpected CBOR break byte".to_string()),
-            }
-        }
-
-        let major = initial >> 5;
-        let ai = initial & 0x1f;
-        let arg = read_cbor_arg(bytes, &mut pos, ai)?;
-
-        match major {
-            0 | 1 | 7 => {
-                if arg.is_none() {
-                    return Err("Indefinite length invalid for CBOR scalar".to_string());
-                }
-                finish_cbor_item(&mut stack, &mut expect_root);
-            }
-            2 | 3 => {
-                if let Some(len) = arg {
-                    let len_usize = usize::try_from(len)
-                        .map_err(|_| "CBOR string length overflow".to_string())?;
-                    if bytes.len() - pos < len_usize {
-                        return Err("Truncated CBOR byte/text string".to_string());
-                    }
-                    pos += len_usize;
-                } else {
-                    if stack.len() >= MAX_CBOR_DEPTH {
-                        return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
-                    }
-                    loop {
-                        let chunk_hdr = *bytes
-                            .get(pos)
-                            .ok_or_else(|| "Unterminated indefinite CBOR string".to_string())?;
-                        pos += 1;
-                        if chunk_hdr == 0xff {
-                            break;
-                        }
-                        if (chunk_hdr >> 5) != major {
-                            return Err(
-                                "Mismatched chunk type inside indefinite CBOR string".to_string()
-                            );
-                        }
-                        let chunk_len = read_cbor_arg(bytes, &mut pos, chunk_hdr & 0x1f)?
-                            .ok_or_else(|| "Nested indefinite CBOR string chunk".to_string())?;
-                        let chunk_usize = usize::try_from(chunk_len)
-                            .map_err(|_| "CBOR string chunk length overflow".to_string())?;
-                        if bytes.len() - pos < chunk_usize {
-                            return Err("Truncated indefinite CBOR string chunk".to_string());
-                        }
-                        pos += chunk_usize;
-                    }
-                }
-                finish_cbor_item(&mut stack, &mut expect_root);
-            }
-            4 => {
-                if stack.len() >= MAX_CBOR_DEPTH {
-                    return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
-                }
-                match arg {
-                    Some(0) => finish_cbor_item(&mut stack, &mut expect_root),
-                    Some(cnt) => {
-                        let rem_bytes = (bytes.len() - pos) as u64;
-                        if cnt > rem_bytes {
-                            return Err("CBOR array count exceeds remaining bytes".to_string());
-                        }
-                        stack.push(CborContainerFrame::DefArray(cnt as usize));
-                    }
-                    None => stack.push(CborContainerFrame::IndefArray),
-                }
-            }
-            5 => {
-                if stack.len() >= MAX_CBOR_DEPTH {
-                    return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
-                }
-                match arg {
-                    Some(0) => finish_cbor_item(&mut stack, &mut expect_root),
-                    Some(cnt) => {
-                        let pairs = cnt
-                            .checked_mul(2)
-                            .ok_or_else(|| "CBOR map count overflow".to_string())?;
-                        let rem_bytes = (bytes.len() - pos) as u64;
-                        if pairs > rem_bytes {
-                            return Err("CBOR map entry count exceeds remaining bytes".to_string());
-                        }
-                        stack.push(CborContainerFrame::DefMap(pairs as usize));
-                    }
-                    None => stack.push(CborContainerFrame::IndefMap { need_value: false }),
-                }
-            }
-            6 => {
-                if arg.is_none() {
-                    return Err("Indefinite length invalid for CBOR tag".to_string());
-                }
-                if stack.len() >= MAX_CBOR_DEPTH {
-                    return Err(format!("CBOR nesting depth exceeds {MAX_CBOR_DEPTH}"));
-                }
-                stack.push(CborContainerFrame::Tag);
-            }
-            _ => return Err("Unsupported CBOR major type".to_string()),
-        }
-    }
-
-    if pos != bytes.len() {
-        return Err("Trailing bytes after CBOR root value".to_string());
-    }
-    Ok(())
-}
-
-pub fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    ciborium::into_writer(value, &mut out).map_err(|e| format!("CBOR encode failed: {e}"))?;
-    Ok(out)
-}
-
-pub fn decode_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, String> {
-    validate_cbor_limits(bytes)?;
-    ciborium::from_reader(bytes).map_err(|e| format!("CBOR decode failed: {e}"))
-}
-
 /// Bounded frame decrypt + CBOR decode entrypoint for ingress validation and fuzzing.
 pub fn decrypt_aead_and_decode_jam(
     crypto: &JamSessionCrypto,
@@ -725,7 +168,7 @@ pub fn decrypt_aead_and_decode_jam(
     let dec = crypto
         .decrypt_frame(raw_aead.to_vec())
         .map_err(|e| format!("AEAD decrypt failed: {e}"))?;
-    decode_cbor::<JamFrame>(&dec.plaintext)
+    decode_cbor::<JamFrame>(&dec.plaintext).map_err(|e| e.to_string())
 }
 
 fn try_decode_frame_payload(frame: &JamFrame) {
@@ -819,19 +262,6 @@ pub fn fuzz_frame_decrypt_and_decode(data: &[u8]) {
     let _ = decode_cbor::<UdpChunkFragmentPayload>(data);
 }
 
-// ---------------------------------------------------------------------------
-// File Fingerprinting (matches FileFingerprintCalculator.kt)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)]
-pub enum FileMatchResult {
-    Unset,
-    MatchExact,
-    MismatchSimilarDuration,
-    MismatchBlocked,
-}
-
 pub fn compute_file_fingerprint(
     path: &Path,
     duration_ms: i64,
@@ -898,22 +328,6 @@ pub fn compute_file_fingerprint(
     })
 }
 
-pub fn compare_fingerprints(
-    local: &FileFingerprintPayload,
-    remote: &FileFingerprintPayload,
-) -> FileMatchResult {
-    if local.sha256_hex == remote.sha256_hex && local.size_bytes == remote.size_bytes {
-        FileMatchResult::MatchExact
-    } else if local.duration_ms > 0
-        && remote.duration_ms > 0
-        && (local.duration_ms - remote.duration_ms).abs() <= 2000
-    {
-        FileMatchResult::MismatchSimilarDuration
-    } else {
-        FileMatchResult::MismatchBlocked
-    }
-}
-
 pub fn hex_encode(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -935,218 +349,6 @@ pub fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
         out.push(byte);
     }
     Ok(out)
-}
-
-// ---------------------------------------------------------------------------
-// ClockSync & DriftController (matches ClockSync.kt & DriftController.kt)
-// ---------------------------------------------------------------------------
-
-pub struct ClockSync {
-    pub offset_ms: i64,
-    pub best_rtt_ms: i64,
-    pub is_synced: bool,
-    burst_sent: usize,
-    initial_burst_done: bool,
-    burst_samples: Vec<(i64, i64)>,
-    last_ping_at_ms: i64,
-    next_ping_id: i64,
-    last_resync_at_ms: i64,
-}
-
-impl Default for ClockSync {
-    fn default() -> Self {
-        Self {
-            offset_ms: 0,
-            best_rtt_ms: i64::MAX,
-            is_synced: false,
-            burst_sent: 0,
-            initial_burst_done: false,
-            burst_samples: Vec::with_capacity(8),
-            last_ping_at_ms: -1000,
-            next_ping_id: 1,
-            last_resync_at_ms: 0,
-        }
-    }
-}
-
-impl ClockSync {
-    pub fn next_ping_if_due(&mut self, now_ms: i64) -> Option<(i64, i64)> {
-        if self.burst_sent < 8 {
-            if now_ms - self.last_ping_at_ms >= 100 {
-                self.last_ping_at_ms = now_ms;
-                self.burst_sent += 1;
-                if self.burst_sent >= 8 {
-                    self.last_resync_at_ms = now_ms;
-                }
-                let id = self.next_ping_id;
-                self.next_ping_id += 1;
-                return Some((id, now_ms));
-            }
-            return None;
-        }
-        if now_ms - self.last_resync_at_ms >= 8_000 && now_ms - self.last_ping_at_ms >= 100 {
-            if self.burst_samples.len() >= 3 && self.burst_samples.len() < 8 {
-                if let Some(&(best_rtt, best_off)) =
-                    self.burst_samples.iter().min_by_key(|(r, _)| *r)
-                {
-                    self.best_rtt_ms = best_rtt;
-                    self.offset_ms = if !self.initial_burst_done {
-                        self.initial_burst_done = true;
-                        best_off
-                    } else {
-                        ((self.offset_ms as f64) * 0.8 + (best_off as f64) * 0.2).round() as i64
-                    };
-                }
-            }
-            self.burst_samples.clear();
-            self.burst_sent = 1;
-            self.last_ping_at_ms = now_ms;
-            self.last_resync_at_ms = now_ms;
-            let id = self.next_ping_id;
-            self.next_ping_id += 1;
-            return Some((id, now_ms));
-        }
-        None
-    }
-
-    pub fn on_pong(&mut self, pong: &ClockPongPayload, local_recv_ms: i64) {
-        if local_recv_ms < pong.t0_ms {
-            return;
-        }
-        let raw_rtt = (local_recv_ms - pong.t0_ms) - (pong.host_send_ms - pong.host_recv_ms);
-        if raw_rtt < 0 {
-            return;
-        }
-        let rtt = raw_rtt;
-        let sample_offset =
-            ((pong.host_recv_ms - pong.t0_ms) + (pong.host_send_ms - local_recv_ms)) / 2;
-        self.burst_samples.push((rtt, sample_offset));
-        self.is_synced = true;
-
-        if let Some(&(best_rtt, best_off)) = self.burst_samples.iter().min_by_key(|(r, _)| *r) {
-            if !self.initial_burst_done {
-                self.best_rtt_ms = best_rtt;
-                self.offset_ms = best_off;
-                if self.burst_samples.len() >= 8 {
-                    self.initial_burst_done = true;
-                }
-            } else if self.burst_samples.len() >= 8 {
-                self.best_rtt_ms = best_rtt;
-                self.offset_ms =
-                    ((self.offset_ms as f64) * 0.8 + (best_off as f64) * 0.2).round() as i64;
-                self.burst_samples.clear();
-            }
-        }
-    }
-
-    pub fn reset_burst(&mut self) {
-        self.burst_sent = 0;
-        self.initial_burst_done = false;
-        self.burst_samples.clear();
-        self.best_rtt_ms = i64::MAX;
-        self.last_ping_at_ms = -1000;
-        self.last_resync_at_ms = 0;
-    }
-
-    pub fn local_to_host_ms(&self, local_ms: i64) -> i64 {
-        local_ms + self.offset_ms
-    }
-
-    pub fn host_to_local_ms(&self, host_ms: i64) -> i64 {
-        host_ms - self.offset_ms
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum DriftCorrection {
-    None {
-        drift_ms: i64,
-        nominal_rate: f32,
-    },
-    RateNudge {
-        drift_ms: i64,
-        target_rate: f32,
-    },
-    HardSeek {
-        drift_ms: i64,
-        target_pos_ms: i64,
-        nominal_rate: f32,
-    },
-}
-
-#[derive(Default)]
-pub struct DriftController {
-    nudging: bool,
-    pub tight_sync: bool,
-}
-
-impl DriftController {
-    pub fn expected_position_ms(state: &RoomStatePayload, host_now_ms: i64) -> i64 {
-        if !state.playing {
-            return state.position_ms;
-        }
-        let elapsed = (host_now_ms - state.host_time_ms).max(0);
-        state.position_ms + ((elapsed as f64) * (state.rate as f64)).round() as i64
-    }
-
-    pub fn evaluate(
-        &mut self,
-        state: &RoomStatePayload,
-        host_now_ms: i64,
-        local_pos_ms: i64,
-    ) -> DriftCorrection {
-        let expected = Self::expected_position_ms(state, host_now_ms);
-        let drift = local_pos_ms - expected;
-        let abs_drift = drift.abs();
-        let nominal = state.rate.clamp(0.25, 4.0);
-
-        if !state.playing {
-            self.nudging = false;
-            return if abs_drift > 180 {
-                DriftCorrection::HardSeek {
-                    drift_ms: drift,
-                    target_pos_ms: expected.max(0),
-                    nominal_rate: nominal,
-                }
-            } else {
-                DriftCorrection::None {
-                    drift_ms: drift,
-                    nominal_rate: nominal,
-                }
-            };
-        }
-
-        let (enter_ms, exit_ms, hard_seek_ms, divisor) = if self.tight_sync {
-            (55, 25, 1000, 1700.0)
-        } else {
-            (90, 35, 1400, 2500.0)
-        };
-
-        if abs_drift > hard_seek_ms {
-            self.nudging = false;
-            return DriftCorrection::HardSeek {
-                drift_ms: drift,
-                target_pos_ms: (expected + 150).max(0),
-                nominal_rate: nominal,
-            };
-        }
-
-        if abs_drift >= enter_ms || (self.nudging && abs_drift >= exit_ms) {
-            self.nudging = true;
-            let adj = (-(drift as f32) / divisor).clamp(-0.05, 0.05);
-            let target = (nominal * (1.0 + adj)).clamp(0.25, 4.0);
-            return DriftCorrection::RateNudge {
-                drift_ms: drift,
-                target_rate: target,
-            };
-        }
-
-        self.nudging = false;
-        DriftCorrection::None {
-            drift_ms: drift,
-            nominal_rate: nominal,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1288,6 +490,7 @@ pub struct JamParticipantView {
     pub x_pub_hex: String,
     pub friend_save: FriendSaveStatus,
     pub can_control: bool,
+    pub catching_up: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1346,6 +549,12 @@ pub struct JamUiSnapshot {
     pub connection_label: String,
     pub control_mode: JamControlMode,
     pub waiting_for: Option<String>,
+    pub status_banner: Option<String>,
+    pub path_type: String,
+    pub clock_offset_ms: i64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub last_corrections: Vec<CorrectionEntry>,
     pub drift_ms: i64,
     pub rtt_ms: i64,
     pub participants: Vec<JamParticipantView>,
@@ -1380,6 +589,12 @@ impl Default for JamUiSnapshot {
             connection_label: "E2EE Realtime Relay".into(),
             control_mode: JamControlMode::EVERYONE,
             waiting_for: None,
+            status_banner: None,
+            path_type: "AeadRelay".into(),
+            clock_offset_ms: 0,
+            bytes_in: 0,
+            bytes_out: 0,
+            last_corrections: Vec::new(),
             drift_ms: 0,
             rtt_ms: 0,
             participants: Vec::new(),
@@ -1769,6 +984,17 @@ struct WorkerState {
     direct_rx: Option<Receiver<DirectTransportMsg>>,
     direct_labels: HashMap<String, String>,
     direct_grace_deadline: Option<Instant>,
+    webrtc_transport: Option<DesktopWebRtcTransport>,
+    ice_servers: Vec<TurnIceServerSpec>,
+    ws_disconnected_since: Option<Instant>,
+    ws_last_reconnect_try: Option<Instant>,
+    status_banner: Option<String>,
+    host_disconnected_at: Option<Instant>,
+    stall_history: HashMap<String, VecDeque<Instant>>,
+    bytes_in: u64,
+    bytes_out: u64,
+    last_corrections: VecDeque<CorrectionEntry>,
+    local_resume_token_hex: String,
 
     pending_host_pakes: HashMap<String, (String, Spake2Session)>,
     channel_secrets: HashMap<String, String>,
@@ -1975,6 +1201,7 @@ impl WorkerState {
     }
 
     fn ensure_direct_transport(&mut self) {
+        self.ensure_webrtc_transport();
         if !is_direct_transport_allowed(self.relay_only)
             || self.local_uid.is_empty()
             || self.direct_transport.is_some()
@@ -1991,14 +1218,182 @@ impl WorkerState {
         self.direct_rx = Some(rx);
     }
 
+    fn fetch_turn_servers(&mut self) {
+        if !self.ice_servers.is_empty() || self.base_url.is_empty() || self.access_token.is_empty()
+        {
+            return;
+        }
+        let Ok(resp) = self.invoke_fn_raw("turn-credentials", serde_json::json!({})) else {
+            return;
+        };
+        let mut parsed = Vec::new();
+        if let Some(arr) = resp.get("iceServers").and_then(|v| v.as_array()) {
+            for item in arr {
+                let mut urls = Vec::new();
+                if let Some(u) = item.get("urls").and_then(|v| v.as_str()) {
+                    urls.push(u.to_string());
+                } else if let Some(list) = item.get("urls").and_then(|v| v.as_array()) {
+                    for u in list {
+                        if let Some(s) = u.as_str() {
+                            urls.push(s.to_string());
+                        }
+                    }
+                }
+                if !urls.is_empty() {
+                    parsed.push(TurnIceServerSpec {
+                        urls,
+                        username: item
+                            .get("username")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string()),
+                        credential: item
+                            .get("credential")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string()),
+                    });
+                }
+            }
+        }
+        self.ice_servers = parsed;
+    }
+
+    fn ensure_webrtc_transport(&mut self) {
+        if self.local_uid.is_empty() || self.webrtc_transport.is_some() {
+            return;
+        }
+        self.fetch_turn_servers();
+        if let Some(mut wrtc) = DesktopWebRtcTransport::new(self.relay_only) {
+            wrtc.set_ice_servers(self.ice_servers.clone());
+            self.webrtc_transport = Some(wrtc);
+        }
+    }
+
+    fn register_webrtc_peer(&mut self, peer_id: &str, crypto: Arc<JamSessionCrypto>) {
+        self.ensure_webrtc_transport();
+        if let Some(wrtc) = &mut self.webrtc_transport {
+            // Guest initiates WebRTC offer; host answers (matches Android WebRtcTransport).
+            wrtc.add_peer(peer_id, !self.is_host, crypto);
+        }
+    }
+
+    fn push_correction(&mut self, kind: &str, drift_ms: i64, detail: String) {
+        if self.last_corrections.len() >= MAX_DIAGNOSTIC_CORRECTIONS {
+            self.last_corrections.pop_front();
+        }
+        self.last_corrections.push_back(CorrectionEntry {
+            at_ms: self.now_ms(),
+            kind: kind.to_string(),
+            drift_ms,
+            detail,
+        });
+    }
+
+    fn current_connection_kind(&self) -> JamConnectionKind {
+        let target = if self.is_host {
+            self.participants
+                .iter()
+                .find(|p| p.id != self.local_uid)
+                .map(|p| p.id.as_str())
+                .unwrap_or("")
+        } else {
+            self.host_uid.as_str()
+        };
+        if let Some(lbl) = self.direct_labels.get(target) {
+            if lbl.contains("TCP") {
+                return JamConnectionKind::DirectTcp;
+            }
+            if lbl.contains("UDP") {
+                return JamConnectionKind::DirectUdp;
+            }
+            if lbl.contains("TURN") {
+                return JamConnectionKind::WebRtcTurn;
+            }
+            if lbl.contains("WebRTC") {
+                return JamConnectionKind::WebRtcP2p;
+            }
+        }
+        if let Some(k) = self
+            .webrtc_transport
+            .as_ref()
+            .and_then(|w| w.peer_kind(target))
+        {
+            return k;
+        }
+        JamConnectionKind::AeadRelay
+    }
+
+    fn handle_host_handoff(&mut self, old_host_uid: &str, tx: &Sender<JamEvent>) {
+        if let Some(dt) = &self.direct_transport {
+            dt.remove_peer(old_host_uid);
+        }
+        if let Some(wrtc) = &mut self.webrtc_transport {
+            wrtc.remove_peer(old_host_uid);
+        }
+        self.direct_labels.remove(old_host_uid);
+        self.peer_cryptos.remove(old_host_uid);
+        self.participants.retain(|p| p.id != old_host_uid);
+        self.buffering_peers.remove(old_host_uid);
+        self.host_disconnected_at = None;
+
+        // Longest-connected guest with a local matched copy (Mode A) becomes host.
+        let promoted_id = self
+            .participants
+            .iter()
+            .find(|p| p.file_matched && p.id != old_host_uid)
+            .map(|p| p.id.clone());
+
+        if let Some(new_host) = promoted_id {
+            self.host_uid = new_host.clone();
+            for p in &mut self.participants {
+                p.is_host = p.id == new_host;
+            }
+            if new_host == self.local_uid {
+                self.is_host = true;
+                self.active_source_peer_id = new_host;
+                self.host_pos_ms = self.follower_pos_ms.max(0);
+                self.host_pos_updated_at = Some(Instant::now());
+                self.host_playing = self.last_applied_playing.unwrap_or(false);
+                self.phase = JamPhaseView::InSession;
+                self.status_banner = None;
+                self.broadcast_host_state(None, self.host_pos_ms, self.host_playing);
+                let _ = tx.send(JamEvent::Toast("You are now the host.".into()));
+            } else {
+                self.is_host = false;
+                if self.local_fp.is_some() {
+                    self.status_banner = None;
+                    self.phase = JamPhaseView::InSession;
+                } else {
+                    self.status_banner = Some(HOST_LEFT_WAITING_MSG.into());
+                    self.emit_apply_playing(tx, false);
+                    let _ = tx.send(JamEvent::Toast(HOST_LEFT_WAITING_MSG.into()));
+                }
+                self.clock_sync.reset_burst_keep_synced();
+            }
+        } else {
+            self.status_banner = Some(HOST_LEFT_WAITING_MSG.into());
+            self.emit_apply_playing(tx, false);
+            let _ = tx.send(JamEvent::Toast(HOST_LEFT_WAITING_MSG.into()));
+        }
+        self.refresh_safety_words();
+        self.emit_snapshot(tx);
+    }
+
     pub(crate) fn has_direct_connection_to(&self, peer_id: &str) -> bool {
-        is_direct_transport_allowed(self.relay_only)
-            && !peer_id.is_empty()
+        if peer_id.is_empty() {
+            return false;
+        }
+        if is_direct_transport_allowed(self.relay_only)
             && (self.direct_labels.contains_key(peer_id)
                 || self
                     .direct_transport
                     .as_ref()
                     .is_some_and(|dt| dt.is_direct_connected(peer_id)))
+        {
+            return true;
+        }
+        self.webrtc_transport
+            .as_ref()
+            .is_some_and(|w| w.is_open(peer_id))
     }
 
     fn mode_b_target_peer(&self) -> String {
@@ -2139,6 +1534,15 @@ impl WorkerState {
         self.direct_rx = None;
         self.direct_labels.clear();
         self.direct_grace_deadline = None;
+        self.webrtc_transport = None;
+        self.ws_disconnected_since = None;
+        self.ws_last_reconnect_try = None;
+        self.status_banner = None;
+        self.host_disconnected_at = None;
+        self.stall_history.clear();
+        self.bytes_in = 0;
+        self.bytes_out = 0;
+        self.last_corrections.clear();
         self.pending_host_pakes.clear();
         self.channel_secrets.clear();
         self.expected_noise_friends.clear();
@@ -2244,6 +1648,11 @@ impl WorkerState {
         self.last_seek_at = Some(Instant::now());
         self.last_seek_target_ms = clamped;
         self.follower_pos_ms = clamped;
+        self.push_correction(
+            "HardSeek",
+            self.follower_drift_ms,
+            format!("-> {clamped} ms"),
+        );
         let _ = tx.send(JamEvent::ApplySeek(clamped));
     }
 
@@ -2322,6 +1731,16 @@ impl WorkerState {
             connection_label: conn_label,
             control_mode: self.control_mode,
             waiting_for: self.waiting_for.clone(),
+            status_banner: self.status_banner.clone(),
+            path_type: format!("{:?}", self.current_connection_kind()),
+            clock_offset_ms: if self.is_host || !self.clock_sync.is_synced {
+                0
+            } else {
+                self.clock_sync.offset_ms
+            },
+            bytes_in: self.bytes_in,
+            bytes_out: self.bytes_out,
+            last_corrections: self.last_corrections.iter().cloned().collect(),
             drift_ms: if self.is_host {
                 0
             } else {
@@ -2458,6 +1877,13 @@ impl WorkerState {
         ) {
             if let Some(dt) = &self.direct_transport {
                 if dt.send_frame(peer_id, frame) {
+                    self.bytes_out = self.bytes_out.saturating_add(frame.payload.len() as u64);
+                    return;
+                }
+            }
+            if let Some(wrtc) = &mut self.webrtc_transport {
+                if wrtc.send_frame(peer_id, frame) {
+                    self.bytes_out = self.bytes_out.saturating_add(frame.payload.len() as u64);
                     return;
                 }
             }
@@ -2472,6 +1898,7 @@ impl WorkerState {
         let Ok(enc) = crypto.encrypt_frame(cbor) else {
             return;
         };
+        self.bytes_out = self.bytes_out.saturating_add(enc.len() as u64);
         let pkt = SignalingPacket {
             kind: "AEAD_RELAY".into(),
             from_uid: self.local_uid.clone(),
@@ -2511,6 +1938,7 @@ impl WorkerState {
                 file_matched: p.file_matched,
                 is_buffering: p.is_buffering,
                 can_control: p.can_control,
+                catching_up: p.catching_up,
             })
             .collect();
         let state = RoomStatePayload {
@@ -2561,6 +1989,9 @@ impl WorkerState {
             avatar_color: 0,
             ed_pub_hex: self.identity.ed_pub_hex.clone(),
             x_pub_hex: self.identity.x_pub_hex.clone(),
+            protocol_major: Some(PROTOCOL_VERSION_MAJOR),
+            protocol_minor: Some(PROTOCOL_VERSION_MINOR),
+            resume_token_hex: Some(self.local_resume_token_hex.clone()),
         };
         if let Ok(p) = encode_cbor(&hello) {
             let f = self.make_frame(JamFrameType::HELLO, p);
@@ -2631,6 +2062,7 @@ impl WorkerState {
             .is_none_or(|prev| (prev - rate).abs() > 0.003)
         {
             self.last_applied_rate = Some(rate);
+            self.push_correction("Nominal", self.follower_drift_ms, format!("{rate:.3}x"));
             let _ = tx.send(JamEvent::ApplyRate(rate));
         }
     }
@@ -2641,6 +2073,7 @@ impl WorkerState {
             .is_none_or(|prev| (prev - rate).abs() > 0.008)
         {
             self.last_applied_rate = Some(rate);
+            self.push_correction("Nudge", self.follower_drift_ms, format!("{rate:.3}x"));
             let _ = tx.send(JamEvent::ApplyRate(rate));
         }
     }
@@ -2700,6 +2133,17 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         direct_rx: None,
         direct_labels: HashMap::new(),
         direct_grace_deadline: None,
+        webrtc_transport: None,
+        ice_servers: Vec::new(),
+        ws_disconnected_since: None,
+        ws_last_reconnect_try: None,
+        status_banner: None,
+        host_disconnected_at: None,
+        stall_history: HashMap::new(),
+        bytes_in: 0,
+        bytes_out: 0,
+        last_corrections: VecDeque::with_capacity(MAX_DIAGNOSTIC_CORRECTIONS),
+        local_resume_token_hex: generate_nonce_hex(),
         pending_host_pakes: HashMap::new(),
         channel_secrets: HashMap::new(),
         expected_noise_friends: HashMap::new(),
@@ -2826,6 +2270,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     x_pub_hex: st.identity.x_pub_hex.clone(),
                     friend_save: FriendSaveStatus::None,
                     can_control: true,
+                    catching_up: false,
                 }];
                 st.phase = JamPhaseView::HostingLobby;
                 Ok(())
@@ -2890,7 +2335,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     video_title: title,
                     ts_ms: now_ms,
                     nonce_hex: generate_nonce_hex(),
-                })?;
+                })
+                .map_err(|e| e.to_string())?;
                 let friend_x = hex_decode(&friend.x_pub_hex)?;
                 let sealed =
                     seal_invite(kp.ed_priv, friend_x, payload).map_err(|e| format!("{e:?}"))?;
@@ -2922,6 +2368,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     x_pub_hex: st.identity.x_pub_hex.clone(),
                     friend_save: FriendSaveStatus::None,
                     can_control: true,
+                    catching_up: false,
                 }];
                 st.phase = JamPhaseView::HostingLobby;
                 Ok(())
@@ -3305,7 +2752,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.emit_snapshot(tx);
                 let _ = tx.send(JamEvent::Toast("Broadcast sync pulse to room".into()));
             } else {
-                st.clock_sync.reset_burst();
+                st.clock_sync.reset_burst_keep_synced();
                 st.drift_ctrl = DriftController::default();
                 st.last_seek_at = None;
                 st.last_applied_playing = None;
@@ -3889,6 +3336,52 @@ fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     for (sid, off, len) in reqs {
         send_stream_chunk_request(st, &sid, off, len);
     }
+
+    if let Some(wrtc) = st.webrtc_transport.as_mut() {
+        let evs = wrtc.pump();
+        for ev in evs {
+            match ev {
+                DesktopWebRtcEvent::SendSignal {
+                    peer_id,
+                    aead_bytes,
+                } => {
+                    let pkt = SignalingPacket {
+                        kind: "AEAD_SIGNAL".into(),
+                        from_uid: st.local_uid.clone(),
+                        to_uid: peer_id.clone(),
+                        data_b64: B64.encode(&aead_bytes),
+                    };
+                    let np = st
+                        .peer_topics
+                        .get(&peer_id)
+                        .cloned()
+                        .unwrap_or_else(|| st.nameplate.clone());
+                    st.broadcast_sig(&np, &pkt);
+                }
+                DesktopWebRtcEvent::Connected { peer_id, kind } => {
+                    let lbl = if kind == JamConnectionKind::WebRtcTurn {
+                        "E2EE WebRTC TURN"
+                    } else {
+                        "E2EE WebRTC P2P"
+                    };
+                    st.direct_labels
+                        .entry(peer_id)
+                        .or_insert_with(|| lbl.into());
+                    st.emit_snapshot(tx);
+                }
+                DesktopWebRtcEvent::Disconnected { peer_id } => {
+                    st.direct_labels.remove(&peer_id);
+                    if !st.is_host && peer_id == st.host_uid {
+                        st.host_disconnected_at.get_or_insert_with(Instant::now);
+                    }
+                    st.emit_snapshot(tx);
+                }
+                DesktopWebRtcEvent::Frame { peer_id, cbor } => {
+                    handle_decrypted_frame(st, &peer_id, &cbor, tx);
+                }
+            }
+        }
+    }
 }
 
 fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
@@ -3908,6 +3401,7 @@ fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     }
 
     let mut incoming_texts = Vec::new();
+    let mut ws_dropped = false;
     if let Some(ws) = st.ws.as_mut() {
         loop {
             match ws.read() {
@@ -3921,8 +3415,20 @@ fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
                 {
                     break
                 }
-                Err(_) => break,
+                Err(_) => {
+                    ws_dropped = true;
+                    break;
+                }
             }
+        }
+    }
+    if ws_dropped {
+        st.ws = None;
+        if st.active {
+            st.ws_disconnected_since.get_or_insert_with(Instant::now);
+            st.ws_last_reconnect_try = None;
+            st.status_banner = Some(RECONNECTING_STATUS_MSG.into());
+            st.emit_snapshot(tx);
         }
     }
 
@@ -4036,8 +3542,9 @@ fn handle_signaling_packet(
                 };
                 match pake.verify_peer_confirmation(mac) {
                     Ok(crypto) => {
-                        st.peer_cryptos.insert(pkt.from_uid.clone(), crypto);
+                        st.peer_cryptos.insert(pkt.from_uid.clone(), crypto.clone());
                         st.peer_topics.insert(pkt.from_uid.clone(), np.to_string());
+                        st.register_webrtc_peer(&pkt.from_uid, crypto);
                         st.refresh_safety_words();
                         st.send_hello_and_fp(&pkt.from_uid);
                         st.emit_snapshot(tx);
@@ -4082,8 +3589,9 @@ fn handle_signaling_packet(
                     return;
                 };
                 let Ok(crypto) = noise.finish() else { return };
-                st.peer_cryptos.insert(pkt.from_uid.clone(), crypto);
+                st.peer_cryptos.insert(pkt.from_uid.clone(), crypto.clone());
                 st.peer_topics.insert(pkt.from_uid.clone(), np.to_string());
+                st.register_webrtc_peer(&pkt.from_uid, crypto);
                 st.refresh_safety_words();
                 st.broadcast_sig(
                     np,
@@ -4109,6 +3617,14 @@ fn handle_signaling_packet(
                 };
                 if let Ok(dec) = crypto.decrypt_frame(raw) {
                     handle_decrypted_frame_with_origin(st, &pkt.from_uid, &dec.plaintext, true, tx);
+                }
+            }
+            "AEAD_SIGNAL" if pkt.to_uid == st.local_uid => {
+                if let Ok(raw) = B64.decode(&pkt.data_b64) {
+                    st.ensure_webrtc_transport();
+                    if let Some(wrtc) = &mut st.webrtc_transport {
+                        wrtc.on_encrypted_signal(&pkt.from_uid, raw);
+                    }
                 }
             }
             _ => {}
@@ -4149,13 +3665,14 @@ fn handle_signaling_packet(
                 match pake.verify_peer_confirmation(mac) {
                     Ok(crypto) => {
                         let h = st.host_uid.clone();
-                        st.peer_cryptos.insert(h.clone(), crypto);
+                        st.peer_cryptos.insert(h.clone(), crypto.clone());
                         st.peer_topics.insert(h.clone(), np.to_string());
                         st.direct_grace_deadline = if st.relay_only {
                             None
                         } else {
                             Some(Instant::now() + Duration::from_millis(4_500))
                         };
+                        st.register_webrtc_peer(&h, crypto);
                         st.refresh_safety_words();
                         st.phase = JamPhaseView::Connecting;
                         st.send_hello_and_fp(&h);
@@ -4189,13 +3706,14 @@ fn handle_signaling_packet(
                 }
                 if let Ok(crypto) = noise.finish() {
                     let h = st.host_uid.clone();
-                    st.peer_cryptos.insert(h.clone(), crypto);
+                    st.peer_cryptos.insert(h.clone(), crypto.clone());
                     st.peer_topics.insert(h.clone(), np.to_string());
                     st.direct_grace_deadline = if st.relay_only {
                         None
                     } else {
                         Some(Instant::now() + Duration::from_millis(4_500))
                     };
+                    st.register_webrtc_peer(&h, crypto);
                     st.refresh_safety_words();
                     st.phase = JamPhaseView::Connecting;
                     st.send_hello_and_fp(&h);
@@ -4216,10 +3734,16 @@ fn handle_signaling_packet(
                     handle_decrypted_frame_with_origin(st, &pkt.from_uid, &dec.plaintext, true, tx);
                 }
             }
+            "AEAD_SIGNAL" if pkt.to_uid == st.local_uid => {
+                if let Ok(raw) = B64.decode(&pkt.data_b64) {
+                    st.ensure_webrtc_transport();
+                    if let Some(wrtc) = &mut st.webrtc_transport {
+                        wrtc.on_encrypted_signal(&pkt.from_uid, raw);
+                    }
+                }
+            }
             "HOST_BYE" => {
-                st.reset_session(false);
-                st.phase = JamPhaseView::Error("Host ended the Jam session.".into());
-                st.emit_snapshot(tx);
+                st.handle_host_handoff(&pkt.from_uid, tx);
             }
             _ => {}
         }
@@ -4242,15 +3766,28 @@ fn handle_decrypted_frame_with_origin(
     from_aead_relay: bool,
     tx: &Sender<JamEvent>,
 ) {
+    st.bytes_in = st.bytes_in.saturating_add(cbor_bytes.len() as u64);
     let Ok(frame) = decode_cbor::<JamFrame>(cbor_bytes) else {
         return;
     };
     if from_aead_relay && !frame_allowed_over_aead_relay(frame.frame_type) {
         return;
     }
+    if !st.is_host && peer_id == st.host_uid {
+        st.host_disconnected_at = None;
+    }
     match frame.frame_type {
         JamFrameType::HELLO => {
             if let Ok(hello) = decode_cbor::<HelloPayload>(&frame.payload) {
+                if hello
+                    .protocol_major
+                    .is_some_and(|major| major != PROTOCOL_VERSION_MAJOR)
+                {
+                    st.reset_session(false);
+                    st.phase = JamPhaseView::Error(VERSION_MISMATCH_MESSAGE.into());
+                    st.emit_snapshot(tx);
+                    return;
+                }
                 let ed_key = hello.ed_pub_hex.to_ascii_lowercase();
                 let known = st
                     .known_friends
@@ -4291,6 +3828,7 @@ fn handle_decrypted_frame_with_origin(
                         x_pub_hex: hello.x_pub_hex,
                         friend_save: resolved_friend_save,
                         can_control: false,
+                        catching_up: false,
                     });
                     if st.is_host && !st.control_manually_set && st.participants.len() >= 3 {
                         st.control_mode = JamControlMode::HOST_ONLY;
@@ -4383,7 +3921,11 @@ fn handle_decrypted_frame_with_origin(
                                 .map(|o| o.friend_save)
                                 .unwrap_or(FriendSaveStatus::None),
                             can_control: s.can_control,
+                            catching_up: s.catching_up,
                         });
+                        if s.is_host {
+                            st.host_uid = s.id.clone();
+                        }
                     }
                 }
                 if let Some(sched) = state.scheduled_start_host_ms {
@@ -4518,18 +4060,45 @@ fn handle_decrypted_frame_with_origin(
             }
         }
         JamFrameType::BUFFERING if st.is_host => {
-            st.buffering_peers
-                .entry(peer_id.to_string())
-                .or_insert_with(Instant::now);
-            if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
-                p.is_buffering = true;
+            let now = Instant::now();
+            let win = Duration::from_millis(SLOW_GUEST_WINDOW_MS as u64);
+            if !st.buffering_peers.contains_key(peer_id) {
+                let hist = st.stall_history.entry(peer_id.to_string()).or_default();
+                while let Some(front) = hist.front() {
+                    if now.saturating_duration_since(*front) >= win {
+                        hist.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                hist.push_back(now);
+                let is_slow = hist.len() >= SLOW_GUEST_STALL_LIMIT;
+                if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
+                    p.is_buffering = true;
+                    if is_slow && !p.is_host {
+                        p.catching_up = true;
+                    }
+                }
+                if !is_slow {
+                    st.buffering_peers.insert(peer_id.to_string(), now);
+                }
             }
             st.emit_snapshot(tx);
         }
         JamFrameType::READY if st.is_host => {
             st.buffering_peers.remove(peer_id);
+            let now = Instant::now();
+            let win = Duration::from_millis(SLOW_GUEST_WINDOW_MS as u64);
+            let recent = st.stall_history.get(peer_id).map_or(0, |h| {
+                h.iter()
+                    .filter(|ts| now.saturating_duration_since(**ts) < win)
+                    .count()
+            });
             if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
                 p.is_buffering = false;
+                if recent < SLOW_GUEST_STALL_LIMIT {
+                    p.catching_up = false;
+                }
             }
             st.emit_snapshot(tx);
         }
@@ -4853,9 +4422,7 @@ fn handle_decrypted_frame_with_origin(
         }
         JamFrameType::BYE => {
             if !st.is_host {
-                st.reset_session(false);
-                st.phase = JamPhaseView::Error("Host ended the Jam.".into());
-                st.emit_snapshot(tx);
+                st.handle_host_handoff(peer_id, tx);
             } else {
                 if let Some(dt) = &st.direct_transport {
                     dt.remove_peer(peer_id);
@@ -4878,6 +4445,39 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     if !st.active {
         return;
     }
+    if let Some(since) = st.ws_disconnected_since {
+        if since.elapsed().as_millis() as i64 > SESSION_RESUME_WINDOW_MS {
+            st.reset_session(false);
+            st.phase = JamPhaseView::Error("Session expired after 60 s disconnect.".into());
+            st.emit_snapshot(tx);
+            return;
+        }
+        let should_try = st
+            .ws_last_reconnect_try
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(1500));
+        if should_try && !st.nameplate.is_empty() && !st.base_url.is_empty() {
+            st.ws_last_reconnect_try = Some(Instant::now());
+            let np = st.nameplate.clone();
+            if st.join_realtime_topic(&np).is_ok() {
+                st.ws_disconnected_since = None;
+                st.status_banner = None;
+                st.clock_sync.reset_burst_keep_synced();
+                let peers: Vec<String> = st.peer_cryptos.keys().cloned().collect();
+                for p in peers {
+                    st.send_hello_and_fp(&p);
+                }
+                st.emit_snapshot(tx);
+            }
+        }
+    }
+    if !st.is_host {
+        if let Some(hd) = st.host_disconnected_at {
+            if hd.elapsed().as_millis() as i64 >= HOST_HANDOFF_GRACE_MS {
+                let h = st.host_uid.clone();
+                st.handle_host_handoff(&h, tx);
+            }
+        }
+    }
     if st.is_host {
         if let Some(at) = st.scheduled_play_at {
             if Instant::now() >= at {
@@ -4895,8 +4495,16 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
             let stalled = st
                 .buffering_peers
                 .iter()
-                .find(|(_, since)| since.elapsed() >= Duration::from_millis(500))
-                .map(|(id, _)| id.clone());
+                .filter(|(id, since)| {
+                    since.elapsed() >= Duration::from_millis(500)
+                        && !st
+                            .participants
+                            .iter()
+                            .find(|p| p.id == **id)
+                            .is_some_and(|p| p.catching_up)
+                })
+                .map(|(id, _)| id.clone())
+                .next();
             if let Some(stalled_id) = stalled {
                 let name = st
                     .participants
@@ -5000,11 +4608,11 @@ fn tick_engine(st: &mut WorkerState, tx: &Sender<JamEvent>) {
                     }
                     DriftCorrection::HardSeek {
                         drift_ms,
-                        target_pos_ms,
+                        target_position_ms,
                         nominal_rate,
                     } => {
                         st.follower_drift_ms = drift_ms;
-                        st.emit_apply_seek(tx, target_pos_ms, false);
+                        st.emit_apply_seek(tx, target_position_ms, false);
                         st.emit_apply_rate(tx, nominal_rate);
                     }
                 }
@@ -5058,6 +4666,7 @@ mod tests {
                 file_matched: true,
                 is_buffering: false,
                 can_control: true,
+                catching_up: false,
             }],
             active_source_peer_id: "u1".into(),
             allow_viewer_video_change: false,
@@ -5209,6 +4818,17 @@ mod tests {
             direct_rx: None,
             direct_labels: HashMap::new(),
             direct_grace_deadline: None,
+            webrtc_transport: None,
+            ice_servers: Vec::new(),
+            ws_disconnected_since: None,
+            ws_last_reconnect_try: None,
+            status_banner: None,
+            host_disconnected_at: None,
+            stall_history: HashMap::new(),
+            bytes_in: 0,
+            bytes_out: 0,
+            last_corrections: VecDeque::with_capacity(MAX_DIAGNOSTIC_CORRECTIONS),
+            local_resume_token_hex: "00112233445566778899aabbccddeeff".into(),
             pending_host_pakes: HashMap::new(),
             channel_secrets: HashMap::new(),
             expected_noise_friends: HashMap::new(),
@@ -5896,6 +5516,7 @@ mod tests {
                 x_pub_hex: String::new(),
                 friend_save: FriendSaveStatus::None,
                 can_control: true,
+                catching_up: false,
             },
             JamParticipantView {
                 id: "v-1".into(),
@@ -5907,6 +5528,7 @@ mod tests {
                 x_pub_hex: String::new(),
                 friend_save: FriendSaveStatus::None,
                 can_control: false,
+                catching_up: false,
             },
         ];
 
@@ -6046,6 +5668,7 @@ mod tests {
                 x_pub_hex: String::new(),
                 friend_save: FriendSaveStatus::None,
                 can_control: true,
+                catching_up: false,
             },
             JamParticipantView {
                 id: "g-1".into(),
@@ -6057,6 +5680,7 @@ mod tests {
                 x_pub_hex: String::new(),
                 friend_save: FriendSaveStatus::None,
                 can_control: true,
+                catching_up: false,
             },
         ];
         handle_cmd(&mut host, JamCmd::KickPeer("g-1".into()), &tx);
@@ -6120,6 +5744,7 @@ mod tests {
             x_pub_hex: String::new(),
             friend_save: FriendSaveStatus::None,
             can_control: true,
+            catching_up: false,
         });
 
         // Simulate peer having buffered >= 500ms -> pause (toggle #1)
@@ -6306,5 +5931,147 @@ mod tests {
         assert!(grx
             .try_iter()
             .any(|ev| matches!(ev, JamEvent::Toast(msg) if msg == AEAD_RELAY_STREAM_BLOCKED_MSG)));
+    }
+
+    #[test]
+    fn phase5_desktop_version_mismatch_handoff_resume_and_slow_guest() {
+        // 1. Major version mismatch triggers user-friendly update prompt; v1.0.8 None succeeds
+        let mut host = make_test_worker(true);
+        let (htx, _hrx) = mpsc::channel();
+        let bad_hello = JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::HELLO,
+            sent_at: 100,
+            payload: encode_cbor(&HelloPayload {
+                participant_id: "g-bad".into(),
+                display_name: "Newer".into(),
+                avatar_color: 0,
+                ed_pub_hex: "11".repeat(32),
+                x_pub_hex: "22".repeat(32),
+                protocol_major: Some(PROTOCOL_VERSION_MAJOR + 1),
+                protocol_minor: Some(0),
+                resume_token_hex: None,
+            })
+            .unwrap(),
+        };
+        handle_decrypted_frame_with_origin(
+            &mut host,
+            "g-bad",
+            &encode_cbor(&bad_hello).unwrap(),
+            false,
+            &htx,
+        );
+        assert!(matches!(&host.phase, JamPhaseView::Error(msg) if msg == VERSION_MISMATCH_MESSAGE));
+
+        // 2. Host handoff: longest Mode A guest becomes host; Mode B guest pauses with waiting banner
+        let mut guest_mode_a = make_test_worker(false);
+        guest_mode_a.local_uid = "guest-a".into();
+        guest_mode_a.host_uid = "host-1".into();
+        guest_mode_a.participants = vec![
+            JamParticipantView {
+                id: "host-1".into(),
+                display_name: "OldHost".into(),
+                is_host: true,
+                file_matched: true,
+                is_buffering: false,
+                ed_pub_hex: String::new(),
+                x_pub_hex: String::new(),
+                friend_save: FriendSaveStatus::None,
+                can_control: true,
+                catching_up: false,
+            },
+            JamParticipantView {
+                id: "guest-a".into(),
+                display_name: "Alice".into(),
+                is_host: false,
+                file_matched: true,
+                is_buffering: false,
+                ed_pub_hex: String::new(),
+                x_pub_hex: String::new(),
+                friend_save: FriendSaveStatus::None,
+                can_control: true,
+                catching_up: false,
+            },
+        ];
+        guest_mode_a.local_fp = Some(FileFingerprintPayload {
+            sha256_hex: "aa".repeat(32),
+            size_bytes: 1000,
+            duration_ms: 60_000,
+        });
+        let (atx, _arx) = mpsc::channel();
+        guest_mode_a.handle_host_handoff("host-1", &atx);
+        assert!(guest_mode_a.is_host);
+        assert_eq!(guest_mode_a.host_uid, "guest-a");
+
+        let mut guest_mode_b = make_test_worker(false);
+        guest_mode_b.local_uid = "guest-b".into();
+        guest_mode_b.host_uid = "host-1".into();
+        guest_mode_b.participants = vec![JamParticipantView {
+            id: "guest-b".into(),
+            display_name: "Bob".into(),
+            is_host: false,
+            file_matched: false,
+            is_buffering: false,
+            ed_pub_hex: String::new(),
+            x_pub_hex: String::new(),
+            friend_save: FriendSaveStatus::None,
+            can_control: false,
+            catching_up: false,
+        }];
+        let (btx, brx) = mpsc::channel();
+        guest_mode_b.handle_host_handoff("host-1", &btx);
+        assert!(!guest_mode_b.is_host);
+        assert_eq!(
+            guest_mode_b.status_banner.as_deref(),
+            Some(HOST_LEFT_WAITING_MSG)
+        );
+        assert!(brx.try_iter().any(|e| matches!(e, JamEvent::ApplyPause)));
+
+        // 3. Slow guest after 3 stalls in 120s gets catching_up=true and stops pausing room
+        let mut slow_host = make_test_worker(true);
+        slow_host.host_playing = true;
+        slow_host.participants = vec![JamParticipantView {
+            id: "g-slow".into(),
+            display_name: "Slow".into(),
+            is_host: false,
+            file_matched: true,
+            is_buffering: false,
+            ed_pub_hex: String::new(),
+            x_pub_hex: String::new(),
+            friend_save: FriendSaveStatus::None,
+            can_control: true,
+            catching_up: false,
+        }];
+        let (stx, _srx) = mpsc::channel();
+        for _ in 0..3 {
+            let buf_frame = encode_cbor(&JamFrame {
+                v: 1,
+                seq: 1,
+                frame_type: JamFrameType::BUFFERING,
+                sent_at: 10,
+                payload: Vec::new(),
+            })
+            .unwrap();
+            handle_decrypted_frame_with_origin(&mut slow_host, "g-slow", &buf_frame, false, &stx);
+            let rdy_frame = encode_cbor(&JamFrame {
+                v: 1,
+                seq: 2,
+                frame_type: JamFrameType::READY,
+                sent_at: 20,
+                payload: Vec::new(),
+            })
+            .unwrap();
+            handle_decrypted_frame_with_origin(&mut slow_host, "g-slow", &rdy_frame, false, &stx);
+        }
+        assert!(slow_host.participants[0].catching_up);
+
+        // 4. Expired 60s WS resume window closes session cleanly
+        let mut resumer = make_test_worker(false);
+        resumer.ws_disconnected_since =
+            Some(Instant::now() - Duration::from_millis((SESSION_RESUME_WINDOW_MS + 500) as u64));
+        let (rtx, _rrx) = mpsc::channel();
+        tick_engine(&mut resumer, &rtx);
+        assert!(matches!(resumer.phase, JamPhaseView::Error(_)));
     }
 }
