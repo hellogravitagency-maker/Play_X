@@ -77,7 +77,11 @@ impl PlayerEngine for LegacyEngine {
             self.decoder = None;
         }
         if let Some(a) = &mut self.audio {
-            a.set_volume(if req.muted { 0.0 } else { req.volume_percent / 100.0 });
+            a.set_volume(if req.muted {
+                0.0
+            } else {
+                req.volume_percent / 100.0
+            });
             a.start(
                 tools,
                 &AudioParams {

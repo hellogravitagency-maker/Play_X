@@ -1,9 +1,9 @@
 //! `libmpv2` OpenGL FBO playback backend for Windows desktop GX Player.
 
-use std::ffi::{CStr, CString, c_void};
+use std::ffi::{c_void, CStr, CString};
 use std::sync::{
-    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
 };
 
 use eframe::{
@@ -12,14 +12,14 @@ use eframe::{
     glow::{self, HasContext as _},
 };
 use libmpv2::{
-    Mpv,
     events::Event,
-    render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType, mpv_render_update},
+    render::{mpv_render_update, OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType},
+    Mpv,
 };
 
 use super::{
-    AudioEffectsConfig, EngineEvent, EngineKind, OpenMediaRequest, PlayerEngine,
-    SubtitleRenderConfig, TrackDescriptor, VideoTransformConfig, build_mpv_af_chain,
+    build_mpv_af_chain, AudioEffectsConfig, EngineEvent, EngineKind, OpenMediaRequest,
+    PlayerEngine, SubtitleRenderConfig, TrackDescriptor, VideoTransformConfig,
 };
 use crate::media::{Chapter, MediaInfo, Track};
 use crate::subtitles;
@@ -292,7 +292,9 @@ impl MpvRenderHost {
             if should_update {
                 if let Ok(flags) = self.render_ctx.update() {
                     if (flags & mpv_render_update::Frame) != 0 {
-                        let fbo_id = std::mem::transmute::<glow::Framebuffer, std::num::NonZeroU32>(fbo).get() as i32;
+                        let fbo_id =
+                            std::mem::transmute::<glow::Framebuffer, std::num::NonZeroU32>(fbo)
+                                .get() as i32;
                         gl.disable(glow::SCISSOR_TEST);
                         if self.render_ctx.render::<()>(fbo_id, w, h, true).is_ok() {
                             self.render_ctx.report_swap();
@@ -459,7 +461,9 @@ void main() {
 "#;
     unsafe {
         let program = gl.create_program().map_err(|e| e.to_string())?;
-        let vs = gl.create_shader(glow::VERTEX_SHADER).map_err(|e| e.to_string())?;
+        let vs = gl
+            .create_shader(glow::VERTEX_SHADER)
+            .map_err(|e| e.to_string())?;
         gl.shader_source(vs, vs_src);
         gl.compile_shader(vs);
         if !gl.get_shader_compile_status(vs) {
@@ -506,8 +510,8 @@ fn resolve_gl_proc(loader: &GlProcLoader, name: &str) -> *mut c_void {
     }
     #[cfg(windows)]
     {
-        use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
         use windows::core::PCSTR;
+        use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
         unsafe {
             if let Ok(module) = GetModuleHandleA(PCSTR(c"opengl32.dll".as_ptr() as *const u8)) {
                 if let Some(proc_fn) = GetProcAddress(module, PCSTR(c_name.as_ptr() as *const u8)) {
@@ -567,14 +571,14 @@ pub fn probe_with_mpv(source: &str, user_agent: Option<&str>) -> Option<MediaInf
     let container = mpv
         .get_property::<String>("file-format")
         .unwrap_or_default();
-    let bit_rate = mpv
-        .get_property::<i64>("video-bitrate")
-        .unwrap_or(0)
-        .max(0) as u64;
+    let bit_rate = mpv.get_property::<i64>("video-bitrate").unwrap_or(0).max(0) as u64;
 
     let mut audio = Vec::new();
     let mut subtitles = Vec::new();
-    let track_count = mpv.get_property::<i64>("track-list/count").unwrap_or(0).max(0);
+    let track_count = mpv
+        .get_property::<i64>("track-list/count")
+        .unwrap_or(0)
+        .max(0);
     for idx in 0..track_count {
         let ty = mpv
             .get_property::<String>(&format!("track-list/{idx}/type"))
@@ -606,7 +610,10 @@ pub fn probe_with_mpv(source: &str, user_agent: Option<&str>) -> Option<MediaInf
     }
 
     let mut chapters = Vec::new();
-    let chap_count = mpv.get_property::<i64>("chapter-list/count").unwrap_or(0).max(0);
+    let chap_count = mpv
+        .get_property::<i64>("chapter-list/count")
+        .unwrap_or(0)
+        .max(0);
     for idx in 0..chap_count {
         let start = mpv
             .get_property::<f64>(&format!("chapter-list/{idx}/time"))
@@ -646,10 +653,7 @@ pub fn thumbnail_with_mpv(source: &str, at: f64) -> Option<egui::ColorImage> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let out_dir = std::env::temp_dir().join(format!(
-        "gx_mpv_thumb_{}_{stamp}",
-        std::process::id()
-    ));
+    let out_dir = std::env::temp_dir().join(format!("gx_mpv_thumb_{}_{stamp}", std::process::id()));
     std::fs::create_dir_all(&out_dir).ok()?;
     let out_dir_str = out_dir.to_string_lossy().to_string();
     let mpv = Mpv::with_initializer(|init| {
@@ -833,10 +837,24 @@ impl MpvEngine {
 
     /// Refreshes track list & media metrics from live mpv properties.
     pub fn refresh_metadata(&mut self) {
-        self.duration_s = self.mpv.get_property::<f64>("duration").unwrap_or(self.duration_s).max(0.0);
-        self.position_s = self.mpv.get_property::<f64>("time-pos").unwrap_or(self.position_s).max(0.0);
-        self.paused = self.mpv.get_property::<bool>("pause").unwrap_or(self.paused);
-        self.idle = self.mpv.get_property::<bool>("idle-active").unwrap_or(self.idle);
+        self.duration_s = self
+            .mpv
+            .get_property::<f64>("duration")
+            .unwrap_or(self.duration_s)
+            .max(0.0);
+        self.position_s = self
+            .mpv
+            .get_property::<f64>("time-pos")
+            .unwrap_or(self.position_s)
+            .max(0.0);
+        self.paused = self
+            .mpv
+            .get_property::<bool>("pause")
+            .unwrap_or(self.paused);
+        self.idle = self
+            .mpv
+            .get_property::<bool>("idle-active")
+            .unwrap_or(self.idle);
         let w = self.mpv.get_property::<i64>("width").unwrap_or(0).max(0) as u32;
         let h = self.mpv.get_property::<i64>("height").unwrap_or(0).max(0) as u32;
         if w > 0 && h > 0 {
@@ -846,7 +864,11 @@ impl MpvEngine {
         if fps > 1.0 && fps < 300.0 {
             self.fps = fps;
         }
-        let count = self.mpv.get_property::<i64>("track-list/count").unwrap_or(0).max(0);
+        let count = self
+            .mpv
+            .get_property::<i64>("track-list/count")
+            .unwrap_or(0)
+            .max(0);
         let mut audio = Vec::new();
         let mut subs = Vec::new();
         for idx in 0..count {
@@ -980,7 +1002,14 @@ impl PlayerEngine for MpvEngine {
         };
         let _ = self.mpv.set_property("pause", req.start_paused);
         let _ = self.mpv.set_property("speed", req.speed.clamp(0.25, 4.0));
-        let _ = self.mpv.set_property("volume", if req.muted { 0.0 } else { req.volume_percent as f64 });
+        let _ = self.mpv.set_property(
+            "volume",
+            if req.muted {
+                0.0
+            } else {
+                req.volume_percent as f64
+            },
+        );
         let _ = self.mpv.set_property("mute", req.muted);
 
         if start_arg.is_empty() {
@@ -1047,7 +1076,11 @@ impl PlayerEngine for MpvEngine {
 
     fn step_frame(&mut self, forward: bool) -> Result<(), String> {
         self.paused = true;
-        let cmd = if forward { "frame-step" } else { "frame-back-step" };
+        let cmd = if forward {
+            "frame-step"
+        } else {
+            "frame-back-step"
+        };
         self.mpv
             .command(cmd, &[])
             .map_err(|e| format!("mpv {cmd} failed: {e:?}"))
@@ -1130,15 +1163,23 @@ impl PlayerEngine for MpvEngine {
             let _ = self.mpv.set_property("sid", id);
         }
         let _ = self.mpv.set_property("sub-delay", cfg.delay_secs);
-        let _ = self.mpv.set_property("sub-speed", cfg.speed.clamp(0.25, 4.0));
-        let _ = self.mpv.set_property("sub-scale", cfg.scale.clamp(0.4, 3.0) as f64);
+        let _ = self
+            .mpv
+            .set_property("sub-speed", cfg.speed.clamp(0.25, 4.0));
+        let _ = self
+            .mpv
+            .set_property("sub-scale", cfg.scale.clamp(0.4, 3.0) as f64);
         let [r, g, b] = cfg.color_rgb;
         let _ = self
             .mpv
             .set_property("sub-color", format!("#FF{r:02X}{g:02X}{b:02X}").as_str());
         let _ = self.mpv.set_property(
             "sub-back-color",
-            if cfg.background { "#AA000000" } else { "#00000000" },
+            if cfg.background {
+                "#AA000000"
+            } else {
+                "#00000000"
+            },
         );
         let _ = self
             .mpv
@@ -1149,9 +1190,10 @@ impl PlayerEngine for MpvEngine {
             _ => "center",
         };
         let _ = self.mpv.set_property("sub-align-x", align_x);
-        let _ = self
-            .mpv
-            .set_property("sub-margin-y", (cfg.bottom_offset.round() as i64).clamp(0, 240));
+        let _ = self.mpv.set_property(
+            "sub-margin-y",
+            (cfg.bottom_offset.round() as i64).clamp(0, 240),
+        );
         Ok(())
     }
 
@@ -1159,7 +1201,9 @@ impl PlayerEngine for MpvEngine {
         if self.last_video_transform.as_ref() == Some(cfg) {
             return Ok(());
         }
-        let _ = self.mpv.set_property("video-rotate", (cfg.rotate_deg % 360) as i64);
+        let _ = self
+            .mpv
+            .set_property("video-rotate", (cfg.rotate_deg % 360) as i64);
         let _ = self.mpv.set_property("deinterlace", cfg.deinterlace);
         let _ = self
             .mpv
@@ -1167,9 +1211,10 @@ impl PlayerEngine for MpvEngine {
         let _ = self
             .mpv
             .set_property("contrast", ((cfg.contrast - 1.0) * 100.0).round() as i64);
-        let _ = self
-            .mpv
-            .set_property("saturation", ((cfg.saturation - 1.0) * 100.0).round() as i64);
+        let _ = self.mpv.set_property(
+            "saturation",
+            ((cfg.saturation - 1.0) * 100.0).round() as i64,
+        );
         let _ = self
             .mpv
             .set_property("gamma", ((cfg.gamma - 1.0) * 100.0).round() as i64);
@@ -1220,10 +1265,7 @@ impl PlayerEngine for MpvEngine {
 
     fn poll_events(&mut self) -> Vec<EngineEvent> {
         let mut out = Vec::new();
-        loop {
-            let Some(ev_res) = self.mpv.wait_event(0.0) else {
-                break;
-            };
+        while let Some(ev_res) = self.mpv.wait_event(0.0) {
             match ev_res {
                 Ok(Event::FileLoaded) => {
                     self.loaded_once = true;
@@ -1267,8 +1309,14 @@ impl PlayerEngine for MpvEngine {
         // Keep position/pause state fresh while active.
         if self.loaded_once {
             self.position_s = self.live_position();
-            self.paused = self.mpv.get_property::<bool>("pause").unwrap_or(self.paused);
-            self.idle = self.mpv.get_property::<bool>("idle-active").unwrap_or(self.idle);
+            self.paused = self
+                .mpv
+                .get_property::<bool>("pause")
+                .unwrap_or(self.paused);
+            self.idle = self
+                .mpv
+                .get_property::<bool>("idle-active")
+                .unwrap_or(self.idle);
         }
         out
     }

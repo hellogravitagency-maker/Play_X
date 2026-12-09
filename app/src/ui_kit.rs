@@ -2117,11 +2117,7 @@ pub fn cinema_play_button(ui: &mut Ui, playing: bool, size: f32, tip: &str) -> R
             Color32::from_white_alpha((32.0 * hover) as u8),
         );
     }
-    p.circle_filled(
-        rect.center(),
-        rad,
-        mix(CINEMA_INK, Color32::WHITE, hover),
-    );
+    p.circle_filled(rect.center(), rad, mix(CINEMA_INK, Color32::WHITE, hover));
     let r = Rect::from_center_size(
         rect.center(),
         vec2(size * 0.39 * scale, size * 0.39 * scale),

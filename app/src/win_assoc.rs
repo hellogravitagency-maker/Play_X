@@ -67,7 +67,9 @@ mod win {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null, null_mut};
 
+    #[allow(clippy::upper_case_acronyms)]
     type HKEY = *mut c_void;
+    #[allow(clippy::upper_case_acronyms)]
     type LSTATUS = i32;
 
     const HKEY_CURRENT_USER: HKEY = 0x8000_0001usize as HKEY;
@@ -125,11 +127,19 @@ mod win {
 
     #[link(name = "shell32")]
     unsafe extern "system" {
-        fn SHChangeNotify(wEventId: i32, uFlags: u32, dwItem1: *const c_void, dwItem2: *const c_void);
+        fn SHChangeNotify(
+            wEventId: i32,
+            uFlags: u32,
+            dwItem1: *const c_void,
+            dwItem2: *const c_void,
+        );
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
-        std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect()
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
     }
 
     fn reg_set_sz(subkey: &str, name: Option<&str>, value: &str) -> Result<(), String> {
@@ -155,7 +165,16 @@ mod win {
         let name_ptr = name_w.as_ref().map_or(null(), |v| v.as_ptr());
         let val_w = to_wide(value);
         let bytes_len = (val_w.len() * 2) as u32;
-        let rc_set = unsafe { RegSetValueExW(hk, name_ptr, 0, REG_SZ, val_w.as_ptr() as *const u8, bytes_len) };
+        let rc_set = unsafe {
+            RegSetValueExW(
+                hk,
+                name_ptr,
+                0,
+                REG_SZ,
+                val_w.as_ptr() as *const u8,
+                bytes_len,
+            )
+        };
         unsafe {
             RegCloseKey(hk);
         }
@@ -231,7 +250,8 @@ mod win {
         let name_ptr = name_w.as_ref().map_or(null(), |v| v.as_ptr());
         let mut ty: u32 = 0;
         let mut byte_len: u32 = 0;
-        let rc1 = unsafe { RegQueryValueExW(hk, name_ptr, null(), &mut ty, null_mut(), &mut byte_len) };
+        let rc1 =
+            unsafe { RegQueryValueExW(hk, name_ptr, null(), &mut ty, null_mut(), &mut byte_len) };
         if rc1 != ERROR_SUCCESS || byte_len == 0 || (ty != REG_SZ && ty != 2) {
             unsafe {
                 RegCloseKey(hk);
@@ -239,7 +259,16 @@ mod win {
             return None;
         }
         let mut buf = vec![0u16; (byte_len as usize).div_ceil(2)];
-        let rc2 = unsafe { RegQueryValueExW(hk, name_ptr, null(), &mut ty, buf.as_mut_ptr() as *mut u8, &mut byte_len) };
+        let rc2 = unsafe {
+            RegQueryValueExW(
+                hk,
+                name_ptr,
+                null(),
+                &mut ty,
+                buf.as_mut_ptr() as *mut u8,
+                &mut byte_len,
+            )
+        };
         unsafe {
             RegCloseKey(hk);
         }
@@ -247,14 +276,20 @@ mod win {
             return None;
         }
         let used = (byte_len as usize / 2).min(buf.len());
-        let trimmed = buf[..used].iter().take_while(|&&c| c != 0).copied().collect::<Vec<_>>();
+        let trimmed = buf[..used]
+            .iter()
+            .take_while(|&&c| c != 0)
+            .copied()
+            .collect::<Vec<_>>();
         Some(String::from_utf16_lossy(&trimmed))
     }
 
     fn reg_delete_value(subkey: &str, name: Option<&str>) {
         let sub_w = to_wide(subkey);
         let mut hk: HKEY = null_mut();
-        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub_w.as_ptr(), 0, KEY_WRITE, &mut hk) } == ERROR_SUCCESS {
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub_w.as_ptr(), 0, KEY_WRITE, &mut hk) }
+            == ERROR_SUCCESS
+        {
             let name_w = name.map(to_wide);
             let name_ptr = name_w.as_ref().map_or(null(), |v| v.as_ptr());
             unsafe {
@@ -273,7 +308,12 @@ mod win {
 
     pub fn notify_shell() {
         unsafe {
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, null(), null());
+            SHChangeNotify(
+                SHCNE_ASSOCCHANGED,
+                SHCNF_IDLIST | SHCNF_FLUSH,
+                null(),
+                null(),
+            );
         }
     }
 
@@ -294,8 +334,16 @@ mod win {
         reg_set_sz(app_key, Some("FriendlyAppName"), "GX Player")?;
         reg_set_sz(&format!(r"{app_key}\DefaultIcon"), None, &app_icon)?;
         reg_set_sz(&format!(r"{app_key}\shell"), None, "open")?;
-        reg_set_sz(&format!(r"{app_key}\shell\open"), None, "Play with GX Player")?;
-        reg_set_sz(&format!(r"{app_key}\shell\open"), Some("FriendlyAppName"), "GX Player")?;
+        reg_set_sz(
+            &format!(r"{app_key}\shell\open"),
+            None,
+            "Play with GX Player",
+        )?;
+        reg_set_sz(
+            &format!(r"{app_key}\shell\open"),
+            Some("FriendlyAppName"),
+            "GX Player",
+        )?;
         reg_set_sz(&format!(r"{app_key}\shell\open"), Some("Icon"), &app_icon)?;
         reg_set_sz(&format!(r"{app_key}\shell\open\command"), None, &cmd)?;
 
@@ -312,7 +360,11 @@ mod win {
         let media_client_key = r"Software\Clients\Media\GX Player";
         reg_set_sz(media_client_key, None, "GX Player")?;
         reg_set_sz(&format!(r"{media_client_key}\DefaultIcon"), None, &app_icon)?;
-        reg_set_sz(&format!(r"{media_client_key}\shell\open\command"), None, &cmd)?;
+        reg_set_sz(
+            &format!(r"{media_client_key}\shell\open\command"),
+            None,
+            &cmd,
+        )?;
 
         let cap_keys = [
             r"Software\Clients\Media\GX Player\Capabilities",
@@ -328,7 +380,11 @@ mod win {
             reg_set_sz(cap_key, Some("ApplicationIcon"), &app_icon)?;
             reg_set_sz(cap_key, Some("AssocRevision"), ASSOC_REVISION)?;
         }
-        reg_set_sz(r"Software\RegisteredApplications", Some("GXPlayer"), cap_keys[0])?;
+        reg_set_sz(
+            r"Software\RegisteredApplications",
+            Some("GXPlayer"),
+            cap_keys[0],
+        )?;
 
         // 5. Per-extension ProgIDs with format-specific icons, OpenWithProgids, and OpenWithList.
         for &ext in VIDEO_EXTS {
@@ -337,28 +393,61 @@ mod win {
             let prog_key = format!(r"Software\Classes\{prog_id}");
             reg_set_sz(&prog_key, None, friendly)?;
             reg_set_sz(&prog_key, Some("FriendlyTypeName"), friendly)?;
-            reg_set_sz(&format!(r"{prog_key}\DefaultIcon"), None, &icon_location(exe, icon_id))?;
+            reg_set_sz(
+                &format!(r"{prog_key}\DefaultIcon"),
+                None,
+                &icon_location(exe, icon_id),
+            )?;
             reg_set_sz(&format!(r"{prog_key}\shell"), None, "open")?;
-            reg_set_sz(&format!(r"{prog_key}\shell\open"), None, "Play with GX Player")?;
-            reg_set_sz(&format!(r"{prog_key}\shell\open"), Some("FriendlyAppName"), "GX Player")?;
+            reg_set_sz(
+                &format!(r"{prog_key}\shell\open"),
+                None,
+                "Play with GX Player",
+            )?;
+            reg_set_sz(
+                &format!(r"{prog_key}\shell\open"),
+                Some("FriendlyAppName"),
+                "GX Player",
+            )?;
             reg_set_sz(&format!(r"{prog_key}\shell\open"), Some("Icon"), &app_icon)?;
             reg_set_sz(&format!(r"{prog_key}\shell\open\command"), None, &cmd)?;
-            reg_set_sz(&format!(r"{prog_key}\Application"), Some("ApplicationName"), "GX Player")?;
+            reg_set_sz(
+                &format!(r"{prog_key}\Application"),
+                Some("ApplicationName"),
+                "GX Player",
+            )?;
             reg_set_sz(
                 &format!(r"{prog_key}\Application"),
                 Some("ApplicationDescription"),
                 "GX Player — Desktop cinema video player",
             )?;
-            reg_set_sz(&format!(r"{prog_key}\Application"), Some("ApplicationIcon"), &app_icon)?;
-            reg_set_sz(&format!(r"{prog_key}\Application"), Some("ApplicationCompany"), "GX Player")?;
+            reg_set_sz(
+                &format!(r"{prog_key}\Application"),
+                Some("ApplicationIcon"),
+                &app_icon,
+            )?;
+            reg_set_sz(
+                &format!(r"{prog_key}\Application"),
+                Some("ApplicationCompany"),
+                "GX Player",
+            )?;
 
             let ext_dot = format!(".{}", ext.to_ascii_lowercase());
             reg_set_sz(&format!(r"{app_key}\SupportedTypes"), Some(&ext_dot), "")?;
             for cap_key in cap_keys {
-                reg_set_sz(&format!(r"{cap_key}\FileAssociations"), Some(&ext_dot), &prog_id)?;
+                reg_set_sz(
+                    &format!(r"{cap_key}\FileAssociations"),
+                    Some(&ext_dot),
+                    &prog_id,
+                )?;
             }
-            reg_set_none(&format!(r"Software\Classes\{ext_dot}\OpenWithProgids"), &prog_id)?;
-            reg_ensure_key(&format!(r"Software\Classes\{ext_dot}\OpenWithList\GX-Player.exe"))?;
+            reg_set_none(
+                &format!(r"Software\Classes\{ext_dot}\OpenWithProgids"),
+                &prog_id,
+            )?;
+            reg_ensure_key(&format!(
+                r"Software\Classes\{ext_dot}\OpenWithList\GX-Player.exe"
+            ))?;
 
             let ext_class_key = format!(r"Software\Classes\{ext_dot}");
             if claim_classes_default {
@@ -376,7 +465,8 @@ mod win {
     pub fn query_status() -> AssocStatus {
         let exe = std::env::current_exe().ok();
         let expected_app_icon = exe.as_ref().map(|p| icon_location(p, ICON_ID_APP));
-        let registered_app_icon = reg_get_sz(r"Software\GXPlayer\Capabilities", Some("ApplicationIcon"));
+        let registered_app_icon =
+            reg_get_sz(r"Software\GXPlayer\Capabilities", Some("ApplicationIcon"));
         let registered = registered_app_icon.is_some();
         let exe_matches = registered_app_icon.is_some() && registered_app_icon == expected_app_icon;
 
@@ -385,16 +475,23 @@ mod win {
         for &ext in VIDEO_EXTS {
             let ext_dot = format!(".{}", ext.to_ascii_lowercase());
             let expected_prog = prog_id_for_ext(ext);
-            let uc_latest_key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext_dot}\UserChoiceLatest\ProgId");
-            let uc_key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext_dot}\UserChoice");
-            let user_choice = reg_get_sz(&uc_latest_key, Some("ProgId")).or_else(|| reg_get_sz(&uc_key, Some("ProgId")));
+            let uc_latest_key = format!(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext_dot}\UserChoiceLatest\ProgId"
+            );
+            let uc_key = format!(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext_dot}\UserChoice"
+            );
+            let user_choice = reg_get_sz(&uc_latest_key, Some("ProgId"))
+                .or_else(|| reg_get_sz(&uc_key, Some("ProgId")));
             if let Some(uc) = user_choice {
                 if uc == expected_prog {
                     active += 1;
                 } else if !uc.is_empty() {
                     locked += 1;
                 }
-            } else if reg_get_sz(&format!(r"Software\Classes\{ext_dot}"), None).as_deref() == Some(expected_prog.as_str()) {
+            } else if reg_get_sz(&format!(r"Software\Classes\{ext_dot}"), None).as_deref()
+                == Some(expected_prog.as_str())
+            {
                 active += 1;
             }
         }
@@ -413,7 +510,9 @@ mod win {
             return;
         };
         let status = query_status();
-        let rev_ok = reg_get_sz(r"Software\GXPlayer\Capabilities", Some("AssocRevision")).as_deref() == Some(ASSOC_REVISION);
+        let rev_ok = reg_get_sz(r"Software\GXPlayer\Capabilities", Some("AssocRevision"))
+            .as_deref()
+            == Some(ASSOC_REVISION);
         if status.registered && status.exe_matches && rev_ok {
             return;
         }
@@ -423,7 +522,8 @@ mod win {
     }
 
     pub fn apply_video_icons() -> Result<AssocStatus, String> {
-        let exe = std::env::current_exe().map_err(|e| format!("Could not resolve executable path: {e}"))?;
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Could not resolve executable path: {e}"))?;
         write_registration(&exe, true)?;
         notify_shell();
         Ok(query_status())
@@ -434,13 +534,22 @@ mod win {
             let ext_dot = format!(".{}", ext.to_ascii_lowercase());
             let prog_id = prog_id_for_ext(ext);
             reg_delete_tree(&format!(r"Software\Classes\{prog_id}"));
-            reg_delete_value(&format!(r"Software\Classes\{ext_dot}\OpenWithProgids"), Some(&prog_id));
-            reg_delete_tree(&format!(r"Software\Classes\{ext_dot}\OpenWithList\GX-Player.exe"));
-            if reg_get_sz(&format!(r"Software\Classes\{ext_dot}"), None).as_deref() == Some(prog_id.as_str()) {
+            reg_delete_value(
+                &format!(r"Software\Classes\{ext_dot}\OpenWithProgids"),
+                Some(&prog_id),
+            );
+            reg_delete_tree(&format!(
+                r"Software\Classes\{ext_dot}\OpenWithList\GX-Player.exe"
+            ));
+            if reg_get_sz(&format!(r"Software\Classes\{ext_dot}"), None).as_deref()
+                == Some(prog_id.as_str())
+            {
                 reg_delete_value(&format!(r"Software\Classes\{ext_dot}"), None);
             }
         }
-        reg_delete_tree(r"Software\Classes\SystemFileAssociations\video\OpenWithList\GX-Player.exe");
+        reg_delete_tree(
+            r"Software\Classes\SystemFileAssociations\video\OpenWithList\GX-Player.exe",
+        );
         reg_delete_tree(r"Software\Classes\SystemFileAssociations\video\shell\PlayWithGXPlayer");
         reg_delete_tree(r"Software\Microsoft\Windows\CurrentVersion\App Paths\GX-Player.exe");
         reg_delete_tree(r"Software\Classes\Applications\GX-Player.exe");
@@ -454,7 +563,12 @@ mod win {
     pub fn open_default_apps_settings() -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         std::process::Command::new("cmd")
-            .args(["/C", "start", "", "ms-settings:defaultapps?registeredAppUser=GXPlayer"])
+            .args([
+                "/C",
+                "start",
+                "",
+                "ms-settings:defaultapps?registeredAppUser=GXPlayer",
+            ])
             .creation_flags(0x0800_0000)
             .spawn()
             .map_err(|e| format!("Failed to open Windows Default Apps: {e}"))?;
@@ -484,7 +598,8 @@ mod win {
 }
 
 pub use win::{
-    apply_video_icons, open_default_apps_settings, query_status, remove_video_icons, sync_on_startup,
+    apply_video_icons, open_default_apps_settings, query_status, remove_video_icons,
+    sync_on_startup,
 };
 
 #[cfg(test)]
@@ -507,7 +622,10 @@ mod tests {
     #[test]
     fn formats_icon_location_and_open_command() {
         let p = Path::new(r"C:\Apps\GX-Player.exe");
-        assert_eq!(icon_location(p, ICON_ID_MP4), "\"C:\\Apps\\GX-Player.exe\",-103");
+        assert_eq!(
+            icon_location(p, ICON_ID_MP4),
+            "\"C:\\Apps\\GX-Player.exe\",-103"
+        );
         assert_eq!(open_command(p), "\"C:\\Apps\\GX-Player.exe\" \"%1\"");
         assert_eq!(prog_id_for_ext("MKV"), "GXPlayer.mkv");
     }

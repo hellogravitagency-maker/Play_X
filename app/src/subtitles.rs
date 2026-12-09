@@ -18,23 +18,36 @@ pub fn load(path: &Path) -> Option<Vec<Cue>> {
 
 /// UTF-8 (with or without BOM) or UTF-16 with a BOM; anything else is read lossily.
 pub fn decode(bytes: &[u8]) -> String {
-    if bytes.len() >= 2 && (bytes[0] == 0xFF && bytes[1] == 0xFE || bytes[0] == 0xFE && bytes[1] == 0xFF) {
+    if bytes.len() >= 2
+        && (bytes[0] == 0xFF && bytes[1] == 0xFE || bytes[0] == 0xFE && bytes[1] == 0xFF)
+    {
         let le = bytes[0] == 0xFF;
         let units: Vec<u16> = bytes[2..]
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
             .collect();
         return String::from_utf16_lossy(&units);
     }
-    String::from_utf8_lossy(bytes).trim_start_matches('\u{feff}').to_string()
+    String::from_utf8_lossy(bytes)
+        .trim_start_matches('\u{feff}')
+        .to_string()
 }
 
 pub fn parse(content: &str) -> Vec<Cue> {
     let text = content.replace("\r\n", "\n").replace('\r', "\n");
     let lower = text.to_lowercase();
-    let mut cues = if text.lines().any(|l| l.trim_start().starts_with("Dialogue:")) {
+    let mut cues = if text
+        .lines()
+        .any(|l| l.trim_start().starts_with("Dialogue:"))
+    {
         parse_ass(&text)
     } else if lower.contains("<sync") {
         parse_sami(&text)
@@ -51,7 +64,11 @@ pub fn parse(content: &str) -> Vec<Cue> {
     } else {
         parse_timed_blocks(&text)
     };
-    cues.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+    cues.sort_by(|a, b| {
+        a.start
+            .partial_cmp(&b.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     cues
 }
 
@@ -68,7 +85,9 @@ fn looks_like_mpl2(text: &str) -> bool {
         if !t.starts_with('[') {
             return false;
         }
-        let Some(end1) = t[1..].find(']') else { return false };
+        let Some(end1) = t[1..].find(']') else {
+            return false;
+        };
         let after1 = &t[end1 + 2..];
         after1.starts_with('[')
             && after1[1..].find(']').is_some_and(|end2| {
@@ -81,21 +100,31 @@ fn looks_like_mpl2(text: &str) -> bool {
 fn looks_like_subviewer(text: &str) -> bool {
     text.lines().take(30).any(|l| {
         let t = l.trim();
-        t.contains(',') && t.split(',').count() == 2 && t.split(',').all(|p| parse_time(p).is_some())
+        t.contains(',')
+            && t.split(',').count() == 2
+            && t.split(',').all(|p| parse_time(p).is_some())
     })
 }
 
 fn looks_like_tmplayer(text: &str) -> bool {
-    text.lines().take(20).any(|l| parse_tmplayer_line(l.trim()).is_some())
+    text.lines()
+        .take(20)
+        .any(|l| parse_tmplayer_line(l.trim()).is_some())
 }
 
 fn parse_microdvd(text: &str, fps: f64) -> Vec<Cue> {
     let mut cues = Vec::new();
     for line in text.lines() {
         let t = line.trim();
-        let Some(rest) = t.strip_prefix('{') else { continue };
-        let Some((f1_s, rest)) = rest.split_once("}{") else { continue };
-        let Some((f2_s, raw_body)) = rest.split_once('}') else { continue };
+        let Some(rest) = t.strip_prefix('{') else {
+            continue;
+        };
+        let Some((f1_s, rest)) = rest.split_once("}{") else {
+            continue;
+        };
+        let Some((f2_s, raw_body)) = rest.split_once('}') else {
+            continue;
+        };
         let (Ok(f1), Ok(f2)) = (f1_s.trim().parse::<u64>(), f2_s.trim().parse::<u64>()) else {
             continue;
         };
@@ -103,7 +132,11 @@ fn parse_microdvd(text: &str, fps: f64) -> Vec<Cue> {
         let end = f2 as f64 / fps;
         let body = clean(&raw_body.replace('|', "\n"));
         if !body.is_empty() && end > start {
-            cues.push(Cue { start, end, text: body });
+            cues.push(Cue {
+                start,
+                end,
+                text: body,
+            });
         }
     }
     cues
@@ -113,9 +146,15 @@ fn parse_mpl2(text: &str) -> Vec<Cue> {
     let mut cues = Vec::new();
     for line in text.lines() {
         let t = line.trim();
-        let Some(rest) = t.strip_prefix('[') else { continue };
-        let Some((d1_s, rest)) = rest.split_once("][") else { continue };
-        let Some((d2_s, raw_body)) = rest.split_once(']') else { continue };
+        let Some(rest) = t.strip_prefix('[') else {
+            continue;
+        };
+        let Some((d1_s, rest)) = rest.split_once("][") else {
+            continue;
+        };
+        let Some((d2_s, raw_body)) = rest.split_once(']') else {
+            continue;
+        };
         let (Ok(d1), Ok(d2)) = (d1_s.trim().parse::<u64>(), d2_s.trim().parse::<u64>()) else {
             continue;
         };
@@ -123,7 +162,11 @@ fn parse_mpl2(text: &str) -> Vec<Cue> {
         let end = d2 as f64 / 10.0;
         let body = clean(&raw_body.replace('|', "\n"));
         if !body.is_empty() && end > start {
-            cues.push(Cue { start, end, text: body });
+            cues.push(Cue {
+                start,
+                end,
+                text: body,
+            });
         }
     }
     cues
@@ -134,11 +177,25 @@ fn parse_subviewer(text: &str) -> Vec<Cue> {
     for block in text.split("\n\n") {
         let mut lines = block.trim().lines();
         let Some(timing) = lines.next() else { continue };
-        let Some((l, r)) = timing.split_once(',') else { continue };
-        let (Some(start), Some(end)) = (parse_time(l), parse_time(r)) else { continue };
-        let body = clean(&lines.collect::<Vec<_>>().join("\n").replace("[br]", "\n").replace("[BR]", "\n"));
+        let Some((l, r)) = timing.split_once(',') else {
+            continue;
+        };
+        let (Some(start), Some(end)) = (parse_time(l), parse_time(r)) else {
+            continue;
+        };
+        let body = clean(
+            &lines
+                .collect::<Vec<_>>()
+                .join("\n")
+                .replace("[br]", "\n")
+                .replace("[BR]", "\n"),
+        );
         if !body.is_empty() && end > start {
-            cues.push(Cue { start, end, text: body });
+            cues.push(Cue {
+                start,
+                end,
+                text: body,
+            });
         }
     }
     cues
@@ -170,9 +227,19 @@ fn parse_tmplayer(text: &str) -> Vec<Cue> {
         let (start, ref body) = entries[i];
         let end = entries
             .get(i + 1)
-            .map(|(next_s, _)| if *next_s > start { (*next_s - 0.01).min(start + 4.0) } else { start + 4.0 })
+            .map(|(next_s, _)| {
+                if *next_s > start {
+                    (*next_s - 0.01).min(start + 4.0)
+                } else {
+                    start + 4.0
+                }
+            })
             .unwrap_or(start + 4.0);
-        cues.push(Cue { start, end, text: body.clone() });
+        cues.push(Cue {
+            start,
+            end,
+            text: body.clone(),
+        });
     }
     cues
 }
@@ -183,18 +250,30 @@ fn parse_sami(text: &str) -> Vec<Cue> {
     let mut cursor = 0usize;
     while let Some(rel) = lower[cursor..].find("<sync") {
         let tag_start = cursor + rel;
-        let Some(tag_end_rel) = lower[tag_start..].find('>') else { break };
+        let Some(tag_end_rel) = lower[tag_start..].find('>') else {
+            break;
+        };
         let tag_end = tag_start + tag_end_rel;
         let tag = &lower[tag_start..=tag_end];
         let start_ms = tag
             .split("start=")
             .nth(1)
-            .and_then(|s| s.trim_start_matches(['"', '\'', ' ']).split(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|s| {
+                s.trim_start_matches(['"', '\'', ' '])
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+            })
             .and_then(|d| d.parse::<u64>().ok());
         let body_start = tag_end + 1;
-        let next_sync = lower[body_start..].find("<sync").map(|r| body_start + r).unwrap_or(text.len());
+        let next_sync = lower[body_start..]
+            .find("<sync")
+            .map(|r| body_start + r)
+            .unwrap_or(text.len());
         if let Some(ms) = start_ms {
-            let raw = text[body_start..next_sync].replace("<br>", "\n").replace("<BR>", "\n").replace("<br/>", "\n");
+            let raw = text[body_start..next_sync]
+                .replace("<br>", "\n")
+                .replace("<BR>", "\n")
+                .replace("<br/>", "\n");
             let cleaned = clean(&raw);
             if !cleaned.is_empty() {
                 entries.push((ms as f64 / 1000.0, cleaned));
@@ -207,9 +286,19 @@ fn parse_sami(text: &str) -> Vec<Cue> {
         let (start, ref body) = entries[i];
         let end = entries
             .get(i + 1)
-            .map(|(next_s, _)| if *next_s > start { *next_s } else { start + 4.0 })
+            .map(|(next_s, _)| {
+                if *next_s > start {
+                    *next_s
+                } else {
+                    start + 4.0
+                }
+            })
             .unwrap_or(start + 4.0);
-        cues.push(Cue { start, end, text: body.clone() });
+        cues.push(Cue {
+            start,
+            end,
+            text: body.clone(),
+        });
     }
     cues
 }
@@ -230,7 +319,11 @@ fn parse_timed_blocks(text: &str) -> Vec<Cue> {
                 i += 1;
             }
             if !body.is_empty() && end > start {
-                cues.push(Cue { start, end, text: body.join("\n") });
+                cues.push(Cue {
+                    start,
+                    end,
+                    text: body.join("\n"),
+                });
             }
         } else {
             i += 1;
@@ -273,7 +366,10 @@ fn parse_ass(text: &str) -> Vec<Cue> {
             continue;
         }
         if in_events && line.starts_with("Format:") {
-            let names: Vec<String> = line["Format:".len()..].split(',').map(|s| s.trim().to_lowercase()).collect();
+            let names: Vec<String> = line["Format:".len()..]
+                .split(',')
+                .map(|s| s.trim().to_lowercase())
+                .collect();
             fields = names.len();
             for (i, n) in names.iter().enumerate() {
                 match n.as_str() {
@@ -288,12 +384,17 @@ fn parse_ass(text: &str) -> Vec<Cue> {
             if parts.len() <= text_i.max(start_i).max(end_i) {
                 continue;
             }
-            let (Some(start), Some(end)) = (parse_time(parts[start_i]), parse_time(parts[end_i])) else {
+            let (Some(start), Some(end)) = (parse_time(parts[start_i]), parse_time(parts[end_i]))
+            else {
                 continue;
             };
             let body = clean(parts[text_i]);
             if !body.is_empty() && end > start {
-                cues.push(Cue { start, end, text: body });
+                cues.push(Cue {
+                    start,
+                    end,
+                    text: body,
+                });
             }
         }
     }
@@ -302,7 +403,10 @@ fn parse_ass(text: &str) -> Vec<Cue> {
 
 /// Removes HTML-like tags and ASS override blocks; turns \N into a line break.
 fn clean(line: &str) -> String {
-    let line = line.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ");
+    let line = line
+        .replace("\\N", "\n")
+        .replace("\\n", "\n")
+        .replace("\\h", " ");
     let mut out = String::with_capacity(line.len());
     let mut depth_tag = false;
     let mut depth_brace = false;
@@ -316,7 +420,10 @@ fn clean(line: &str) -> String {
             _ => out.push(c),
         }
     }
-    out.replace("&nbsp;", " ").replace("&amp;", "&").trim().to_string()
+    out.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .trim()
+        .to_string()
 }
 
 pub fn active(cues: &[Cue], t: f64) -> impl Iterator<Item = &Cue> {

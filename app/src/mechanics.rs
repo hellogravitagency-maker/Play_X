@@ -28,18 +28,58 @@ pub mod bits {
 pub const GESTURES: [(u32, &str, &str); 14] = [
     (bits::PINCH_ZOOM, "Zoom", "Ctrl + scroll wheel"),
     (bits::PAN, "Pan", "Shift + drag or middle-drag"),
-    (bits::ZOOM_AND_PAN, "Zoom and pan together", "Ctrl + scroll, then drag"),
+    (
+        bits::ZOOM_AND_PAN,
+        "Zoom and pan together",
+        "Ctrl + scroll, then drag",
+    ),
     (bits::SEEK, "Seek", "Drag left or right"),
-    (bits::VOLUME, "Volume", "Drag up or down on the right half, or scroll"),
-    (bits::BRIGHTNESS, "Brightness", "Drag up or down on the left half"),
-    (bits::DOUBLE_TAP_PLAY, "Double-click play/pause", "Double-click the middle third"),
-    (bits::SUBTITLE_SCROLL, "Subtitle scroll", "Swipe sideways on the subtitles (0.6 cm): right = previous line"),
-    (bits::SUBTITLE_ZOOM, "Subtitle zoom", "Alt + scroll wheel (16-60 sp)"),
-    (bits::SUBTITLE_MOVE, "Subtitle up/down", "Press the subtitle text and drag up or down"),
-    (bits::DOUBLE_TAP_ZOOM, "Double-click zoom", "Double-click zooms 2x around the pointer (overrides the zones)"),
+    (
+        bits::VOLUME,
+        "Volume",
+        "Drag up or down on the right half, or scroll",
+    ),
+    (
+        bits::BRIGHTNESS,
+        "Brightness",
+        "Drag up or down on the left half",
+    ),
+    (
+        bits::DOUBLE_TAP_PLAY,
+        "Double-click play/pause",
+        "Double-click the middle third",
+    ),
+    (
+        bits::SUBTITLE_SCROLL,
+        "Subtitle scroll",
+        "Swipe sideways on the subtitles (0.6 cm): right = previous line",
+    ),
+    (
+        bits::SUBTITLE_ZOOM,
+        "Subtitle zoom",
+        "Alt + scroll wheel (16-60 sp)",
+    ),
+    (
+        bits::SUBTITLE_MOVE,
+        "Subtitle up/down",
+        "Press the subtitle text and drag up or down",
+    ),
+    (
+        bits::DOUBLE_TAP_ZOOM,
+        "Double-click zoom",
+        "Double-click zooms 2x around the pointer (overrides the zones)",
+    ),
     (bits::SPEED_DRAG, "Speed", "Right-drag up or down"),
-    (bits::DOUBLE_TAP_SEEK, "Double-click seek", "Double-click the left or right third"),
-    (bits::LONG_PRESS_FAST, "Hold for fast speed", "Hold the left button"),
+    (
+        bits::DOUBLE_TAP_SEEK,
+        "Double-click seek",
+        "Double-click the left or right third",
+    ),
+    (
+        bits::LONG_PRESS_FAST,
+        "Hold for fast speed",
+        "Hold the left button",
+    ),
 ];
 
 /// "drag_seek_speed" default 10.0 -> 10 seconds per centimetre (ActivityScreen.onCreate, P5).
@@ -231,7 +271,11 @@ pub fn vertical_target(x: f32, width: f32, gestures: u32) -> Option<VerticalTarg
     let bri = gestures & bits::BRIGHTNESS != 0;
     let vol = gestures & bits::VOLUME != 0;
     match (bri, vol) {
-        (true, true) => Some(if x < width / 2.0 { VerticalTarget::Brightness } else { VerticalTarget::Volume }),
+        (true, true) => Some(if x < width / 2.0 {
+            VerticalTarget::Brightness
+        } else {
+            VerticalTarget::Volume
+        }),
         (true, false) => Some(VerticalTarget::Brightness),
         (false, true) => Some(VerticalTarget::Volume),
         (false, false) => None,
@@ -290,7 +334,11 @@ pub fn tap_zone(x: f32, width: f32, gestures: u32) -> Option<TapZone> {
             TapZone::PlayPause
         }),
         // hd6.a: halves when only seeking is on.
-        (false, true) => Some(if f < 0.5 { TapZone::Rewind } else { TapZone::Forward }),
+        (false, true) => Some(if f < 0.5 {
+            TapZone::Rewind
+        } else {
+            TapZone::Forward
+        }),
         (true, false) => Some(TapZone::PlayPause),
         (false, false) => None,
     }
@@ -363,9 +411,18 @@ mod tests {
     #[test]
     fn vertical_sides() {
         let both = bits::BRIGHTNESS | bits::VOLUME;
-        assert_eq!(vertical_target(10.0, 100.0, both), Some(VerticalTarget::Brightness));
-        assert_eq!(vertical_target(90.0, 100.0, both), Some(VerticalTarget::Volume));
-        assert_eq!(vertical_target(10.0, 100.0, bits::VOLUME), Some(VerticalTarget::Volume));
+        assert_eq!(
+            vertical_target(10.0, 100.0, both),
+            Some(VerticalTarget::Brightness)
+        );
+        assert_eq!(
+            vertical_target(90.0, 100.0, both),
+            Some(VerticalTarget::Volume)
+        );
+        assert_eq!(
+            vertical_target(10.0, 100.0, bits::VOLUME),
+            Some(VerticalTarget::Volume)
+        );
         assert_eq!(vertical_target(10.0, 100.0, 0), None);
     }
 

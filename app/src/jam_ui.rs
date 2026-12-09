@@ -277,7 +277,8 @@ impl PlayerApp {
         let gap_inner = crate::gx_tokens::spacing::S4;
         let gap_group = crate::gx_tokens::spacing::S8;
         let avail = width.max(240.0);
-        let box_w = ((avail - gap_inner * 9.0 - gap_group * 2.0) / 12.0).clamp(18.0, crate::gx_tokens::size::JOIN_CODE_BOX_WIDTH);
+        let box_w = ((avail - gap_inner * 9.0 - gap_group * 2.0) / 12.0)
+            .clamp(18.0, crate::gx_tokens::size::JOIN_CODE_BOX_WIDTH);
         let box_h = crate::gx_tokens::size::JOIN_CODE_BOX_HEIGHT;
         let layer = ui.layer_id();
         let slot_id = |i: usize| egui::Id::new((layer, id_salt, "join-box", i));
@@ -313,7 +314,11 @@ impl PlayerApp {
                     .map(|c| c.to_ascii_uppercase())
                     .collect();
                 if entered.len() > 1 {
-                    let start = if idx == 0 || entered.len() >= 4 { 0 } else { idx };
+                    let start = if idx == 0 || entered.len() >= 4 {
+                        0
+                    } else {
+                        idx
+                    };
                     for (offset, ch) in entered.into_iter().enumerate() {
                         if start + offset < 12 {
                             slots[start + offset] = ch;
@@ -323,7 +328,9 @@ impl PlayerApp {
                     ui.ctx().memory_mut(|m| {
                         m.request_focus(slot_id(next_focus));
                     });
-                } else if entered.len() == 1 && Some(entered[0]) != (slots[idx] != '\0').then_some(slots[idx]) {
+                } else if entered.len() == 1
+                    && Some(entered[0]) != (slots[idx] != '\0').then_some(slots[idx])
+                {
                     slots[idx] = entered[0];
                     if idx + 1 < 12 {
                         ui.ctx().memory_mut(|m| {
@@ -780,7 +787,9 @@ impl PlayerApp {
                                 w - 28.0,
                             );
                             ui.add_space(8.0);
-                            if (enter_join || k::pill_button(ui, Some(Icon::Link), "Join Room", false).clicked())
+                            if (enter_join
+                                || k::pill_button(ui, Some(Icon::Link), "Join Room", false)
+                                    .clicked())
                                 && !self.jam.join_code_input.trim().is_empty()
                             {
                                 self.jam.send(JamCmd::JoinCode {
@@ -884,7 +893,9 @@ impl PlayerApp {
                             w - 28.0,
                         );
                         ui.add_space(8.0);
-                        if enter_join || k::pill_button(ui, Some(Icon::Link), "Join Jam", false).clicked() {
+                        if enter_join
+                            || k::pill_button(ui, Some(Icon::Link), "Join Jam", false).clicked()
+                        {
                             self.jam.send(JamCmd::JoinCode {
                                 raw_code: self.jam.join_code_input.clone(),
                                 display_name: self.jam.display_name_input.clone(),
@@ -2001,11 +2012,8 @@ impl PlayerApp {
                 let bg = k::cinema_glass_color();
                 ui.painter()
                     .rect_filled(bubble_r, crate::gx_tokens::radius::CARD, bg);
-                ui.painter().galley(
-                    bubble_r.min + vec2(9.0, 5.0),
-                    galley,
-                    k::CINEMA_INK,
-                );
+                ui.painter()
+                    .galley(bubble_r.min + vec2(9.0, 5.0), galley, k::CINEMA_INK);
                 if resp.on_hover_text("Open Watch Together chat").clicked() {
                     self.jam.active_tab = 1;
                     self.sheet = Some(Sheet::Jam);
@@ -2382,13 +2390,14 @@ impl PlayerApp {
                                     .stroke(Stroke::NONE)
                                     .corner_radius(crate::gx_tokens::radius::CARD),
                                 );
-                                k::paint_focus_ring(ui, &start_resp, crate::gx_tokens::radius::CARD);
+                                k::paint_focus_ring(
+                                    ui,
+                                    &start_resp,
+                                    crate::gx_tokens::radius::CARD,
+                                );
                                 if start_resp.clicked() {
                                     if let Some(p) = rfd::FileDialog::new()
-                                        .add_filter(
-                                            "Video",
-                                            &["mp4", "mkv", "mov", "webm", "avi"],
-                                        )
+                                        .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
                                         .pick_file()
                                     {
                                         self.open_path(&p);
@@ -2419,7 +2428,13 @@ impl PlayerApp {
                                     });
                                 }
                                 ui.add_space(crate::gx_tokens::spacing::S8);
-                                if k::chip(ui, "Scan QR code", self.jam.show_my_qr && self.jam.active_tab == 2).clicked() {
+                                if k::chip(
+                                    ui,
+                                    "Scan QR code",
+                                    self.jam.show_my_qr && self.jam.active_tab == 2,
+                                )
+                                .clicked()
+                                {
                                     self.jam.active_tab = 2;
                                     self.jam.show_my_qr = !self.jam.show_my_qr;
                                 }

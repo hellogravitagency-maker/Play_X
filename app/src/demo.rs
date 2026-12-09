@@ -43,7 +43,10 @@ pub fn paint_tinted(p: &Painter, r: Rect, t: f64, tint: Color32) {
 
     let cy_line = r.top() + r.height() * 0.54;
     p.line_segment(
-        [pos2(inset.left() + 30.0 * s, cy_line), pos2(inset.right() - 30.0 * s, cy_line)],
+        [
+            pos2(inset.left() + 30.0 * s, cy_line),
+            pos2(inset.right() - 30.0 * s, cy_line),
+        ],
         Stroke::new(1.0 * s, mc(Color32::from_white_alpha(22))),
     );
 
@@ -69,7 +72,12 @@ pub fn paint_tinted(p: &Painter, r: Rect, t: f64, tint: Color32) {
     p.text(
         pos2(r.center().x, r.top() + r.height() * 0.37),
         Align2::CENTER_CENTER,
-        format!("{:02}:{:06.3}   ·   FRAME {:03}   ·   1280×720   ·   30 FPS", (t / 60.0) as u64, t % 60.0, frame % 1000),
+        format!(
+            "{:02}:{:06.3}   ·   FRAME {:03}   ·   1280×720   ·   30 FPS",
+            (t / 60.0) as u64,
+            t % 60.0,
+            frame % 1000
+        ),
         FontId::monospace(14.5 * s),
         muted,
     );
@@ -100,7 +108,11 @@ pub fn paint_tinted(p: &Painter, r: Rect, t: f64, tint: Color32) {
     );
 
     let x = r.left() + r.width() * (t / DURATION).clamp(0.0, 1.0) as f32;
-    p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - 3.0 * s), pos2(x, r.bottom())), 0.0, ink);
+    p.rect_filled(
+        Rect::from_min_max(pos2(r.left(), r.bottom() - 3.0 * s), pos2(x, r.bottom())),
+        0.0,
+        ink,
+    );
 }
 
 pub fn cues() -> Vec<Cue> {
@@ -121,6 +133,10 @@ pub fn cues() -> Vec<Cue> {
     lines
         .iter()
         .enumerate()
-        .map(|(i, l)| Cue { start: i as f64 * 5.0 + 0.3, end: i as f64 * 5.0 + 4.7, text: l.to_string() })
+        .map(|(i, l)| Cue {
+            start: i as f64 * 5.0 + 0.3,
+            end: i as f64 * 5.0 + 4.7,
+            text: l.to_string(),
+        })
         .collect()
 }

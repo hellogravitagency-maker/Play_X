@@ -57,7 +57,10 @@ impl PlayerApp {
                     Icon::VideoFile,
                     "Library",
                     "",
-                    matches!(self.s.home_view, HomeViewTab::AllVideos | HomeViewTab::Folders),
+                    matches!(
+                        self.s.home_view,
+                        HomeViewTab::AllVideos | HomeViewTab::Folders
+                    ),
                     true,
                     true,
                 )
@@ -211,7 +214,10 @@ impl PlayerApp {
                             Icon::VideoFile,
                             "Library",
                             &k::fmt_count(total_n),
-                            matches!(self.s.home_view, HomeViewTab::AllVideos | HomeViewTab::Folders),
+                            matches!(
+                                self.s.home_view,
+                                HomeViewTab::AllVideos | HomeViewTab::Folders
+                            ),
                             true,
                             false,
                         )
@@ -727,7 +733,9 @@ impl PlayerApp {
                                 for mode in modes {
                                     let m_icon = match mode {
                                         VideoViewMode::List => Icon::List,
-                                        VideoViewMode::Grid | VideoViewMode::Flex | VideoViewMode::Details => Icon::Grid,
+                                        VideoViewMode::Grid
+                                        | VideoViewMode::Flex
+                                        | VideoViewMode::Details => Icon::Grid,
                                     };
                                     if k::chip_fixed_icon(
                                         ui,
@@ -3003,7 +3011,9 @@ impl PlayerApp {
                 for vm in [VideoViewMode::List, VideoViewMode::Grid] {
                     let vm_ic = match vm {
                         VideoViewMode::List => Icon::List,
-                        VideoViewMode::Grid | VideoViewMode::Details | VideoViewMode::Flex => Icon::Grid,
+                        VideoViewMode::Grid | VideoViewMode::Details | VideoViewMode::Flex => {
+                            Icon::Grid
+                        }
                     };
                     if k::chip_fixed_icon(
                         ui,
@@ -3726,7 +3736,10 @@ impl PlayerApp {
                     "Version",
                     format!("v{} (Windows x64)", update::CURRENT_VERSION),
                 ),
-                ("Media Engine", "libmpv 2.x + Hardware Decode (FFmpeg legacy optional)".into()),
+                (
+                    "Media Engine",
+                    "libmpv 2.x + Hardware Decode (FFmpeg legacy optional)".into(),
+                ),
                 (
                     "Audio DSP",
                     "5-Band EQ · Bass · Spatial · Reverb · 200% Gain".into(),

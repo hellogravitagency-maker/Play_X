@@ -45,29 +45,25 @@ impl PlayerApp {
                 });
             });
             ui.add_space(8.0);
-            let tabs: &[(Sheet, Icon, &str)] = if self.jam.snap.active && DesktopJamController::is_configured() {
-                &[
-                    (Sheet::Play, Icon::Play, "Playback"),
-                    (Sheet::Audio, Icon::Eq, "Audio"),
-                    (Sheet::Subtitles, Icon::Subs, "Subtitles"),
-                    (Sheet::More, Icon::List, "Queue"),
-                    (Sheet::Jam, Icon::Groups, "Jam"),
-                ]
-            } else {
-                &[
-                    (Sheet::Play, Icon::Play, "Playback"),
-                    (Sheet::Audio, Icon::Eq, "Audio"),
-                    (Sheet::Subtitles, Icon::Subs, "Subtitles"),
-                    (Sheet::More, Icon::List, "Queue"),
-                ]
-            };
-            let next_tab = k::segmented_tabs_with_icons(
-                ui,
-                Id::new("inspector-tabs"),
-                sheet,
-                tabs,
-                34.0,
-            );
+            let tabs: &[(Sheet, Icon, &str)] =
+                if self.jam.snap.active && DesktopJamController::is_configured() {
+                    &[
+                        (Sheet::Play, Icon::Play, "Playback"),
+                        (Sheet::Audio, Icon::Eq, "Audio"),
+                        (Sheet::Subtitles, Icon::Subs, "Subtitles"),
+                        (Sheet::More, Icon::List, "Queue"),
+                        (Sheet::Jam, Icon::Groups, "Jam"),
+                    ]
+                } else {
+                    &[
+                        (Sheet::Play, Icon::Play, "Playback"),
+                        (Sheet::Audio, Icon::Eq, "Audio"),
+                        (Sheet::Subtitles, Icon::Subs, "Subtitles"),
+                        (Sheet::More, Icon::List, "Queue"),
+                    ]
+                };
+            let next_tab =
+                k::segmented_tabs_with_icons(ui, Id::new("inspector-tabs"), sheet, tabs, 34.0);
             if let Some(next) = next_tab {
                 self.sheet = Some(next);
             }
@@ -994,7 +990,9 @@ impl PlayerApp {
                         self.subs_visible = true;
                         self.sub_name = t.label(i);
                         self.apply_live_subtitle_config();
-                    } else if let (Some(tools), Some(c)) = (self.tools.clone(), self.current.as_ref()) {
+                    } else if let (Some(tools), Some(c)) =
+                        (self.tools.clone(), self.current.as_ref())
+                    {
                         let (tx, rx) = mpsc::channel();
                         let src = c.source.clone();
                         std::thread::spawn(move || {

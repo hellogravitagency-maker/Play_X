@@ -9,8 +9,9 @@ use crate::media::{
     self, AudioOut, AudioParams, MediaInfo, ScanEntry, Tools, VideoDecoder, VideoFrame, VideoParams,
 };
 use crate::player::{
+    mpv::{self, MpvEngine},
     AudioEffectsConfig, EngineEvent, EngineKind, OpenMediaRequest, PlayerEngine,
-    SubtitleRenderConfig, VideoTransformConfig, mpv::{self, MpvEngine},
+    SubtitleRenderConfig, VideoTransformConfig,
 };
 use crate::settings::{
     Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SortMode, ThemeMode,
@@ -448,17 +449,15 @@ fn spawn_worker(
                 Some(t) => media::probe(t, &src).or_else(|| mpv::probe_with_mpv(&src, None)),
                 None => mpv::probe_with_mpv(&src, None),
             };
-            let thumb = info
-                .as_ref()
-                .filter(|i| i.width > 0)
-                .and_then(|i| {
-                    let at = (i.duration * 0.1).min(20.0);
-                    match &tools {
-                        Some(t) => media::thumbnail(t, &src, at)
-                            .or_else(|| mpv::thumbnail_with_mpv(&src, at)),
-                        None => mpv::thumbnail_with_mpv(&src, at),
+            let thumb = info.as_ref().filter(|i| i.width > 0).and_then(|i| {
+                let at = (i.duration * 0.1).min(20.0);
+                match &tools {
+                    Some(t) => {
+                        media::thumbnail(t, &src, at).or_else(|| mpv::thumbnail_with_mpv(&src, at))
                     }
-                });
+                    None => mpv::thumbnail_with_mpv(&src, at),
+                }
+            });
             if results.send((path, info, thumb)).is_err() {
                 break;
             }
@@ -2692,10 +2691,7 @@ impl PlayerApp {
             .as_ref()
             .map(|c| c.source.as_str())
             .unwrap_or("");
-        let thumb_rgba = self
-            .shown
-            .as_ref()
-            .map(|f| (f.rgba.as_slice(), f.w, f.h));
+        let thumb_rgba = self.shown.as_ref().map(|f| (f.rgba.as_slice(), f.w, f.h));
         self.win_media.sync_playback(
             self.in_player && self.current.is_some(),
             self.playing,
@@ -2796,12 +2792,13 @@ impl PlayerApp {
             if want_amb {
                 self.last_ambient_sample_at = now;
             }
-            if let Some(cap) = self.mpv.as_ref().and_then(|m| m.take_ambient_capture(want_amb)) {
-                self.ambient.set_sample(ambient::sample_frame(
-                    cap.width,
-                    cap.height,
-                    &cap.rgba,
-                ));
+            if let Some(cap) = self
+                .mpv
+                .as_ref()
+                .and_then(|m| m.take_ambient_capture(want_amb))
+            {
+                self.ambient
+                    .set_sample(ambient::sample_frame(cap.width, cap.height, &cap.rgba));
             }
         } else {
             if let Some(since) = self.waiting_since {
@@ -3337,7 +3334,10 @@ impl PlayerApp {
         let open_shortcut = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::O));
         if open_shortcut {
             if let Some(p) = rfd::FileDialog::new()
-                .add_filter("Media", &["mp4", "mkv", "mov", "webm", "avi", "m4v", "ts", "flv"])
+                .add_filter(
+                    "Media",
+                    &["mp4", "mkv", "mov", "webm", "avi", "m4v", "ts", "flv"],
+                )
                 .pick_file()
             {
                 self.open_path(&p);
@@ -4327,7 +4327,9 @@ impl PlayerApp {
             let ppp = ui.ctx().pixels_per_point();
             let target_px = (
                 ((rect.width() * ppp).round() as i32).max(sw as i32).max(16),
-                ((rect.height() * ppp).round() as i32).max(sh as i32).max(16),
+                ((rect.height() * ppp).round() as i32)
+                    .max(sh as i32)
+                    .max(16),
             );
             let tint = [
                 stage_tint.r() as f32 / 255.0,
@@ -5195,7 +5197,8 @@ impl PlayerApp {
                         crate::gx_tokens::size::PLAYER_PLAY_PAUSE_BUTTON
                     };
                     let row_h = play_sz;
-                    let (row_rect, _) = ui.allocate_exact_size(vec2(inner_w, row_h), Sense::hover());
+                    let (row_rect, _) =
+                        ui.allocate_exact_size(vec2(inner_w, row_h), Sense::hover());
 
                     // Left cluster: lock controls (matches Android Phase 3 HUD)
                     let left_rect =
@@ -5215,7 +5218,9 @@ impl PlayerApp {
                                 self.locked = true;
                                 self.show_speed_picker = false;
                                 self.sheet = None;
-                                self.toast("Controls locked — click the lock or press Ctrl+L".into());
+                                self.toast(
+                                    "Controls locked — click the lock or press Ctrl+L".into(),
+                                );
                             }
                         });
                     });
@@ -5226,8 +5231,11 @@ impl PlayerApp {
                         Rect::from_center_size(row_rect.center(), vec2(center_w, row_h));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
                         ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x =
-                                if compact { crate::gx_tokens::spacing::S8 } else { crate::gx_tokens::spacing::S16 };
+                            ui.spacing_mut().item_spacing.x = if compact {
+                                crate::gx_tokens::spacing::S8
+                            } else {
+                                crate::gx_tokens::spacing::S16
+                            };
                             let skip_sz = if compact { 34.0 } else { 40.0 };
                             if k::cinema_icon_button(
                                 ui,
@@ -5738,6 +5746,147 @@ fn paint_audio_only(p: &egui::Painter, canvas: Rect, title: &str, t: f64, tint: 
 
 impl eframe::App for PlayerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.ui_headless(ui);
+    }
+}
+
+impl PlayerApp {
+    /// Switch active desktop workspace tab cleanly in integration/snapshot tests.
+    pub fn set_home_tab_for_test(&mut self, tab: HomeViewTab) {
+        self.in_player = false;
+        self.playing = false;
+        self.sheet = None;
+        self.show_sort_menu = false;
+        self.show_actions_menu = false;
+        self.show_home_jam_sheet = false;
+        self.switch_home_view(tab);
+    }
+
+    /// Open the built-in demo reel paused with visible Player HUD for snapshot/seek tests.
+    pub fn open_demo_player_for_test(&mut self) {
+        self.s.reduce_motion = true;
+        self.open_demo();
+        self.set_playing(false);
+        self.in_player = true;
+        self.hud_visible = true;
+        self.locked = false;
+        self.sheet = None;
+        self.osd = None;
+        self.toast = None;
+        self.show_speed_picker = false;
+    }
+
+    /// Seek helper exposed for integration engine tests.
+    pub fn seek_for_test(&mut self, to: f64) {
+        self.seek(to);
+    }
+
+    /// Current playback position helper exposed for integration engine tests.
+    pub fn pos_for_test(&self) -> f64 {
+        self.pos()
+    }
+
+    /// Populate deterministic showcase items (zero host filesystem inspection) for visual snapshot tests.
+    pub fn seed_snapshot_items_for_test(&mut self) {
+        self.showcase = true;
+        self.s.reduce_motion = true;
+        self.s.home_display_mode = crate::settings::VideoDisplayMode::Standard;
+        self.jam.display_name_input = "Viewer".into();
+        self.jam.identity.ed_pub_hex = "11".repeat(32);
+        self.jam.identity.x_pub_hex = "22".repeat(32);
+        self.s.favorites.clear();
+        self.s.resume.clear();
+        let folder = PathBuf::from("Media Vault/Sci-Fi");
+        let base_t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_730_000_000);
+        let mk =
+            |name: &str, dur: f64, w: u32, h: u32, sz: u64, subs: bool, fav: bool, resume: f64| {
+                let p = folder.join(format!("{name}.mkv"));
+                let key = format!("demo-vault://{name}");
+                let item = MediaItem {
+                    path: p,
+                    folder: folder.clone(),
+                    name: name.to_string(),
+                    size: sz,
+                    modified: base_t,
+                    has_subs: subs,
+                    info: Some(media::MediaInfo {
+                        duration: dur,
+                        width: w,
+                        height: h,
+                        fps: 24.0,
+                        video_codec: "hevc".into(),
+                        container: "mkv".into(),
+                        bit_rate: 8_000_000,
+                        audio: vec![media::Track {
+                            codec: "aac".into(),
+                            language: "eng".into(),
+                            title: "Stereo".into(),
+                            channels: 2,
+                        }],
+                        subtitles: if subs {
+                            vec![media::Track {
+                                codec: "subrip".into(),
+                                language: "eng".into(),
+                                title: "English".into(),
+                                channels: 0,
+                            }]
+                        } else {
+                            vec![]
+                        },
+                        chapters: vec![],
+                    }),
+                    thumb: None,
+                    requested: true,
+                    key: key.clone(),
+                };
+                (item, key, fav, resume)
+            };
+        let specs = [
+            mk(
+                "Nebula Drift",
+                5420.0,
+                3840,
+                2160,
+                4_200_000_000,
+                true,
+                true,
+                1620.0,
+            ),
+            mk(
+                "Orbital Dawn",
+                3180.0,
+                1920,
+                1080,
+                1_850_000_000,
+                true,
+                false,
+                640.0,
+            ),
+            mk(
+                "Solar Archive",
+                1420.0,
+                1920,
+                1080,
+                920_000_000,
+                false,
+                true,
+                0.0,
+            ),
+        ];
+        self.items.clear();
+        for (item, key, fav, resume) in specs {
+            if fav {
+                self.s.favorites.insert(key.clone());
+            }
+            if resume > 0.0 {
+                self.s.resume.insert(key, resume);
+            }
+            self.items.push(item);
+        }
+    }
+
+    /// Headless UI entry point shared by `eframe::App::ui` and `egui_kittest` snapshot harnesses.
+    pub fn ui_headless(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let dark = match self.s.theme_mode {
             ThemeMode::White => false,
@@ -5874,7 +6023,7 @@ impl eframe::App for PlayerApp {
             let cr = self.window_title_bar(ui);
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(k::bg()))
-                .show(ui, |ui| self.home_ui(ui, wide));
+                .show(ui, |ui| self.home_ui(ui, true));
             cr
         };
         self.handle_window_resize(&ctx, controls_rect);
@@ -5927,9 +6076,7 @@ impl eframe::App for PlayerApp {
             || self.gesture.press_at.is_some()
             || self.update_rx.is_some();
         let active_legacy_or_demo = self.playing && (!self.using_mpv() || self.is_demo());
-        let busy = active_legacy_or_demo
-            || self.waiting_since.is_some()
-            || continuous_animation;
+        let busy = active_legacy_or_demo || self.waiting_since.is_some() || continuous_animation;
         if busy {
             ctx.request_repaint();
         } else if self.playing && self.using_mpv() {

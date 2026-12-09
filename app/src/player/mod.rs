@@ -195,7 +195,8 @@ pub enum EngineEvent {
 pub fn build_mpv_af_chain(cfg: &AudioEffectsConfig) -> String {
     let mut parts: Vec<String> = Vec::new();
     if cfg.mono {
-        parts.push("pan=mono|c0=0.5*c0+0.5*c1".into());
+        // Keep stereo output layout (identical mono sum on L+R) so live toggles never renegotiate WASAPI channels.
+        parts.push("pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1".into());
     } else if cfg.reverse_stereo {
         parts.push("pan=stereo|c0=c1|c1=c0".into());
     }
@@ -208,7 +209,10 @@ pub fn build_mpv_af_chain(cfg: &AudioEffectsConfig) -> String {
         }
     }
     if cfg.bass_boost > 0.1 {
-        parts.push(format!("bass=g={:.2}:f=110", cfg.bass_boost.clamp(0.0, 12.0)));
+        parts.push(format!(
+            "bass=g={:.2}:f=110",
+            cfg.bass_boost.clamp(0.0, 12.0)
+        ));
     }
     if cfg.dialogue_boost {
         parts.push("highpass=f=90".into());

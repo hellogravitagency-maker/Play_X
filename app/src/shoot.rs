@@ -84,7 +84,12 @@ impl EncoderThread {
             drop(stdin);
             let _ = child.wait();
         });
-        Some(Self { tx: Some(tx), handle: Some(handle), w, h })
+        Some(Self {
+            tx: Some(tx),
+            handle: Some(handle),
+            w,
+            h,
+        })
     }
 
     fn push(&self, rgba: &[u8]) {
@@ -158,15 +163,60 @@ impl ShootController {
             duration: dur,
             captured_shots: self.captured_shots,
             beats: vec![
-                BeatRecord { id: "01_home_explore_dark", title: "Home Explore (Dark Obsidian)", start: 0.0, end: 8.0 },
-                BeatRecord { id: "02_library_views_mosaic_details", title: "Folders, Mosaic & 4K Details", start: 8.0, end: 17.5 },
-                BeatRecord { id: "03_white_aurora_and_settings", title: "White Aurora Theme & Settings", start: 17.5, end: 26.5 },
-                BeatRecord { id: "04_4k_player_playback_hud", title: "4K Playback & Frosted HUD", start: 26.5, end: 36.5 },
-                BeatRecord { id: "05_timeline_hover_scrub", title: "Timeline Hover 4K Thumbnails", start: 36.5, end: 44.5 },
-                BeatRecord { id: "06_mx_gestures_speed_ab", title: "Volume Boost, Speed & A-B Repeat", start: 44.5, end: 53.0 },
-                BeatRecord { id: "07_inspector_audio_eq_subs", title: "5-Band EQ, Audio DSP & Subtitles", start: 53.0, end: 63.0 },
-                BeatRecord { id: "08_inspector_picture_media_4k", title: "Picture Tuning & 4K Properties", start: 63.0, end: 70.0 },
-                BeatRecord { id: "09_player_sidebar_switch_lock", title: "Playlist Sidebar & Controls Lock", start: 70.0, end: dur },
+                BeatRecord {
+                    id: "01_home_explore_dark",
+                    title: "Home Explore (Dark Obsidian)",
+                    start: 0.0,
+                    end: 8.0,
+                },
+                BeatRecord {
+                    id: "02_library_views_mosaic_details",
+                    title: "Folders, Mosaic & 4K Details",
+                    start: 8.0,
+                    end: 17.5,
+                },
+                BeatRecord {
+                    id: "03_white_aurora_and_settings",
+                    title: "White Aurora Theme & Settings",
+                    start: 17.5,
+                    end: 26.5,
+                },
+                BeatRecord {
+                    id: "04_4k_player_playback_hud",
+                    title: "4K Playback & Frosted HUD",
+                    start: 26.5,
+                    end: 36.5,
+                },
+                BeatRecord {
+                    id: "05_timeline_hover_scrub",
+                    title: "Timeline Hover 4K Thumbnails",
+                    start: 36.5,
+                    end: 44.5,
+                },
+                BeatRecord {
+                    id: "06_mx_gestures_speed_ab",
+                    title: "Volume Boost, Speed & A-B Repeat",
+                    start: 44.5,
+                    end: 53.0,
+                },
+                BeatRecord {
+                    id: "07_inspector_audio_eq_subs",
+                    title: "5-Band EQ, Audio DSP & Subtitles",
+                    start: 53.0,
+                    end: 63.0,
+                },
+                BeatRecord {
+                    id: "08_inspector_picture_media_4k",
+                    title: "Picture Tuning & 4K Properties",
+                    start: 63.0,
+                    end: 70.0,
+                },
+                BeatRecord {
+                    id: "09_player_sidebar_switch_lock",
+                    title: "Playlist Sidebar & Controls Lock",
+                    start: 70.0,
+                    end: dur,
+                },
             ],
         };
         let beats_path = self.out_mp4.with_extension("beats.json");
@@ -211,7 +261,9 @@ fn keyframe_cursor(t: f64, points: &[(f64, Pos2)]) -> Pos2 {
 
 impl PlayerApp {
     pub(crate) fn step_shoot(&mut self, ctx: &egui::Context) {
-        let Some(mut sc) = self.shoot.take() else { return };
+        let Some(mut sc) = self.shoot.take() else {
+            return;
+        };
         if sc.is_finished() {
             self.shoot = Some(sc);
             return;
@@ -241,7 +293,8 @@ impl PlayerApp {
                     if let Some(parent) = sc.out_mp4.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    sc.encoder = EncoderThread::start(sc.ffmpeg_bin.clone(), sc.out_mp4.clone(), w, h);
+                    sc.encoder =
+                        EncoderThread::start(sc.ffmpeg_bin.clone(), sc.out_mp4.clone(), w, h);
                 }
                 if let Some(enc) = &sc.encoder {
                     let raw = img.as_raw();
@@ -278,7 +331,10 @@ impl PlayerApp {
             }
             let ready = self.scan_rx.is_none()
                 && !self.items.is_empty()
-                && self.items.iter().all(|it| it.info.is_some() && it.thumb.is_some());
+                && self
+                    .items
+                    .iter()
+                    .all(|it| it.info.is_some() && it.thumb.is_some());
             if ready && sc.warmup_ready_at.is_none() {
                 sc.warmup_ready_at = Some(Instant::now());
                 if let Some(fav) = self.items.last() {
@@ -290,7 +346,9 @@ impl PlayerApp {
                 self.explorer_dir = None;
                 self.folder_filter = None;
             }
-            let settled = sc.warmup_ready_at.is_some_and(|w| w.elapsed() >= Duration::from_millis(600))
+            let settled = sc
+                .warmup_ready_at
+                .is_some_and(|w| w.elapsed() >= Duration::from_millis(600))
                 || sc.warmup_started.elapsed() >= Duration::from_secs(10);
             if settled {
                 sc.started_at = Some(Instant::now());
@@ -314,7 +372,7 @@ impl PlayerApp {
                     (5.6, pos2(700.0, 565.0)),
                     (7.0, pos2(960.0, 565.0)),
                     (7.8, pos2(400.0, 745.0)),
-                    (8.4, pos2(105.0, 192.0)),  // Folders nav
+                    (8.4, pos2(105.0, 192.0)), // Folders nav
                     (10.6, pos2(420.0, 290.0)),
                     (11.3, pos2(105.0, 224.0)), // Videos nav
                     (13.2, pos2(540.0, 420.0)),
@@ -337,10 +395,10 @@ impl PlayerApp {
                     (61.5, pos2(1360.0, 430.0)),
                     (63.2, pos2(1395.0, 140.0)), // More tab
                     (66.5, pos2(1360.0, 620.0)),
-                    (70.2, pos2(92.0, 64.0)),    // Sidebar toggle
-                    (72.0, pos2(140.0, 310.0)),  // 2nd 4K video
-                    (74.8, pos2(510.0, 804.0)),  // Lock
-                    (76.5, pos2(56.0, 432.0)),   // Unlock
+                    (70.2, pos2(92.0, 64.0)),   // Sidebar toggle
+                    (72.0, pos2(140.0, 310.0)), // 2nd 4K video
+                    (74.8, pos2(510.0, 804.0)), // Lock
+                    (76.5, pos2(56.0, 432.0)),  // Unlock
                     (78.0, pos2(768.0, 432.0)),
                 ],
             ))
@@ -434,7 +492,7 @@ impl PlayerApp {
             self.wake();
         }
         // Clip 5: Smooth timeline hover thumbnail preview sweep (36.5s -> 43.0s)
-        if t >= 36.5 && t < 43.0 {
+        if (36.5..43.0).contains(&t) {
             self.wake();
             let dur = self.duration().max(120.0);
             let stops = [20.0, 44.0, 72.0, 92.0];
@@ -561,7 +619,10 @@ impl PlayerApp {
 
         // Paint sleek vector pointer cursor on top layer before screenshot readback
         if let Some(pos) = self.shoot_cursor {
-            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("shoot-cursor")));
+            let p = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                egui::Id::new("shoot-cursor"),
+            ));
             let tip = pos;
             let pts = vec![
                 tip,
@@ -573,8 +634,16 @@ impl PlayerApp {
                 tip + vec2(12.6, 12.0),
             ];
             let shadow: Vec<Pos2> = pts.iter().map(|pt| *pt + vec2(1.2, 1.5)).collect();
-            p.add(egui::Shape::convex_polygon(shadow, Color32::from_black_alpha(120), Stroke::NONE));
-            p.add(egui::Shape::convex_polygon(pts, Color32::WHITE, Stroke::new(1.2_f32, Color32::from_rgb(18, 18, 22))));
+            p.add(egui::Shape::convex_polygon(
+                shadow,
+                Color32::from_black_alpha(120),
+                Stroke::NONE,
+            ));
+            p.add(egui::Shape::convex_polygon(
+                pts,
+                Color32::WHITE,
+                Stroke::new(1.2_f32, Color32::from_rgb(18, 18, 22)),
+            ));
         }
 
         if !sc.pending_shot || sc.last_shot_req.elapsed() > Duration::from_millis(60) {

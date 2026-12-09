@@ -11,8 +11,8 @@
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::Mutex;
 
     #[allow(clippy::upper_case_acronyms)]
     type HWND = isize;

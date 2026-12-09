@@ -20,6 +20,7 @@ mod imp {
     use super::*;
     use std::path::Path;
     use std::sync::mpsc::{self, Receiver, Sender};
+    use windows::core::{Interface, GUID, HSTRING};
     use windows::Foundation::TypedEventHandler;
     use windows::Media::{
         MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
@@ -30,22 +31,23 @@ mod imp {
     };
     use windows::Win32::Foundation::{HWND, PROPERTYKEY};
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DeleteDC,
-        DeleteObject, DIB_RGB_COLORS,
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS,
     };
     use windows::Win32::System::Com::StructuredStorage::InitPropVariantFromStringVector;
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
     use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{
         DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
-        ITaskbarList3, ShellLink, THUMBBUTTON, THUMBBUTTONFLAGS, THUMBBUTTONMASK, TaskbarList,
+        ITaskbarList3, ShellLink, TaskbarList, THUMBBUTTON, THUMBBUTTONFLAGS, THUMBBUTTONMASK,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO};
-    use windows::core::{GUID, HSTRING, Interface};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateIconIndirect, DestroyIcon, HICON, ICONINFO,
+    };
 
     // System.Title ({F29F85E0-4FF9-1068-AB91-08002B27B3D9}, pid 2)
     const PKEY_TITLE: PROPERTYKEY = PROPERTYKEY {
@@ -98,6 +100,12 @@ mod imp {
                     let _ = DestroyIcon(ic);
                 }
             }
+        }
+    }
+
+    impl Default for WinMediaBridge {
+        fn default() -> Self {
+            Self::new()
         }
     }
 
@@ -340,14 +348,8 @@ mod imp {
         }
         let mut png_bytes = Vec::new();
         let encoder = ::image::codecs::png::PngEncoder::new(&mut png_bytes);
-        ::image::ImageEncoder::write_image(
-            encoder,
-            rgba,
-            w,
-            h,
-            ::image::ExtendedColorType::Rgba8,
-        )
-        .ok()?;
+        ::image::ImageEncoder::write_image(encoder, rgba, w, h, ::image::ExtendedColorType::Rgba8)
+            .ok()?;
         let stream = InMemoryRandomAccessStream::new().ok()?;
         let out = stream.GetOutputStreamAt(0).ok()?;
         let writer = DataWriter::CreateDataWriter(&out).ok()?;
@@ -389,11 +391,9 @@ mod imp {
                 if !p.is_file() {
                     continue;
                 }
-                let Ok(link) = CoCreateInstance::<_, IShellLinkW>(
-                    &ShellLink,
-                    None,
-                    CLSCTX_INPROC_SERVER,
-                ) else {
+                let Ok(link) =
+                    CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+                else {
                     continue;
                 };
                 let title = p
@@ -469,15 +469,6 @@ mod imp {
                 for y in 3..13 {
                     set_px(&mut bgra, 3, y, 255);
                     set_px(&mut bgra, 4, y, 255);
-                    let dist = (y - 8).abs();
-                    let right = 12 - dist;
-                    for x in (6 + dist)..=right {
-                        let span = (y <= 8).then_some(y - 3).unwrap_or(12 - y);
-                        let _ = span;
-                        let _ = x;
-                    }
-                }
-                for y in 3..13 {
                     let h = if y <= 7 { y - 3 } else { 12 - y };
                     for x in (13 - h * 2)..=13 {
                         set_px(&mut bgra, x.max(6), y, 255);
@@ -513,7 +504,9 @@ mod imp {
                 ..Default::default()
             };
             let mut bits: *mut core::ffi::c_void = core::ptr::null_mut();
-            let Ok(hbm_color) = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let Ok(hbm_color) =
+                CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+            else {
                 let _ = DeleteDC(hdc);
                 return None;
             };
@@ -522,7 +515,8 @@ mod imp {
             }
             let mask_bytes = vec![0u8; (sz * sz * 4) as usize];
             let mut bits_mask: *mut core::ffi::c_void = core::ptr::null_mut();
-            let hbm_mask = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits_mask, None, 0);
+            let hbm_mask =
+                CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits_mask, None, 0);
             let icon = match hbm_mask {
                 Ok(mask_bmp) => {
                     if !bits_mask.is_null() {
@@ -557,6 +551,12 @@ mod imp {
     use super::*;
 
     pub struct WinMediaBridge;
+
+    impl Default for WinMediaBridge {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
 
     impl WinMediaBridge {
         pub fn new() -> Self {
