@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 rootProject.name = "PlayXPlayer"
 include(":app")
 include(":macrobenchmark")
+include(":baselineprofile")

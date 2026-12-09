@@ -2,6 +2,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
+    id("androidx.baselineprofile")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
@@ -57,7 +58,6 @@ android {
         val supabaseAnonKey = (localProps.getProperty("supabase.anonKey") ?: System.getenv("SUPABASE_ANON_KEY") ?: "").replace("\"", "\\\"")
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
-        buildConfigField("boolean", "ENABLE_BENCHMARK_HOOKS", "false")
     }
 
     signingConfigs {
@@ -74,7 +74,6 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("boolean", "ENABLE_BENCHMARK_HOOKS", "true")
         }
         release {
             isMinifyEnabled = true
@@ -92,8 +91,12 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             isDebuggable = false
-            buildConfigField("boolean", "ENABLE_BENCHMARK_HOOKS", "true")
         }
+    }
+
+    baselineProfile {
+        dexLayoutOptimization = true
+        automaticGenerationDuringBuild = false
     }
 
     splits {
@@ -147,6 +150,16 @@ android {
         getByName("main") {
             kotlin.directories.add(layout.buildDirectory.dir("generated/source/uniffi/main/kotlin").get().asFile.absolutePath)
         }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val enableHooks = variant.buildType in setOf("debug", "benchmark", "nonMinifiedRelease", "benchmarkRelease")
+        variant.buildConfigFields?.put(
+            "ENABLE_BENCHMARK_HOOKS",
+            com.android.build.api.variant.BuildConfigField("boolean", enableHooks.toString(), null)
+        )
     }
 }
 
@@ -272,4 +285,5 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("junit:junit:4.13.2")
+    baselineProfile(project(":baselineprofile"))
 }
