@@ -3,6 +3,7 @@ package com.playx.player.benchmark
 import android.content.ComponentName
 import android.content.Intent
 import android.os.SystemClock
+import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
@@ -121,24 +122,24 @@ class GxMacrobenchmarks {
                     ?: error("library_video_item not found")
                 row.click()
                 device.wait(Until.hasObject(By.res("player_root")), 10_000)
+                device.findObject(By.res("first_play_guide"))?.let { guide ->
+                    runCatching { guide.click() }
+                }
                 SystemClock.sleep(200L)
             }
         ) {
-            val scrubber = ensurePlayerScrubber()
-            val bounds = scrubber.visibleBounds
+            val bounds = ensurePlayerScrubberBounds()
             val y = bounds.centerY()
             val x75 = bounds.left + ((bounds.width() * 3) / 4)
 
             device.click(x75, y)
             SystemClock.sleep(300L)
 
-            val scrubber2 = ensurePlayerScrubber()
-            val b2 = scrubber2.visibleBounds
+            val b2 = ensurePlayerScrubberBounds()
             device.click(b2.left + (b2.width() / 4), b2.centerY())
             SystemClock.sleep(300L)
 
-            val scrubber3 = ensurePlayerScrubber()
-            val b3 = scrubber3.visibleBounds
+            val b3 = ensurePlayerScrubberBounds()
             device.drag(
                 b3.left + (b3.width() / 3),
                 b3.centerY(),
@@ -159,16 +160,24 @@ class GxMacrobenchmarks {
         }
     }
 
-    private fun androidx.benchmark.macro.MacrobenchmarkScope.ensurePlayerScrubber(): androidx.test.uiautomator.UiObject2 {
-        repeat(3) {
-            device.findObject(By.res("player_scrubber"))?.let { return it }
+    private fun androidx.benchmark.macro.MacrobenchmarkScope.ensurePlayerScrubberBounds(): android.graphics.Rect {
+        repeat(4) {
+            device.findObject(By.res("player_scrubber"))?.let { node ->
+                runCatching { return node.visibleBounds }
+            }
             SystemClock.sleep(60L)
         }
-        repeat(2) {
+        repeat(3) {
+            device.findObject(By.res("first_play_guide"))?.let { guide ->
+                runCatching { guide.click() }
+                SystemClock.sleep(120L)
+            }
             device.click(device.displayWidth / 2, device.displayHeight / 5)
             SystemClock.sleep(420L)
             repeat(15) {
-                device.findObject(By.res("player_scrubber"))?.let { return it }
+                device.findObject(By.res("player_scrubber"))?.let { node ->
+                    runCatching { return node.visibleBounds }
+                }
                 SystemClock.sleep(50L)
             }
         }
@@ -186,6 +195,6 @@ class GxMacrobenchmarks {
 
     companion object {
         const val PACKAGE_NAME = "com.playx.player"
-        val DEFAULT_BENCHMARK_COMPILATION = CompilationMode.None()
+        val DEFAULT_BENCHMARK_COMPILATION = CompilationMode.Partial(BaselineProfileMode.Require)
     }
 }
