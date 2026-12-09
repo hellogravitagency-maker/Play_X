@@ -316,6 +316,8 @@ pub struct Settings {
     pub jam_show_reactions: bool,
     #[serde(default = "default_true")]
     pub jam_show_hud_chip: bool,
+    #[serde(default)]
+    pub jam_presence_enabled: bool,
 }
 
 pub fn default_jam_display_name() -> String {
@@ -409,6 +411,7 @@ impl Default for Settings {
             jam_tight_sync: false,
             jam_show_reactions: true,
             jam_show_hud_chip: true,
+            jam_presence_enabled: false,
         }
     }
 }
@@ -545,6 +548,7 @@ mod tests {
         assert!(s.jam_show_reactions);
         assert!(s.jam_show_hud_chip);
         assert!(!s.jam_default_host_only);
+        assert!(!s.jam_presence_enabled);
         assert!(s.sub_preferred_lang.is_empty());
     }
 }

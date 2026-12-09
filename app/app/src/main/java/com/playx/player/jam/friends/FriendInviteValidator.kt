@@ -2,6 +2,7 @@ package com.playx.player.jam.friends
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.playx.player.jam.domain.PresenceHeartbeatPayload
 import com.playx.player.jam.domain.ScheduledPartyPayload
 import com.playx.player.jam.domain.SealedFriendInvitePayload
 import kotlin.math.abs
@@ -12,6 +13,8 @@ import kotlin.math.abs
  */
 object FriendInviteValidator {
     const val MAX_INVITE_AGE_MS: Long = 5L * 60L * 1000L // 5 minutes
+    const val PRESENCE_HEARTBEAT_INTERVAL_MS: Long = 60_000L
+    const val PRESENCE_STALE_AFTER_MS: Long = 95_000L
     private const val NONCE_RETENTION_MS: Long = 10L * 60L * 1000L
     private const val PREFS_NAME = "gx_jam_invite_nonces"
 
@@ -103,6 +106,24 @@ object FriendInviteValidator {
         if (cleanNonce.length < 16) return false
         return nonceStore.recordIfUnused("$cleanAuthEd|sched|$cleanNonce", nowMs)
     }
+
+    fun validatePresence(
+        payload: PresenceHeartbeatPayload,
+        authenticatedInviterEdHex: String,
+        nonceStore: NonceStore,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val cleanAuthEd = authenticatedInviterEdHex.trim().lowercase()
+        val cleanSenderEd = payload.senderEdPubHex.trim().lowercase()
+        if (cleanAuthEd.isBlank() || cleanAuthEd != cleanSenderEd) return false
+        if (payload.tsMs <= 0L || abs(nowMs - payload.tsMs) > PRESENCE_STALE_AFTER_MS) return false
+        val cleanNonce = payload.nonceHex.trim().lowercase()
+        if (cleanNonce.length < 16) return false
+        return nonceStore.recordIfUnused("$cleanAuthEd|pres|$cleanNonce", nowMs)
+    }
+
+    fun isPresenceOnline(lastSeenMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
+        lastSeenMs > 0L && nowMs >= lastSeenMs && (nowMs - lastSeenMs) <= PRESENCE_STALE_AFTER_MS
 
     /**
      * Full validation seam including cryptographic Ed25519 signature verification

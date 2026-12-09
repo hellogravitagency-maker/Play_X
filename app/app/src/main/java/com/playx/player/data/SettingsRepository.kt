@@ -188,7 +188,8 @@ class SettingsRepository(context: Context) {
             jamTightSync = prefs.getBoolean("jam_tight_sync", false),
             jamShowReactions = prefs.getBoolean("jam_show_reactions", true),
             jamShowHudChip = prefs.getBoolean("jam_show_hud_chip", true),
-            jamCopyrightNoticeAck = prefs.getBoolean("jam_copyright_notice_ack", false)
+            jamCopyrightNoticeAck = prefs.getBoolean("jam_copyright_notice_ack", false),
+            jamPresenceEnabled = prefs.getBoolean("jam_presence_enabled", false)
         )
     }
 
@@ -266,6 +267,7 @@ class SettingsRepository(context: Context) {
             putBoolean("jam_show_reactions", updated.jamShowReactions)
             putBoolean("jam_show_hud_chip", updated.jamShowHudChip)
             putBoolean("jam_copyright_notice_ack", updated.jamCopyrightNoticeAck)
+            putBoolean("jam_presence_enabled", updated.jamPresenceEnabled)
             apply()
         }
     }

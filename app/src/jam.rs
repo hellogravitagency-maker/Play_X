@@ -23,18 +23,19 @@ pub use gx_jam::clock_sync::ClockSync;
 pub use gx_jam::drift::{DriftController, DriftCorrection};
 pub use gx_jam::protocol::{
     compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
-    scheduled_reminder_trigger_ms, validate_cbor_limits, BufferingPayload, ChatPayload,
-    ClockPingPayload, ClockPongPayload, DirectOfferPayload, FileFingerprintPayload,
-    FileMatchResult, FriendSavePayload, HelloPayload, JamControlMode, JamFrame, JamFrameType,
-    JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary, QueueOpPayload, QueueStatePayload,
-    ReactPayload, ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload,
-    RoomStatePayload, ScheduledPartyPayload, SealedFriendInvitePayload, SharedQueueItem,
-    StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload,
-    SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG,
-    HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS,
-    MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
-    RECONNECTING_STATUS_MSG, SCHEDULED_REMINDER_LEAD_MS, STREAM_CHUNK_BYTES,
-    VERSION_MISMATCH_MESSAGE,
+    is_friend_presence_online, scheduled_reminder_trigger_ms, validate_cbor_limits,
+    BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
+    FileFingerprintPayload, FileMatchResult, FriendSavePayload, HelloPayload, JamControlMode,
+    JamFrame, JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary,
+    PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload,
+    ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload,
+    SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload, StreamChunkReqPayload,
+    StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload,
+    UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES,
+    MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES,
+    PRESENCE_HEARTBEAT_INTERVAL_MS, PRESENCE_STALE_AFTER_MS, PROTOCOL_VERSION_MAJOR,
+    PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, SCHEDULED_REMINDER_LEAD_MS,
+    STREAM_CHUNK_BYTES, VERSION_MISMATCH_MESSAGE,
 };
 pub use gx_jam::session::{CorrectionEntry, SESSION_RESUME_WINDOW_MS};
 use gx_jam::session::{
@@ -141,6 +142,74 @@ pub fn validate_scheduled_party_invite(
     }
     seen_nonces.insert(key, now_ms);
     true
+}
+
+pub fn validate_presence_heartbeat(
+    payload: &PresenceHeartbeatPayload,
+    authenticated_ed_hex: &str,
+    seen_nonces: &mut HashMap<String, i64>,
+    now_ms: i64,
+) -> bool {
+    seen_nonces.retain(|_, seen_at| now_ms - *seen_at <= NONCE_RETENTION_MS);
+    let clean_auth = authenticated_ed_hex.trim().to_ascii_lowercase();
+    let clean_sender = payload.sender_ed_pub_hex.trim().to_ascii_lowercase();
+    if clean_auth.is_empty() || clean_auth != clean_sender {
+        return false;
+    }
+    if payload.ts_ms <= 0 || (now_ms - payload.ts_ms).abs() > PRESENCE_STALE_AFTER_MS {
+        return false;
+    }
+    let clean_nonce = payload.nonce_hex.trim().to_ascii_lowercase();
+    if clean_nonce.len() < 16 {
+        return false;
+    }
+    let key = format!("{clean_auth}|pres|{clean_nonce}");
+    if seen_nonces.contains_key(&key) {
+        return false;
+    }
+    seen_nonces.insert(key, now_ms);
+    true
+}
+
+pub fn build_sealed_presence_heartbeats(
+    identity: &StoredIdentity,
+    friends: &[DesktopFriend],
+    presence_enabled: bool,
+    now_ms: i64,
+) -> Vec<(String, Vec<u8>)> {
+    if !presence_enabled {
+        return Vec::new();
+    }
+    let Ok(kp) = identity.to_keypair() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for f in friends.iter().filter(|f| !f.blocked) {
+        let payload = PresenceHeartbeatPayload {
+            sender_ed_pub_hex: identity.ed_pub_hex.clone(),
+            ts_ms: now_ms,
+            nonce_hex: generate_nonce_hex(),
+            online: true,
+        };
+        let Ok(inner) = encode_cbor(&payload) else {
+            continue;
+        };
+        let frame = JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::PRESENCE_HEARTBEAT,
+            sent_at: now_ms,
+            payload: inner,
+        };
+        let (Ok(frame_bytes), Ok(friend_x)) = (encode_cbor(&frame), hex_decode(&f.x_pub_hex))
+        else {
+            continue;
+        };
+        if let Ok(sealed) = seal_invite(kp.ed_priv.clone(), friend_x, frame_bytes) {
+            out.push((f.mailbox_id.clone(), sealed));
+        }
+    }
+    out
 }
 
 pub fn supabase_url() -> String {
@@ -281,6 +350,9 @@ fn try_decode_frame_payload(frame: &JamFrame) {
         }
         JamFrameType::SCHEDULED_INVITE => {
             let _ = decode_cbor::<ScheduledPartyPayload>(&frame.payload);
+        }
+        JamFrameType::PRESENCE_HEARTBEAT => {
+            let _ = decode_cbor::<PresenceHeartbeatPayload>(&frame.payload);
         }
     }
 }
@@ -893,6 +965,7 @@ pub enum JamCmd {
         video_title: String,
         scheduled_start_epoch_ms: i64,
     },
+    SetPresenceEnabled(bool),
     SaveFriend(String),
     SyncFriends(Vec<DesktopFriend>),
     CheckPendingInvites,
@@ -921,6 +994,11 @@ pub enum JamEvent {
         local_path: Option<PathBuf>,
     },
     ScheduledPartyAdded(ScheduledWatchPartyDesktop),
+    FriendPresence {
+        friend_id: String,
+        online: bool,
+        seen_at_ms: i64,
+    },
     Toast(String),
 }
 
@@ -933,6 +1011,7 @@ pub struct DesktopJamController {
     pub friends: Vec<DesktopFriend>,
     pub watch_history: Vec<FriendWatchHistoryEntry>,
     pub scheduled_parties: Vec<ScheduledWatchPartyDesktop>,
+    pub online_friends: HashMap<String, i64>,
     pub snap: JamUiSnapshot,
     pub chat: Vec<JamChatItem>,
     pub unread_chat: usize,
@@ -974,6 +1053,7 @@ impl DesktopJamController {
             friends,
             watch_history,
             scheduled_parties,
+            online_friends: HashMap::new(),
             snap: JamUiSnapshot::default(),
             chat: Vec::new(),
             unread_chat: 0,
@@ -1056,6 +1136,17 @@ impl DesktopJamController {
                         .sort_by_key(|x| x.scheduled_start_epoch_ms);
                     save_scheduled_parties_at(&scheduled_parties_path(), &self.scheduled_parties);
                 }
+                JamEvent::FriendPresence {
+                    friend_id,
+                    online,
+                    seen_at_ms,
+                } => {
+                    if *online {
+                        self.online_friends.insert(friend_id.clone(), *seen_at_ms);
+                    } else {
+                        self.online_friends.remove(friend_id);
+                    }
+                }
                 _ => {}
             }
             out.push(ev);
@@ -1064,6 +1155,8 @@ impl DesktopJamController {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
+        self.online_friends
+            .retain(|_, seen| is_friend_presence_online(*seen, now_epoch));
         let mut fired_any = false;
         for sp in &mut self.scheduled_parties {
             if !sp.reminder_fired
@@ -1082,6 +1175,12 @@ impl DesktopJamController {
             save_scheduled_parties_at(&scheduled_parties_path(), &self.scheduled_parties);
         }
         out
+    }
+
+    pub fn is_friend_online(&self, friend_id: &str, now_ms: i64) -> bool {
+        self.online_friends
+            .get(friend_id)
+            .is_some_and(|seen| is_friend_presence_online(*seen, now_ms))
     }
 
     pub fn upsert_friend(&mut self, friend: DesktopFriend) {
@@ -1396,6 +1495,8 @@ struct WorkerState {
     queue_local_paths: HashMap<String, PathBuf>,
     streaming_guests: HashSet<String>,
     seen_invite_nonces: HashMap<String, i64>,
+    presence_enabled: bool,
+    last_presence_heartbeat: Option<Instant>,
     start_epoch: Instant,
 }
 
@@ -2835,6 +2936,8 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         queue_local_paths: HashMap::new(),
         streaming_guests: HashSet::new(),
         seen_invite_nonces: HashMap::new(),
+        presence_enabled: false,
+        last_presence_heartbeat: None,
         start_epoch: Instant::now(),
     };
 
@@ -2844,14 +2947,24 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         while let Ok(cmd) = cmd_rx.try_recv() {
             handle_cmd(&mut st, cmd, &evt_tx);
         }
-        if !st.base_url.is_empty() && !st.anon_key.is_empty() && !st.active {
-            if !startup_mailbox_done && st.start_epoch.elapsed() >= Duration::from_millis(250) {
-                startup_mailbox_done = true;
-                poll_pending_invites(&mut st, &evt_tx);
-                last_invite_poll = Instant::now();
-            } else if last_invite_poll.elapsed() >= Duration::from_secs(15) {
-                last_invite_poll = Instant::now();
-                poll_pending_invites(&mut st, &evt_tx);
+        if !st.base_url.is_empty() && !st.anon_key.is_empty() {
+            if st.presence_enabled
+                && st.last_presence_heartbeat.is_none_or(|t| {
+                    t.elapsed() >= Duration::from_millis(PRESENCE_HEARTBEAT_INTERVAL_MS as u64)
+                })
+            {
+                st.last_presence_heartbeat = Some(Instant::now());
+                send_presence_heartbeats(&mut st);
+            }
+            if !st.active {
+                if !startup_mailbox_done && st.start_epoch.elapsed() >= Duration::from_millis(250) {
+                    startup_mailbox_done = true;
+                    poll_pending_invites(&mut st, &evt_tx);
+                    last_invite_poll = Instant::now();
+                } else if last_invite_poll.elapsed() >= Duration::from_secs(15) {
+                    last_invite_poll = Instant::now();
+                    poll_pending_invites(&mut st, &evt_tx);
+                }
             }
         }
         pump_ws(&mut st, &evt_tx);
@@ -3973,6 +4086,12 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 "Watch party scheduled (10-minute reminder set)".into(),
             ));
         }
+        JamCmd::SetPresenceEnabled(enabled) => {
+            st.presence_enabled = enabled;
+            if enabled {
+                st.last_presence_heartbeat = None;
+            }
+        }
         JamCmd::SaveFriend(peer_id) => {
             st.local_friend_saves.insert(peer_id.clone());
             if let Ok(p) = encode_cbor(&FriendSavePayload {
@@ -4049,6 +4168,31 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
     }
 }
 
+fn send_presence_heartbeats(st: &mut WorkerState) {
+    if !st.presence_enabled || st.known_friends.is_empty() {
+        return;
+    }
+    if st.ensure_signed_in().is_err() {
+        return;
+    }
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let friends: Vec<DesktopFriend> = st.known_friends.values().cloned().collect();
+    for (mailbox_id, sealed) in
+        build_sealed_presence_heartbeats(&st.identity, &friends, st.presence_enabled, now_ms)
+    {
+        let _ = st.invoke_fn_raw(
+            "send-invite",
+            serde_json::json!({
+                "toMailbox": mailbox_id,
+                "ciphertext": B64.encode(sealed)
+            }),
+        );
+    }
+}
+
 fn poll_pending_invites(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     if st.ensure_signed_in().is_err() {
         return;
@@ -4104,6 +4248,25 @@ fn poll_pending_invites(st: &mut WorkerState, tx: &Sender<JamEvent>) {
                                 reminder_trigger_ms: trig,
                                 reminder_fired: false,
                             }));
+                    }
+                }
+            }
+            return;
+        }
+        if frame.frame_type == JamFrameType::PRESENCE_HEARTBEAT {
+            if let Ok(hb) = decode_cbor::<PresenceHeartbeatPayload>(&frame.payload) {
+                if validate_presence_heartbeat(
+                    &hb,
+                    &auth_ed_hex,
+                    &mut st.seen_invite_nonces,
+                    now_ms,
+                ) {
+                    if let Some(f) = known {
+                        let _ = tx.send(JamEvent::FriendPresence {
+                            friend_id: f.friend_id.clone(),
+                            online: hb.online,
+                            seen_at_ms: now_ms,
+                        });
                     }
                 }
             }
@@ -6010,6 +6173,8 @@ mod tests {
             queue_local_paths: HashMap::new(),
             streaming_guests: HashSet::new(),
             seen_invite_nonces: HashMap::new(),
+            presence_enabled: false,
+            last_presence_heartbeat: None,
             start_epoch: Instant::now(),
         }
     }
@@ -7544,6 +7709,69 @@ mod tests {
             &host_ed_hex,
             &mut seen,
             now_ms + 2_000
+        ));
+    }
+
+    #[test]
+    fn presence_heartbeat_is_opt_in_and_tracks_online_window() {
+        let sender_kp = generate_identity();
+        let sender_id = StoredIdentity {
+            ed_priv_hex: hex_encode(&sender_kp.ed_priv),
+            ed_pub_hex: hex_encode(&sender_kp.ed_pub),
+            x_priv_hex: hex_encode(&sender_kp.x_priv),
+            x_pub_hex: hex_encode(&sender_kp.x_pub),
+        };
+        let peer_kp = generate_identity();
+        let friend = DesktopFriend {
+            friend_id: compute_friend_id(peer_kp.ed_pub.clone()).unwrap(),
+            display_name: "Bob".into(),
+            ed_pub_hex: hex_encode(&peer_kp.ed_pub),
+            x_pub_hex: hex_encode(&peer_kp.x_pub),
+            mailbox_id: compute_mailbox_id(peer_kp.ed_pub.clone()).unwrap(),
+            verified: false,
+            blocked: false,
+            added_at_ms: 1_000,
+        };
+        let now_ms = 1_760_000_000_000i64;
+        // Opt-in disabled by default: emits zero heartbeats
+        assert!(build_sealed_presence_heartbeats(
+            &sender_id,
+            std::slice::from_ref(&friend),
+            false,
+            now_ms
+        )
+        .is_empty());
+
+        let packets = build_sealed_presence_heartbeats(&sender_id, &[friend], true, now_ms);
+        assert_eq!(packets.len(), 1);
+        let opened = open_invite(peer_kp.x_priv, packets[0].1.clone()).unwrap();
+        let auth_ed = hex_encode(&opened.inviter_ed_pub);
+        let frame: JamFrame = decode_cbor(&opened.payload).unwrap();
+        assert_eq!(frame.frame_type, JamFrameType::PRESENCE_HEARTBEAT);
+        let hb: PresenceHeartbeatPayload = decode_cbor(&frame.payload).unwrap();
+
+        let mut seen = HashMap::new();
+        assert!(validate_presence_heartbeat(
+            &hb,
+            &auth_ed,
+            &mut seen,
+            now_ms + 500
+        ));
+        // Replay rejected
+        assert!(!validate_presence_heartbeat(
+            &hb,
+            &auth_ed,
+            &mut seen,
+            now_ms + 600
+        ));
+        // Online window holds until PRESENCE_STALE_AFTER_MS (95s) and drops afterward
+        assert!(is_friend_presence_online(
+            now_ms,
+            now_ms + PRESENCE_STALE_AFTER_MS
+        ));
+        assert!(!is_friend_presence_online(
+            now_ms,
+            now_ms + PRESENCE_STALE_AFTER_MS + 1
         ));
     }
 }

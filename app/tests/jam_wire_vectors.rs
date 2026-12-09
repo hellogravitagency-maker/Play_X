@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 use playx::jam::{
     decode_cbor, encode_cbor, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
     FileFingerprintPayload, FriendSavePayload, HelloPayload, JamControlMode, JamFrame,
-    JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary, QueueOpPayload,
-    QueueStatePayload, ReactPayload, ReadyAckPayload, ReadyCheckPayload, ReqRatePayload,
-    ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload, SealedFriendInvitePayload,
-    SharedQueueItem, StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload,
-    StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
+    JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary,
+    PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload,
+    ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload,
+    SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload, StreamChunkReqPayload,
+    StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload,
+    UdpOfferPayload,
 };
 
 fn vectors_dir() -> PathBuf {
@@ -471,6 +472,21 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                 .unwrap(),
             ),
         },
+        VectorSpec {
+            file: "32_presence_heartbeat.cbor",
+            bytes: frame(
+                32,
+                JamFrameType::PRESENCE_HEARTBEAT,
+                1_700_000_003_200,
+                encode_cbor(&PresenceHeartbeatPayload {
+                    sender_ed_pub_hex: ed_host.clone(),
+                    ts_ms: 1_700_000_003_200,
+                    nonce_hex: "77".repeat(16),
+                    online: true,
+                })
+                .unwrap(),
+            ),
+        },
     ]
 }
 
@@ -528,6 +544,9 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::erro
         JamFrameType::QUEUE_OP => encode_cbor(&decode_cbor::<QueueOpPayload>(&frame.payload)?)?,
         JamFrameType::SCHEDULED_INVITE => {
             encode_cbor(&decode_cbor::<ScheduledPartyPayload>(&frame.payload)?)?
+        }
+        JamFrameType::PRESENCE_HEARTBEAT => {
+            encode_cbor(&decode_cbor::<PresenceHeartbeatPayload>(&frame.payload)?)?
         }
     };
     assert_eq!(

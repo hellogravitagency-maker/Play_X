@@ -776,6 +776,14 @@ fun SettingsScreen(
                                         checked = settings.jamShowHudChip,
                                         onCheckedChange = { c -> onUpdateSettings { it.copy(jamShowHudChip = c) } }
                                     )
+                                    SettingsInsetDivider()
+                                    SettingsToggleRow(
+                                        title = "Share online presence",
+                                        description = "Send an encrypted heartbeat every 60 s to friends while open",
+                                        checked = settings.jamPresenceEnabled,
+                                        testTag = "settings_presence_toggle",
+                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamPresenceEnabled = c) } }
+                                    )
                                 }
                             }
                         }

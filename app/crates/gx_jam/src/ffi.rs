@@ -4,11 +4,12 @@ use crate::clock_sync::ClockSync;
 use crate::drift::{DriftController, DriftCorrection};
 use crate::error::JamError;
 use crate::protocol::{
-    decode_cbor, encode_cbor, frame_allowed_over_aead_relay, scheduled_reminder_trigger_ms,
-    FileFingerprintPayload, JamControlMode, JamFrame, JamFrameType, JamQueuePlaybackMode,
-    SharedQueueItem, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES,
-    MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS, PROTOCOL_VERSION_MAJOR,
-    PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
+    decode_cbor, encode_cbor, frame_allowed_over_aead_relay, is_friend_presence_online,
+    scheduled_reminder_trigger_ms, FileFingerprintPayload, JamControlMode, JamFrame, JamFrameType,
+    JamQueuePlaybackMode, SharedQueueItem, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG,
+    MAX_AEAD_FRAME_BYTES, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
+    PRESENCE_HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
 };
 use crate::session::{
     JamDiagnostics, JamOutput, JamSessionPhase, PinnedReaction, ReadyCheckStatus, SansIoJamSession,
@@ -83,6 +84,16 @@ pub fn jam_scheduled_reminder_trigger_ms(
     now_ms: i64,
 ) -> Option<i64> {
     scheduled_reminder_trigger_ms(scheduled_start_epoch_ms, now_ms)
+}
+
+#[uniffi::export]
+pub fn jam_presence_heartbeat_interval_ms() -> i64 {
+    PRESENCE_HEARTBEAT_INTERVAL_MS
+}
+
+#[uniffi::export]
+pub fn jam_is_friend_presence_online(last_seen_ms: i64, now_ms: i64) -> bool {
+    is_friend_presence_online(last_seen_ms, now_ms)
 }
 
 #[derive(Clone, Debug, uniffi::Record)]

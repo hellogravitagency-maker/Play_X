@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -635,6 +636,28 @@ class MainActivity : ComponentActivity() {
                 val mainFriendsList by remember(jamFriendsRepo) {
                     jamFriendsRepo?.observeAllFriends() ?: flowOf(emptyList())
                 }.collectAsState(initial = emptyList())
+                LaunchedEffect(jamCoordinator, settings.jamPresenceEnabled) {
+                    jamCoordinator?.setPresenceHeartbeatEnabled(settings.jamPresenceEnabled)
+                }
+                val onlineFriendsTimestamps by JamInviteBus.onlineFriends.collectAsState()
+                var presenceTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(showFriendsSheet) {
+                    if (showFriendsSheet) {
+                        while (true) {
+                            presenceTickMs = System.currentTimeMillis()
+                            JamInviteBus.pruneStalePresence(presenceTickMs)
+                            withContext(Dispatchers.IO) {
+                                JamFirebaseMessagingService.fetchDecryptAndNotify(applicationContext)
+                            }
+                            delay(15_000L)
+                        }
+                    }
+                }
+                val onlineFriendIds = remember(onlineFriendsTimestamps, presenceTickMs) {
+                    onlineFriendsTimestamps
+                        .filterValues { ts -> com.playx.player.jam.friends.FriendInviteValidator.isPresenceOnline(ts, presenceTickMs) }
+                        .keys
+                }
 
                 BackHandler(enabled = showSettingsScreen) {
                     showSettingsScreen = false
@@ -1081,6 +1104,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             scheduledParties = scheduledParties,
+                            onlineFriendIds = onlineFriendIds,
                             onOpenScheduleSheet = {
                                 showFriendsSheet = false
                                 showSchedulePartySheet = true

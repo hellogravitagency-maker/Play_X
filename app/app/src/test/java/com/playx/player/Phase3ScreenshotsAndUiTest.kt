@@ -1015,6 +1015,49 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals("Blade Runner 2049", scheduledTitle)
     }
 
+    @Test
+    fun ui_jam_friends_list_shows_online_badge_for_online_friends() {
+        val onlineFriend = FriendEntity(
+            friendId = "GX-1122-3344",
+            displayName = "Aria",
+            edPubHex = "11".repeat(32),
+            xPubHex = "22".repeat(32),
+            mailboxId = "mb-1",
+            addedAt = 1_000L
+        )
+        val offlineFriend = FriendEntity(
+            friendId = "GX-5566-7788",
+            displayName = "Marcus",
+            edPubHex = "33".repeat(32),
+            xPubHex = "44".repeat(32),
+            mailboxId = "mb-2",
+            addedAt = 1_000L
+        )
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                com.playx.player.jam.ui.JamFriendsSheetContent(
+                    myIdentity = null,
+                    myVerifyQrPayload = "",
+                    friends = listOf(onlineFriend, offlineFriend),
+                    safetyNumberProvider = { "12345 67890" },
+                    onInviteFriend = {},
+                    onCheckPendingInvites = {},
+                    onVerifyFriendByQr = { _, _ -> true },
+                    onToggleVerified = { _, _ -> },
+                    onRenameFriend = { _, _ -> },
+                    onToggleBlocked = { _, _ -> },
+                    onRemoveFriend = {},
+                    onlineFriendIds = setOf("GX-1122-3344"),
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_friend_online_GX-1122-3344", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Online", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_friend_online_GX-5566-7788", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

@@ -36,6 +36,7 @@ enum class JamFrameType {
     QUEUE_STATE,
     QUEUE_OP,
     SCHEDULED_INVITE,
+    PRESENCE_HEARTBEAT,
     BYE
 }
 
@@ -193,6 +194,14 @@ data class ScheduledPartyPayload(
     val scheduledStartEpochMs: Long,
     val tsMs: Long = 0L,
     val nonceHex: String = ""
+)
+
+@Serializable
+data class PresenceHeartbeatPayload(
+    val senderEdPubHex: String,
+    val tsMs: Long = 0L,
+    val nonceHex: String = "",
+    val online: Boolean = true
 )
 
 @Serializable

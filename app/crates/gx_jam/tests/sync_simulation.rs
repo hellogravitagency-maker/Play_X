@@ -1385,3 +1385,43 @@ fn scheduled_party_computes_10min_reminder_and_roundtrips_e2ee_frame() {
     let dec: ScheduledPartyPayload = decode_cbor(&frame.payload).unwrap();
     assert_eq!(dec, payload);
 }
+
+#[test]
+fn presence_heartbeat_expires_after_stale_window_and_uses_60s_cadence() {
+    use gx_jam::protocol::{
+        decode_cbor, encode_cbor, is_friend_presence_online, JamFrame, JamFrameType,
+        PresenceHeartbeatPayload, PRESENCE_HEARTBEAT_INTERVAL_MS, PRESENCE_STALE_AFTER_MS,
+    };
+
+    assert_eq!(PRESENCE_HEARTBEAT_INTERVAL_MS, 60_000);
+    let now_ms = 1_760_000_000_000i64;
+    let payload = PresenceHeartbeatPayload {
+        sender_ed_pub_hex: "11".repeat(32),
+        ts_ms: now_ms,
+        nonce_hex: "88".repeat(16),
+        online: true,
+    };
+    let bytes = encode_cbor(&JamFrame {
+        v: 1,
+        seq: 1,
+        frame_type: JamFrameType::PRESENCE_HEARTBEAT,
+        sent_at: now_ms,
+        payload: encode_cbor(&payload).unwrap(),
+    })
+    .unwrap();
+    let frame: JamFrame = decode_cbor(&bytes).unwrap();
+    assert_eq!(frame.frame_type, JamFrameType::PRESENCE_HEARTBEAT);
+    let dec: PresenceHeartbeatPayload = decode_cbor(&frame.payload).unwrap();
+    assert_eq!(dec, payload);
+
+    assert!(is_friend_presence_online(now_ms, now_ms + 60_000));
+    assert!(is_friend_presence_online(
+        now_ms,
+        now_ms + PRESENCE_STALE_AFTER_MS
+    ));
+    assert!(!is_friend_presence_online(
+        now_ms,
+        now_ms + PRESENCE_STALE_AFTER_MS + 1
+    ));
+    assert!(!is_friend_presence_online(0, now_ms));
+}

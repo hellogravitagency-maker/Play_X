@@ -87,6 +87,7 @@ fun JamFriendsSheetContent(
     watchHistoryProvider: (friendId: String) -> Flow<List<FriendWatchHistoryEntity>> = { flowOf(emptyList()) },
     onWatchAgain: (FriendEntity, FriendWatchHistoryEntity) -> Unit = { _, _ -> },
     scheduledParties: List<ScheduledWatchParty> = emptyList(),
+    onlineFriendIds: Set<String> = emptySet(),
     onOpenScheduleSheet: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
@@ -236,6 +237,30 @@ fun JamFriendsSheetContent(
                                         )
                                         if (friend.verified) {
                                             Icon(Icons.Default.VerifiedUser, contentDescription = "Verified", tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Spacing.s16))
+                                        }
+                                        if (friend.friendId in onlineFriendIds && !friend.blocked) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                                                    .background(GxTokens.Colors.Light.green.copy(alpha = 0.16f))
+                                                    .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s2)
+                                                    .testTag("jam_friend_online_${friend.friendId}"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(GxTokens.Spacing.s6)
+                                                        .clip(CircleShape)
+                                                        .background(GxTokens.Colors.Light.green)
+                                                )
+                                                Text(
+                                                    text = "Online",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = GravitTextPrimary
+                                                )
+                                            }
                                         }
                                     }
                                     Text(

@@ -1071,4 +1071,34 @@ class JamSyncEngineTest {
         // Nonce replay must be rejected cleanly
         assertFalse(com.playx.player.jam.friends.FriendInviteValidator.validateScheduled(payload, edHex, nonces, nowMs + 2_000L))
     }
+
+    @Test
+    fun friendPresenceIsOffByDefaultAndValidatesOnlineWindow() {
+        assertFalse(com.playx.player.model.PlayerSettings().jamPresenceEnabled)
+        assertEquals(60_000L, com.playx.player.jam.friends.FriendInviteValidator.PRESENCE_HEARTBEAT_INTERVAL_MS)
+
+        val edHex = "11".repeat(32)
+        val nowMs = 1_760_000_000_000L
+        val hb = com.playx.player.jam.domain.PresenceHeartbeatPayload(
+            senderEdPubHex = edHex,
+            tsMs = nowMs,
+            nonceHex = "99".repeat(16),
+            online = true
+        )
+        val nonces = com.playx.player.jam.friends.FriendInviteValidator.InMemoryNonceStore()
+        assertTrue(com.playx.player.jam.friends.FriendInviteValidator.validatePresence(hb, edHex, nonces, nowMs + 1_000L))
+        // Replayed nonce or wrong sender Ed25519 key is rejected
+        assertFalse(com.playx.player.jam.friends.FriendInviteValidator.validatePresence(hb, edHex, nonces, nowMs + 2_000L))
+        assertFalse(com.playx.player.jam.friends.FriendInviteValidator.validatePresence(hb.copy(nonceHex = "aa".repeat(16)), "33".repeat(32), nonces, nowMs + 2_000L))
+
+        assertTrue(com.playx.player.jam.friends.FriendInviteValidator.isPresenceOnline(nowMs, nowMs + 95_000L))
+        assertFalse(com.playx.player.jam.friends.FriendInviteValidator.isPresenceOnline(nowMs, nowMs + 95_001L))
+
+        com.playx.player.jam.friends.JamInviteBus.clearOnlinePresence()
+        com.playx.player.jam.friends.JamInviteBus.markFriendOnline("GX-1122-3344", nowMs)
+        assertTrue(com.playx.player.jam.friends.JamInviteBus.isOnline("GX-1122-3344", nowMs + 60_000L))
+        assertFalse(com.playx.player.jam.friends.JamInviteBus.isOnline("GX-1122-3344", nowMs + 95_001L))
+        com.playx.player.jam.friends.JamInviteBus.pruneStalePresence(nowMs + 95_001L)
+        assertTrue(com.playx.player.jam.friends.JamInviteBus.onlineFriends.value.isEmpty())
+    }
 }

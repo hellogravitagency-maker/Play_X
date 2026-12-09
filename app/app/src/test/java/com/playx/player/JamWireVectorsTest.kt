@@ -14,6 +14,7 @@ import com.playx.player.jam.domain.JamFrame
 import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.JamQueueOpKind
 import com.playx.player.jam.domain.JamQueuePlaybackMode
+import com.playx.player.jam.domain.PresenceHeartbeatPayload
 import com.playx.player.jam.domain.QueueOpPayload
 import com.playx.player.jam.domain.QueueStatePayload
 import com.playx.player.jam.domain.ReactPayload
@@ -337,6 +338,15 @@ class JamWireVectorsTest {
                 assertEquals(1_760_003_600_000L, p.scheduledStartEpochMs)
                 val re = JamCborCodec.encodePayload(p)
                 assertEquals(p, JamCborCodec.decodePayload<ScheduledPartyPayload>(re))
+                re
+            }
+            JamFrameType.PRESENCE_HEARTBEAT -> {
+                val p = JamCborCodec.decodePayload<PresenceHeartbeatPayload>(frame.payload)
+                assertEquals("11".repeat(32), p.senderEdPubHex)
+                assertEquals("77".repeat(16), p.nonceHex)
+                assertTrue(p.online)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<PresenceHeartbeatPayload>(re))
                 re
             }
         }

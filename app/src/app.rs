@@ -509,6 +509,7 @@ impl PlayerApp {
         let s = Settings::default();
         let fast_hold_speed = s.fast_speed;
         let jam_display_name = s.jam_display_name.clone();
+        let jam_presence_enabled = s.jam_presence_enabled;
         Self {
             s,
             system_dark: true,
@@ -623,6 +624,7 @@ impl PlayerApp {
                 if !jam_display_name.trim().is_empty() {
                     j.display_name_input = jam_display_name.clone();
                 }
+                j.send(JamCmd::SetPresenceEnabled(jam_presence_enabled));
                 j
             },
             show_home_jam_sheet: false,
@@ -752,6 +754,7 @@ impl PlayerApp {
         };
         let fast_hold_speed = s.fast_speed;
         let jam_display_name = s.jam_display_name.clone();
+        let jam_presence_enabled = s.jam_presence_enabled;
         let mut app = Self {
             s,
             system_dark,
@@ -866,6 +869,7 @@ impl PlayerApp {
                 if !jam_display_name.trim().is_empty() {
                     j.display_name_input = jam_display_name.clone();
                 }
+                j.send(JamCmd::SetPresenceEnabled(jam_presence_enabled));
                 j
             },
             show_home_jam_sheet: false,

@@ -2137,6 +2137,10 @@ impl PlayerApp {
             for f in friends {
                 k::bento_frame().show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        let now_epoch = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
                         if ui
                             .selectable_label(
                                 false,
@@ -2145,6 +2149,9 @@ impl PlayerApp {
                             .clicked()
                         {
                             self.jam.selected_friend_id = Some(f.friend_id.clone());
+                        }
+                        if !f.blocked && self.jam.is_friend_online(&f.friend_id, now_epoch) {
+                            ui.label(RichText::new("• Online").size(11.0).color(k::sys_green()));
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if !f.blocked
@@ -2707,6 +2714,18 @@ impl PlayerApp {
             k::bento_divider(ui);
             ui.add_space(4.0);
             save |= k::switch(ui, &mut self.s.jam_show_hud_chip, "Show Live Jam HUD Badge in Player").changed();
+            ui.add_space(4.0);
+            k::bento_divider(ui);
+            ui.add_space(4.0);
+            if k::switch(ui, &mut self.s.jam_presence_enabled, "Share Online Presence to Friends").changed() {
+                self.jam.send(JamCmd::SetPresenceEnabled(self.s.jam_presence_enabled));
+                save = true;
+            }
+            ui.label(
+                RichText::new("Sends an encrypted heartbeat every 60 s through friend mailboxes while GX Player is open.")
+                    .size(12.0)
+                    .color(k::text2()),
+            );
         });
 
         if !self.jam.friends.is_empty() {

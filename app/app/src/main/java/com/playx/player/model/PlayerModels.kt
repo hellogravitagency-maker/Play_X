@@ -294,6 +294,7 @@ data class PlayerSettings(
     val jamShowReactions: Boolean = true,
     val jamShowHudChip: Boolean = true,
     val jamCopyrightNoticeAck: Boolean = false,
+    val jamPresenceEnabled: Boolean = false,
     val firstPlayGuideSeen: Boolean = false
 )
 

@@ -22,6 +22,7 @@ import com.playx.player.jam.domain.JamCborCodec
 import com.playx.player.jam.domain.JamFrame
 import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.PendingFriendInvite
+import com.playx.player.jam.domain.PresenceHeartbeatPayload
 import com.playx.player.jam.domain.ScheduledPartyPayload
 import com.playx.player.jam.domain.SealedFriendInvitePayload
 import com.playx.player.jam.net.JamLogger
@@ -43,6 +44,44 @@ import kotlinx.coroutines.launch
 object JamInviteBus {
     private val _pendingInvite = MutableStateFlow<PendingFriendInvite?>(null)
     val pendingInvite: StateFlow<PendingFriendInvite?> = _pendingInvite.asStateFlow()
+
+    private val _onlineFriends = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val onlineFriends: StateFlow<Map<String, Long>> = _onlineFriends.asStateFlow()
+
+    fun markFriendOnline(friendId: String, seenAtMs: Long = System.currentTimeMillis()) {
+        val cleanId = friendId.trim()
+        if (cleanId.isEmpty()) return
+        _onlineFriends.value = _onlineFriends.value.toMutableMap().apply {
+            this[cleanId] = seenAtMs
+        }
+    }
+
+    fun markFriendOffline(friendId: String) {
+        val cleanId = friendId.trim()
+        if (cleanId in _onlineFriends.value) {
+            _onlineFriends.value = _onlineFriends.value.toMutableMap().apply {
+                remove(cleanId)
+            }
+        }
+    }
+
+    fun pruneStalePresence(nowMs: Long = System.currentTimeMillis()) {
+        val filtered = _onlineFriends.value.filterValues { ts ->
+            FriendInviteValidator.isPresenceOnline(ts, nowMs)
+        }
+        if (filtered.size != _onlineFriends.value.size) {
+            _onlineFriends.value = filtered
+        }
+    }
+
+    fun isOnline(friendId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val ts = _onlineFriends.value[friendId] ?: return false
+        return FriendInviteValidator.isPresenceOnline(ts, nowMs)
+    }
+
+    fun clearOnlinePresence() {
+        _onlineFriends.value = emptyMap()
+    }
 
     fun publish(invite: PendingFriendInvite) {
         _pendingInvite.value = invite
@@ -200,6 +239,24 @@ class JamFirebaseMessagingService : FirebaseMessagingService() {
                     ),
                     nowMs = now
                 )
+                return null
+            }
+            if (maybeFrame?.type == JamFrameType.PRESENCE_HEARTBEAT) {
+                val hb = runCatching {
+                    JamCborCodec.decodePayload<PresenceHeartbeatPayload>(maybeFrame.payload)
+                }.getOrNull() ?: return null
+                val ok = FriendInviteValidator.validatePresence(
+                    payload = hb,
+                    authenticatedInviterEdHex = inviterEdHex,
+                    nonceStore = FriendInviteValidator.PrefsNonceStore(context),
+                    nowMs = now
+                )
+                if (!ok) return null
+                if (hb.online) {
+                    JamInviteBus.markFriendOnline(friend.friendId, now)
+                } else {
+                    JamInviteBus.markFriendOffline(friend.friendId)
+                }
                 return null
             }
 

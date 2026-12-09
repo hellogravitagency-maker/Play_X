@@ -41,6 +41,7 @@ import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.domain.JamSessionSummary
 import com.playx.player.jam.domain.JamTransportPort
 import com.playx.player.jam.domain.PendingFriendInvite
+import com.playx.player.jam.domain.PresenceHeartbeatPayload
 import com.playx.player.jam.domain.ScheduledPartyPayload
 import com.playx.player.jam.domain.SealedFriendInvitePayload
 import com.playx.player.jam.domain.SharedQueueItem
@@ -51,7 +52,9 @@ import com.playx.player.jam.domain.StreamReadyPayload
 import com.playx.player.jam.domain.SubtitleSharePayload
 import com.playx.player.jam.domain.UdpOfferPayload
 import com.playx.player.jam.friends.FriendEntity
+import com.playx.player.jam.friends.FriendInviteValidator
 import com.playx.player.jam.friends.FriendRepository
+import com.playx.player.jam.friends.JamInviteBus
 import com.playx.player.jam.player.FileFingerprintCalculator
 import com.playx.player.jam.player.HostStreamChunkStore
 import com.playx.player.jam.player.HostStreamDataSourceFactory
@@ -71,6 +74,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -200,6 +204,9 @@ class JamSessionCoordinator(
     private var tickJob: Job? = null
     private var servingJob: Job? = null
     private var friendInviteTimeoutJob: Job? = null
+    private var presenceJob: Job? = null
+    @Volatile
+    private var presenceEnabled: Boolean = false
     private var cancelTranscodeHandle: (() -> Unit)? = null
     private val relayTransport = RelayTransport()
 
@@ -1286,6 +1293,60 @@ class JamSessionCoordinator(
                 ch.close()
             }
         }
+    }
+
+    fun setPresenceHeartbeatEnabled(enabled: Boolean) {
+        if (presenceEnabled == enabled && (!enabled || presenceJob?.isActive == true)) return
+        presenceEnabled = enabled
+        presenceJob?.cancel()
+        presenceJob = null
+        if (!enabled) return
+        presenceJob = scope.launch(Dispatchers.IO) {
+            while (isActive && presenceEnabled) {
+                runCatching { sendPresenceHeartbeatOnce() }
+                JamInviteBus.pruneStalePresence()
+                delay(FriendInviteValidator.PRESENCE_HEARTBEAT_INTERVAL_MS)
+            }
+        }
+    }
+
+    internal suspend fun sendPresenceHeartbeatOnce(
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (!presenceEnabled || !JamCrypto.isAvailable || !signaling.isConfigured) return 0
+        val friends = friendRepository.observeActiveFriends().first().filter { !it.blocked }
+        if (friends.isEmpty()) return 0
+        val myId = friendRepository.identityStore.getOrCreateIdentity()
+        val myPub = friendRepository.getPublicIdentity()
+        var sentCount = 0
+        for (friend in friends) {
+            val nonceHex = ByteArray(16).also { SecureRandom().nextBytes(it) }.toHexString()
+            val payload = PresenceHeartbeatPayload(
+                senderEdPubHex = myPub.edPubHex,
+                tsMs = nowMs,
+                nonceHex = nonceHex,
+                online = true
+            )
+            val frame = JamFrame(
+                seq = 1L,
+                type = JamFrameType.PRESENCE_HEARTBEAT,
+                sentAt = nowMs,
+                payload = JamCborCodec.encodePayload(payload)
+            )
+            val sealed = runCatching {
+                JamCrypto.sealFriendInvite(
+                    inviterEdPriv = myId.edPriv,
+                    receiverXPub = friend.xPubHex.hexToByteArray(),
+                    payload = JamCborCodec.encodeFrame(frame)
+                )
+            }.getOrNull() ?: continue
+            val ok = runCatching {
+                signaling.sendInvite(friend.mailboxId, sealed.toB64())
+                true
+            }.getOrDefault(false)
+            if (ok) sentCount++
+        }
+        return sentCount
     }
 
     fun scheduleWatchParty(

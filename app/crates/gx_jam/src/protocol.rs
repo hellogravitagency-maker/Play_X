@@ -5,8 +5,10 @@ use sha2::{Digest, Sha256};
 use crate::error::JamError;
 
 pub const PROTOCOL_VERSION_MAJOR: u16 = 1;
-pub const PROTOCOL_VERSION_MINOR: u16 = 4;
+pub const PROTOCOL_VERSION_MINOR: u16 = 5;
 pub const SCHEDULED_REMINDER_LEAD_MS: i64 = 10 * 60 * 1000;
+pub const PRESENCE_HEARTBEAT_INTERVAL_MS: i64 = 60 * 1000;
+pub const PRESENCE_STALE_AFTER_MS: i64 = 95 * 1000;
 
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
@@ -96,6 +98,7 @@ pub enum JamFrameType {
     QUEUE_STATE,
     QUEUE_OP,
     SCHEDULED_INVITE,
+    PRESENCE_HEARTBEAT,
     BYE,
 }
 
@@ -401,6 +404,22 @@ pub fn scheduled_reminder_trigger_ms(scheduled_start_epoch_ms: i64, now_ms: i64)
             .saturating_sub(SCHEDULED_REMINDER_LEAD_MS)
             .max(now_ms),
     )
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceHeartbeatPayload {
+    pub sender_ed_pub_hex: String,
+    #[serde(default)]
+    pub ts_ms: i64,
+    #[serde(default)]
+    pub nonce_hex: String,
+    #[serde(default)]
+    pub online: bool,
+}
+
+pub fn is_friend_presence_online(last_seen_ms: i64, now_ms: i64) -> bool {
+    last_seen_ms > 0 && now_ms >= last_seen_ms && (now_ms - last_seen_ms) <= PRESENCE_STALE_AFTER_MS
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
