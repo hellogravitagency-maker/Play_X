@@ -3,8 +3,10 @@ package com.playx.player.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,24 +45,32 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.playx.player.data.SettingsRepository
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AspectMode
@@ -76,25 +87,25 @@ import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
 import com.playx.player.player.GestureEngine
+import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitIsDark
-import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
-import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
-import com.playx.player.ui.theme.GravitTextSecondary
+import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GravitTitanium
+import com.playx.player.ui.theme.GxTokens
+import com.playx.player.ui.theme.GxType
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class PlayerSideTab(val label: String, val icon: ImageVector) {
-    CONTROLS("Play", Icons.Default.PlayArrow),
+    PLAYBACK("Playback", Icons.Default.PlayArrow),
     AUDIO("Audio", Icons.Default.Equalizer),
-    SUBTITLES("Subs", Icons.Default.ClosedCaption),
-    PICTURE("More", Icons.Default.Tune),
+    SUBTITLES("Subtitles", Icons.Default.ClosedCaption),
     QUEUE("Queue", Icons.AutoMirrored.Filled.QueueMusic)
 }
 
@@ -181,9 +192,13 @@ fun PlayerSideSettingsPanel(
     onDeleteBookmark: (VideoBookmark) -> Unit
 ) {
     val reduceMotion = rememberReduceMotion()
+    val reduceTransparency = rememberReduceTransparency()
     val visible = activeTab != null
     val isDark = GravitIsDark
+    @Suppress("UNUSED_VARIABLE")
     val _unusedToggleGestureFlag = onToggleGestureFlag
+
+    var advancedExpanded by remember { mutableStateOf(false) }
 
     BackHandler(enabled = visible) {
         onDismiss()
@@ -192,8 +207,8 @@ fun PlayerSideSettingsPanel(
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(if (reduceMotion) snap() else GravitMotion.uiSpring()),
-            exit = fadeOut(if (reduceMotion) snap() else GravitMotion.uiSpring()),
+            enter = fadeIn(GravitMotion.adaptiveFade(reduceMotion)),
+            exit = fadeOut(GravitMotion.adaptiveFade(reduceMotion)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -222,26 +237,31 @@ fun PlayerSideSettingsPanel(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .displayCutoutPadding()
-                .padding(end = 12.dp, top = 12.dp, bottom = 12.dp)
+                .padding(end = GxTokens.Spacing.s12, top = GxTokens.Spacing.s12, bottom = GxTokens.Spacing.s12)
         ) {
-            val currentTab = activeTab ?: PlayerSideTab.CONTROLS
-            val panelShape = RoundedCornerShape(22.dp)
-            val panelFill = if (isDark) Color(0xF5141417) else GravitGlassOpaque
+            val currentTab = activeTab ?: PlayerSideTab.PLAYBACK
+            val panelShape = RoundedCornerShape(GxTokens.Radius.sheet)
+            val panelFill = if (reduceTransparency) {
+                if (isDark) GxTokens.Colors.Dark.surface else GxTokens.Colors.Light.surface
+            } else {
+                GravitGlassOpaque
+            }
 
             Column(
                 modifier = Modifier
-                    .widthIn(min = 296.dp, max = 358.dp)
-                    .heightIn(max = 520.dp)
+                    .widthIn(min = GxTokens.Size.firstPlayGuideBox, max = GxTokens.Size.sidePanelWidth)
+                    .heightIn(max = GxTokens.Size.sheetMaxHeight)
+                    .gxFloatingElevation(panelShape)
                     .clip(panelShape)
                     .background(panelFill)
+                    .testTag("player_side_panel")
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {}
                     )
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12)
             ) {
-                // Header: Options label + Theme Toggle + Close
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -249,34 +269,31 @@ fun PlayerSideSettingsPanel(
                 ) {
                     Text(
                         text = "Options",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = GxType.Headline,
                         color = GravitTextPrimary
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(GxTokens.Size.touchTargetAndroid)
                                 .clip(CircleShape)
-                                .background(GravitElevated)
                                 .clickable(onClick = onToggleTheme),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = if (isDark) "Switch to White Theme" else "Switch to Black Theme",
+                                contentDescription = if (isDark) "Use light theme" else "Use dark theme",
                                 tint = GravitTextPrimary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(GxTokens.Size.iconMedium)
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(GxTokens.Size.touchTargetAndroid)
                                 .clip(CircleShape)
-                                .background(GravitElevated)
                                 .clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
                         ) {
@@ -284,82 +301,84 @@ fun PlayerSideSettingsPanel(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
                                 tint = GravitTextPrimary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(GxTokens.Size.iconMedium)
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s8))
 
-                // 5-Tab Segmented Row (Play · Audio · Subs · More · Queue)
+                // 4-Tab Row (Playback · Audio · Subtitles · Queue)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(GxTokens.Radius.card))
                         .background(GravitElevated)
-                        .padding(3.dp),
+                        .padding(GxTokens.Spacing.s4),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
                 ) {
                     PlayerSideTab.entries.forEach { entry ->
                         val selected = currentTab == entry
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(29.dp)
-                                .clip(CircleShape)
+                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                .clip(RoundedCornerShape(GxTokens.Radius.chip))
                                 .background(
                                     if (selected) SolidColor(GravitPillFill)
                                     else SolidColor(Color.Transparent)
                                 )
+                                .testTag("side_tab_${entry.name.lowercase()}")
+                                .semantics {
+                                    this.selected = selected
+                                    role = Role.Tab
+                                }
                                 .clickable { onSelectTab(entry) }
-                                .padding(horizontal = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                                .padding(horizontal = GxTokens.Spacing.s4, vertical = GxTokens.Spacing.s6),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = entry.icon,
                                 contentDescription = null,
-                                tint = if (selected) GravitPillText else GravitTextSecondary,
-                                modifier = Modifier.size(11.dp)
+                                tint = if (selected) GravitPillText else GravitTextSecondaryAccessible,
+                                modifier = Modifier.size(GxTokens.Size.iconSmall)
                             )
-                            Spacer(Modifier.width(2.5.dp))
+                            Spacer(Modifier.height(GxTokens.Spacing.s2))
                             Text(
                                 text = entry.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) GravitPillText else GravitTextSecondary,
-                                maxLines = 1
+                                style = GxType.Caption,
+                                color = if (selected) GravitPillText else GravitTextSecondaryAccessible,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                SideDivider()
+                Spacer(Modifier.height(GxTokens.Spacing.s8))
+                HorizontalDivider(thickness = GxTokens.Spacing.hairline, color = GravitBorderSubtle)
 
-                // Scrollable Inspector Body
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(top = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(top = GxTokens.Spacing.s12),
+                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
                 ) {
                     when (currentTab) {
-                        PlayerSideTab.CONTROLS -> {
+                        PlayerSideTab.PLAYBACK -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SideLabel("Playback Speed")
+                                SideLabel("Playback speed")
                                 Text(
                                     text = String.format(Locale.US, "%.2fx", playbackSpeed),
-                                    style = GravitMonoStyle,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
                                     color = GravitTextPrimary
                                 )
                             }
@@ -372,7 +391,7 @@ fun PlayerSideSettingsPanel(
                                 },
                                 valueRange = GestureEngine.MIN_SPEED..GestureEngine.MAX_SPEED
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                 SideChip(label = "-0.05", selected = false, modifier = Modifier.weight(1f)) {
                                     onChangeSpeed((playbackSpeed - GestureEngine.SPEED_STEP).coerceAtLeast(GestureEngine.MIN_SPEED))
                                 }
@@ -387,7 +406,7 @@ fun PlayerSideSettingsPanel(
                             }
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                             ) {
                                 listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { spd ->
                                     SideChip(
@@ -398,20 +417,8 @@ fun PlayerSideSettingsPanel(
                             }
 
                             SideDivider()
-                            SideLabel("Decoder")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                DecoderMode.entries.forEach { mode ->
-                                    SideChip(
-                                        label = mode.label,
-                                        selected = decoderMode == mode,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onSelectDecoder(mode) }
-                                    )
-                                }
-                            }
-
                             SideLabel("Repeat")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                 LoopMode.entries.forEach { mode ->
                                     SideChip(
                                         label = mode.label,
@@ -427,7 +434,7 @@ fun PlayerSideSettingsPanel(
                             )
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                             ) {
                                 listOf(null to "Off", 15 to "15m", 30 to "30m", 60 to "60m", 90 to "90m").forEach { (mins, lbl) ->
                                     val selected = if (mins == null) sleepTimerRemainingSec == null else activeSleepMinutes == mins
@@ -438,52 +445,23 @@ fun PlayerSideSettingsPanel(
                                     )
                                 }
                             }
-                            SideToggle("Finish Video Before Sleep", settings.sleepFinishCurrentVideo) { c ->
+                            SideToggle("Finish video before sleep", settings.sleepFinishCurrentVideo) { c ->
                                 onUpdateSettings { it.copy(sleepFinishCurrentVideo = c) }
                             }
 
                             SideDivider()
-                            SideSlider(
-                                title = "Double-Tap Jump",
-                                valueLabel = "${settings.doubleTapSeekSeconds} s",
-                                value = settings.doubleTapSeekSeconds.toFloat(),
-                                range = 1f..60f
-                            ) { v ->
-                                onUpdateSettings { it.copy(doubleTapSeekSeconds = v.roundToInt().coerceIn(1, 60)) }
-                            }
-                            SideSlider(
-                                title = "Hold-for-Fast Speed",
-                                valueLabel = String.format(Locale.US, "%.2fx", settings.longPressFastSpeed),
-                                value = settings.longPressFastSpeed.coerceIn(1.25f, 4.0f),
-                                range = 1.25f..4.0f
-                            ) { v ->
-                                val snapped = (v * 4f).roundToInt() / 4f
-                                onUpdateSettings { it.copy(longPressFastSpeed = snapped.coerceIn(1.25f, 4.0f)) }
-                            }
-                            val autoStep = SettingsRepository.stepForAutoHideMs(settings.autoHideDelayMs)
-                            SideSlider(
-                                title = "HUD Auto-Hide",
-                                valueLabel = String.format(Locale.US, "%.1f s", settings.autoHideDelayMs / 1000.0),
-                                value = autoStep.toFloat(),
-                                range = 0f..23f
-                            ) { v ->
-                                val ms = SettingsRepository.autoHideMsForStep(v.roundToInt())
-                                onUpdateSettings { it.copy(autoHideDelayMs = ms) }
-                            }
-
-                            SideDivider()
-                            SideToggle("Resume Playback Position", settings.resumeEnabled) { c ->
+                            SideToggle("Resume playback position", settings.resumeEnabled) { c ->
                                 onUpdateSettings { it.copy(resumeEnabled = c) }
                             }
-                            SideToggle("Show Remaining Time", settings.showRemainingTime) { c ->
+                            SideToggle("Show remaining time", settings.showRemainingTime) { c ->
                                 onUpdateSettings { it.copy(showRemainingTime = c) }
                             }
-                            SideToggle("Shuffle Playlist", settings.shuffleEnabled) { c ->
+                            SideToggle("Shuffle playlist", settings.shuffleEnabled) { c ->
                                 onUpdateSettings { it.copy(shuffleEnabled = c) }
                             }
-                            SideToggle("Background Play", backgroundPlayEnabled, onToggleBackgroundPlay)
+                            SideToggle("Background play", backgroundPlayEnabled, onToggleBackgroundPlay)
                             SideToggle(
-                                "Lock Rotation with Touch",
+                                "Lock rotation with touch",
                                 (settings.lockTarget and LockTarget.ROTATION) != 0
                             ) { checked ->
                                 onUpdateSettings {
@@ -491,23 +469,232 @@ fun PlayerSideSettingsPanel(
                                     it.copy(lockTarget = nextTarget or LockTarget.TOUCH)
                                 }
                             }
+
+                            SideDivider()
+                            // Playback > Advanced (collapsed by default)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                    .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                    .background(GravitTitanium)
+                                    .testTag("side_panel_advanced_toggle")
+                                    .clickable { advancedExpanded = !advancedExpanded }
+                                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s10),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Advanced",
+                                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                                    color = GravitTextPrimary
+                                )
+                                Icon(
+                                    imageVector = if (advancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (advancedExpanded) "Collapse advanced options" else "Expand advanced options",
+                                    tint = GravitTextSecondaryAccessible,
+                                    modifier = Modifier.size(GxTokens.Size.iconStandard)
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = advancedExpanded,
+                                enter = if (reduceMotion) fadeIn(snap()) else expandVertically(GravitMotion.uiSpring()) + fadeIn(GravitMotion.uiSpring()),
+                                exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically(GravitMotion.uiSpring()) + fadeOut(GravitMotion.uiSpring())
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("playback_advanced_content")
+                                        .padding(top = GxTokens.Spacing.s8),
+                                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+                                ) {
+                                    SideLabel("Transform")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
+                                        SideChip(
+                                            label = "Mirror",
+                                            selected = mirrorHorizontal,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = onToggleMirror
+                                        )
+                                        SideChip(
+                                            label = "Flip",
+                                            selected = flipVertical,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = onToggleFlipVertical
+                                        )
+                                        SideChip(
+                                            label = if (videoRotationDeg != 0) "${videoRotationDeg}°" else "Rotate",
+                                            selected = videoRotationDeg != 0,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = onRotateVideo
+                                        )
+                                    }
+
+                                    SideLabel("A-B loop")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
+                                        SideChip(
+                                            label = abLoop.pointAMs?.let { "A ${formatTimeMs(it)}" } ?: "Set A",
+                                            selected = abLoop.pointAMs != null,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onSetPointA(positionState.value) }
+                                        )
+                                        SideChip(
+                                            label = abLoop.pointBMs?.let { "B ${formatTimeMs(it)}" } ?: "Set B",
+                                            selected = abLoop.pointBMs != null,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onSetPointB(positionState.value) }
+                                        )
+                                        if (abLoop.pointAMs != null || abLoop.pointBMs != null) {
+                                            SideChip(label = "Clear", selected = false, onClick = onClearABLoop)
+                                        }
+                                    }
+
+                                    SideLabel("Frame step")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
+                                        SideChip(label = "-1f", selected = false, modifier = Modifier.weight(1f)) { onStepFrame(-1) }
+                                        SideChip(label = "+1f", selected = false, modifier = Modifier.weight(1f)) { onStepFrame(1) }
+                                        SideChip(label = "Snap", selected = false, modifier = Modifier.weight(1f)) { onCaptureSnapshot() }
+                                        SideChip(label = "PiP", selected = false, modifier = Modifier.weight(1f)) {
+                                            onDismiss()
+                                            onEnterPip()
+                                        }
+                                    }
+
+                                    SideLabel("Aspect ratio")
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
+                                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                                    ) {
+                                        AspectMode.entries.forEach { mode ->
+                                            SideChip(
+                                                label = mode.label,
+                                                selected = aspectMode == mode,
+                                                onClick = { onSelectAspect(mode) }
+                                            )
+                                        }
+                                    }
+                                    SideSlider(
+                                        title = "Zoom",
+                                        valueLabel = "${(zoomScale * 100f).roundToInt()}%",
+                                        value = zoomScale.coerceIn(GestureEngine.ZOOM_MIN, GestureEngine.ZOOM_MAX),
+                                        range = GestureEngine.ZOOM_MIN..GestureEngine.ZOOM_MAX
+                                    ) { v ->
+                                        onChangeZoom(GestureEngine.clampZoom(v))
+                                    }
+                                    if (abs(zoomScale - 1f) > 0.02f) {
+                                        SideChip(label = "Reset zoom", selected = false, modifier = Modifier.fillMaxWidth()) {
+                                            onResetZoom()
+                                        }
+                                    }
+
+                                    SideLabel("Decoder mode")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
+                                        DecoderMode.entries.forEach { mode ->
+                                            SideChip(
+                                                label = mode.label,
+                                                selected = decoderMode == mode,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { onSelectDecoder(mode) }
+                                            )
+                                        }
+                                    }
+
+                                    SideSlider(
+                                        title = "Double-tap skip",
+                                        valueLabel = "${settings.doubleTapSeekSeconds} s",
+                                        value = settings.doubleTapSeekSeconds.toFloat(),
+                                        range = 1f..60f
+                                    ) { v ->
+                                        onUpdateSettings { it.copy(doubleTapSeekSeconds = v.roundToInt().coerceIn(1, 60)) }
+                                    }
+                                    SideSlider(
+                                        title = "Hold speed",
+                                        valueLabel = String.format(Locale.US, "%.2fx", settings.longPressFastSpeed),
+                                        value = settings.longPressFastSpeed.coerceIn(1.25f, 4.0f),
+                                        range = 1.25f..4.0f
+                                    ) { v ->
+                                        val snapped = (v * 4f).roundToInt() / 4f
+                                        onUpdateSettings { it.copy(longPressFastSpeed = snapped.coerceIn(1.25f, 4.0f)) }
+                                    }
+                                    val autoStep = SettingsRepository.stepForAutoHideMs(settings.autoHideDelayMs)
+                                    SideSlider(
+                                        title = "Controls timeout",
+                                        valueLabel = String.format(Locale.US, "%.1f s", settings.autoHideDelayMs / 1000.0),
+                                        value = autoStep.toFloat(),
+                                        range = 0f..23f
+                                    ) { v ->
+                                        val ms = SettingsRepository.autoHideMsForStep(v.roundToInt())
+                                        onUpdateSettings { it.copy(autoHideDelayMs = ms) }
+                                    }
+
+                                    SideToggle("Auto-rotate", settings.autoRotateToVideo) { c ->
+                                        onUpdateSettings { it.copy(autoRotateToVideo = c) }
+                                    }
+                                    SideToggle("Ambient edge lighting", settings.ambientGlowEnabled) { c ->
+                                        onUpdateSettings { it.copy(ambientGlowEnabled = c) }
+                                    }
+                                    SideToggle("Eye comfort filter", settings.nightModeEnabled) { c ->
+                                        onUpdateSettings { it.copy(nightModeEnabled = c) }
+                                    }
+                                    if (settings.nightModeEnabled) {
+                                        SideSlider(
+                                            title = "Warmth",
+                                            valueLabel = "${(settings.nightModeStrength * 100).roundToInt()}%",
+                                            value = settings.nightModeStrength.coerceIn(0.05f, 0.65f),
+                                            range = 0.05f..0.65f
+                                        ) { v ->
+                                            onUpdateSettings { it.copy(nightModeStrength = v.coerceIn(0.05f, 0.65f)) }
+                                        }
+                                    }
+                                    SideToggle("Audio only", videoTrackOff, onToggleVideoTrackOff)
+
+                                    SideLabel("Media details")
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                            .background(GravitTitanium)
+                                            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s10),
+                                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                                            color = GravitTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        SidePanelVideoDetailsText(
+                                            videoResolution = videoResolution,
+                                            durationState = durationState,
+                                            decoderLabel = decoderMode.label
+                                        )
+                                        Text(
+                                            text = "${audioTracks.size} audio · ${embeddedSubTracks.size} embedded subtitles",
+                                            style = GxType.Caption,
+                                            color = GravitTextSecondaryAccessible
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         PlayerSideTab.AUDIO -> {
                             SideToggle("Mute", muted, onToggleMute)
                             SideSlider(
-                                title = "Volume & Boost",
-                                valueLabel = if (eqState.softwareBoostPercent > 100) "${eqState.softwareBoostPercent}% Boost" else "${eqState.softwareBoostPercent}%",
+                                title = "Volume and boost",
+                                valueLabel = if (eqState.softwareBoostPercent > 100) "${eqState.softwareBoostPercent}% boost" else "${eqState.softwareBoostPercent}%",
                                 value = eqState.softwareBoostPercent.toFloat(),
                                 range = 0f..200f
                             ) { onSoftwareBoostChange(it.roundToInt()) }
 
                             SideDivider()
-                            SideToggle("5-Band Equalizer", eqState.enabled, onToggleEq)
+                            SideToggle("5-band equalizer", eqState.enabled, onToggleEq)
 
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
+                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                             ) {
                                 presets.forEach { preset ->
                                     SideChip(
@@ -525,7 +712,7 @@ fun PlayerSideSettingsPanel(
                                 enabled = eqState.enabled,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(74.dp)
+                                    .height(GxTokens.Spacing.s72)
                             )
 
                             eqState.bandLevelsMb.forEachIndexed { idx, levelMb ->
@@ -547,21 +734,21 @@ fun PlayerSideSettingsPanel(
 
                             SideDivider()
                             SideSlider(
-                                title = "Bass Boost",
+                                title = "Bass boost",
                                 valueLabel = "${(eqState.bassBoostStrength / 10f).roundToInt()}%",
                                 value = eqState.bassBoostStrength.toFloat(),
                                 range = 0f..1000f
                             ) { onBassBoostChange(it.roundToInt()) }
 
                             SideSlider(
-                                title = "Spatial Virtualizer",
+                                title = "Spatial virtualizer",
                                 valueLabel = "${(eqState.virtualizerStrength / 10f).roundToInt()}%",
                                 value = eqState.virtualizerStrength.toFloat(),
                                 range = 0f..1000f
                             ) { onVirtualizerChange(it.roundToInt()) }
 
-                            SideLabel("Stereo Routing")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            SideLabel("Stereo routing")
+                            Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                 StereoMode.entries.forEach { mode ->
                                     SideChip(
                                         label = if (mode == StereoMode.REVERSE_STEREO) "Rev L/R" else mode.label,
@@ -574,8 +761,8 @@ fun PlayerSideSettingsPanel(
 
                             SideLabel("Reverb")
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
+                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                             ) {
                                 ReverbPreset.entries.forEach { preset ->
                                     SideChip(
@@ -588,10 +775,10 @@ fun PlayerSideSettingsPanel(
 
                             if (audioTracks.isNotEmpty()) {
                                 SideDivider()
-                                SideLabel("Audio Track")
+                                SideLabel("Audio track")
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                                 ) {
                                     audioTracks.forEach { track ->
                                         SideChip(label = track.label, selected = track.selected) {
@@ -608,14 +795,14 @@ fun PlayerSideSettingsPanel(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = externalAudioName ?: "External Audio",
-                                    fontSize = 12.5.sp,
-                                    color = GravitTextSecondary,
+                                    text = externalAudioName ?: "External audio",
+                                    style = GxType.Footnote,
+                                    color = GravitTextSecondaryAccessible,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    modifier = Modifier.weight(1f).padding(end = GxTokens.Spacing.s8)
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                     if (externalAudioName != null) {
                                         SideChip(label = "Clear", selected = false, onClick = onClearExternalAudio)
                                     }
@@ -626,16 +813,16 @@ fun PlayerSideSettingsPanel(
 
                         PlayerSideTab.SUBTITLES -> {
                             val subStyle = settings.subtitleStyle
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                 SideChip(
-                                    label = "Load File",
+                                    label = "Load file",
                                     selected = true,
                                     modifier = Modifier.weight(1f),
                                     onClick = onPickSubtitleFile
                                 )
                                 if (hasLoadedSubtitle || embeddedSubTracks.isNotEmpty()) {
                                     SideChip(
-                                        label = "Show/Hide",
+                                        label = "Show/hide",
                                         selected = false,
                                         modifier = Modifier.weight(1f),
                                         onClick = onToggleSubtitleVisible
@@ -644,10 +831,10 @@ fun PlayerSideSettingsPanel(
                             }
 
                             if (embeddedSubTracks.isNotEmpty()) {
-                                SideLabel("Embedded Tracks")
+                                SideLabel("Embedded tracks")
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                                 ) {
                                     embeddedSubTracks.forEach { track ->
                                         SideChip(label = track.label, selected = track.selected) {
@@ -658,31 +845,33 @@ fun PlayerSideSettingsPanel(
                             }
 
                             if (hasLoadedSubtitle) {
-                                SideLabel("Cue Navigation")
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    SideChip(label = "Prev Line", selected = false, modifier = Modifier.weight(1f)) {
+                                SideLabel("Cue jump")
+                                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
+                                    SideChip(label = "Prev line", selected = false, modifier = Modifier.weight(1f)) {
                                         onJumpSubtitleCue(-1)
                                     }
-                                    SideChip(label = "Next Line", selected = false, modifier = Modifier.weight(1f)) {
+                                    SideChip(label = "Next line", selected = false, modifier = Modifier.weight(1f)) {
                                         onJumpSubtitleCue(1)
                                     }
                                 }
                             }
 
                             SideLabel("Sync (${String.format(Locale.US, "%+.1fs", syncOffsetMs / 1000f)})")
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
+                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                            ) {
                                 listOf(-500L to "-0.5s", -100L to "-0.1s", 0L to "Reset", 100L to "+0.1s", 500L to "+0.5s").forEach { (delta, lbl) ->
                                     SideChip(
                                         label = lbl,
                                         selected = delta == 0L && syncOffsetMs == 0L,
-                                        modifier = Modifier.weight(1f),
                                         onClick = { onSyncOffsetChange(if (delta == 0L) 0L else syncOffsetMs + delta) }
                                     )
                                 }
                             }
 
                             SideLabel("Speed (${String.format(Locale.US, "%.1f%%", subtitleSpeed * 100f)})")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                 SideChip(label = "-0.1%", selected = false, modifier = Modifier.weight(1f)) {
                                     onSubtitleSpeedChange((subtitleSpeed - 0.001f).coerceIn(0.5f, 2.0f))
                                 }
@@ -704,36 +893,37 @@ fun PlayerSideSettingsPanel(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 148.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .heightIn(max = GxTokens.Size.previewThumbWidth)
+                                        .clip(RoundedCornerShape(GxTokens.Radius.card))
                                         .background(GravitTitanium)
                                         .verticalScroll(rememberScrollState())
-                                        .padding(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        .padding(GxTokens.Spacing.s6),
+                                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
                                 ) {
                                     visibleCues.forEach { cue ->
                                         val isActive = cue.index == activeCueIndex
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                                .clip(RoundedCornerShape(GxTokens.Radius.chip))
                                                 .background(if (isActive) GravitPillFill else Color.Transparent)
                                                 .clickable { onSeekToMs(cue.startMs) }
-                                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                                                .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s6),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
                                                 text = formatTimeMs(cue.startMs),
-                                                style = GravitMonoStyle,
-                                                fontSize = 11.sp,
-                                                color = if (isActive) GravitPillText else GravitTextMuted,
-                                                modifier = Modifier.width(46.dp)
+                                                style = GxType.Caption,
+                                                color = if (isActive) GravitPillText else GravitTextSecondaryAccessible,
+                                                modifier = Modifier.width(GxTokens.Spacing.s48)
                                             )
+                                            Spacer(Modifier.width(GxTokens.Spacing.s6))
                                             Text(
                                                 text = cue.text.replace("\n", " "),
-                                                fontSize = 11.5.sp,
+                                                style = GxType.Footnote,
                                                 color = if (isActive) GravitPillText else GravitTextPrimary,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -776,31 +966,38 @@ fun PlayerSideSettingsPanel(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SideLabel("Text Color")
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SideLabel("Text color")
+                                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)) {
                                     listOf(0xFFFFFFFFL, 0xFFE5E5EAL, 0xFFA1A1A6L, 0xFF1D1D1FL).forEach { argb ->
                                         val selected = subStyle.textColorArgb == argb
                                         Box(
                                             modifier = Modifier
-                                                .size(22.dp)
+                                                .size(GxTokens.Size.touchTargetAndroid)
                                                 .clip(CircleShape)
-                                                .background(Color(argb))
-                                                .then(
-                                                    if (selected) {
-                                                        Modifier.border(2.2.dp, GravitTextPrimary, CircleShape)
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
                                                 .clickable {
                                                     onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(textColorArgb = argb)) }
-                                                }
-                                        )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(GxTokens.Size.iconStandard)
+                                                    .clip(CircleShape)
+                                                    .background(Color(argb))
+                                                    .then(
+                                                        if (selected) {
+                                                            Modifier.border(GxTokens.Spacing.s2, GravitTextPrimary, CircleShape)
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                 SubtitleAlignment.entries.forEach { align ->
                                     SideChip(
                                         label = align.label,
@@ -813,142 +1010,14 @@ fun PlayerSideSettingsPanel(
                                 }
                             }
 
-                            SideToggle("Soft Shadow", subStyle.borderEnabled) { checked ->
+                            SideToggle("Soft shadow", subStyle.borderEnabled) { checked ->
                                 onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(borderEnabled = checked)) }
                             }
-                            SideToggle("Background Box", subStyle.backgroundEnabled) { checked ->
+                            SideToggle("Background box", subStyle.backgroundEnabled) { checked ->
                                 onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(backgroundEnabled = checked)) }
                             }
-                            SideToggle("Smooth Fade-Out", subStyle.fadeOut) { checked ->
+                            SideToggle("Smooth fade-out", subStyle.fadeOut) { checked ->
                                 onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(fadeOut = checked)) }
-                            }
-                        }
-
-                        PlayerSideTab.PICTURE -> {
-                            SideLabel("Frame & Capture")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                SideChip(label = "-1f", selected = false, modifier = Modifier.weight(1f)) { onStepFrame(-1) }
-                                SideChip(label = "+1f", selected = false, modifier = Modifier.weight(1f)) { onStepFrame(1) }
-                                SideChip(label = "Snap", selected = false, modifier = Modifier.weight(1f)) { onCaptureSnapshot() }
-                                SideChip(label = "PiP", selected = false, modifier = Modifier.weight(1f)) {
-                                    onDismiss()
-                                    onEnterPip()
-                                }
-                            }
-
-                            SideLabel("A-B Loop")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                SideChip(
-                                    label = abLoop.pointAMs?.let { "A ${formatTimeMs(it)}" } ?: "Set A",
-                                    selected = abLoop.pointAMs != null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onSetPointA(positionState.value) }
-                                )
-                                SideChip(
-                                    label = abLoop.pointBMs?.let { "B ${formatTimeMs(it)}" } ?: "Set B",
-                                    selected = abLoop.pointBMs != null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onSetPointB(positionState.value) }
-                                )
-                                if (abLoop.pointAMs != null || abLoop.pointBMs != null) {
-                                    SideChip(label = "Clear", selected = false, onClick = onClearABLoop)
-                                }
-                            }
-
-                            SideDivider()
-                            SideLabel("Aspect & Zoom")
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                AspectMode.entries.forEach { mode ->
-                                    SideChip(
-                                        label = mode.label,
-                                        selected = aspectMode == mode,
-                                        onClick = { onSelectAspect(mode) }
-                                    )
-                                }
-                            }
-                            SideSlider(
-                                title = "Zoom",
-                                valueLabel = "${(zoomScale * 100f).roundToInt()}%",
-                                value = zoomScale.coerceIn(GestureEngine.ZOOM_MIN, GestureEngine.ZOOM_MAX),
-                                range = GestureEngine.ZOOM_MIN..GestureEngine.ZOOM_MAX
-                            ) { v ->
-                                onChangeZoom(GestureEngine.clampZoom(v))
-                            }
-                            if (abs(zoomScale - 1f) > 0.02f) {
-                                SideChip(label = "Reset Zoom (100%)", selected = false, modifier = Modifier.fillMaxWidth()) {
-                                    onResetZoom()
-                                }
-                            }
-
-                            SideLabel("Transform")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                SideChip(
-                                    label = if (videoRotationDeg != 0) "${videoRotationDeg}°" else "Rotate",
-                                    selected = videoRotationDeg != 0,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onRotateVideo
-                                )
-                                SideChip(
-                                    label = "Mirror",
-                                    selected = mirrorHorizontal,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onToggleMirror
-                                )
-                                SideChip(
-                                    label = "Flip V",
-                                    selected = flipVertical,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onToggleFlipVertical
-                                )
-                            }
-
-                            SideDivider()
-                            SideToggle("Auto-Rotate", settings.autoRotateToVideo) { c ->
-                                onUpdateSettings { it.copy(autoRotateToVideo = c) }
-                            }
-                            SideToggle("Ambient Edge Lighting", settings.ambientGlowEnabled) { c ->
-                                onUpdateSettings { it.copy(ambientGlowEnabled = c) }
-                            }
-                            SideToggle("Night Eye-Comfort Filter", settings.nightModeEnabled) { c ->
-                                onUpdateSettings { it.copy(nightModeEnabled = c) }
-                            }
-                            if (settings.nightModeEnabled) {
-                                SideSlider(
-                                    title = "Filter Warmth",
-                                    valueLabel = "${(settings.nightModeStrength * 100).roundToInt()}%",
-                                    value = settings.nightModeStrength.coerceIn(0.05f, 0.65f),
-                                    range = 0.05f..0.65f
-                                ) { v ->
-                                    onUpdateSettings { it.copy(nightModeStrength = v.coerceIn(0.05f, 0.65f)) }
-                                }
-                            }
-                            SideToggle("Audio Only", videoTrackOff, onToggleVideoTrackOff)
-
-                            SideDivider()
-                            SideLabel("Media Properties")
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(GravitTitanium)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                SidePanelVideoDetailsText(
-                                    videoResolution = videoResolution,
-                                    durationState = durationState,
-                                    decoderLabel = decoderMode.label
-                                )
-                                Text(
-                                    "${audioTracks.size} audio · ${embeddedSubTracks.size} embedded sub(s)",
-                                    style = GravitMonoStyle,
-                                    fontSize = 10.5.sp,
-                                    color = GravitTextMuted
-                                )
                             }
                         }
 
@@ -963,76 +1032,82 @@ fun PlayerSideSettingsPanel(
                             }
                             if (bookmarks.isEmpty()) {
                                 Text(
-                                    text = "No bookmarks yet. Tap + Mark to save a timestamp.",
-                                    fontSize = 11.5.sp,
-                                    color = GravitTextMuted
+                                    text = "No bookmarks yet. Tap Mark to save the current position.",
+                                    style = GxType.Footnote,
+                                    color = GravitTextSecondaryAccessible
                                 )
                             } else {
                                 bookmarks.forEach { bm ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(9.dp))
+                                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
                                             .background(GravitTitanium)
                                             .clickable {
                                                 onSeekToBookmark(bm)
                                                 onDismiss()
                                             }
-                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                            .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s8),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.Bookmark, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(formatTimeMs(bm.positionMs), style = GravitMonoStyle, fontSize = 11.sp, color = GravitTextPrimary)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(bm.label, fontSize = 11.5.sp, color = GravitTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "Delete",
-                                            tint = GravitTextMuted,
+                                        Icon(Icons.Default.Bookmark, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Size.iconSmall))
+                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
+                                        Text(formatTimeMs(bm.positionMs), style = GxType.Caption, color = GravitTextPrimary)
+                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
+                                        Text(bm.label, style = GxType.Footnote, color = GravitTextSecondaryAccessible, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Box(
                                             modifier = Modifier
-                                                .size(15.dp)
-                                                .clickable { onDeleteBookmark(bm) }
-                                        )
+                                                .size(GxTokens.Size.touchTargetAndroid)
+                                                .clip(CircleShape)
+                                                .clickable { onDeleteBookmark(bm) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Delete bookmark",
+                                                tint = GravitTextSecondaryAccessible,
+                                                modifier = Modifier.size(GxTokens.Size.iconMedium)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             SideDivider()
-                            SideLabel("Playlist Queue (${playlistTitles.size})")
+                            SideLabel("Up next (${playlistTitles.size})")
                             if (playlistTitles.isEmpty()) {
-                                Text("Single item playback", fontSize = 11.5.sp, color = GravitTextMuted)
+                                Text("Single item playback", style = GxType.Footnote, color = GravitTextSecondaryAccessible)
                             } else {
                                 playlistTitles.forEachIndexed { idx, itemTitle ->
                                     val active = idx == currentIndex
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(9.dp))
+                                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
                                             .background(if (active) GravitPillFill else GravitTitanium)
                                             .clickable {
                                                 onSelectPlaylistIndex(idx)
                                                 onDismiss()
                                             }
-                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         if (active) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitPillText, modifier = Modifier.size(13.dp))
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitPillText, modifier = Modifier.size(GxTokens.Size.iconSmall))
                                         } else {
                                             Text(
-                                                "${idx + 1}",
-                                                style = GravitMonoStyle,
-                                                fontSize = 11.sp,
-                                                color = GravitTextMuted,
-                                                modifier = Modifier.width(16.dp)
+                                                text = "${idx + 1}",
+                                                style = GxType.Caption,
+                                                color = GravitTextSecondaryAccessible,
+                                                modifier = Modifier.width(GxTokens.Spacing.s18)
                                             )
                                         }
-                                        Spacer(Modifier.width(6.dp))
+                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
                                         Text(
                                             text = itemTitle,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            style = GxType.Footnote.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
                                             color = if (active) GravitPillText else GravitTextPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -1053,15 +1128,14 @@ fun PlayerSideSettingsPanel(
 private fun SideLabel(text: String) {
     Text(
         text = text,
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.Medium,
-        color = GravitTextSecondary
+        style = GxType.Footnote.copy(fontWeight = FontWeight.Medium),
+        color = GravitTextSecondaryAccessible
     )
 }
 
 @Composable
 private fun SideDivider() {
-    Spacer(Modifier.height(2.dp))
+    Spacer(Modifier.height(GxTokens.Spacing.s2))
 }
 
 @Composable
@@ -1073,17 +1147,20 @@ private fun SideChip(
 ) {
     Box(
         modifier = modifier
-            .height(29.dp)
-            .clip(CircleShape)
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .clip(RoundedCornerShape(GxTokens.Radius.chip))
             .background(if (selected) GravitPillFill else GravitElevated)
+            .semantics {
+                this.selected = selected
+                role = Role.Button
+            }
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s8),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            fontSize = 11.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            style = GxType.Footnote.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
             color = if (selected) GravitPillText else GravitTextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1100,13 +1177,14 @@ private fun SideToggle(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .padding(vertical = GxTokens.Spacing.s4),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, fontSize = 12.5.sp, color = GravitTextPrimary, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(8.dp))
+        Text(label, style = GxType.Subhead, color = GravitTextPrimary, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(GxTokens.Spacing.s8))
         GravitMonochromeSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -1121,8 +1199,8 @@ private fun SideSlider(
 ) {
     Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, fontSize = 12.sp, color = GravitTextPrimary)
-            Text(valueLabel, style = GravitMonoStyle, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
+            Text(title, style = GxType.Footnote, color = GravitTextPrimary)
+            Text(valueLabel, style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold), color = GravitTextSecondaryAccessible)
         }
         GravitSlider(
             value = value,
@@ -1139,10 +1217,9 @@ private fun SidePanelVideoDetailsText(
     decoderLabel: String
 ) {
     Text(
-        "$videoResolution · ${formatTimeMs(durationState.value)} · $decoderLabel",
-        style = GravitMonoStyle,
-        fontSize = 10.5.sp,
-        color = GravitTextSecondary
+        text = "$videoResolution · ${formatTimeMs(durationState.value)} · $decoderLabel",
+        style = GxType.Caption,
+        color = GravitTextSecondaryAccessible
     )
 }
 
@@ -1152,7 +1229,7 @@ private fun SidePanelBookmarkChip(
     onAddBookmark: () -> Unit
 ) {
     SideChip(
-        label = "+ Mark ${formatTimeMs(positionState.value)}",
+        label = "Mark ${formatTimeMs(positionState.value)}",
         selected = true,
         onClick = onAddBookmark
     )

@@ -217,6 +217,7 @@ class PlayerActivity : ComponentActivity() {
             PlayXTheme(
                 themeMode = themeSettings.themeMode,
                 reduceMotionOverride = themeSettings.reduceMotion,
+                reduceTransparencyOverride = themeSettings.reduceTransparency,
                 accentColorArgb = themeSettings.accentColorArgb
             ) {
                 val player = activeExoPlayer
@@ -288,6 +289,7 @@ class PlayerActivity : ComponentActivity() {
                 var isTouchLocked by remember { mutableStateOf(false) }
                 var isBuffering by remember { mutableStateOf(false) }
                 var isEnded by remember { mutableStateOf(false) }
+                var playbackErrorMessage by remember(currentUri) { mutableStateOf<String?>(null) }
                 var videoNaturalWidth by remember { mutableIntStateOf(0) }
                 var videoNaturalHeight by remember { mutableIntStateOf(0) }
                 var videoUnappliedRotationDeg by remember { mutableIntStateOf(0) }
@@ -549,6 +551,7 @@ class PlayerActivity : ComponentActivity() {
                             isBuffering = playbackState == Player.STATE_BUFFERING
                             isEnded = playbackState == Player.STATE_ENDED
                             if (playbackState == Player.STATE_READY) {
+                                playbackErrorMessage = null
                                 durationState.longValue = player.duration.coerceAtLeast(0L)
                             } else if (playbackState == Player.STATE_ENDED) {
                                 if (sleepFinishPending) {
@@ -647,6 +650,11 @@ class PlayerActivity : ComponentActivity() {
                             ) {
                                 PerfTrace.onSeekDiscontinuity()
                             }
+                        }
+
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            isBuffering = false
+                            playbackErrorMessage = "Unable to play this video."
                         }
                     }
                     val frameMetadataListener = VideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
@@ -826,6 +834,16 @@ class PlayerActivity : ComponentActivity() {
 
                 PlayerScreen(
                     player = controlPlayer,
+                    videoUri = currentUri,
+                    playbackErrorMessage = playbackErrorMessage,
+                    onRetryPlayback = {
+                        playbackErrorMessage = null
+                        controlPlayer.prepare()
+                        controlPlayer.play()
+                    },
+                    onDismissFirstPlayGuide = {
+                        settingsRepository.updateSettings { it.copy(firstPlayGuideSeen = true) }
+                    },
                     title = currentTitle,
                     isPlaying = isPlaying,
                     positionState = currentPosState,
@@ -1011,10 +1029,10 @@ class PlayerActivity : ComponentActivity() {
                     },
                     onAddBookmark = ::addBookmarkAtCurrent,
                     onOpenQueueSheet = { sidePanelTab = PlayerSideTab.QUEUE },
-                    onOpenMediaInfo = { sidePanelTab = PlayerSideTab.PICTURE },
+                    onOpenMediaInfo = { sidePanelTab = PlayerSideTab.PLAYBACK },
                     onOpenAudioSheet = { sidePanelTab = PlayerSideTab.AUDIO },
                     onOpenSubtitleSheet = { sidePanelTab = PlayerSideTab.SUBTITLES },
-                    onOpenToolsSheet = { sidePanelTab = PlayerSideTab.CONTROLS },
+                    onOpenToolsSheet = { sidePanelTab = PlayerSideTab.PLAYBACK },
                     onPrevVideo = { advancePlaylist(-1, wrap = settings.loopMode == LoopMode.ALL) },
                     onNextVideo = { advancePlaylist(1, wrap = settings.loopMode == LoopMode.ALL) },
                     jamAvailable = jamAvailable,

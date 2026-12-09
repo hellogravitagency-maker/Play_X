@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.playx.player.data.SettingsRepository
 import com.playx.player.model.ABLoopState
@@ -80,8 +79,6 @@ import com.playx.player.model.SubtitleAlignment
 import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
-import com.playx.player.ui.theme.GravitBorder
-import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitMonoStyle
@@ -94,6 +91,7 @@ import com.playx.player.ui.theme.GravitTextSecondary
 import com.playx.player.ui.theme.GravitTitanium
 import com.playx.player.ui.theme.GravitTrackNeutral
 import com.playx.player.ui.theme.GravitVoid
+import com.playx.player.ui.theme.GxTokens
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -101,7 +99,7 @@ import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GravitModalSheet(
+fun GravitModalSheet(
     onDismiss: () -> Unit,
     title: String,
     subtitle: String,
@@ -115,7 +113,7 @@ private fun GravitModalSheet(
         containerColor = GravitGlassOpaque,
         contentColor = GravitTextPrimary,
         scrimColor = GravitScrim,
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        shape = RoundedCornerShape(topStart = GxTokens.Radius.sheet, topEnd = GxTokens.Radius.sheet),
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { AppleSheetDragHandle() }
     ) {
@@ -124,40 +122,49 @@ private fun GravitModalSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .padding(horizontal = GxTokens.Spacing.s20, vertical = GxTokens.Spacing.s6)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp),
+                    .padding(bottom = GxTokens.Spacing.s12),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    if (!eyebrow.isNullOrBlank()) {
+                        Text(
+                            text = eyebrow,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextMuted
+                        )
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
+                    }
                     Text(title, style = MaterialTheme.typography.headlineSmall)
                     if (subtitle.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(GxTokens.Spacing.s3))
                         Text(subtitle, style = MaterialTheme.typography.labelMedium, color = GravitTextSecondary)
                     }
                 }
                 if (trailing != null) {
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(GxTokens.Spacing.s12))
                     trailing()
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(GxTokens.Size.touchTargetAndroid)
                             .clip(CircleShape)
                             .background(GravitElevated)
                             .gravitPressScale(pressedScale = 0.9f, enableHaptic = true, onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = GravitTextSecondary, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = GravitTextSecondary, modifier = Modifier.size(GxTokens.Spacing.s18))
                     }
                 }
             }
             content()
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(GxTokens.Spacing.s28))
         }
     }
 }
@@ -194,11 +201,11 @@ fun AudioEqualizerSheet(
         trailing = { GravitSwitch(checked = eqState.enabled, onCheckedChange = onToggleEq) }
     ) {
         if (audioTracks.size > 1) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(GxTokens.Spacing.s14))
             SectionHeader("Audio Track")
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
             ) {
                 audioTracks.forEach { track ->
                     GravitChip(
@@ -210,11 +217,11 @@ fun AudioEqualizerSheet(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s14))
         SectionHeader("12 Acoustic Presets")
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
         ) {
             presets.forEach { preset ->
                 GravitChip(
@@ -225,10 +232,10 @@ fun AudioEqualizerSheet(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s16))
         SectionHeader("Frequency Response (${eqState.selectedPreset})")
         GravitBentoCard(fillColor = gravitSheetCardFill()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s14)) {
                 EqResponseCurve(
                     bandLevelsMb = eqState.bandLevelsMb,
                     minLevelMb = eqState.minBandLevelMb,
@@ -236,8 +243,8 @@ fun AudioEqualizerSheet(
                     enabled = eqState.enabled,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(92.dp)
-                        .padding(bottom = 12.dp)
+                        .height(GxTokens.Spacing.s92)
+                        .padding(bottom = GxTokens.Spacing.s12)
                 )
                 eqState.bandLevelsMb.forEachIndexed { idx, levelMb ->
                     val freqHz = eqState.centerFreqsHz.getOrElse(idx) { 1000 }
@@ -252,19 +259,19 @@ fun AudioEqualizerSheet(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(freqLabel, style = GravitMonoStyle, modifier = Modifier.width(64.dp), fontSize = 12.sp, color = GravitTextSecondary)
+                        Text(freqLabel, style = GravitMonoStyle, modifier = Modifier.width(GxTokens.Spacing.s64), fontSize = 12.sp, color = GravitTextSecondary)
                         GravitSlider(
                             value = levelMb.toFloat(),
                             onValueChange = { onBandLevelChange(idx, it.roundToInt().toShort()) },
                             valueRange = eqState.minBandLevelMb.toFloat()..eqState.maxBandLevelMb.toFloat(),
                             activeStart = bandCol,
                             activeEnd = bandCol,
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                            modifier = Modifier.weight(1f).padding(horizontal = GxTokens.Spacing.s8)
                         )
                         Text(
                             String.format(java.util.Locale.US, "%+.1f dB", db),
                             style = GravitMotion.TabularStyle,
-                            modifier = Modifier.width(62.dp),
+                            modifier = Modifier.width(GxTokens.Spacing.s64),
                             fontSize = 12.sp,
                             color = if (eqState.enabled && abs(db) > 0.1f) GravitTextPrimary else GravitTextSecondary
                         )
@@ -273,10 +280,10 @@ fun AudioEqualizerSheet(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s16))
         SectionHeader("Loudness, Bass & Virtualizer")
         GravitBentoCard(fillColor = gravitSheetCardFill()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12)) {
                 val isBoost = eqState.softwareBoostPercent > 100
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Loudness & Software Boost", fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -295,7 +302,7 @@ fun AudioEqualizerSheet(
                     activeStart = GravitTextPrimary,
                     activeEnd = GravitTextPrimary
                 )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(GxTokens.Spacing.s4))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Bass Enhancement", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text("${eqState.bassBoostStrength / 10}%", style = GravitMotion.TabularStyle, fontSize = 13.5.sp, color = GravitTextPrimary)
@@ -307,7 +314,7 @@ fun AudioEqualizerSheet(
                     activeStart = GravitTextPrimary,
                     activeEnd = GravitTextPrimary
                 )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(GxTokens.Spacing.s4))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Spatial Virtualizer", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text("${eqState.virtualizerStrength / 10}%", style = GravitMotion.TabularStyle, fontSize = 13.5.sp, color = GravitTextPrimary)
@@ -322,11 +329,11 @@ fun AudioEqualizerSheet(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s16))
         SectionHeader("Reverb Environment")
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
         ) {
             ReverbPreset.entries.forEach { preset ->
                 GravitChip(
@@ -337,9 +344,9 @@ fun AudioEqualizerSheet(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s16))
         SectionHeader("Stereo Configuration")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
             StereoMode.entries.forEach { mode ->
                 GravitChip(
                     label = mode.label,
@@ -349,15 +356,15 @@ fun AudioEqualizerSheet(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s10))
         GravitBentoCard(fillColor = gravitSheetCardFill()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s6)) {
                 GravitToggleRow("Mute Audio", muted, onToggleMute)
-                HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(GxTokens.Spacing.s2))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = GxTokens.Spacing.s10),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -370,11 +377,11 @@ fun AudioEqualizerSheet(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s16))
         SectionHeader("Audio Sync (${String.format(java.util.Locale.US, "%+d ms", audioDelayMs)})")
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
         ) {
             listOf(-100L to "-100ms", -10L to "-10ms", 0L to "Reset", 10L to "+10ms", 100L to "+100ms").forEach { (delta, lbl) ->
                 GravitChip(
@@ -420,7 +427,6 @@ internal fun EqResponseCurve(
         remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     }
 
-    val midLineColor = GravitBorderSubtle
     val mutedColor = GravitTextMuted
     val curveStroke = if (enabled) GravitTextPrimary else mutedColor
     val curveAccent = if (enabled) GravitTextPrimary else mutedColor
@@ -428,17 +434,10 @@ internal fun EqResponseCurve(
 
     Canvas(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(GxTokens.Radius.card))
             .background(GravitVoid)
-            .border(0.75.dp, GravitBorderSubtle, RoundedCornerShape(14.dp))
     ) {
         val midY = size.height / 2f
-        drawLine(
-            color = midLineColor,
-            start = Offset(0f, midY),
-            end = Offset(size.width, midY),
-            strokeWidth = 1.dp.toPx()
-        )
         // Monochrome animated spectrum bars behind the curve
         val barCount = 24
         val barSpacing = size.width / (barCount + 1)
@@ -457,13 +456,13 @@ internal fun EqResponseCurve(
             drawRoundRect(
                 color = barTint,
                 topLeft = Offset(bx, size.height - bh),
-                size = Size(3.dp.toPx(), bh),
-                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                size = Size(GxTokens.Size.progressBar.toPx(), bh),
+                cornerRadius = CornerRadius(GxTokens.Spacing.s2.toPx(), GxTokens.Spacing.s2.toPx())
             )
         }
 
-        val padX = 18.dp.toPx()
-        val padY = 14.dp.toPx()
+        val padX = GxTokens.Spacing.s18.toPx()
+        val padY = GxTokens.Spacing.s14.toPx()
         val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
         val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
         val points = animLevels.mapIndexed { idx, norm ->
@@ -493,12 +492,12 @@ internal fun EqResponseCurve(
         drawPath(
             path = strokePath,
             color = curveStroke,
-            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+            style = Stroke(width = GxTokens.Spacing.s2_5.toPx(), cap = StrokeCap.Round)
         )
         points.forEach { pt ->
             val nodeCol = if (enabled) curveStroke else mutedColor
-            drawCircle(color = nodeCol, radius = 4.5.dp.toPx(), center = pt)
-            drawCircle(color = pointCore, radius = 2.0.dp.toPx(), center = pt)
+            drawCircle(color = nodeCol, radius = GxTokens.Spacing.s4.toPx(), center = pt)
+            drawCircle(color = pointCore, radius = GxTokens.Spacing.s2.toPx(), center = pt)
         }
     }
 }
@@ -531,17 +530,17 @@ fun SubtitleSettingsSheet(
         title = "Subtitles",
         subtitle = if (hasLoadedSubtitle) "$cueCount cues loaded" else "Tracks, sync & text style"
     ) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s10))
         GravitSegmentedPill(
             tabs = listOf("Transcript", "Sync & Tracks", "Typography"),
             selectedIndex = activeTab,
             onSelect = { activeTab = it }
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s14))
 
         when (activeTab) {
             0 -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                     GravitPillButton(
                         text = "Load Subtitle File",
                         primary = true,
@@ -553,13 +552,13 @@ fun SubtitleSettingsSheet(
                     }
                 }
                 if (hasLoadedSubtitle) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GravitChip(label = "◀ Prev Line", selected = false, onClick = { onJumpCue(-1) }, modifier = Modifier.weight(1f))
-                        GravitChip(label = "Next Line ▶", selected = false, onClick = { onJumpCue(1) }, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.height(GxTokens.Spacing.s12))
+                    Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                        GravitChip(label = "Prev Line", selected = false, onClick = { onJumpCue(-1) }, modifier = Modifier.weight(1f))
+                        GravitChip(label = "Next Line", selected = false, onClick = { onJumpCue(1) }, modifier = Modifier.weight(1f))
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s14))
                 SectionHeader("Transcript (${subtitleCues.size} cues)")
                 if (subtitleCues.isEmpty()) {
                     GravitBentoCard {
@@ -567,7 +566,7 @@ fun SubtitleSettingsSheet(
                             "No external cue transcript loaded. Choose an SRT, VTT, ASS, SUB, or SMI file to browse and jump cues.",
                             fontSize = 13.sp,
                             color = GravitTextSecondary,
-                            modifier = Modifier.padding(16.dp)
+                            modifier = Modifier.padding(GxTokens.Spacing.s16)
                         )
                     }
                 } else {
@@ -575,9 +574,9 @@ fun SubtitleSettingsSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 300.dp)
+                                .heightIn(max = GxTokens.Size.firstPlayGuideBox)
                                 .verticalScroll(rememberScrollState())
-                                .padding(vertical = 4.dp)
+                                .padding(vertical = GxTokens.Spacing.s4)
                         ) {
                             subtitleCues.take(160).forEachIndexed { idx, cue ->
                                 val isActive = cue.index == activeCueIndex
@@ -586,7 +585,7 @@ fun SubtitleSettingsSheet(
                                         .fillMaxWidth()
                                         .background(if (isActive) GravitElevated else Color.Transparent)
                                         .clickable { onSeekToCueMs((cue.startMs + syncOffsetMs).coerceAtLeast(0L)) }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s10),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -595,7 +594,7 @@ fun SubtitleSettingsSheet(
                                         fontSize = 12.sp,
                                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (isActive) GravitTextPrimary else GravitTextMuted,
-                                        modifier = Modifier.width(52.dp)
+                                        modifier = Modifier.width(GxTokens.Spacing.s54)
                                     )
                                     Text(
                                         cue.text.replace("\n", " "),
@@ -608,7 +607,7 @@ fun SubtitleSettingsSheet(
                                     )
                                 }
                                 if (idx < minOf(subtitleCues.lastIndex, 159)) {
-                                    HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                                    Spacer(Modifier.height(GxTokens.Spacing.s2))
                                 }
                             }
                         }
@@ -617,7 +616,7 @@ fun SubtitleSettingsSheet(
             }
 
             1 -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                     GravitPillButton(
                         text = "Browse Subtitle File",
                         primary = true,
@@ -629,11 +628,11 @@ fun SubtitleSettingsSheet(
                     }
                 }
                 if (embeddedTracks.isNotEmpty()) {
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(GxTokens.Spacing.s16))
                     SectionHeader("Embedded Video Tracks")
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                     ) {
                         embeddedTracks.forEach { track ->
                             GravitChip(
@@ -644,11 +643,11 @@ fun SubtitleSettingsSheet(
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s16))
                 SectionHeader("Synchronization (${String.format(java.util.Locale.US, "%+.1f s", syncOffsetMs / 1000f)})")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                 ) {
                     listOf(-500L to "-0.5s", -100L to "-0.1s", 0L to "Reset", 100L to "+0.1s", 500L to "+0.5s").forEach { (delta, lbl) ->
                         GravitChip(
@@ -659,11 +658,11 @@ fun SubtitleSettingsSheet(
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s14))
                 SectionHeader("Subtitle Speed (${String.format(java.util.Locale.US, "%.1f%%", subtitleSpeed * 100f)})")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                 ) {
                     listOf(-0.01f to "-1.0%", -0.001f to "-0.1%", 0f to "100%", 0.001f to "+0.1%", 0.01f to "+1.0%").forEach { (delta, lbl) ->
                         GravitChip(
@@ -677,10 +676,10 @@ fun SubtitleSettingsSheet(
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s16))
                 SectionHeader("Gesture Adjustment")
                 GravitBentoCard {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.padding(GxTokens.Spacing.s14), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)) {
                         Text("• Swipe sideways on subtitles (0.6 cm): previous / next line", fontSize = 12.5.sp, color = GravitTextSecondary)
                         Text("• Press & drag subtitles vertically: adjust bottom position", fontSize = 12.5.sp, color = GravitTextSecondary)
                         Text("• Two-finger pinch on subtitles: resize 16–60 sp", fontSize = 12.5.sp, color = GravitTextSecondary)
@@ -691,7 +690,7 @@ fun SubtitleSettingsSheet(
             else -> {
                 SectionHeader("Typography & Position")
                 GravitBentoCard {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Font Size", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             Text("${subStyle.textSizeSp.roundToInt()} sp", style = GravitMotion.TabularStyle, color = GravitTextPrimary)
@@ -725,25 +724,27 @@ fun SubtitleSettingsSheet(
                             },
                             valueRange = 0f..300f
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(GxTokens.Spacing.s8))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Color", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)) {
                                 listOf(0xFFFFFFFFL, 0xFFE5E5EAL, 0xFFA1A1A6L, 0xFF1D1D1FL).forEach { argb ->
                                     val selected = subStyle.textColorArgb == argb
                                     Box(
                                         modifier = Modifier
-                                            .size(26.dp)
+                                            .size(GxTokens.Size.touchTargetAndroid)
                                             .clip(CircleShape)
                                             .background(Color(argb))
-                                            .border(
-                                                width = if (selected) 2.5.dp else 1.dp,
-                                                color = if (selected) GravitTextPrimary else GravitBorder,
-                                                shape = CircleShape
+                                            .then(
+                                                if (selected) {
+                                                    Modifier.border(GxTokens.Spacing.s2_5, GravitTextPrimary, CircleShape)
+                                                } else {
+                                                    Modifier
+                                                }
                                             )
                                             .clickable {
                                                 onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(textColorArgb = argb)) }
@@ -752,8 +753,8 @@ fun SubtitleSettingsSheet(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spacer(Modifier.height(GxTokens.Spacing.s10))
+                        Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                             SubtitleAlignment.entries.forEach { align ->
                                 GravitChip(
                                     label = align.label,
@@ -767,17 +768,17 @@ fun SubtitleSettingsSheet(
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s12))
                 GravitBentoCard {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s4)) {
                         GravitToggleRow("Frosted Subtitle Background", subStyle.backgroundEnabled) { checked ->
                             onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(backgroundEnabled = checked)) }
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                         GravitToggleRow("Outline & Drop Shadow", subStyle.borderEnabled) { checked ->
                             onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(borderEnabled = checked)) }
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                         GravitToggleRow("Smooth Cue Fade-Out", subStyle.fadeOut) { checked ->
                             onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(fadeOut = checked)) }
                         }
@@ -823,18 +824,18 @@ fun AdvancedToolsSheet(
         title = "Player Options",
         subtitle = "Playback, picture & gestures"
     ) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s10))
         GravitSegmentedPill(
             tabs = listOf("Playback", "Picture", "Gestures"),
             selectedIndex = activeTab,
             onSelect = { activeTab = it }
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s14))
 
         when (activeTab) {
             0 -> {
                 SectionHeader("Decoder Engine")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                     DecoderMode.entries.forEach { mode ->
                         GravitChip(
                             label = mode.label,
@@ -845,9 +846,9 @@ fun AdvancedToolsSheet(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s16))
                 SectionHeader("Repeat & Queue")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                     LoopMode.entries.forEach { mode ->
                         GravitChip(
                             label = mode.label,
@@ -857,20 +858,20 @@ fun AdvancedToolsSheet(
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s8))
                 GravitBentoCard {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s4)) {
                         GravitToggleRow("Shuffle Playlist", settings.shuffleEnabled) { checked ->
                             onUpdateSettings { it.copy(shuffleEnabled = checked) }
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                         GravitToggleRow("Background Audio Play", backgroundPlayEnabled, onToggleBackgroundPlay)
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s16))
                 SectionHeader("A-B Segment Loop")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                     GravitChip(
                         label = abLoop.pointAMs?.let { "A ${formatTimeMs(it)}" } ?: "Set Point A",
                         selected = abLoop.pointAMs != null,
@@ -888,13 +889,13 @@ fun AdvancedToolsSheet(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s16))
                 SectionHeader(
                     "Sleep Timer" + (sleepTimerRemainingSec?.let { " (${it / 60}m ${it % 60}s)" } ?: "")
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                 ) {
                     listOf(null to "Off", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m", 90 to "90m").forEach { (mins, label) ->
                         val isSelected = if (mins == null) sleepTimerRemainingSec == null else activeSleepMinutes == mins
@@ -905,16 +906,16 @@ fun AdvancedToolsSheet(
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s8))
                 GravitBentoCard {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Box(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s4)) {
                         GravitToggleRow("Finish Current Video Before Pausing", settings.sleepFinishCurrentVideo) { checked ->
                             onUpdateSettings { it.copy(sleepFinishCurrentVideo = checked) }
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(GxTokens.Spacing.s14))
+                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                     GravitChip(label = "Queue & Bookmarks", selected = false, onClick = onOpenQueueSheet, modifier = Modifier.weight(1f))
                     GravitChip(label = "Media Properties", selected = false, onClick = onOpenMediaInfo, modifier = Modifier.weight(1f))
                 }
@@ -923,8 +924,8 @@ fun AdvancedToolsSheet(
             1 -> {
                 SectionHeader("Orientation & Transform")
                 GravitBentoCard {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s8)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8), modifier = Modifier.padding(vertical = GxTokens.Spacing.s6)) {
                             GravitChip(
                                 label = "Rotate $videoRotationDeg°",
                                 selected = videoRotationDeg != 0,
@@ -944,19 +945,19 @@ fun AdvancedToolsSheet(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                         GravitToggleRow("Smart Auto-Rotate (Match Video)", settings.autoRotateToVideo) { checked ->
                             onUpdateSettings { it.copy(autoRotateToVideo = checked) }
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                         GravitToggleRow("Audio-Only Mode (Video Track Off)", videoTrackOff, onToggleVideoTrackOff)
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s16))
                 SectionHeader("Night & Library Display")
                 GravitBentoCard {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s4)) {
                         GravitToggleRow("Night Mode (Warm Filter)", settings.nightModeEnabled) { checked ->
                             onUpdateSettings { it.copy(nightModeEnabled = checked) }
                         }
@@ -967,7 +968,7 @@ fun AdvancedToolsSheet(
                                 valueRange = 0.05f..0.65f
                             )
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                         GravitToggleRow("Show Hidden Media & Folders", settings.showHiddenFiles) { checked ->
                             onUpdateSettings { it.copy(showHiddenFiles = checked) }
                         }
@@ -978,15 +979,15 @@ fun AdvancedToolsSheet(
             2 -> {
                 SectionHeader("HUD & Lock")
                 GravitBentoCard {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s6)) {
                         GravitToggleRow("Lock Rotation with Touch Lock", (settings.lockTarget and LockTarget.ROTATION) != 0) { checked ->
                             onUpdateSettings {
                                 val nextTarget = if (checked) it.lockTarget or LockTarget.ROTATION else it.lockTarget and LockTarget.ROTATION.inv()
                                 it.copy(lockTarget = nextTarget or LockTarget.TOUCH)
                             }
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
+                        Spacer(Modifier.height(GxTokens.Spacing.s8))
                         Text(
                             "Auto-Hide Delay (${String.format(java.util.Locale.US, "%.1f s", settings.autoHideDelayMs / 1000.0)})",
                             fontSize = 13.sp,
@@ -1026,16 +1027,16 @@ fun AdvancedToolsSheet(
                     )
                 )
                 gestureGroups.forEach { (groupTitle, items) ->
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(GxTokens.Spacing.s16))
                     SectionHeader(groupTitle)
                     GravitBentoCard {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s4)) {
                             items.forEachIndexed { idx, (flag, label) ->
                                 GravitToggleRow(label, (settings.gestureFlags and flag) != 0) {
                                     onToggleGestureFlag(flag)
                                 }
                                 if (idx < items.lastIndex) {
-                                    HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                                    Spacer(Modifier.height(GxTokens.Spacing.s2))
                                 }
                             }
                         }
@@ -1054,7 +1055,7 @@ private fun SectionHeader(title: String) {
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.2.sp,
         color = GravitTextSecondary,
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+        modifier = Modifier.padding(start = GxTokens.Spacing.s4, bottom = GxTokens.Spacing.s8)
     )
 }
 
@@ -1067,11 +1068,11 @@ private fun GravitChip(
 ) {
     Row(
         modifier = modifier
-            .height(34.dp)
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .clip(CircleShape)
             .background(if (selected) GravitPillFill else GravitElevated)
             .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = GxTokens.Spacing.s14),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -1097,12 +1098,12 @@ private fun GravitToggleRow(label: String, checked: Boolean, onCheckedChange: (B
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp),
+            .padding(vertical = GxTokens.Spacing.s8),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, fontSize = 14.sp, color = GravitTextPrimary, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(GxTokens.Spacing.s10))
         GravitSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -1133,7 +1134,7 @@ fun PlaylistAndBookmarksSheet(
         title = "Queue & Bookmarks",
         subtitle = "${playlistTitles.size} in playlist · ${bookmarks.size} bookmarks"
     ) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s10))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1146,19 +1147,19 @@ fun PlaylistAndBookmarksSheet(
                 onClick = onAddBookmark
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s6))
         if (bookmarks.isEmpty()) {
             GravitBentoCard {
                 Text(
                     "No bookmarks yet. Tap + Mark to save the current timestamp.",
                     fontSize = 13.5.sp,
                     color = GravitTextSecondary,
-                    modifier = Modifier.padding(16.dp)
+                    modifier = Modifier.padding(GxTokens.Spacing.s16)
                 )
             }
         } else {
             GravitBentoCard {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Column(modifier = Modifier.padding(vertical = GxTokens.Spacing.s4)) {
                     bookmarks.forEachIndexed { idx, bm ->
                         Row(
                             modifier = Modifier
@@ -1167,18 +1168,18 @@ fun PlaylistAndBookmarksSheet(
                                     onSeekToBookmark(bm)
                                     onDismiss()
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s10),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Bookmark, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
+                            Icon(Icons.Default.Bookmark, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Spacing.s18))
+                            Spacer(Modifier.width(GxTokens.Spacing.s10))
                             Text(
                                 formatTimeMs(bm.positionMs),
                                 style = GravitMotion.TabularStyle,
                                 fontSize = 13.5.sp,
                                 color = GravitTextPrimary,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.width(64.dp)
+                                modifier = Modifier.width(GxTokens.Spacing.s64)
                             )
                             Text(
                                 bm.label,
@@ -1190,26 +1191,26 @@ fun PlaylistAndBookmarksSheet(
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(GxTokens.Size.touchTargetAndroid)
                                     .clip(CircleShape)
                                     .clickable { onDeleteBookmark(bm) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove bookmark", tint = GravitTextSecondary, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Default.Delete, contentDescription = "Remove bookmark", tint = GravitTextSecondary, modifier = Modifier.size(GxTokens.Spacing.s18))
                             }
                         }
                         if (idx < bookmarks.lastIndex) {
-                            HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                            Spacer(Modifier.height(GxTokens.Spacing.s2))
                         }
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s18))
         SectionHeader("Playlist Queue (${playlistTitles.size})")
         GravitBentoCard {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            Column(modifier = Modifier.padding(vertical = GxTokens.Spacing.s4)) {
                 playlistTitles.forEachIndexed { idx, itemTitle ->
                     val active = idx == currentIndex
                     Row(
@@ -1220,21 +1221,21 @@ fun PlaylistAndBookmarksSheet(
                                 onSelectPlaylistIndex(idx)
                                 onDismiss()
                             }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s12),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (active) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Spacing.s18))
                         } else {
                             Text(
                                 "${idx + 1}",
                                 style = GravitMotion.TabularStyle,
                                 fontSize = 12.5.sp,
                                 color = GravitTextMuted,
-                                modifier = Modifier.width(18.dp)
+                                modifier = Modifier.width(GxTokens.Spacing.s18)
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(GxTokens.Spacing.s10))
                         Text(
                             itemTitle,
                             fontSize = 14.sp,
@@ -1246,7 +1247,7 @@ fun PlaylistAndBookmarksSheet(
                         )
                     }
                     if (idx < playlistTitles.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                     }
                 }
             }
@@ -1273,7 +1274,7 @@ fun MediaPropertiesSheet(
         title = "Media Properties",
         subtitle = "Container, decoder, and track summary"
     ) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(GxTokens.Spacing.s12))
 
         val sizeText = if (sizeBytes > 0L) {
             val mb = sizeBytes / (1024.0 * 1024.0)
@@ -1295,15 +1296,15 @@ fun MediaPropertiesSheet(
         )
 
         GravitBentoCard(fillColor = gravitSheetCardFill()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s8)) {
                 rows.forEachIndexed { idx, (k, v) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 9.dp),
+                            .padding(vertical = GxTokens.Spacing.s10),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(k, fontSize = 13.sp, color = GravitTextSecondary, modifier = Modifier.width(116.dp))
+                        Text(k, fontSize = 13.sp, color = GravitTextSecondary, modifier = Modifier.width(GxTokens.Size.thumbListWidth))
                         Text(
                             v,
                             style = GravitMonoStyle,
@@ -1315,7 +1316,7 @@ fun MediaPropertiesSheet(
                         )
                     }
                     if (idx < rows.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                     }
                 }
             }

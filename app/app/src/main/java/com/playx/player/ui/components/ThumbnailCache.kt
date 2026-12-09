@@ -45,6 +45,12 @@ object ThumbnailCache {
         }
     }
 
+    private val scrubPreviewCache = object : LruCache<String, ImageBitmap>((memoryCacheKb / 2).coerceAtLeast(4 * 1024)) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
+        }
+    }
+
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -62,13 +68,16 @@ object ThumbnailCache {
     fun trimMemory(level: Int) {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             synchronized(memCache) { memCache.evictAll() }
+            synchronized(scrubPreviewCache) { scrubPreviewCache.evictAll() }
         } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             synchronized(memCache) { memCache.trimToSize(memoryCacheKb / 2) }
+            synchronized(scrubPreviewCache) { scrubPreviewCache.trimToSize(memoryCacheKb / 4) }
         }
     }
 
     fun clearAll(context: Context) {
         synchronized(memCache) { memCache.evictAll() }
+        synchronized(scrubPreviewCache) { scrubPreviewCache.evictAll() }
         runCatching { File(context.applicationContext.cacheDir, DISK_DIR_NAME).deleteRecursively() }
     }
 
@@ -187,12 +196,67 @@ object ThumbnailCache {
         return runCatching { extractScaledFrame(appContext, uri, targetWidth, targetHeight) }.getOrNull()
     }
 
+    suspend fun loadFrameAt(
+        context: Context,
+        uri: Uri,
+        positionMs: Long,
+        targetWidth: Int = DEFAULT_W,
+        targetHeight: Int = DEFAULT_H
+    ): ImageBitmap? {
+        val bucketMs = (positionMs.coerceAtLeast(0L) / 1_000L) * 1_000L
+        val memKey = "${uri}|${bucketMs}|${targetWidth}x${targetHeight}"
+        synchronized(scrubPreviewCache) { scrubPreviewCache.get(memKey) }?.let { return it }
+
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "content" && scheme != "file" && scheme != null) {
+            return null
+        }
+
+        val appContext = context.applicationContext
+        return try {
+            val loaded = withContext(thumbDispatcher) {
+                synchronized(scrubPreviewCache) { scrubPreviewCache.get(memKey) }?.let { return@withContext it }
+                val rawBitmap = extractWithFrameExtractor(
+                    context = appContext,
+                    uri = uri,
+                    reqW = targetWidth,
+                    reqH = targetHeight,
+                    positionMs = bucketMs
+                ) ?: runCatching {
+                    extractScaledFrame(
+                        context = appContext,
+                        uri = uri,
+                        reqW = targetWidth,
+                        reqH = targetHeight,
+                        positionUs = bucketMs * 1_000L
+                    )
+                }.getOrNull()
+
+                if (rawBitmap != null) {
+                    val scaled = downscaleIfLarger(rawBitmap, targetWidth, targetHeight)
+                    if (scaled !== rawBitmap) rawBitmap.recycle()
+                    scaled.asImageBitmap().also { img ->
+                        synchronized(scrubPreviewCache) { scrubPreviewCache.put(memKey, img) }
+                    }
+                } else {
+                    null
+                }
+            }
+            loaded
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal suspend fun extractWithFrameExtractor(
         context: Context,
         uri: Uri,
         reqW: Int,
-        reqH: Int
+        reqH: Int,
+        positionMs: Long = 2_000L
     ): Bitmap? {
         val mediaUri = if (uri.scheme == null && uri.path != null) {
             Uri.fromFile(java.io.File(uri.path!!))
@@ -212,7 +276,7 @@ object ThumbnailCache {
         }
         return try {
             val frame = try {
-                extractor.getFrame(2_000L).await()
+                extractor.getFrame(positionMs.coerceAtLeast(0L)).await()
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -230,7 +294,13 @@ object ThumbnailCache {
         }
     }
 
-    private fun extractScaledFrame(context: Context, uri: Uri, reqW: Int, reqH: Int): Bitmap? {
+    private fun extractScaledFrame(
+        context: Context,
+        uri: Uri,
+        reqW: Int,
+        reqH: Int,
+        positionUs: Long = 2_000_000L
+    ): Bitmap? {
         val mmr = MediaMetadataRetriever()
         return try {
             if (uri.scheme == "file" && uri.path != null) {
@@ -240,7 +310,7 @@ object ThumbnailCache {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 mmr.getScaledFrameAtTime(
-                    2_000_000L,
+                    positionUs.coerceAtLeast(0L),
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
                     reqW,
                     reqH
@@ -251,7 +321,7 @@ object ThumbnailCache {
                     reqH
                 )
             } else {
-                mmr.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                mmr.getFrameAtTime(positionUs.coerceAtLeast(0L), MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: mmr.frameAtTime
             }
         } catch (_: Throwable) {

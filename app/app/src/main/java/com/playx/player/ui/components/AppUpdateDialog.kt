@@ -4,10 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -50,21 +44,18 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
-import com.playx.player.ui.theme.GravitPillText
 import com.playx.player.ui.theme.GravitScrim
 import com.playx.player.ui.theme.GravitTextPrimary
-import com.playx.player.ui.theme.GravitTextSecondary
+import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GravitTrackNeutral
+import com.playx.player.ui.theme.GxTokens
+import com.playx.player.ui.theme.GxType
 import com.playx.player.update.AppUpdateManager
 import com.playx.player.update.UpdateDownloadResult
 import com.playx.player.update.UpdateInfo
@@ -219,7 +210,7 @@ fun AppUpdateDialog(
             containerColor = GravitGlassOpaque,
             contentColor = GravitTextPrimary,
             scrimColor = GravitScrim,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            shape = RoundedCornerShape(topStart = GxTokens.Radius.sheet, topEnd = GxTokens.Radius.sheet),
             contentWindowInsets = { WindowInsets.safeDrawing },
             dragHandle = { AppleSheetDragHandle() }
         ) {
@@ -228,27 +219,27 @@ fun AppUpdateDialog(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = GxTokens.Spacing.marginPhone, vertical = GxTokens.Spacing.s8),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s14)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s14)
                 ) {
                     GravitIconTile(
                         icon = Icons.Outlined.SystemUpdate,
                         tint = GravitTextPrimary,
-                        tileSize = 42.dp,
-                        cornerRadius = 11.dp,
-                        iconSize = 21.dp
+                        tileSize = GxTokens.Size.avatarProfile,
+                        cornerRadius = GxTokens.Radius.card,
+                        iconSize = GxTokens.Size.iconStandard
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = update.releaseTitle.ifBlank { "Update Available" },
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = GxType.Title,
                             color = GravitTextPrimary
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(GxTokens.Spacing.s2))
                         val buildLabel = if (update.versionCode > 0L) "Build ${update.versionCode}" else null
                         val versionSummary = if (isCurrentRelease) {
                             listOfNotNull("Version ${update.versionName}", buildLabel, sizeLabel, dateLabel).joinToString(" · ")
@@ -257,29 +248,26 @@ fun AppUpdateDialog(
                         }
                         Text(
                             text = versionSummary,
-                            style = GravitMonoStyle,
-                            fontSize = 12.5.sp,
-                            color = GravitTextSecondary
+                            style = GxType.Footnote,
+                            color = GravitTextSecondaryAccessible
                         )
                     }
                 }
 
                 GravitBentoCard(fillColor = gravitSheetCardFill()) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(GxTokens.Spacing.s16),
+                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                     ) {
                         Text(
                             text = "What's new",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
                             color = GravitTextPrimary
                         )
                         Text(
                             text = update.releaseNotes.ifBlank { "Bug fixes and performance improvements." },
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            color = GravitTextSecondary
+                            style = GxType.Footnote,
+                            color = GravitTextSecondaryAccessible
                         )
                     }
                 }
@@ -288,13 +276,13 @@ fun AppUpdateDialog(
                     val hasKnownTotal = totalBytes > 0L
                     val readText = AppUpdateManager.formatByteCount(downloadedBytes).ifBlank { "0.0 MB" }
                     val totalText = AppUpdateManager.formatByteCount(totalBytes)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                         if (hasKnownTotal) {
                             LinearProgressIndicator(
                                 progress = { animatedProgress },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
+                                    .height(GxTokens.Spacing.s4)
                                     .clip(CircleShape),
                                 color = GravitPillFill,
                                 trackColor = GravitTrackNeutral
@@ -303,7 +291,7 @@ fun AppUpdateDialog(
                             LinearProgressIndicator(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
+                                    .height(GxTokens.Spacing.s4)
                                     .clip(CircleShape),
                                 color = GravitPillFill,
                                 trackColor = GravitTrackNeutral
@@ -319,15 +307,14 @@ fun AppUpdateDialog(
                                     hasKnownTotal -> "Downloading ($readText / $totalText)…"
                                     else -> "Downloading ($readText)…"
                                 },
-                                fontSize = 12.sp,
-                                color = GravitTextSecondary
+                                style = GxType.Caption,
+                                color = GravitTextSecondaryAccessible
                             )
                             if (hasKnownTotal) {
                                 Text(
                                     text = "${(animatedProgress * 100).toInt()}%",
-                                    style = GravitMonoStyle,
-                                    fontSize = 12.sp,
-                                    color = GravitTextSecondary
+                                    style = GxType.Caption,
+                                    color = GravitTextSecondaryAccessible
                                 )
                             }
                         }
@@ -337,17 +324,15 @@ fun AppUpdateDialog(
                 if (installPermissionNotice && !isDownloading) {
                     Text(
                         text = "Allow GX Player to install unknown apps in Settings, then return to continue.",
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp,
-                        color = GravitTextSecondary
+                        style = GxType.Footnote,
+                        color = GravitTextSecondaryAccessible
                     )
                 }
 
                 if (downloadError != null && !isDownloading) {
                     Text(
                         text = downloadError.orEmpty(),
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp,
+                        style = GxType.Footnote,
                         color = GravitTextPrimary
                     )
                 }
@@ -367,56 +352,27 @@ fun AppUpdateDialog(
                         onClick = onDismiss
                     )
                 } else {
-                    Row(
+                    GravitPillButton(
+                        text = when {
+                            isDownloading -> "Downloading…"
+                            downloadError != null -> "Retry Update"
+                            else -> "Update"
+                        },
+                        icon = Icons.Outlined.SystemUpdate,
+                        primary = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .background(GravitPillFill)
-                            .alpha(if (isDownloading) 0.6f else 1f)
-                            .clickable(enabled = !isDownloading) { startUpdateDownload() }
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.SystemUpdate,
-                            contentDescription = null,
-                            tint = GravitPillText,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                isDownloading -> "Downloading…"
-                                downloadError != null -> "Retry Update"
-                                else -> "Update"
-                            },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = GravitPillText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                            .alpha(if (isDownloading) 0.55f else 1f),
+                        onClick = { if (!isDownloading) startUpdateDownload() }
+                    )
 
                     if (isDownloading) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp)
-                                .clip(CircleShape)
-                                .background(GravitElevated)
-                                .clickable { cancelUpdateDownload() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Cancel",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = GravitTextSecondary
-                            )
-                        }
+                        GravitPillButton(
+                            text = "Cancel",
+                            primary = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { cancelUpdateDownload() }
+                        )
                     } else if (downloadError != null && allowBrowserFallback) {
                         GravitPillButton(
                             text = "Download in Browser",
@@ -426,29 +382,19 @@ fun AppUpdateDialog(
                             onClick = { AppUpdateManager.openBrowserDownload(context, update.downloadUrl) }
                         )
                     } else if (!update.isMandatory) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp)
-                                .clip(CircleShape)
-                                .background(GravitElevated)
-                                .clickable {
-                                    onPostpone?.invoke()
-                                    onDismiss()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Not now",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = GravitTextSecondary
-                            )
-                        }
+                        GravitPillButton(
+                            text = "Not now",
+                            primary = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                onPostpone?.invoke()
+                                onDismiss()
+                            }
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(GxTokens.Spacing.s10))
             }
         }
     }
