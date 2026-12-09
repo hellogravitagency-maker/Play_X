@@ -1429,6 +1429,26 @@ impl PlayerApp {
 
                 ui.add_space(8.0);
                 flat_section_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("VOICE CHAT")
+                                .size(10.0)
+                                .monospace()
+                                .color(k::text3()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if k::chip(ui, "Open mic", snap.voice_open_mic).clicked() {
+                                self.jam.send(JamCmd::SetVoiceOpenMic(true));
+                            }
+                            if k::chip(ui, "Push-to-talk", !snap.voice_open_mic).clicked() {
+                                self.jam.send(JamCmd::SetVoiceOpenMic(false));
+                            }
+                        });
+                    });
+                });
+
+                ui.add_space(8.0);
+                flat_section_frame().show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
                             "PARTICIPANTS ({}/{})",
@@ -1458,7 +1478,28 @@ impl PlayerApp {
                             if p.catching_up {
                                 role_badge(ui, "Catching up", false);
                             }
+                            let is_speaking = (snap.speaking_peer_ids.contains(&p.id)
+                                || (p.id == snap.local_uid && snap.local_voice_speaking))
+                                && !snap.muted_voice_peer_ids.contains(&p.id);
+                            if is_speaking {
+                                role_badge(ui, "Speaking", false);
+                            }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let is_remote = if !snap.local_uid.is_empty() {
+                                    p.id != snap.local_uid
+                                } else {
+                                    p.is_host != snap.is_host
+                                };
+                                if is_remote {
+                                    let is_voice_muted = snap.muted_voice_peer_ids.contains(&p.id);
+                                    let mute_lbl = if is_voice_muted { "Unmute" } else { "Mute" };
+                                    if k::chip(ui, mute_lbl, is_voice_muted).clicked() {
+                                        self.jam.send(JamCmd::SetPeerVoiceMuted {
+                                            peer_id: p.id.clone(),
+                                            muted: !is_voice_muted,
+                                        });
+                                    }
+                                }
                                 if snap.is_host
                                     && !p.is_host
                                     && k::icon_button(
@@ -2395,6 +2436,67 @@ impl PlayerApp {
                     self.jam_draw_points.clear();
                 }
             }
+        }
+
+        let draw_shown = self.jam.snap.is_host && !self.jam.snap.room_playing;
+        let talk_x = hud_pos.x + if draw_shown { 82.0 } else { 0.0 };
+        let talk_y = if self.s.jam_show_hud_chip {
+            hud_pos.y + 38.0
+        } else {
+            hud_pos.y
+        };
+        let talk_rect = Rect::from_min_size(pos2(talk_x, talk_y), vec2(76.0, 28.0));
+        let talk_resp = ui.interact(
+            talk_rect,
+            egui::Id::new("player-jam-hud-talk"),
+            Sense::click_and_drag(),
+        );
+        let anyone_speaking = self.jam.snap.local_voice_speaking
+            || self
+                .jam
+                .snap
+                .speaking_peer_ids
+                .iter()
+                .any(|id| !self.jam.snap.muted_voice_peer_ids.contains(id));
+        let talk_active = self.jam.snap.local_voice_speaking;
+        let tp = ui.painter();
+        tp.rect_filled(
+            talk_rect,
+            14.0,
+            if talk_active {
+                Color32::WHITE
+            } else {
+                Color32::from_black_alpha(208)
+            },
+        );
+        if anyone_speaking {
+            tp.circle_filled(
+                pos2(talk_rect.left() + 12.0, talk_rect.center().y),
+                3.0,
+                k::sys_green(),
+            );
+        }
+        tp.text(
+            talk_rect.center(),
+            Align2::CENTER_CENTER,
+            if talk_active { "Talk ✓" } else { "Talk" },
+            FontId::proportional(11.5),
+            if talk_active {
+                Color32::BLACK
+            } else {
+                k::CINEMA_INK
+            },
+        );
+        if self.jam.snap.voice_open_mic {
+            if talk_resp.on_hover_text("Toggle voice chat mic").clicked() {
+                self.jam.send(JamCmd::SetVoiceTalking(!talk_active));
+            }
+        } else {
+            let held = talk_resp.is_pointer_button_down_on();
+            if held != talk_active {
+                self.jam.send(JamCmd::SetVoiceTalking(held));
+            }
+            let _ = talk_resp.on_hover_text("Hold to talk");
         }
 
         let p = ui.painter();

@@ -79,7 +79,7 @@ jobs:
           $inc = Get-ChildItem -Path $extract -Recurse -Directory -Filter 'include' | Select-Object -First 1
           if ($inc) { Copy-Item -Path $inc.FullName -Destination (Join-Path $dest 'include') -Recurse -Force }
 
-      - name: Run headless Windows Jam host (2 Android guests, Mode A 60s)
+      - name: Run headless Windows Jam host (2 Android guests, Mode A 60s + ready check, queue, reactions)
         working-directory: app
         shell: pwsh
         run: |
@@ -185,7 +185,7 @@ jobs:
           raise SystemExit("Timed out waiting for Windows host room code")
           PY
 
-      - name: Boot Android Emulator & Run 60s Mode A Nightly Jam Instrumentation
+      - name: Boot Android Emulator & Run 60s Mode A + Social Nightly Jam Instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

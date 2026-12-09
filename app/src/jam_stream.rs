@@ -1631,6 +1631,10 @@ pub enum DesktopWebRtcEvent {
         peer_id: String,
         cbor: Vec<u8>,
     },
+    AudioFrame {
+        peer_id: String,
+        opus_data: Vec<u8>,
+    },
 }
 
 struct WebRtcPeerSlot {
@@ -1649,6 +1653,7 @@ pub struct DesktopWebRtcTransport {
     ice_servers: Vec<TurnIceServerSpec>,
     peers: HashMap<String, WebRtcPeerSlot>,
     queued_events: Vec<DesktopWebRtcEvent>,
+    local_voice_transmitting: bool,
 }
 
 impl DesktopWebRtcTransport {
@@ -1671,6 +1676,7 @@ impl DesktopWebRtcTransport {
             ice_servers: Vec::new(),
             peers: HashMap::new(),
             queued_events: Vec::new(),
+            local_voice_transmitting: false,
         })
     }
 
@@ -1688,6 +1694,7 @@ impl DesktopWebRtcTransport {
         }
         let now = Instant::now();
         let mut peer = Str0mPeer::new(peer_id.to_string(), is_offerer, self.relay_only, now);
+        peer.set_voice_transmitting(self.local_voice_transmitting);
         if !self.relay_only {
             if let Some(cand_sig) = peer.add_local_host_candidate(self.local_addr) {
                 if let Ok(json) = serde_json::to_vec(&cand_sig) {
@@ -1702,7 +1709,7 @@ impl DesktopWebRtcTransport {
         }
         let mut pending_offer = None;
         if is_offerer {
-            if let Ok((offer_msg, pending)) = peer.create_offer_pending() {
+            if let Ok((offer_msg, pending)) = peer.create_voice_offer_pending() {
                 pending_offer = Some(pending);
                 if let Ok(json) = serde_json::to_vec(&offer_msg) {
                     if let Ok(enc) = crypto.encrypt_frame(json) {
@@ -1729,6 +1736,29 @@ impl DesktopWebRtcTransport {
 
     pub fn remove_peer(&mut self, peer_id: &str) {
         self.peers.remove(peer_id);
+    }
+
+    pub fn set_voice_transmitting(&mut self, active: bool) {
+        self.local_voice_transmitting = active;
+        for slot in self.peers.values_mut() {
+            slot.peer.set_voice_transmitting(active);
+        }
+    }
+
+    pub fn set_peer_voice_muted(&mut self, peer_id: &str, muted: bool) {
+        if let Some(slot) = self.peers.get_mut(peer_id) {
+            slot.peer.set_voice_muted(muted);
+        }
+    }
+
+    pub fn send_voice_audio(&mut self, opus_frame: &[u8], rtp_time_90k: u64) {
+        if !self.local_voice_transmitting {
+            return;
+        }
+        let now = Instant::now();
+        for slot in self.peers.values_mut() {
+            let _ = slot.peer.write_audio_frame(now, rtp_time_90k, opus_frame);
+        }
     }
 
     pub fn is_open(&self, peer_id: &str) -> bool {
@@ -1874,6 +1904,12 @@ impl DesktopWebRtcTransport {
                                 });
                             }
                         }
+                    }
+                    WebRtcAction::AudioFrame(opus_data) => {
+                        events.push(DesktopWebRtcEvent::AudioFrame {
+                            peer_id: pid.clone(),
+                            opus_data,
+                        });
                     }
                     WebRtcAction::TimeoutAt(next_at) => {
                         slot.last_timeout_at = next_at;

@@ -137,6 +137,11 @@ pub struct FfiSessionSnapshot {
     pub local_can_add_queue: bool,
     pub queue_allow_members: bool,
     pub draw_strokes: Vec<DrawStrokePayload>,
+    pub voice_open_mic: bool,
+    pub local_voice_speaking: bool,
+    pub speaking_peer_ids: Vec<String>,
+    pub muted_voice_peer_ids: Vec<String>,
+    pub video_duck_factor: f32,
 }
 
 #[derive(Clone, Debug, uniffi::Enum)]
@@ -237,6 +242,11 @@ fn convert_snapshot(snap: SessionSnapshot) -> FfiSessionSnapshot {
         local_can_add_queue: snap.local_can_add_queue,
         queue_allow_members: snap.queue_allow_members,
         draw_strokes: snap.draw_strokes,
+        voice_open_mic: snap.voice_open_mic,
+        local_voice_speaking: snap.local_voice_speaking,
+        speaking_peer_ids: snap.speaking_peer_ids,
+        muted_voice_peer_ids: snap.muted_voice_peer_ids,
+        video_duck_factor: snap.video_duck_factor,
     }
 }
 
@@ -566,6 +576,26 @@ impl GxJamSession {
     pub fn clear_draw_strokes(&self, now_ms: i64) -> Vec<FfiJamAction> {
         let mut g = self.inner.lock().unwrap();
         convert_outputs(g.clear_draw_strokes(now_ms))
+    }
+
+    pub fn set_voice_speaking(&self, speaking: bool, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.set_voice_speaking(speaking, now_ms))
+    }
+
+    pub fn set_voice_open_mic(&self, open_mic: bool, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.set_voice_open_mic(open_mic, now_ms))
+    }
+
+    pub fn set_peer_voice_muted(
+        &self,
+        peer_id: String,
+        muted: bool,
+        now_ms: i64,
+    ) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.set_peer_voice_muted(&peer_id, muted, now_ms))
     }
 
     pub fn advance_queue(

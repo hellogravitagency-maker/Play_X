@@ -1021,6 +1021,26 @@ class JamSessionCoordinator(
         sessionEngine?.clearDrawStrokes()
     }
 
+    fun setVoiceTalking(speaking: Boolean) {
+        sessionEngine?.setVoiceSpeaking(speaking)
+        for (t in peerTransports.values) {
+            t.setVoiceTransmitting(speaking)
+        }
+    }
+
+    fun setVoiceOpenMic(openMic: Boolean) {
+        sessionEngine?.setVoiceOpenMic(openMic)
+        val speaking = _sessionState.value.localVoiceSpeaking
+        for (t in peerTransports.values) {
+            t.setVoiceTransmitting(speaking)
+        }
+    }
+
+    fun setPeerVoiceMuted(peerId: String, muted: Boolean) {
+        sessionEngine?.setPeerVoiceMuted(peerId, muted)
+        peerTransports[peerId]?.setRemoteVoiceMuted(muted)
+    }
+
     fun syncHostFromPlayer(positionMs: Long, playing: Boolean, rate: Float) {
         sessionEngine?.initializeHostFromCurrentPlayback(positionMs, playing, rate)
     }
@@ -1872,6 +1892,11 @@ class JamSessionCoordinator(
                 localCanAddQueue = snap.localCanAddQueue,
                 queueAllowMembers = snap.queueAllowMembers,
                 drawStrokes = snap.drawStrokes,
+                voiceOpenMic = snap.voiceOpenMic,
+                localVoiceSpeaking = snap.localVoiceSpeaking,
+                speakingPeerIds = snap.speakingPeerIds,
+                mutedVoicePeerIds = snap.mutedVoicePeerIds,
+                videoDuckFactor = snap.videoDuckFactor,
                 localUid = localUid
             )
             onNotificationUpdate?.invoke(snap.participants.size.coerceAtLeast(1))

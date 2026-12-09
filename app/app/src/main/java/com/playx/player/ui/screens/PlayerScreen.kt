@@ -299,7 +299,8 @@ fun PlayerScreen(
     jamDrawModeActive: Boolean = false,
     jamDrawColorIdx: Int = 0,
     onToggleJamDrawMode: () -> Unit = {},
-    onSendJamDrawStroke: (String, Int, List<DrawPoint>) -> Unit = { _, _, _ -> }
+    onSendJamDrawStroke: (String, Int, List<DrawPoint>) -> Unit = { _, _, _ -> },
+    onSetJamVoiceTalking: (Boolean) -> Unit = {}
 ) {
     val recompositionProbe = LocalPlayerRecompositionProbe.current
     if (recompositionProbe != null) {
@@ -1430,6 +1431,7 @@ fun PlayerScreen(
                 onOpenQueue = onOpenJamQueue,
                 drawModeActive = jamDrawModeActive,
                 onToggleDrawMode = onToggleJamDrawMode,
+                onSetVoiceTalking = onSetJamVoiceTalking,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()

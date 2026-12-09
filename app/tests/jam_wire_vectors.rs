@@ -8,7 +8,7 @@ use playx::jam::{
     ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload,
     ScheduledPartyPayload, SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload,
     StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload,
-    UdpChunkFragmentPayload, UdpOfferPayload,
+    UdpChunkFragmentPayload, UdpOfferPayload, VoiceStatePayload,
 };
 
 fn vectors_dir() -> PathBuf {
@@ -510,6 +510,20 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
             file: "34_draw_clear.cbor",
             bytes: frame(34, JamFrameType::DRAW_CLEAR, 1_700_000_003_400, Vec::new()),
         },
+        VectorSpec {
+            file: "35_voice_state.cbor",
+            bytes: frame(
+                35,
+                JamFrameType::VOICE_STATE,
+                1_700_000_003_500,
+                encode_cbor(&VoiceStatePayload {
+                    participant_id: "guest-01".into(),
+                    speaking: true,
+                    open_mic: false,
+                })
+                .unwrap(),
+            ),
+        },
     ]
 }
 
@@ -574,6 +588,9 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::erro
         }
         JamFrameType::DRAW_STROKE => {
             encode_cbor(&decode_cbor::<DrawStrokePayload>(&frame.payload)?)?
+        }
+        JamFrameType::VOICE_STATE => {
+            encode_cbor(&decode_cbor::<VoiceStatePayload>(&frame.payload)?)?
         }
     };
     assert_eq!(

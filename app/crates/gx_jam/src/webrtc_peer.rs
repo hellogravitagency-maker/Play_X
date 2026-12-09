@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 pub use str0m::change::SdpPendingOffer;
 use str0m::channel::ChannelId;
+use str0m::format::Codec;
+use str0m::media::{Direction, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
@@ -129,6 +131,7 @@ pub enum WebRtcAction {
     Connected(JamConnectionKind),
     Disconnected(String),
     ChannelData(Vec<u8>),
+    AudioFrame(Vec<u8>),
     TimeoutAt(Instant),
 }
 
@@ -138,6 +141,9 @@ pub struct Str0mPeer {
     pub relay_only: bool,
     rtc: Rtc,
     ctrl_channel_id: Option<ChannelId>,
+    audio_mid: Option<Mid>,
+    voice_transmitting: bool,
+    voice_muted: bool,
     ctrl_open: bool,
     connected_emitted: bool,
     last_signal_candidates: Vec<String>,
@@ -153,6 +159,9 @@ impl Str0mPeer {
             relay_only,
             rtc,
             ctrl_channel_id: None,
+            audio_mid: None,
+            voice_transmitting: false,
+            voice_muted: false,
             ctrl_open: false,
             connected_emitted: false,
             last_signal_candidates: Vec::new(),
@@ -285,6 +294,93 @@ impl Str0mPeer {
             },
             pending,
         ))
+    }
+
+    /// Initiates WebRTC offer with both ordered `ctrl` DataChannel and bidirectional Opus audio m-line.
+    pub fn create_voice_offer_pending(
+        &mut self,
+    ) -> Result<(EncryptedSignalMessage, str0m::change::SdpPendingOffer), JamError> {
+        let mut sdp = self.rtc.sdp_api();
+        let mid = sdp.add_media(
+            MediaKind::Audio,
+            Direction::SendRecv,
+            Some("gx-voice".into()),
+            Some("gx-voice-audio".into()),
+            None,
+        );
+        self.audio_mid = Some(mid);
+        let cid = sdp.add_channel(CTRL_CHANNEL_LABEL.into());
+        self.ctrl_channel_id = Some(cid);
+        let Some((offer, pending)) = sdp.apply() else {
+            return Err(JamError::Transport {
+                msg: "str0m failed to apply voice offer".into(),
+            });
+        };
+        let clean = sanitize_sdp_for_relay_only(&offer.to_sdp_string(), self.relay_only);
+        Ok((
+            EncryptedSignalMessage {
+                msg_type: "OFFER".into(),
+                sdp: clean,
+                sdp_mid: String::new(),
+                sdp_m_line_index: 0,
+                candidate: String::new(),
+            },
+            pending,
+        ))
+    }
+
+    pub fn set_voice_transmitting(&mut self, transmitting: bool) {
+        self.voice_transmitting = transmitting;
+    }
+
+    pub fn set_voice_muted(&mut self, muted: bool) {
+        self.voice_muted = muted;
+    }
+
+    pub fn is_voice_muted(&self) -> bool {
+        self.voice_muted
+    }
+
+    pub fn audio_mid(&self) -> Option<Mid> {
+        self.audio_mid
+    }
+
+    pub fn write_audio_frame(
+        &mut self,
+        now: Instant,
+        rtp_samples: u64,
+        opus_bytes: &[u8],
+    ) -> Result<bool, JamError> {
+        if !self.voice_transmitting {
+            return Ok(false);
+        }
+        let Some(mid) = self.audio_mid else {
+            return Ok(false);
+        };
+        let Some(pt) = self
+            .rtc
+            .codec_config()
+            .params()
+            .iter()
+            .find(|p| p.spec().codec == Codec::Opus)
+            .map(|p| p.pt())
+        else {
+            return Ok(false);
+        };
+        let Some(writer) = self.rtc.writer(mid) else {
+            return Ok(false);
+        };
+        writer
+            .write(
+                pt,
+                now,
+                MediaTime::from_90khz(rtp_samples * 90 / 48),
+                opus_bytes,
+            )
+            .map_err(|e| JamError::Transport {
+                msg: format!("str0m audio write failed: {e}"),
+            })?;
+        Ok(true)
     }
 
     pub fn accept_offer(&mut self, offer_sdp: &str) -> Result<EncryptedSignalMessage, JamError> {
@@ -436,6 +532,16 @@ impl Str0mPeer {
                     Event::ChannelData(cd) => {
                         actions.push(WebRtcAction::ChannelData(cd.data));
                     }
+                    Event::MediaAdded(ma) => {
+                        if ma.kind == MediaKind::Audio && self.audio_mid.is_none() {
+                            self.audio_mid = Some(ma.mid);
+                        }
+                    }
+                    Event::MediaData(md) => {
+                        if !self.voice_muted {
+                            actions.push(WebRtcAction::AudioFrame(md.data.to_vec()));
+                        }
+                    }
                     Event::ChannelClose(cid) => {
                         if self.ctrl_channel_id == Some(cid) {
                             self.ctrl_open = false;
@@ -459,5 +565,36 @@ impl Str0mPeer {
 
     pub fn local_addr_hint(ip: IpAddr, port: u16) -> SocketAddr {
         SocketAddr::new(ip, port)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_offer_negotiates_opus_audio_and_respects_relay_only_and_mute() {
+        let now = Instant::now();
+        let mut offerer = Str0mPeer::new("guest".into(), true, false, now);
+        let (offer, _pending) = offerer.create_voice_offer_pending().unwrap();
+        assert!(offer.sdp.contains("m=audio"));
+        assert!(offer.sdp.contains("opus"));
+        assert!(!offerer.voice_muted);
+
+        offerer.set_voice_transmitting(true);
+        assert!(offerer.voice_transmitting);
+        offerer.set_voice_muted(true);
+        assert!(offerer.voice_muted);
+
+        let mut relay_peer = Str0mPeer::new("host".into(), false, true, now);
+        assert!(relay_peer
+            .add_local_host_candidate("192.168.1.50:5555".parse().unwrap())
+            .is_none());
+        assert!(!relay_peer
+            .add_remote_candidate_sdp("candidate:1 1 UDP 2122260223 192.168.1.5 12345 typ host")
+            .unwrap());
+        assert!(relay_peer
+            .add_remote_candidate_sdp("candidate:2 1 UDP 16777215 198.51.100.2 3478 typ relay")
+            .unwrap());
     }
 }

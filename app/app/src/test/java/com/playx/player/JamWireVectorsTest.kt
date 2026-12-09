@@ -33,6 +33,7 @@ import com.playx.player.jam.domain.StreamReadyPayload
 import com.playx.player.jam.domain.SubtitleSharePayload
 import com.playx.player.jam.domain.UdpChunkFragmentPayload
 import com.playx.player.jam.domain.UdpOfferPayload
+import com.playx.player.jam.domain.VoiceStatePayload
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -358,6 +359,15 @@ class JamWireVectorsTest {
                 assertEquals(4.0f, p.strokeDp)
                 val re = JamCborCodec.encodePayload(p)
                 assertEquals(p, JamCborCodec.decodePayload<DrawStrokePayload>(re))
+                re
+            }
+            JamFrameType.VOICE_STATE -> {
+                val p = JamCborCodec.decodePayload<VoiceStatePayload>(frame.payload)
+                assertEquals("guest-01", p.participantId)
+                assertTrue(p.speaking)
+                assertFalse(p.openMic)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<VoiceStatePayload>(re))
                 re
             }
         }

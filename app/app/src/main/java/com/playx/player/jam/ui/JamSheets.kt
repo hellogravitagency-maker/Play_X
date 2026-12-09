@@ -431,6 +431,10 @@ fun JamHostLobbySheetContent(
                                 } else if (p.catchingUp) {
                                     JamRolePill(text = "Catching up", prominent = false)
                                 }
+                                val isPeerSpeaking = p.id in sessionState.speakingPeerIds || (p.id == sessionState.localUid && sessionState.localVoiceSpeaking)
+                                if (isPeerSpeaking && p.id !in sessionState.mutedVoicePeerIds) {
+                                    JamRolePill(text = "Speaking", prominent = false)
+                                }
                             }
                         }
                         Text(
@@ -1096,7 +1100,9 @@ fun JamSecurityDetailsContent(
     onStartNextQueueItem: (JamQueuePlaybackMode?) -> Unit = {},
     drawColorIdx: Int = 0,
     onSelectDrawColor: (Int) -> Unit = {},
-    onClearDrawStrokes: () -> Unit = {}
+    onClearDrawStrokes: () -> Unit = {},
+    onSetVoiceOpenMic: (Boolean) -> Unit = {},
+    onSetPeerVoiceMuted: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
@@ -1556,6 +1562,30 @@ fun JamSecurityDetailsContent(
             JamDiagnosticsCard(diagnostics = diag)
         }
 
+        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().testTag("jam_voice_card")) {
+            Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                Text(
+                    text = "Voice chat",
+                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitTextSecondaryAccessible
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    GravitPillButton(
+                        text = "Push-to-talk",
+                        primary = !state.voiceOpenMic,
+                        onClick = { onSetVoiceOpenMic(false) },
+                        modifier = Modifier.weight(1f).testTag("jam_voice_ptt_button")
+                    )
+                    GravitPillButton(
+                        text = "Open mic",
+                        primary = state.voiceOpenMic,
+                        onClick = { onSetVoiceOpenMic(true) },
+                        modifier = Modifier.weight(1f).testTag("jam_voice_open_mic_button")
+                    )
+                }
+            }
+        }
+
         GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(GxTokens.Spacing.s16)) {
                 Text("Participants (${state.participants.size}/8)", style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold), color = GravitTextSecondaryAccessible)
@@ -1578,6 +1608,10 @@ fun JamSecurityDetailsContent(
                                     JamRolePill(text = "HOST", prominent = true)
                                 } else if (p.catchingUp) {
                                     JamRolePill(text = "Catching up", prominent = false)
+                                }
+                                val isPeerSpeaking = p.id in state.speakingPeerIds || (p.id == state.localUid && state.localVoiceSpeaking)
+                                if (isPeerSpeaking && p.id !in state.mutedVoicePeerIds) {
+                                    JamRolePill(text = "Speaking", prominent = false)
                                 }
                             }
                             Text(
@@ -1605,7 +1639,16 @@ fun JamSecurityDetailsContent(
                                     onClick = { onSetPeerControl(p.id, !p.canControl) }
                                 )
                             }
-                            val isRemote = p.isHost != state.isHost
+                            val isRemote = if (state.localUid.isNotBlank()) p.id != state.localUid else p.isHost != state.isHost
+                            if (isRemote) {
+                                val isVoiceMuted = p.id in state.mutedVoicePeerIds
+                                GravitPillButton(
+                                    text = if (isVoiceMuted) "Unmute" else "Mute",
+                                    primary = isVoiceMuted,
+                                    onClick = { onSetPeerVoiceMuted(p.id, !isVoiceMuted) },
+                                    modifier = Modifier.testTag("jam_peer_mute_${p.id}")
+                                )
+                            }
                             if (isRemote && p.edPubHex.isNotBlank()) {
                                 when (p.friendSaveState) {
                                     FriendSaveState.NONE -> {

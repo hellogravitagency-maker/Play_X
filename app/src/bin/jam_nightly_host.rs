@@ -12,7 +12,8 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use playx::jam::{
-    extract_jam_code_input, supabase_anon_key, supabase_url, DesktopJamController, JamCmd, JamEvent,
+    extract_jam_code_input, supabase_anon_key, supabase_url, DesktopJamController, JamCmd,
+    JamEvent, JamQueuePlaybackMode,
 };
 
 fn create_deterministic_mode_a_file(path: &PathBuf) -> std::io::Result<()> {
@@ -110,7 +111,11 @@ fn main() -> ExitCode {
     let start = Instant::now();
     let mut published = false;
     let mut room_code_clean = String::new();
+    let mut started_ready_check = false;
+    let mut force_ready_sent = false;
+    let mut ready_wait_started_at = Instant::now();
     let mut started_playback = false;
+    let mut host_reaction_sent = false;
     let mut play_started_at = Instant::now();
     let mut last_rendezvous_at = Instant::now() - Duration::from_secs(10);
     let mut all_mode_a_matched = true;
@@ -145,18 +150,34 @@ fn main() -> ExitCode {
         }
 
         let guest_count = ctrl.snap.participants.iter().filter(|p| !p.is_host).count();
-        if !started_playback && guest_count >= expected_guests {
-            started_playback = true;
-            play_started_at = Instant::now();
-            ctrl.send(JamCmd::HostSyncInitial {
-                pos_ms: 0,
-                playing: true,
-                rate: 1.0,
+        if !started_ready_check && guest_count >= expected_guests {
+            started_ready_check = true;
+            ready_wait_started_at = Instant::now();
+            ctrl.send(JamCmd::AddQueueItem {
+                item_id: "nightly-q1".into(),
+                path: None,
+                title: "Nightly Featurette".into(),
+                duration_ms: 120_000,
+                playback_mode: JamQueuePlaybackMode::MODE_A,
             });
+            ctrl.send(JamCmd::StartReadyCheck);
             println!(
-                "jam_nightly_host: {} guests connected, starting {duration_sec}s Mode A run",
+                "jam_nightly_host: {} guests connected, queued item & sent Ready Check",
                 guest_count
             );
+        }
+
+        if started_ready_check && !started_playback {
+            if ctrl.snap.room_playing {
+                started_playback = true;
+                play_started_at = Instant::now();
+                println!("jam_nightly_host: Ready check countdown done; starting {duration_sec}s Mode A run");
+            } else if !force_ready_sent
+                && ready_wait_started_at.elapsed() >= Duration::from_secs(16)
+            {
+                force_ready_sent = true;
+                ctrl.send(JamCmd::ForceReadyCheckStart);
+            }
         }
 
         if started_playback {
@@ -167,6 +188,10 @@ fn main() -> ExitCode {
                 pos_ms,
                 rate: 1.0,
             });
+            if !host_reaction_sent && elapsed >= Duration::from_secs(5) {
+                host_reaction_sent = true;
+                ctrl.send(JamCmd::SendReaction("🔥".into()));
+            }
 
             if elapsed >= Duration::from_secs(20) {
                 for p in ctrl.snap.participants.iter().filter(|p| !p.is_host) {
@@ -181,12 +206,19 @@ fn main() -> ExitCode {
 
             if elapsed >= Duration::from_secs(duration_sec) {
                 let remaining_guests = ctrl.snap.participants.iter().filter(|p| !p.is_host).count();
+                let queue_ok = !ctrl.snap.queue.is_empty();
+                let reaction_ok = !ctrl.snap.pinned_reactions.is_empty();
                 ctrl.send(JamCmd::Leave);
                 println!(
-                    "jam_nightly_host: finished {duration_sec}s run; guests={remaining_guests} mode_a={all_mode_a_matched} catching_up={slow_guest_seen}"
+                    "jam_nightly_host: finished {duration_sec}s run; guests={remaining_guests} mode_a={all_mode_a_matched} catching_up={slow_guest_seen} queue={queue_ok} reactions={reaction_ok}"
                 );
-                if remaining_guests < expected_guests || !all_mode_a_matched || slow_guest_seen {
-                    eprintln!("jam_nightly_host: failed Mode A stability check");
+                if remaining_guests < expected_guests
+                    || !all_mode_a_matched
+                    || slow_guest_seen
+                    || !queue_ok
+                    || !reaction_ok
+                {
+                    eprintln!("jam_nightly_host: failed Mode A + social stability check");
                     return ExitCode::from(4);
                 }
                 return ExitCode::SUCCESS;

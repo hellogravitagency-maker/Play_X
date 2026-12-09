@@ -31,12 +31,12 @@ pub use gx_jam::protocol::{
     ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload,
     ScheduledPartyPayload, SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload,
     StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload,
-    UdpChunkFragmentPayload, UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG,
+    UdpChunkFragmentPayload, UdpOfferPayload, VoiceStatePayload, AEAD_RELAY_STREAM_BLOCKED_MSG,
     DRAW_MAX_POINTS_PER_STROKE, DRAW_MAX_STROKES, DRAW_STROKE_DP, HOST_LEFT_WAITING_MSG,
     MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
     MAX_SUBTITLE_SHARE_BYTES, PRESENCE_HEARTBEAT_INTERVAL_MS, PRESENCE_STALE_AFTER_MS,
     PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG,
-    SCHEDULED_REMINDER_LEAD_MS, STREAM_CHUNK_BYTES, VERSION_MISMATCH_MESSAGE,
+    SCHEDULED_REMINDER_LEAD_MS, STREAM_CHUNK_BYTES, VERSION_MISMATCH_MESSAGE, VOICE_DUCK_FACTOR,
 };
 pub use gx_jam::session::{
     sanitize_draw_stroke, upsert_draw_stroke, CorrectionEntry, SESSION_RESUME_WINDOW_MS,
@@ -360,6 +360,9 @@ fn try_decode_frame_payload(frame: &JamFrame) {
         }
         JamFrameType::DRAW_STROKE => {
             let _ = decode_cbor::<DrawStrokePayload>(&frame.payload);
+        }
+        JamFrameType::VOICE_STATE => {
+            let _ = decode_cbor::<VoiceStatePayload>(&frame.payload);
         }
     }
 }
@@ -824,6 +827,11 @@ pub struct JamUiSnapshot {
     pub local_can_add_queue: bool,
     pub queue_allow_members: bool,
     pub draw_strokes: Vec<DrawStrokePayload>,
+    pub voice_open_mic: bool,
+    pub local_voice_speaking: bool,
+    pub speaking_peer_ids: Vec<String>,
+    pub muted_voice_peer_ids: Vec<String>,
+    pub video_duck_factor: f32,
     pub local_uid: String,
     pub local_video_path: Option<String>,
 }
@@ -872,6 +880,11 @@ impl Default for JamUiSnapshot {
             local_can_add_queue: true,
             queue_allow_members: false,
             draw_strokes: Vec::new(),
+            voice_open_mic: false,
+            local_voice_speaking: false,
+            speaking_peer_ids: Vec::new(),
+            muted_voice_peer_ids: Vec::new(),
+            video_duck_factor: 1.0,
             local_uid: String::new(),
             local_video_path: None,
         }
@@ -974,6 +987,12 @@ pub enum JamCmd {
         points: Vec<DrawPoint>,
     },
     ClearDrawStrokes,
+    SetVoiceTalking(bool),
+    SetVoiceOpenMic(bool),
+    SetPeerVoiceMuted {
+        peer_id: String,
+        muted: bool,
+    },
     ScheduleWatchParty {
         friends: Vec<DesktopFriend>,
         display_name: String,
@@ -1509,6 +1528,10 @@ struct WorkerState {
     queue_allow_members: bool,
     queue_local_paths: HashMap<String, PathBuf>,
     draw_strokes: Vec<DrawStrokePayload>,
+    voice_open_mic: bool,
+    local_voice_speaking: bool,
+    speaking_peer_ids: HashSet<String>,
+    muted_voice_peer_ids: HashSet<String>,
     streaming_guests: HashSet<String>,
     seen_invite_nonces: HashMap<String, i64>,
     presence_enabled: bool,
@@ -1996,6 +2019,10 @@ impl WorkerState {
         self.proxied_stream_waiters.clear();
         self.streaming_guests.clear();
         self.draw_strokes.clear();
+        self.voice_open_mic = false;
+        self.local_voice_speaking = false;
+        self.speaking_peer_ids.clear();
+        self.muted_voice_peer_ids.clear();
         self.stream_written_bytes = 0;
         self.stream_ready_emitted = false;
         self.auto_stream_started = false;
@@ -2140,6 +2167,39 @@ impl WorkerState {
         let _ = tx.send(JamEvent::ApplySeek(clamped));
     }
 
+    fn current_video_duck_factor(&self) -> f32 {
+        let anyone_unmuted_speaking = self
+            .speaking_peer_ids
+            .iter()
+            .any(|id| !self.muted_voice_peer_ids.contains(id));
+        if anyone_unmuted_speaking {
+            VOICE_DUCK_FACTOR
+        } else {
+            1.0
+        }
+    }
+
+    fn set_voice_talking(&mut self, speaking: bool, tx: &Sender<JamEvent>) {
+        self.local_voice_speaking = speaking;
+        if speaking {
+            self.speaking_peer_ids.insert(self.local_uid.clone());
+        } else {
+            self.speaking_peer_ids.remove(&self.local_uid);
+        }
+        if let Some(wrtc) = &mut self.webrtc_transport {
+            wrtc.set_voice_transmitting(speaking);
+        }
+        if let Ok(payload) = encode_cbor(&VoiceStatePayload {
+            participant_id: self.local_uid.clone(),
+            speaking,
+            open_mic: self.voice_open_mic,
+        }) {
+            let f = self.make_frame(JamFrameType::VOICE_STATE, payload);
+            self.broadcast_encrypted(&f);
+        }
+        self.emit_snapshot(tx);
+    }
+
     fn emit_snapshot(&self, tx: &Sender<JamEvent>) {
         let formatted = if !self.nameplate.is_empty() && self.secret.len() == 8 {
             format!(
@@ -2277,6 +2337,19 @@ impl WorkerState {
             local_can_add_queue: self.can_peer_add_queue(&self.local_uid),
             queue_allow_members: self.queue_allow_members,
             draw_strokes: self.draw_strokes.clone(),
+            voice_open_mic: self.voice_open_mic,
+            local_voice_speaking: self.local_voice_speaking,
+            speaking_peer_ids: {
+                let mut v: Vec<String> = self.speaking_peer_ids.iter().cloned().collect();
+                v.sort();
+                v
+            },
+            muted_voice_peer_ids: {
+                let mut v: Vec<String> = self.muted_voice_peer_ids.iter().cloned().collect();
+                v.sort();
+                v
+            },
+            video_duck_factor: self.current_video_duck_factor(),
             local_uid: self.local_uid.clone(),
             local_video_path: self
                 .local_video_path
@@ -2958,6 +3031,10 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         queue_allow_members: false,
         queue_local_paths: HashMap::new(),
         draw_strokes: Vec::new(),
+        voice_open_mic: false,
+        local_voice_speaking: false,
+        speaking_peer_ids: HashSet::new(),
+        muted_voice_peer_ids: HashSet::new(),
         streaming_guests: HashSet::new(),
         seen_invite_nonces: HashMap::new(),
         presence_enabled: false,
@@ -4068,6 +4145,32 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.emit_snapshot(tx);
             }
         }
+        JamCmd::SetVoiceTalking(speaking) => {
+            st.set_voice_talking(speaking, tx);
+        }
+        JamCmd::SetVoiceOpenMic(open_mic) => {
+            st.voice_open_mic = open_mic;
+            if !open_mic && st.local_voice_speaking {
+                st.set_voice_talking(false, tx);
+            } else if open_mic && !st.local_voice_speaking {
+                st.set_voice_talking(true, tx);
+            } else {
+                st.emit_snapshot(tx);
+            }
+        }
+        JamCmd::SetPeerVoiceMuted { peer_id, muted } => {
+            if peer_id != st.local_uid {
+                if muted {
+                    st.muted_voice_peer_ids.insert(peer_id.clone());
+                } else {
+                    st.muted_voice_peer_ids.remove(&peer_id);
+                }
+                if let Some(wrtc) = &mut st.webrtc_transport {
+                    wrtc.set_peer_voice_muted(&peer_id, muted);
+                }
+                st.emit_snapshot(tx);
+            }
+        }
         JamCmd::ScheduleWatchParty {
             friends,
             display_name,
@@ -4605,6 +4708,7 @@ fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
                 DesktopWebRtcEvent::Frame { peer_id, cbor } => {
                     handle_decrypted_frame(st, &peer_id, &cbor, tx);
                 }
+                DesktopWebRtcEvent::AudioFrame { .. } => {}
             }
         }
     }
@@ -5763,6 +5867,39 @@ fn handle_decrypted_frame_with_origin(
                 st.emit_snapshot(tx);
             }
         }
+        JamFrameType::VOICE_STATE => {
+            if let Ok(vs) = decode_cbor::<VoiceStatePayload>(&frame.payload) {
+                let actor_id = if st.is_host || vs.participant_id.trim().is_empty() {
+                    peer_id.to_string()
+                } else {
+                    vs.participant_id.clone()
+                };
+                if vs.speaking {
+                    st.speaking_peer_ids.insert(actor_id.clone());
+                } else {
+                    st.speaking_peer_ids.remove(&actor_id);
+                }
+                if st.is_host {
+                    if let Ok(payload) = encode_cbor(&VoiceStatePayload {
+                        participant_id: actor_id,
+                        speaking: vs.speaking,
+                        open_mic: vs.open_mic,
+                    }) {
+                        let relay = st.make_frame(JamFrameType::VOICE_STATE, payload);
+                        let peers: Vec<String> = st
+                            .peer_cryptos
+                            .keys()
+                            .filter(|k| k.as_str() != peer_id)
+                            .cloned()
+                            .collect();
+                        for target in peers {
+                            st.send_encrypted_to(&target, &relay);
+                        }
+                    }
+                }
+                st.emit_snapshot(tx);
+            }
+        }
         JamFrameType::BYE => {
             if !st.is_host {
                 st.handle_host_handoff(peer_id, tx);
@@ -5770,9 +5907,14 @@ fn handle_decrypted_frame_with_origin(
                 if let Some(dt) = &st.direct_transport {
                     dt.remove_peer(peer_id);
                 }
+                if let Some(wrtc) = &mut st.webrtc_transport {
+                    wrtc.remove_peer(peer_id);
+                }
                 st.direct_labels.remove(peer_id);
                 st.peer_cryptos.remove(peer_id);
                 st.streaming_guests.remove(peer_id);
+                st.speaking_peer_ids.remove(peer_id);
+                st.muted_voice_peer_ids.remove(peer_id);
                 st.participants.retain(|p| p.id != peer_id);
                 st.buffering_peers.remove(peer_id);
                 st.refresh_safety_words();
@@ -6261,6 +6403,10 @@ mod tests {
             queue_allow_members: false,
             queue_local_paths: HashMap::new(),
             draw_strokes: Vec::new(),
+            voice_open_mic: false,
+            local_voice_speaking: false,
+            speaking_peer_ids: HashSet::new(),
+            muted_voice_peer_ids: HashSet::new(),
             streaming_guests: HashSet::new(),
             seen_invite_nonces: HashMap::new(),
             presence_enabled: false,
@@ -7919,5 +8065,56 @@ mod tests {
         .unwrap();
         handle_decrypted_frame(&mut guest, "host-1", &clear_bytes, &tx);
         assert!(guest.draw_strokes.is_empty());
+    }
+
+    #[test]
+    fn desktop_voice_push_to_talk_ducking_and_per_person_mute() {
+        let mut host = make_test_worker(true);
+        let mut guest = make_test_worker(false);
+        let (tx, _rx) = mpsc::channel();
+        guest.local_uid = "guest-1".into();
+        guest.host_uid = "host-1".into();
+
+        // Push-to-talk default & unducked volume
+        assert!(!guest.voice_open_mic);
+        assert_eq!(host.current_video_duck_factor(), 1.0);
+
+        // Guest enables open mic -> starts speaking -> emits VOICE_STATE to host -> 40% duck
+        handle_cmd(&mut guest, JamCmd::SetVoiceOpenMic(true), &tx);
+        assert!(guest.voice_open_mic);
+        assert!(guest.local_voice_speaking);
+        let payload = encode_cbor(&VoiceStatePayload {
+            participant_id: "guest-1".into(),
+            speaking: true,
+            open_mic: true,
+        })
+        .unwrap();
+        let frame_bytes = encode_cbor(&JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::VOICE_STATE,
+            sent_at: 100,
+            payload,
+        })
+        .unwrap();
+        handle_decrypted_frame(&mut host, "guest-1", &frame_bytes, &tx);
+        assert!(host.speaking_peer_ids.contains("guest-1"));
+        assert!((host.current_video_duck_factor() - VOICE_DUCK_FACTOR).abs() < 0.001);
+
+        // Muting guest-1 restores 1.0 video factor on host
+        handle_cmd(
+            &mut host,
+            JamCmd::SetPeerVoiceMuted {
+                peer_id: "guest-1".into(),
+                muted: true,
+            },
+            &tx,
+        );
+        assert!((host.current_video_duck_factor() - 1.0).abs() < 0.001);
+
+        // Turning off open mic on guest stops speaking automatically
+        handle_cmd(&mut guest, JamCmd::SetVoiceOpenMic(false), &tx);
+        assert!(!guest.voice_open_mic);
+        assert!(!guest.local_voice_speaking);
     }
 }

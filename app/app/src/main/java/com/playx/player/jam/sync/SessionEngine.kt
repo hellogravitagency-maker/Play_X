@@ -91,7 +91,12 @@ class SessionEngine(
         val queue: List<SharedQueueItem> = emptyList(),
         val localCanAddQueue: Boolean = true,
         val queueAllowMembers: Boolean = false,
-        val drawStrokes: List<DrawStrokePayload> = emptyList()
+        val drawStrokes: List<DrawStrokePayload> = emptyList(),
+        val voiceOpenMic: Boolean = false,
+        val localVoiceSpeaking: Boolean = false,
+        val speakingPeerIds: Set<String> = emptySet(),
+        val mutedVoicePeerIds: Set<String> = emptySet(),
+        val videoDuckFactor: Float = 1.0f
     )
 
     private data class ParticipantExtra(
@@ -267,7 +272,12 @@ class SessionEngine(
             queue = mappedQueue,
             localCanAddQueue = s.localCanAddQueue,
             queueAllowMembers = s.queueAllowMembers,
-            drawStrokes = mappedDraw
+            drawStrokes = mappedDraw,
+            voiceOpenMic = s.voiceOpenMic,
+            localVoiceSpeaking = s.localVoiceSpeaking,
+            speakingPeerIds = s.speakingPeerIds.toSet(),
+            mutedVoicePeerIds = s.mutedVoicePeerIds.toSet(),
+            videoDuckFactor = s.videoDuckFactor
         )
     }
 
@@ -436,6 +446,21 @@ class SessionEngine(
     fun clearDrawStrokes() {
         pushPlayerState()
         dispatchActions(rust.clearDrawStrokes(clock.elapsedRealtimeMs()))
+    }
+
+    fun setVoiceSpeaking(speaking: Boolean) {
+        pushPlayerState()
+        dispatchActions(rust.setVoiceSpeaking(speaking, clock.elapsedRealtimeMs()))
+    }
+
+    fun setVoiceOpenMic(openMic: Boolean) {
+        pushPlayerState()
+        dispatchActions(rust.setVoiceOpenMic(openMic, clock.elapsedRealtimeMs()))
+    }
+
+    fun setPeerVoiceMuted(peerId: String, muted: Boolean) {
+        pushPlayerState()
+        dispatchActions(rust.setPeerVoiceMuted(peerId, muted, clock.elapsedRealtimeMs()))
     }
 
     fun startNextQueueItem(modeOverride: JamQueuePlaybackMode? = null) {

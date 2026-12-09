@@ -1242,6 +1242,7 @@ impl PlayerApp {
 
     fn poll_jam(&mut self, ctx: &egui::Context) {
         let was_active = self.jam.snap.active;
+        let prev_duck = self.jam.snap.video_duck_factor;
         let is_jam_loopback = self
             .current
             .as_ref()
@@ -1328,6 +1329,11 @@ impl PlayerApp {
                 JamEvent::Toast(msg) => self.toast(msg),
                 _ => {}
             }
+        }
+        if was_active != self.jam.snap.active
+            || (self.jam.snap.active && (prev_duck - self.jam.snap.video_duck_factor).abs() > 0.01)
+        {
+            self.apply_effective_volume();
         }
         if was_active && !self.jam.snap.active && (self.speed - 1.0).abs() > 0.002 {
             self.speed = 1.0;
@@ -2227,7 +2233,32 @@ impl PlayerApp {
         if self.muted {
             0.0
         } else {
-            self.s.volume_pct / 100.0
+            let duck = if self.jam.snap.active {
+                self.jam.snap.video_duck_factor.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            (self.s.volume_pct / 100.0) * duck
+        }
+    }
+
+    pub(crate) fn apply_effective_volume(&mut self) {
+        let duck = if self.jam.snap.active {
+            self.jam.snap.video_duck_factor.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if self.using_mpv() && !self.is_demo() {
+            let pct = self.s.volume_pct * duck;
+            let muted = self.muted;
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.set_volume(pct, muted);
+            }
+        } else {
+            let vol = self.effective_volume();
+            if let Some(a) = &mut self.audio {
+                a.set_volume(vol);
+            }
         }
     }
 
@@ -2586,34 +2617,13 @@ impl PlayerApp {
     pub(crate) fn set_volume(&mut self, v: f32) {
         self.s.volume_pct = v.clamp(0.0, m::VOLUME_MAX_PERCENT).round();
         self.muted = false;
-        if self.using_mpv() && !self.is_demo() {
-            let pct = self.s.volume_pct;
-            if let Some(mpv) = &mut self.mpv {
-                let _ = mpv.set_volume(pct, false);
-            }
-        } else {
-            let vol = self.effective_volume();
-            if let Some(a) = &mut self.audio {
-                a.set_volume(vol);
-            }
-        }
+        self.apply_effective_volume();
         self.volume_hud_at = Some(Instant::now());
     }
 
     pub(crate) fn toggle_mute(&mut self) {
         self.muted = !self.muted;
-        if self.using_mpv() && !self.is_demo() {
-            let pct = self.s.volume_pct;
-            let muted = self.muted;
-            if let Some(mpv) = &mut self.mpv {
-                let _ = mpv.set_volume(pct, muted);
-            }
-        } else {
-            let vol = self.effective_volume();
-            if let Some(a) = &mut self.audio {
-                a.set_volume(vol);
-            }
-        }
+        self.apply_effective_volume();
         self.volume_hud_at = Some(Instant::now());
     }
 

@@ -5,13 +5,14 @@ use sha2::{Digest, Sha256};
 use crate::error::JamError;
 
 pub const PROTOCOL_VERSION_MAJOR: u16 = 1;
-pub const PROTOCOL_VERSION_MINOR: u16 = 6;
+pub const PROTOCOL_VERSION_MINOR: u16 = 7;
 pub const SCHEDULED_REMINDER_LEAD_MS: i64 = 10 * 60 * 1000;
 pub const PRESENCE_HEARTBEAT_INTERVAL_MS: i64 = 60 * 1000;
 pub const PRESENCE_STALE_AFTER_MS: i64 = 95 * 1000;
 pub const DRAW_STROKE_DP: f32 = 4.0;
 pub const DRAW_MAX_POINTS_PER_STROKE: usize = 256;
 pub const DRAW_MAX_STROKES: usize = 64;
+pub const VOICE_DUCK_FACTOR: f32 = 0.60;
 
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
@@ -104,6 +105,7 @@ pub enum JamFrameType {
     PRESENCE_HEARTBEAT,
     DRAW_STROKE,
     DRAW_CLEAR,
+    VOICE_STATE,
     BYE,
 }
 
@@ -446,6 +448,16 @@ pub struct DrawStrokePayload {
     pub stroke_dp: f32,
     #[serde(default)]
     pub points: Vec<DrawPoint>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceStatePayload {
+    pub participant_id: String,
+    #[serde(default)]
+    pub speaking: bool,
+    #[serde(default)]
+    pub open_mic: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

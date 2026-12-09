@@ -39,6 +39,7 @@ Each `.cbor` fixture in this directory contains a canonical definite-length CBOR
 | `32_presence_heartbeat.cbor` | `JamFrameType::PRESENCE_HEARTBEAT` | `PresenceHeartbeatPayload` | Opt-in E2EE mailbox presence heartbeat (`online`, `tsMs`, `nonceHex`) sent every 60 s |
 | `33_draw_stroke.cbor` | `JamFrameType::DRAW_STROKE` | `DrawStrokePayload` | Host pause-frame vector stroke (normalized 0..1 points, 3-colour index, 4 dp width) |
 | `34_draw_clear.cbor` | `JamFrameType::DRAW_CLEAR` | *(empty)* | Clears all draw-on-pause vector strokes across the room |
+| `35_voice_state.cbor` | `JamFrameType::VOICE_STATE` | `VoiceStatePayload` | Voice chat push-to-talk / open-mic speaking state for 40% video ducking and UI indicators |
 
 ## Cross-Platform Protocol Divergences Found (`JamProtocol.kt` vs `app/src/jam.rs`)
 

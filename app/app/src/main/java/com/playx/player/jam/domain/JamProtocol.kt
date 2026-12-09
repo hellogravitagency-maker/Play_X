@@ -39,6 +39,7 @@ enum class JamFrameType {
     PRESENCE_HEARTBEAT,
     DRAW_STROKE,
     DRAW_CLEAR,
+    VOICE_STATE,
     BYE
 }
 
@@ -220,6 +221,13 @@ data class DrawStrokePayload(
     val colorIdx: Int = 0,
     val strokeDp: Float = 4.0f,
     val points: List<DrawPoint> = emptyList()
+)
+
+@Serializable
+data class VoiceStatePayload(
+    val participantId: String,
+    val speaking: Boolean = false,
+    val openMic: Boolean = false
 )
 
 @Serializable

@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -145,6 +148,7 @@ fun JamPlayerOverlayHud(
     onOpenQueue: () -> Unit = onOpenSecuritySheet,
     drawModeActive: Boolean = false,
     onToggleDrawMode: () -> Unit = {},
+    onSetVoiceTalking: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
@@ -381,6 +385,69 @@ fun JamPlayerOverlayHud(
                     color = if (drawModeActive) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.text
                 )
             }
+        }
+
+        val currentOpenMic by rememberUpdatedState(sessionState.voiceOpenMic)
+        val currentLocalSpeaking by rememberUpdatedState(sessionState.localVoiceSpeaking)
+        val currentOnSetVoiceTalking by rememberUpdatedState(onSetVoiceTalking)
+        val anyoneSpeaking = sessionState.localVoiceSpeaking || sessionState.speakingPeerIds.any { it !in sessionState.mutedVoicePeerIds }
+        val talkActive = sessionState.localVoiceSpeaking
+        val talkMod = Modifier
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .clip(RoundedCornerShape(GxTokens.Radius.dock))
+            .background(if (talkActive) GxTokens.Colors.VideoHud.text else hudFill)
+            .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
+            .let { base ->
+                if (sessionState.voiceOpenMic) {
+                    base.clickable { currentOnSetVoiceTalking(!currentLocalSpeaking) }
+                } else {
+                    base
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    if (!currentOpenMic) {
+                                        currentOnSetVoiceTalking(true)
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            currentOnSetVoiceTalking(false)
+                                        }
+                                    } else {
+                                        tryAwaitRelease()
+                                        currentOnSetVoiceTalking(!currentLocalSpeaking)
+                                    }
+                                }
+                            )
+                        }
+                        .semantics {
+                            contentDescription = "Talk"
+                            onClick {
+                                currentOnSetVoiceTalking(!currentLocalSpeaking)
+                                true
+                            }
+                        }
+                }
+            }
+            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
+            .testTag("jam_talk_hud_pill")
+        Row(
+            modifier = talkMod,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+        ) {
+            if (anyoneSpeaking) {
+                Box(
+                    modifier = Modifier
+                        .size(GxTokens.Size.syncDot)
+                        .clip(CircleShape)
+                        .background(GxTokens.Colors.Dark.green)
+                )
+            }
+            Text(
+                text = if (talkActive) "Talk ✓" else "Talk",
+                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                color = if (talkActive) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.text
+            )
         }
 
         val banner = sessionState.statusBanner

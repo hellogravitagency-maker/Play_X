@@ -187,5 +187,10 @@ data class JamSessionState(
     val localCanAddQueue: Boolean = true,
     val queueAllowMembers: Boolean = false,
     val drawStrokes: List<DrawStrokePayload> = emptyList(),
+    val voiceOpenMic: Boolean = false,
+    val localVoiceSpeaking: Boolean = false,
+    val speakingPeerIds: Set<String> = emptySet(),
+    val mutedVoicePeerIds: Set<String> = emptySet(),
+    val videoDuckFactor: Float = 1.0f,
     val localUid: String = ""
 )

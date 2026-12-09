@@ -1,11 +1,13 @@
 package com.playx.player
 
+import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.AudioManager
@@ -38,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -304,6 +307,25 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 var sidePanelTab by remember { mutableStateOf<PlayerSideTab?>(null) }
+                var pendingMicGrantAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+                val recordAudioPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        pendingMicGrantAction?.invoke()
+                    } else {
+                        Toast.makeText(this, "Microphone permission is needed for voice chat", Toast.LENGTH_SHORT).show()
+                    }
+                    pendingMicGrantAction = null
+                }
+                fun ensureRecordAudioPermission(onGranted: () -> Unit) {
+                    if (ContextCompat.checkSelfPermission(this@PlayerActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        onGranted()
+                    } else {
+                        pendingMicGrantAction = onGranted
+                        recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
 
                 val subPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) {
@@ -499,8 +521,12 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(player, muted) {
-                    player.volume = if (muted) 0f else 1f
+                LaunchedEffect(player, muted, jamSessionState.active, jamSessionState.videoDuckFactor) {
+                    player.volume = when {
+                        muted -> 0f
+                        jamSessionState.active -> jamSessionState.videoDuckFactor.coerceIn(0f, 1f)
+                        else -> 1f
+                    }
                 }
 
                 LaunchedEffect(player, videoTrackOff, settings.preferredSubtitleLanguage) {
@@ -1082,6 +1108,15 @@ class PlayerActivity : ComponentActivity() {
                     onToggleJamDrawMode = { jamDrawModeActive = !jamDrawModeActive },
                     onSendJamDrawStroke = { sid, colorIdx, pts ->
                         jamCoordinator?.sendDrawStroke(sid, colorIdx, pts)
+                    },
+                    onSetJamVoiceTalking = { speaking ->
+                        if (speaking) {
+                            ensureRecordAudioPermission {
+                                jamCoordinator?.setVoiceTalking(true)
+                            }
+                        } else {
+                            jamCoordinator?.setVoiceTalking(false)
+                        }
                     }
                 )
 
@@ -1295,7 +1330,19 @@ class PlayerActivity : ComponentActivity() {
                                     onStartNextQueueItem = { mode -> jamCoordinator?.startNextQueueItem(mode) },
                                     drawColorIdx = jamDrawColorIdx,
                                     onSelectDrawColor = { idx -> jamDrawColorIdx = idx.coerceIn(0, 2) },
-                                    onClearDrawStrokes = { jamCoordinator?.clearDrawStrokes() }
+                                    onClearDrawStrokes = { jamCoordinator?.clearDrawStrokes() },
+                                    onSetVoiceOpenMic = { openMic ->
+                                        if (openMic) {
+                                            ensureRecordAudioPermission {
+                                                jamCoordinator?.setVoiceOpenMic(true)
+                                            }
+                                        } else {
+                                            jamCoordinator?.setVoiceOpenMic(false)
+                                        }
+                                    },
+                                    onSetPeerVoiceMuted = { peerId, isMuted ->
+                                        jamCoordinator?.setPeerVoiceMuted(peerId, isMuted)
+                                    }
                                 )
                             }
                         }

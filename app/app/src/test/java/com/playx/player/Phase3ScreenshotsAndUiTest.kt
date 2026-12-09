@@ -3,6 +3,8 @@ package com.playx.player
 import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -1110,6 +1112,63 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("jam_draw_hud_pill").assertIsDisplayed().performClick()
         assertEquals(1, drawToggled)
         composeRule.onNodeWithTag("jam_draw_canvas").assertIsDisplayed()
+    }
+
+    @Test
+    fun ui_jam_voice_talk_hud_pill_and_room_mute_controls() {
+        var openMicSet: Boolean? = null
+        var mutedPeer: Pair<String, Boolean>? = null
+        var talkToggles = 0
+        val activeVoiceState = JamSessionState(
+            active = true,
+            isHost = true,
+            localUid = "h",
+            voiceOpenMic = true,
+            localVoiceSpeaking = false,
+            speakingPeerIds = setOf("g1"),
+            mutedVoicePeerIds = emptySet(),
+            videoDuckFactor = 0.60f,
+            participants = listOf(
+                JamParticipant("h", "Host", 0, isHost = true),
+                JamParticipant("g1", "Aria", 1, isHost = false)
+            )
+        )
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    JamPlayerOverlayHud(
+                        sessionState = activeVoiceState,
+                        unreadChatCount = 0,
+                        showHudChip = true,
+                        onOpenSecuritySheet = {},
+                        onOpenChat = {},
+                        onSendReaction = {},
+                        onSaveFriend = {},
+                        onIgnoreFriend = {},
+                        onForceResync = {},
+                        onSetVoiceTalking = { talkToggles++ }
+                    )
+                    com.playx.player.jam.ui.JamSecurityDetailsContent(
+                        state = activeVoiceState,
+                        onToggleControlMode = {},
+                        onLeaveOrEnd = {},
+                        onSetVoiceOpenMic = { openMicSet = it },
+                        onSetPeerVoiceMuted = { pid, m -> mutedPeer = pid to m }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_talk_hud_pill").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(1, talkToggles)
+        composeRule.onNodeWithTag("jam_voice_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_voice_ptt_button").performScrollTo().performClick()
+        assertEquals(false, openMicSet)
+        composeRule.onNodeWithText("Speaking", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_peer_mute_g1").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("g1" to true, mutedPeer)
     }
 
     private fun renderLibraryHost(

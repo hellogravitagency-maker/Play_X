@@ -670,14 +670,37 @@ class GxJamIntegrationTest {
 
             val runStart = System.currentTimeMillis()
             var maxSteadyDriftMs = 0L
+            var readyResponded = false
+            var sawQueueItem = false
+            var guestReactionSent = false
+            var sawReaction = false
             while (System.currentTimeMillis() - runStart < durationSec * 1000L) {
                 val elapsed = System.currentTimeMillis() - runStart
                 val state = coordinator.sessionState.value
+                val rc = state.readyCheck
+                if (rc != null && !rc.localReady) {
+                    coordinator.respondReadyCheck(true)
+                    readyResponded = true
+                }
+                if (!sawQueueItem && state.queue.any { it.itemId == "nightly-q1" }) {
+                    sawQueueItem = true
+                    coordinator.upvoteQueueItem("nightly-q1")
+                }
+                if (!guestReactionSent && state.roomPlaying && elapsed >= 6_000L) {
+                    guestReactionSent = true
+                    coordinator.sendReaction("❤️")
+                }
+                if (state.pinnedReactions.isNotEmpty()) {
+                    sawReaction = true
+                }
                 if (elapsed >= 20_000L && state.clockSynced && state.roomPlaying) {
                     maxSteadyDriftMs = maxOf(maxSteadyDriftMs, abs(state.driftMs))
                 }
                 delay(250L)
             }
+            assertTrue("Expected ready check response during nightly run", readyResponded)
+            assertTrue("Expected shared queue item during nightly run", sawQueueItem)
+            assertTrue("Expected pinned reaction during nightly run", sawReaction)
             assertTrue(
                 "Expected steady-state drift < 90 ms over ${durationSec}s Mode A playback, got ${maxSteadyDriftMs}ms",
                 maxSteadyDriftMs < 90L

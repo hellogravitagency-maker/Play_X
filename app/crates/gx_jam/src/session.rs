@@ -13,9 +13,9 @@ use crate::protocol::{
     JamFrame, JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary,
     QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload, ReadyCheckPayload,
     ReqRatePayload, ReqSeekPayload, RoomStatePayload, SharedQueueItem, SubtitleSharePayload,
-    DRAW_MAX_POINTS_PER_STROKE, DRAW_MAX_STROKES, DRAW_STROKE_DP, HOST_LEFT_WAITING_MSG,
-    MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
-    RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
+    VoiceStatePayload, DRAW_MAX_POINTS_PER_STROKE, DRAW_MAX_STROKES, DRAW_STROKE_DP,
+    HOST_LEFT_WAITING_MSG, MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR,
+    PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE, VOICE_DUCK_FACTOR,
 };
 use crate::transport::JamConnectionKind;
 
@@ -148,6 +148,11 @@ pub struct SessionSnapshot {
     pub local_can_add_queue: bool,
     pub queue_allow_members: bool,
     pub draw_strokes: Vec<DrawStrokePayload>,
+    pub voice_open_mic: bool,
+    pub local_voice_speaking: bool,
+    pub speaking_peer_ids: Vec<String>,
+    pub muted_voice_peer_ids: Vec<String>,
+    pub video_duck_factor: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -278,6 +283,10 @@ pub struct SansIoJamSession {
     queue_add_seq: i64,
     queue_allow_members: bool,
     draw_strokes: Vec<DrawStrokePayload>,
+    voice_open_mic: bool,
+    local_voice_speaking: bool,
+    speaking_peer_ids: HashSet<String>,
+    muted_voice_peer_ids: HashSet<String>,
     path_type: JamConnectionKind,
     corrections: VecDeque<CorrectionEntry>,
     bytes_in: u64,
@@ -392,6 +401,10 @@ impl SansIoJamSession {
             queue_add_seq: 0,
             queue_allow_members: false,
             draw_strokes: Vec::new(),
+            voice_open_mic: false,
+            local_voice_speaking: false,
+            speaking_peer_ids: HashSet::new(),
+            muted_voice_peer_ids: HashSet::new(),
             corrections: VecDeque::with_capacity(MAX_DIAGNOSTIC_CORRECTIONS),
             bytes_in: 0,
             bytes_out: 0,
@@ -1756,12 +1769,37 @@ impl SansIoJamSession {
             JamFrameType::DRAW_CLEAR if !self.cfg.is_host => {
                 self.draw_strokes.clear();
             }
+            JamFrameType::VOICE_STATE => {
+                let vs = decode_cbor::<VoiceStatePayload>(&frame.payload)?;
+                let actor_id = if self.cfg.is_host || vs.participant_id.trim().is_empty() {
+                    peer_id.to_string()
+                } else {
+                    vs.participant_id.clone()
+                };
+                if vs.speaking {
+                    self.speaking_peer_ids.insert(actor_id.clone());
+                } else {
+                    self.speaking_peer_ids.remove(&actor_id);
+                }
+                if self.cfg.is_host {
+                    if let Ok(payload) = encode_cbor(&VoiceStatePayload {
+                        participant_id: actor_id,
+                        speaking: vs.speaking,
+                        open_mic: vs.open_mic,
+                    }) {
+                        let bcast = self.next_frame(JamFrameType::VOICE_STATE, payload, now_ms);
+                        self.relay_to_others(peer_id, &bcast, &mut out);
+                    }
+                }
+            }
             JamFrameType::BYE => {
                 if !self.cfg.is_host && peer_id == self.cfg.host_uid {
                     return Ok(self.on_host_left(now_ms));
                 } else if self.cfg.is_host {
                     self.participants.retain(|p| p.id != peer_id);
                     self.buffering_started_at.remove(peer_id);
+                    self.speaking_peer_ids.remove(peer_id);
+                    self.muted_voice_peer_ids.remove(peer_id);
                     if let Some(rc_val) = self.ready_check_state.clone() {
                         if rc_val.active && self.all_participants_ready(&rc_val) {
                             self.begin_ready_check_countdown(now_ms, &mut out);
@@ -2091,6 +2129,74 @@ impl SansIoJamSession {
         out
     }
 
+    pub fn set_voice_speaking(&mut self, speaking: bool, now_ms: i64) -> Vec<JamOutput> {
+        self.local_voice_speaking = speaking;
+        if speaking {
+            self.speaking_peer_ids.insert(self.cfg.local_uid.clone());
+        } else {
+            self.speaking_peer_ids.remove(&self.cfg.local_uid);
+        }
+        let mut out = Vec::new();
+        if let Ok(payload) = encode_cbor(&VoiceStatePayload {
+            participant_id: self.cfg.local_uid.clone(),
+            speaking,
+            open_mic: self.voice_open_mic,
+        }) {
+            let frame = self.next_frame(JamFrameType::VOICE_STATE, payload, now_ms);
+            if self.cfg.is_host {
+                out.push(JamOutput::BroadcastFrame { frame });
+            } else {
+                let host = self.cfg.host_uid.clone();
+                out.push(JamOutput::SendFrameToPeer {
+                    peer_id: host,
+                    frame,
+                });
+            }
+        }
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    pub fn set_voice_open_mic(&mut self, open_mic: bool, now_ms: i64) -> Vec<JamOutput> {
+        self.voice_open_mic = open_mic;
+        if !open_mic && self.local_voice_speaking {
+            return self.set_voice_speaking(false, now_ms);
+        }
+        if open_mic && !self.local_voice_speaking {
+            return self.set_voice_speaking(true, now_ms);
+        }
+        vec![JamOutput::SnapshotUpdated(self.snapshot(now_ms))]
+    }
+
+    pub fn set_peer_voice_muted(
+        &mut self,
+        peer_id: &str,
+        muted: bool,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
+        if peer_id == self.cfg.local_uid {
+            return Vec::new();
+        }
+        if muted {
+            self.muted_voice_peer_ids.insert(peer_id.to_string());
+        } else {
+            self.muted_voice_peer_ids.remove(peer_id);
+        }
+        vec![JamOutput::SnapshotUpdated(self.snapshot(now_ms))]
+    }
+
+    pub fn current_video_duck_factor(&self) -> f32 {
+        let anyone_unmuted_speaking = self
+            .speaking_peer_ids
+            .iter()
+            .any(|id| !self.muted_voice_peer_ids.contains(id));
+        if anyone_unmuted_speaking {
+            VOICE_DUCK_FACTOR
+        } else {
+            1.0
+        }
+    }
+
     fn clear_draw_strokes_internal(
         &mut self,
         now_ms: i64,
@@ -2300,6 +2406,8 @@ impl SansIoJamSession {
     pub fn remove_participant(&mut self, peer_id: &str, now_ms: i64) -> Vec<JamOutput> {
         self.participants.retain(|p| p.id != peer_id);
         self.buffering_started_at.remove(peer_id);
+        self.speaking_peer_ids.remove(peer_id);
+        self.muted_voice_peer_ids.remove(peer_id);
         let mut out = Vec::new();
         if self.cfg.is_host {
             self.evaluate_buffering_gate(now_ms, &mut out);
@@ -2417,6 +2525,11 @@ impl SansIoJamSession {
         } else {
             self.local_player_pos_ms.max(0)
         };
+        let mut speaking_sorted: Vec<String> = self.speaking_peer_ids.iter().cloned().collect();
+        speaking_sorted.sort();
+        let mut muted_sorted: Vec<String> = self.muted_voice_peer_ids.iter().cloned().collect();
+        muted_sorted.sort();
+        let video_duck_factor = self.current_video_duck_factor();
         SessionSnapshot {
             phase: self.phase,
             is_host: self.cfg.is_host,
@@ -2453,6 +2566,11 @@ impl SansIoJamSession {
             local_can_add_queue: self.can_peer_add_to_queue(&self.cfg.local_uid),
             queue_allow_members: self.queue_allow_members,
             draw_strokes: self.draw_strokes.clone(),
+            voice_open_mic: self.voice_open_mic,
+            local_voice_speaking: self.local_voice_speaking,
+            speaking_peer_ids: speaking_sorted,
+            muted_voice_peer_ids: muted_sorted,
+            video_duck_factor,
             diagnostics: JamDiagnostics {
                 path_type: self.path_type,
                 rtt_ms: if self.cfg.is_host {

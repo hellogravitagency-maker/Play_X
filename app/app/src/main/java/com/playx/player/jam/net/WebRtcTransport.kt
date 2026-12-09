@@ -1,17 +1,23 @@
 package com.playx.player.jam.net
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Base64
+import androidx.core.content.ContextCompat
 import com.playx.player.jam.crypto.JamSessionCrypto
 import com.playx.player.jam.domain.JamCborCodec
 import com.playx.player.jam.domain.JamConnectionKind
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RTCStatsReport
@@ -40,7 +46,7 @@ data class EncryptedSignalMessage(
  * - All application messages on `ctrl` DataChannel are also AEAD-encrypted with per-direction keys.
  */
 class WebRtcPeerTransport(
-    context: Context,
+    private val context: Context,
     private val peerId: String,
     private val isOfferer: Boolean,
     private val sessionCrypto: JamSessionCrypto,
@@ -141,6 +147,13 @@ class WebRtcPeerTransport(
     private var peerConnection: PeerConnection? = null
     private var ctrlChannel: DataChannel? = null
     private var mediaChannel: DataChannel? = null
+    private var localAudioSource: AudioSource? = null
+    private var localAudioTrack: AudioTrack? = null
+    private var remoteAudioTrack: MediaStreamTrack? = null
+    @Volatile
+    private var remoteAudioMuted: Boolean = false
+    @Volatile
+    private var localVoiceEnabled: Boolean = false
     private var expectedRemoteDtlsFingerprint: String? = null
     private val dtlsVerified = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
@@ -225,8 +238,16 @@ class WebRtcPeerTransport(
             override fun onAddStream(p0: MediaStream?) {}
             override fun onRemoveStream(p0: MediaStream?) {}
             override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(p0: RtpReceiver?, p1: Array<out MediaStream>?) {}
+            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
+                val track = receiver?.track()
+                if (track?.kind() == MediaStreamTrack.AUDIO_TRACK_KIND) {
+                    remoteAudioTrack = track
+                    runCatching { track.setEnabled(!remoteAudioMuted) }
+                }
+            }
         })
+
+        attachLocalAudioTrackIfPermitted(factory)
 
         if (isOfferer) {
             val dcInit = DataChannel.Init().apply {
@@ -307,6 +328,36 @@ class WebRtcPeerTransport(
 
     fun mediaBufferedAmount(): Long = mediaChannel?.bufferedAmount() ?: 0L
 
+    fun setVoiceTransmitting(transmitting: Boolean) {
+        localVoiceEnabled = transmitting
+        if (transmitting && localAudioTrack == null) {
+            runCatching { attachLocalAudioTrackIfPermitted(getFactory(context)) }
+        }
+        runCatching { localAudioTrack?.setEnabled(transmitting) }
+    }
+
+    fun setRemoteVoiceMuted(muted: Boolean) {
+        remoteAudioMuted = muted
+        runCatching { remoteAudioTrack?.setEnabled(!muted) }
+    }
+
+    private fun attachLocalAudioTrackIfPermitted(factory: PeerConnectionFactory) {
+        if (localAudioTrack != null || closed.get()) return
+        val hasMicPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMicPerm) return
+        runCatching {
+            val src = factory.createAudioSource(MediaConstraints())
+            val track = factory.createAudioTrack("gx-voice-audio-$peerId", src)
+            track.setEnabled(localVoiceEnabled)
+            peerConnection?.addTrack(track, listOf("gx-voice"))
+            localAudioSource = src
+            localAudioTrack = track
+        }
+    }
+
     fun sendMediaPlaintext(cborBytes: ByteArray): Boolean {
         val dc = mediaChannel ?: return false
         if (closed.get() || dc.state() != DataChannel.State.OPEN) return false
@@ -318,9 +369,14 @@ class WebRtcPeerTransport(
         if (!closed.compareAndSet(false, true)) return
         runCatching { ctrlChannel?.close() }
         runCatching { mediaChannel?.close() }
+        runCatching { localAudioTrack?.dispose() }
+        runCatching { localAudioSource?.dispose() }
         runCatching { peerConnection?.close() }
         ctrlChannel = null
         mediaChannel = null
+        localAudioTrack = null
+        localAudioSource = null
+        remoteAudioTrack = null
         peerConnection = null
     }
 

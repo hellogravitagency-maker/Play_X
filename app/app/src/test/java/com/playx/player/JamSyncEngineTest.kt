@@ -1188,4 +1188,89 @@ class JamSyncEngineTest {
         assertTrue(hostSnap?.drawStrokes.orEmpty().isEmpty())
         assertTrue(guestSnap?.drawStrokes.orEmpty().isEmpty())
     }
+
+    @Test
+    fun voiceChatDefaultsToPushToTalkDucks40PercentAndSupportsPerPersonMute() {
+        val clock = FakeClock(nowMs = 20_000L)
+        val hostInbox = ArrayDeque<Pair<String, JamFrame>>()
+        val guestInbox = ArrayDeque<Pair<String, JamFrame>>()
+        val hostPlayback = FakePlayback(clock, posMs = 0L, playing = true)
+        val guestPlayback = FakePlayback(clock, posMs = 0L, playing = true)
+
+        var hostSnap: SessionEngine.Snapshot? = null
+        var guestSnap: SessionEngine.Snapshot? = null
+
+        val host = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            hostUid = "host",
+            clock = clock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {
+                    if (peerId == "g1") guestInbox.add("host" to frame)
+                }
+                override fun broadcast(frame: JamFrame) {
+                    guestInbox.add("host" to frame)
+                }
+            },
+            onStateSnapshot = { hostSnap = it }
+        )
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Alice",
+            hostUid = "host",
+            clock = clock,
+            playback = guestPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {
+                    if (peerId == "host") hostInbox.add("g1" to frame)
+                }
+                override fun broadcast(frame: JamFrame) {
+                    hostInbox.add("g1" to frame)
+                }
+            },
+            onStateSnapshot = { guestSnap = it }
+        )
+        fun pump() {
+            while (hostInbox.isNotEmpty() || guestInbox.isNotEmpty()) {
+                while (hostInbox.isNotEmpty()) {
+                    val (from, f) = hostInbox.removeFirst()
+                    host.onRemoteFrame(from, f)
+                }
+                while (guestInbox.isNotEmpty()) {
+                    val (from, f) = guestInbox.removeFirst()
+                    guest.onRemoteFrame(from, f)
+                }
+            }
+        }
+
+        host.onRemoteFrame("g1", guest.buildHelloFrame())
+        guest.onRemoteFrame("host", host.buildHelloFrame())
+        pump()
+
+        // Push-to-talk default and full video volume (1.0)
+        assertEquals(false, guestSnap?.voiceOpenMic)
+        assertEquals(1.0f, hostSnap?.videoDuckFactor ?: 0f, 0.001f)
+
+        // Guest talks -> host video volume ducks by 40% (0.60)
+        guest.setVoiceSpeaking(true)
+        pump()
+        assertTrue(hostSnap?.speakingPeerIds?.contains("g1") == true)
+        assertEquals(0.60f, hostSnap?.videoDuckFactor ?: 0f, 0.001f)
+
+        // Per-person mute restores host video volume even while g1 keeps speaking
+        host.setPeerVoiceMuted("g1", true)
+        assertTrue(hostSnap?.mutedVoicePeerIds?.contains("g1") == true)
+        assertEquals(1.0f, hostSnap?.videoDuckFactor ?: 0f, 0.001f)
+
+        // Unmuting restores 40% ducking until g1 releases Talk
+        host.setPeerVoiceMuted("g1", false)
+        assertEquals(0.60f, hostSnap?.videoDuckFactor ?: 0f, 0.001f)
+        guest.setVoiceSpeaking(false)
+        pump()
+        assertEquals(1.0f, hostSnap?.videoDuckFactor ?: 0f, 0.001f)
+    }
 }

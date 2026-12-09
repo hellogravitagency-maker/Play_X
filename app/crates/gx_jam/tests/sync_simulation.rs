@@ -1494,3 +1494,65 @@ fn draw_on_pause_syncs_host_strokes_and_clears_on_play() {
     assert!(host.snapshot(t0 + 700).draw_strokes.is_empty());
     assert!(g1.snapshot(t0 + 700).draw_strokes.is_empty());
 }
+
+#[test]
+fn voice_chat_push_to_talk_ducking_and_per_person_mute() {
+    use gx_jam::protocol::VOICE_DUCK_FACTOR;
+
+    let t0 = 90_000i64;
+    let peers = ["host", "g1"];
+    let mut net = FakeNetwork::new(0x5B71_6009, 12, 2, 0.0);
+
+    let mut host = SansIoJamSession::new(make_cfg("host", "Host", "host", true, false), t0);
+    let mut g1 = SansIoJamSession::new(make_cfg("g1", "Alice", "host", false, false), t0);
+    let mut host_pb = SimPlayback::new(0, true);
+    let mut g1_pb = SimPlayback::new(0, true);
+
+    let h_hello = host.build_hello_frame(t0);
+    let g1_hello = g1.build_hello_frame(t0);
+    let _ = host.on_remote_frame("g1", g1_hello, false, 64, t0);
+    let _ = g1.on_remote_frame("host", h_hello, false, 64, t0);
+
+    // Push-to-talk is default and video starts unducked (1.0)
+    assert!(!g1.snapshot(t0 + 10).voice_open_mic);
+    assert_eq!(host.snapshot(t0 + 10).video_duck_factor, 1.0);
+
+    // Guest holds Talk -> Speaking state relays to host and ducks video by 40% (0.60)
+    let out = g1.set_voice_speaking(true, t0 + 50);
+    g1_pb.apply_outputs("g1", &peers, out, t0 + 50, &mut net);
+    for t in (t0 + 55..=t0 + 180).step_by(12) {
+        for pkt in net.drain_ready(t) {
+            if pkt.to == "host" {
+                let outs = host
+                    .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                    .unwrap();
+                host_pb.apply_outputs("host", &peers, outs, t, &mut net);
+            }
+        }
+    }
+    let h_snap = host.snapshot(t0 + 180);
+    assert!(h_snap.speaking_peer_ids.contains(&"g1".to_string()));
+    assert!((h_snap.video_duck_factor - VOICE_DUCK_FACTOR).abs() < 0.001);
+
+    // Per-person Mute restores host video volume even while g1 keeps talking
+    let _ = host.set_peer_voice_muted("g1", true, t0 + 200);
+    let h_muted = host.snapshot(t0 + 200);
+    assert!(h_muted.muted_voice_peer_ids.contains(&"g1".to_string()));
+    assert!((h_muted.video_duck_factor - 1.0).abs() < 0.001);
+
+    // Unmuting restores 40% ducking until g1 releases Talk
+    let _ = host.set_peer_voice_muted("g1", false, t0 + 220);
+    assert!((host.snapshot(t0 + 220).video_duck_factor - VOICE_DUCK_FACTOR).abs() < 0.001);
+    let rel_out = g1.set_voice_speaking(false, t0 + 250);
+    g1_pb.apply_outputs("g1", &peers, rel_out, t0 + 250, &mut net);
+    for t in (t0 + 255..=t0 + 360).step_by(12) {
+        for pkt in net.drain_ready(t) {
+            if pkt.to == "host" {
+                let _ = host
+                    .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                    .unwrap();
+            }
+        }
+    }
+    assert!((host.snapshot(t0 + 360).video_duck_factor - 1.0).abs() < 0.001);
+}
