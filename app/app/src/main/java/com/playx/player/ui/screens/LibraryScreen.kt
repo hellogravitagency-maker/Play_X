@@ -3,6 +3,7 @@ package com.playx.player.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
@@ -13,7 +14,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -111,21 +111,14 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -141,6 +134,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -149,10 +144,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -175,19 +172,19 @@ import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitBrandBadge
 import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMeshBackground
+import com.playx.player.ui.components.GravitModalSheet
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitMotion
 import com.playx.player.ui.components.GravitPillButton
 import com.playx.player.ui.components.GravitSegmentedPill
 import com.playx.player.ui.components.GravitSkeletonRow
+import com.playx.player.ui.components.GravitTextField
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.gravitPressScale
+import com.playx.player.ui.components.gravitSheetCardFill
 import com.playx.player.ui.components.gravitThemedIcon
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.theme.GravitAccent
-import com.playx.player.ui.theme.GravitBorder
-import com.playx.player.ui.theme.GravitAccent
-import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitElevatedHigh
 import com.playx.player.ui.theme.GravitGlass
@@ -229,6 +226,7 @@ fun LibraryScreen(
     folders: List<VideoFolder>,
     volumes: List<StorageVolumeSummary> = emptyList(),
     hasStoragePermission: Boolean,
+    initialOpenVideosTab: Boolean = false,
     sortOrder: SortOrder,
     sortReversed: Boolean = false,
     foldersFirst: Boolean = true,
@@ -270,13 +268,16 @@ fun LibraryScreen(
     onJoinJam: () -> Unit = {},
     onOpenJamFriends: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableStateOf(LibraryTab.FOLDERS) }
+    var selectedTab by remember(initialOpenVideosTab) {
+        mutableStateOf(if (initialOpenVideosTab) LibraryTab.VIDEOS else LibraryTab.FOLDERS)
+    }
     var selectedCategory by remember { mutableStateOf(LibraryCategory.ALL) }
     var explorerPath by remember { mutableStateOf<String?>(null) }
     var selectedVolumeRoot by remember { mutableStateOf<String?>(null) }
     var selectedFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
     var showViewArrangeSheet by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
@@ -393,21 +394,30 @@ fun LibraryScreen(
         if (viewMode == LibraryViewMode.FLEX && explorerDirectVideos != null) explorerDirectVideos.chunked(3) else emptyList()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .semantics { testTagsAsResourceId = true }
+    ) {
         GravitMeshBackground()
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
+                val scrolled = listState.canScrollBackward
+                val headerBg by animateColorAsState(
+                    targetValue = if (scrolled) GravitGlass else GravitVoid,
+                    label = "libraryHeaderBg"
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(GravitVoid)
+                        .background(headerBg)
                         .statusBarsPadding()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(56.dp)
                             .padding(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -449,19 +459,13 @@ fun LibraryScreen(
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(GravitTitanium)
+                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CleanHeaderIconButton(
-                                icon = if (showSearch) Icons.Default.Close else gravitThemedIcon(Icons.Rounded.Search, Icons.Outlined.Search),
-                                contentDescription = if (showSearch) "Close Search" else "Search",
-                                active = showSearch,
-                                animateMorph = true,
-                                onClick = {
-                                    showSearch = !showSearch
-                                    if (!showSearch) searchQuery = ""
-                                }
-                            )
                             CleanHeaderIconButton(
                                 icon = gravitThemedIcon(Icons.Rounded.Add, Icons.Outlined.Add, forceFilled = showActionsSheet),
                                 contentDescription = "Open or Create",
@@ -483,16 +487,15 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    if (listState.canScrollBackward) {
-                        HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
-                    }
                 }
             }
         ) { innerPadding ->
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("library_list"),
                     contentPadding = PaddingValues(
                         top = innerPadding.calculateTopPadding() + 4.dp,
                         bottom = innerPadding.calculateBottomPadding() + 112.dp
@@ -697,48 +700,27 @@ fun LibraryScreen(
 
                     // Expandable Search Bar
                     item(key = "search_bar") {
+                        LaunchedEffect(showSearch) {
+                            if (showSearch) {
+                                delay(80L)
+                                runCatching { searchFocusRequester.requestFocus() }
+                            }
+                        }
                         AnimatedVisibility(
                             visible = showSearch,
                             enter = if (reduceMotion) fadeIn(snap()) else expandVertically(GravitMotion.uiSpring()) + fadeIn(GravitMotion.uiSpring()),
                             exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically(GravitMotion.uiSpring()) + fadeOut(GravitMotion.uiSpring())
                         ) {
-                            OutlinedTextField(
+                            GravitTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("Search videos or folders", color = GravitTextMuted, fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GravitTextSecondary, modifier = Modifier.size(18.dp)) },
-                                trailingIcon = if (searchQuery.isNotEmpty()) {
-                                    {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .background(GravitElevated)
-                                                .clickable { searchQuery = "" },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Clear search",
-                                                tint = GravitTextSecondary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                    }
-                                } else null,
-                                singleLine = true,
-                                shape = CircleShape,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = GravitTitanium,
-                                    unfocusedContainerColor = GravitTitanium,
-                                    focusedBorderColor = GravitBorder,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedTextColor = GravitTextPrimary,
-                                    unfocusedTextColor = GravitTextPrimary
-                                ),
+                                placeholder = "Search videos or folders",
+                                leadingIcon = Icons.Default.Search,
+                                fillColor = GravitTitanium,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 20.dp, vertical = 8.dp)
+                                    .focusRequester(searchFocusRequester)
                             )
                         }
                     }
@@ -953,11 +935,7 @@ fun LibraryScreen(
                                                 subtitle = "Browse device storage or SD card",
                                                 onClick = onOpenSystemFile
                                             )
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(start = 66.dp),
-                                                thickness = 0.5.dp,
-                                                color = GravitBorderSubtle
-                                            )
+                                            Spacer(Modifier.height(2.dp))
                                             GravitActionRow(
                                                 icon = Icons.Default.Link,
                                                 title = "Network Stream",
@@ -1016,11 +994,7 @@ fun LibraryScreen(
                                             onClick = { explorerPath = sf.path }
                                         )
                                         if (idx < subfolders.lastIndex) {
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(start = 74.dp, end = 20.dp),
-                                                thickness = 0.5.dp,
-                                                color = GravitBorderSubtle
-                                            )
+                                            Spacer(Modifier.height(2.dp))
                                         }
                                     }
                                 }
@@ -1065,11 +1039,7 @@ fun LibraryScreen(
                                             onClick = { explorerPath = sf.path }
                                         )
                                         if (idx < subfolders.lastIndex) {
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(start = 74.dp, end = 20.dp),
-                                                thickness = 0.5.dp,
-                                                color = GravitBorderSubtle
-                                            )
+                                            Spacer(Modifier.height(2.dp))
                                         }
                                     }
                                 }
@@ -1099,11 +1069,7 @@ fun LibraryScreen(
                                         onClick = { selectedFolder = folder }
                                     )
                                     if (idx < filteredFolders.lastIndex) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 74.dp, end = 20.dp),
-                                            thickness = 0.5.dp,
-                                            color = GravitBorderSubtle
-                                        )
+                                        Spacer(Modifier.height(2.dp))
                                     }
                                 }
                             }
@@ -1157,24 +1123,25 @@ fun LibraryScreen(
                     }
                 }
 
-                // Soft Bottom Scrim Behind Floating 3-Tab Dock
+                // Soft Bottom Scrim Behind Floating Split Nav
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(104.dp)
+                        .height(94.dp)
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color.Transparent,
-                                0.55f to GravitVoid.copy(alpha = 0.72f),
-                                1.0f to GravitVoid
+                                0.50f to GravitVoid.copy(alpha = 0.68f),
+                                1.0f to GravitVoid.copy(alpha = 0.96f)
                             )
                         )
                 )
 
-                // Clean 3-Tab Floating Navigation Dock (Folders · Videos · Explore)
+                // Split Floating Navigation Bar: Frosted Tab Capsule + Detached Search Orb
                 GravitFloatingBottomNav(
                     selectedTab = selectedTab,
+                    searchActive = showSearch,
                     reduceMotion = reduceMotion,
                     onSelectTab = { tab ->
                         if (selectedTab == tab) {
@@ -1187,10 +1154,19 @@ fun LibraryScreen(
                             if (tab != LibraryTab.EXPLORER) explorerPath = null
                         }
                     },
+                    onToggleSearch = {
+                        val opening = !showSearch
+                        showSearch = opening
+                        if (opening) {
+                            scope.launch { listState.animateScrollToItem(0) }
+                        } else {
+                            searchQuery = ""
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 )
             }
         }
@@ -1231,136 +1207,162 @@ fun LibraryScreen(
             mutableStateOf(recentStreams.firstOrNull() ?: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4")
         }
         var uaText by remember { mutableStateOf(httpUserAgent) }
-        AlertDialog(
-            onDismissRequest = { showStreamDialog = false },
-            containerColor = GravitGlassOpaque,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("Network Stream", style = MaterialTheme.typography.headlineSmall) },
-            text = {
-                Column {
-                    Text(
-                        "Enter an MP4, MKV, HLS (.m3u8), or DASH (.mpd) link.",
-                        fontSize = 13.5.sp,
-                        color = GravitTextSecondary
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = urlText,
-                        onValueChange = { urlText = it },
-                        label = { Text("Stream URL", fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = uaText,
-                        onValueChange = { uaText = it },
-                        label = { Text("User-Agent", fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (recentStreams.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("Recent", fontSize = 12.sp, color = GravitTextSecondary, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
+        GravitModalSheet(
+            onDismiss = { showStreamDialog = false },
+            title = "Network Stream",
+            subtitle = "Enter an MP4, MKV, HLS (.m3u8), or DASH (.mpd) link"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GravitBentoCard(fillColor = gravitSheetCardFill()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Stream URL",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextSecondary
+                        )
+                        GravitTextField(
+                            value = urlText,
+                            onValueChange = { urlText = it },
+                            placeholder = "https://example.com/video.m3u8",
+                            leadingIcon = Icons.Default.Link,
+                            fillColor = GravitTitanium
+                        )
+                        Text(
+                            "User-Agent",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextSecondary
+                        )
+                        GravitTextField(
+                            value = uaText,
+                            onValueChange = { uaText = it },
+                            placeholder = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
+                            fillColor = GravitTitanium
+                        )
+                    }
+                }
+                if (recentStreams.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Recent Streams",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextSecondary
+                        )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             recentStreams.take(5).forEach { prevUrl ->
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(GravitElevated)
-                                        .clickable { urlText = prevUrl }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .background(gravitSheetCardFill())
+                                        .gravitPressScale(pressedScale = 0.96f, enableHaptic = true) { urlText = prevUrl }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
                                     Text(
                                         prevUrl.substringAfterLast('/').ifBlank { prevUrl },
                                         fontSize = 12.sp,
                                         color = GravitTextPrimary,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (urlText.isNotBlank()) {
-                            val fallbackUa = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)"
-                            onUpdateHttpUserAgent(uaText.trim().ifBlank { fallbackUa })
-                            onOpenStreamUrl(urlText.trim())
-                            showStreamDialog = false
-                        }
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = GravitPillFill, contentColor = GravitPillText)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Play", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStreamDialog = false }) {
-                    Text("Cancel", color = GravitTextSecondary)
+                    GravitPillButton(
+                        text = "Cancel",
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = { showStreamDialog = false }
+                    )
+                    val ready = urlText.isNotBlank()
+                    GravitPillButton(
+                        text = "Play Stream",
+                        icon = Icons.Default.PlayArrow,
+                        primary = ready,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (ready) {
+                                val fallbackUa = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)"
+                                onUpdateHttpUserAgent(uaText.trim().ifBlank { fallbackUa })
+                                onOpenStreamUrl(urlText.trim())
+                                showStreamDialog = false
+                            }
+                        }
+                    )
                 }
             }
-        )
+        }
     }
 
     if (showNewFolderDialog) {
         var folderNameText by remember { mutableStateOf("") }
         val targetParent = explorerPath
         val parentLabel = targetParent?.trimEnd('/')?.substringAfterLast('/')?.ifBlank { "Device Storage" } ?: "App Movies Library"
-        AlertDialog(
-            onDismissRequest = { showNewFolderDialog = false },
-            containerColor = GravitGlassOpaque,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("New Folder", style = MaterialTheme.typography.headlineSmall) },
-            text = {
-                Column {
-                    Text(
-                        "Create inside $parentLabel",
-                        fontSize = 13.sp,
-                        color = GravitTextSecondary
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = folderNameText,
-                        onValueChange = { folderNameText = it },
-                        placeholder = { Text("Folder name", color = GravitTextMuted) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        GravitModalSheet(
+            onDismiss = { showNewFolderDialog = false },
+            title = "New Folder",
+            subtitle = "Create inside $parentLabel"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                GravitBentoCard(fillColor = gravitSheetCardFill()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Folder Name",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GravitTextSecondary
+                        )
+                        GravitTextField(
+                            value = folderNameText,
+                            onValueChange = { folderNameText = it },
+                            placeholder = "Movies",
+                            leadingIcon = Icons.Default.CreateNewFolder,
+                            fillColor = GravitTitanium
+                        )
+                    }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = folderNameText.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onCreateFolder(targetParent, trimmed)
-                            showNewFolderDialog = false
-                        }
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = GravitPillFill, contentColor = GravitPillText)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Create", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewFolderDialog = false }) {
-                    Text("Cancel", color = GravitTextSecondary)
+                    GravitPillButton(
+                        text = "Cancel",
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = { showNewFolderDialog = false }
+                    )
+                    val canCreate = folderNameText.trim().isNotEmpty()
+                    GravitPillButton(
+                        text = "Create",
+                        primary = canCreate,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val trimmed = folderNameText.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onCreateFolder(targetParent, trimmed)
+                                showNewFolderDialog = false
+                            }
+                        }
+                    )
                 }
             }
-        )
+        }
     }
 
     if (showJamSheet && jamAvailable) {
@@ -1703,21 +1705,21 @@ private fun QuickActionsSheet(
                     subtitle = "Browse device storage or SD card",
                     onClick = onOpenFile
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(2.dp))
                 GravitActionRow(
                     icon = Icons.Default.Link,
                     title = "Network Stream",
                     subtitle = "Play an MP4, HLS, or DASH URL",
                     onClick = onOpenStream
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(2.dp))
                 GravitActionRow(
                     icon = Icons.Default.CreateNewFolder,
                     title = "New Folder",
                     subtitle = "Create a folder in your library",
                     onClick = onNewFolder
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(2.dp))
                 GravitActionRow(
                     icon = Icons.Default.AutoAwesome,
                     title = "Demo Reel",
@@ -1725,7 +1727,7 @@ private fun QuickActionsSheet(
                     onClick = onPlayDemoReel
                 )
                 if (jamAvailable) {
-                    HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                    Spacer(Modifier.height(2.dp))
                     GravitActionRow(
                         icon = Icons.Outlined.Group,
                         title = "Watch Together",
@@ -1733,7 +1735,7 @@ private fun QuickActionsSheet(
                         onClick = onOpenJam
                     )
                 }
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(2.dp))
                 GravitActionRow(
                     icon = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
                     title = if (isDarkTheme) "Switch to White Theme" else "Switch to Black Theme",
@@ -1756,6 +1758,7 @@ private fun GravitActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("library_video_item")
             .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1828,14 +1831,14 @@ private fun JamLauncherSheet(
                     },
                     onClick = onStartJam
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(2.dp))
                 GravitActionRow(
                     icon = Icons.Default.Link,
                     title = "Join with Code or QR",
                     subtitle = "Enter a 12-character invite code",
                     onClick = onJoinJam
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = GravitBorderSubtle)
+                Spacer(Modifier.height(2.dp))
                 GravitActionRow(
                     icon = Icons.Outlined.Group,
                     title = "Friends",
@@ -1881,12 +1884,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
                         onDelete = { onDeleteVideo(video) }
                     )
                     if (idx < videos.lastIndex) {
-                        val thumbOffset = if (displayMode == LibraryDisplayMode.COMPACT) 122.dp else 138.dp
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = thumbOffset, end = 20.dp),
-                            thickness = 0.5.dp,
-                            color = GravitBorderSubtle
-                        )
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
             }
@@ -1910,12 +1908,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
                         onDelete = { onDeleteVideo(video) }
                     )
                     if (idx < videos.lastIndex) {
-                        val thumbOffset = if (displayMode == LibraryDisplayMode.COMPACT) 128.dp else 142.dp
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = thumbOffset, end = 20.dp),
-                            thickness = 0.5.dp,
-                            color = GravitBorderSubtle
-                        )
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
             }
@@ -2281,7 +2274,7 @@ private fun GravitCompactReelCard(
                 Text(
                     formatTimeMs(video.durationMs),
                     style = GravitMonoStyle,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White
                 )
@@ -2556,6 +2549,7 @@ private fun GravitVideoRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("library_video_item")
             .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
             .padding(
                 start = 20.dp,
@@ -2588,7 +2582,7 @@ private fun GravitVideoRow(
                     Text(
                         text = if (hasProgress) "${watchedPct}%" else formatTimeMs(video.durationMs),
                         style = GravitMonoStyle,
-                        fontSize = 9.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color.White
                     )
@@ -2760,9 +2754,9 @@ private fun GravitVideoGridCard(
                         .padding(7.dp)
                         .clip(RoundedCornerShape(5.dp))
                         .background(Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 10.sp, color = Color.White)
+                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 11.sp, color = Color.White)
                 }
             }
             if (hasProgress && !clean) {
@@ -2859,6 +2853,7 @@ private fun GravitVideoDetailsCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("library_video_item")
             .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
             .padding(
                 start = 20.dp,
@@ -2886,9 +2881,9 @@ private fun GravitVideoDetailsCard(
                         .padding(5.dp)
                         .clip(RoundedCornerShape(5.dp))
                         .background(Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 9.5.sp, color = Color.White)
+                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 11.sp, color = Color.White)
                 }
             }
             if (hasProgress && !clean) {
@@ -3062,7 +3057,7 @@ private fun GravitVideoFlexHeroCard(
                         .background(Color.Black.copy(alpha = 0.74f))
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
-                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 10.5.sp, color = Color.White)
+                    Text(formatTimeMs(video.durationMs), style = GravitMonoStyle, fontSize = 11.sp, color = Color.White)
                 }
             }
             if (hasProgress && !clean) {
@@ -3156,8 +3151,7 @@ private fun GravitVideoDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(16.dp),
-        containerColor = GravitGlassOpaque,
-        modifier = Modifier.border(0.6.dp, GravitBorderSubtle, RoundedCornerShape(16.dp))
+        containerColor = GravitGlassOpaque
     ) {
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(18.dp)) },
@@ -3199,8 +3193,10 @@ private fun GravitVideoDropdownMenu(
 @Composable
 private fun GravitFloatingBottomNav(
     selectedTab: LibraryTab,
+    searchActive: Boolean,
     reduceMotion: Boolean,
     onSelectTab: (LibraryTab) -> Unit,
+    onToggleSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabs = LibraryTab.entries
@@ -3220,149 +3216,158 @@ private fun GravitFloatingBottomNav(
         label = "bottomNavPos"
     )
     val dragPillScale by animateFloatAsState(
-        targetValue = if (isDragging && !reduceMotion) 1.035f else 1f,
+        targetValue = if (isDragging && !reduceMotion) 1.025f else 1f,
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
         label = "bottomNavDragScale"
     )
 
-    val trayFill = GravitGlass
-    val activePillFill = if (isDark) GravitElevatedHigh else GravitElevated
-    val dockShadowElevation = if (isDark) 18.dp else 10.dp
-    val dockAmbientColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.08f)
-    val dockSpotColor = Color.Black.copy(alpha = if (isDark) 0.60f else 0.12f)
+    val trayFill = if (isDark) Color(0xF5131317) else Color(0xFAFFFFFF)
+    val dockShadowElevation = if (isDark) 20.dp else 12.dp
+    val dockAmbientColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.08f)
+    val dockSpotColor = Color.Black.copy(alpha = if (isDark) 0.70f else 0.12f)
 
-    Box(
+    // Theme default dark uses Color.White for accentPrimary and 0xFFF5F5F7 for textPrimary,
+    // so check for an actual custom accent swatch rather than string/tint identity.
+    val isMonochromeAccent = GravitAccent == Color.White || GravitAccent == Color(0xFF111114)
+    val activePillBrush = when {
+        !isMonochromeAccent && isDark -> Brush.verticalGradient(
+            listOf(lerp(Color(0xFF282830), GravitAccent, 0.26f), lerp(Color(0xFF1D1D23), GravitAccent, 0.16f))
+        )
+        !isMonochromeAccent -> Brush.verticalGradient(
+            listOf(lerp(Color(0xFFFFFFFF), GravitAccent, 0.18f), lerp(Color(0xFFF1F1F6), GravitAccent, 0.12f))
+        )
+        isDark -> Brush.verticalGradient(listOf(Color(0xFF33333C), Color(0xFF24242B)))
+        else -> Brush.verticalGradient(listOf(Color(0xFFEEEEF3), Color(0xFFE3E3EB)))
+    }
+    val inactiveTint = if (isDark) Color(0xFF98989F) else Color(0xFF5E5E67)
+
+    Row(
         modifier = modifier
-            .widthIn(max = 286.dp)
+            .widthIn(max = 440.dp)
             .fillMaxWidth()
-            .height(54.dp)
-            .shadow(
-                elevation = dockShadowElevation,
-                shape = CircleShape,
-                ambientColor = dockAmbientColor,
-                spotColor = dockSpotColor
-            )
-            .clip(CircleShape)
-            .background(trayFill)
-            .border(0.6.dp, GravitBorderSubtle, CircleShape)
-            .padding(4.dp)
+            .height(60.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        BoxWithConstraints(
+        // Primary Segmented Frosted Capsule (Folders · Videos · Explore)
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(tabs.size) {
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            dragPosition = currentTab.ordinal.toFloat()
-                            lastHapticIdx = currentTab.ordinal
-                        },
-                        onDragEnd = {
-                            val targetIdx = dragPosition.roundToInt().coerceIn(0, tabs.lastIndex)
-                            isDragging = false
-                            val target = tabs[targetIdx]
-                            if (target != currentTab) {
-                                currentOnSelectTab(target)
-                            }
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            val step = if (size.width > 0) size.width.toFloat() / tabs.size else 1f
-                            dragPosition = (dragPosition + dragAmount / step).coerceIn(0f, (tabs.size - 1).toFloat())
-                            val hoveredIdx = dragPosition.roundToInt().coerceIn(0, tabs.lastIndex)
-                            if (hoveredIdx != lastHapticIdx) {
-                                lastHapticIdx = hoveredIdx
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        }
-                    )
-                }
+                .weight(1f)
+                .fillMaxHeight()
+                .shadow(
+                    elevation = dockShadowElevation,
+                    shape = CircleShape,
+                    ambientColor = dockAmbientColor,
+                    spotColor = dockSpotColor
+                )
+                .clip(CircleShape)
+                .background(trayFill)
+                .padding(4.dp)
         ) {
-            val tabWidth = maxWidth / tabs.size
-
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .offset { IntOffset((tabWidth * animatedPosition).roundToPx(), 0) }
-                    .width(tabWidth)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        scaleX = dragPillScale
-                        scaleY = dragPillScale
-                    }
-                    .clip(CircleShape)
-                    .background(activePillFill)
-            )
-
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEachIndexed { idx, tab ->
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val isPressed by interactionSource.collectIsPressedAsState()
-                    val isSelected = selectedTab == tab
-                    val isActiveVisual = if (isDragging) {
-                        idx == animatedPosition.roundToInt().coerceIn(0, tabs.lastIndex)
-                    } else {
-                        isSelected
-                    }
-                    val proximity = (1f - abs(animatedPosition - idx)).coerceIn(0f, 1f)
-                    val contentColor = lerp(GravitTextSecondary, GravitTextPrimary, proximity)
-                    val iconTintColor = lerp(GravitTextSecondary, GravitAccent, proximity)
-
-                    val pressScale by animateFloatAsState(
-                        targetValue = if (isPressed && !reduceMotion) 0.94f else 1f,
-                        animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
-                        label = "bottomNavPress$idx"
-                    )
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (isActiveVisual && !reduceMotion) 1.05f else 1f,
-                        animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
-                        label = "bottomNavIconScale$idx"
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .semantics {
-                                selected = isSelected
-                                role = Role.Tab
-                            }
-                            .graphicsLayer {
-                                scaleX = pressScale
-                                scaleY = pressScale
-                            }
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null
-                            ) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectTab(tab)
+                    .fillMaxSize()
+                    .pointerInput(tabs.size) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                dragPosition = currentTab.ordinal.toFloat()
+                                lastHapticIdx = currentTab.ordinal
                             },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        AnimatedContent(
-                            targetState = isActiveVisual,
-                            transitionSpec = {
-                                if (reduceMotion) {
-                                    fadeIn(snap()) togetherWith fadeOut(snap())
-                                } else {
-                                    (scaleIn(initialScale = 0.82f, animationSpec = GravitMotion.microSpring()) +
-                                        fadeIn(GravitMotion.microSpring())) togetherWith
-                                        (scaleOut(targetScale = 0.82f, animationSpec = GravitMotion.microSpring()) +
-                                            fadeOut(GravitMotion.microSpring()))
+                            onDragEnd = {
+                                val targetIdx = dragPosition.roundToInt().coerceIn(0, tabs.lastIndex)
+                                isDragging = false
+                                val target = tabs[targetIdx]
+                                if (target != currentTab) {
+                                    currentOnSelectTab(target)
                                 }
                             },
-                            label = "bottomNavIconMorph$idx"
-                        ) { active ->
+                            onDragCancel = {
+                                isDragging = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val step = if (size.width > 0) size.width.toFloat() / tabs.size else 1f
+                                dragPosition = (dragPosition + dragAmount / step).coerceIn(0f, (tabs.size - 1).toFloat())
+                                val hoveredIdx = dragPosition.roundToInt().coerceIn(0, tabs.lastIndex)
+                                if (hoveredIdx != lastHapticIdx) {
+                                    lastHapticIdx = hoveredIdx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        )
+                    }
+            ) {
+                val tabWidth = maxWidth / tabs.size
+
+                // Sliding Sculpted Capsule Indicator (Apple floating Liquid Glass tab capsule)
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((tabWidth * animatedPosition).roundToPx(), 0) }
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = dragPillScale
+                            scaleY = dragPillScale
+                        }
+                        .clip(CircleShape)
+                        .background(activePillBrush)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val isPressed by interactionSource.collectIsPressedAsState()
+                        val isSelected = selectedTab == tab
+                        val isActiveVisual = if (isDragging) {
+                            idx == animatedPosition.roundToInt().coerceIn(0, tabs.lastIndex)
+                        } else {
+                            isSelected
+                        }
+                        val proximity = (1f - abs(animatedPosition - idx)).coerceIn(0f, 1f)
+                        val contentColor = lerp(inactiveTint, GravitTextPrimary, proximity)
+                        val iconTintColor = lerp(inactiveTint, GravitAccent, proximity)
+
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (isPressed && !reduceMotion) 0.94f else 1f,
+                            animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+                            label = "bottomNavPress$idx"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isActiveVisual && !reduceMotion) 1.04f else 1f,
+                            animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+                            label = "bottomNavIconScale$idx"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .testTag("tab_${tab.name.lowercase()}")
+                                .clip(CircleShape)
+                                .semantics {
+                                    selected = isSelected
+                                    role = Role.Tab
+                                }
+                                .graphicsLayer {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null
+                                ) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
                             Icon(
-                                imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
+                                imageVector = if (isActiveVisual) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = tab.label,
                                 tint = iconTintColor,
                                 modifier = Modifier
@@ -3372,19 +3377,70 @@ private fun GravitFloatingBottomNav(
                                         scaleY = iconScale
                                     }
                             )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isActiveVisual) FontWeight.SemiBold else FontWeight.Medium,
+                                letterSpacing = (-0.1).sp,
+                                color = contentColor,
+                                maxLines = 1
+                            )
                         }
-                        Spacer(Modifier.height(1.5.dp))
-                        Text(
-                            text = tab.label,
-                            fontSize = 11.sp,
-                            fontWeight = if (isActiveVisual) FontWeight.SemiBold else FontWeight.Medium,
-                            letterSpacing = (-0.1).sp,
-                            color = contentColor,
-                            maxLines = 1
-                        )
                     }
                 }
             }
+        }
+
+        // Detached Frosted Search Orb (Thumb Reach)
+        val orbInteraction = remember { MutableInteractionSource() }
+        val orbPressed by orbInteraction.collectIsPressedAsState()
+        val orbScale by animateFloatAsState(
+            targetValue = if (orbPressed && !reduceMotion) 0.91f else 1f,
+            animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+            label = "bottomNavOrbScale"
+        )
+        val orbBg by animateColorAsState(
+            targetValue = if (searchActive) GravitPillFill else trayFill,
+            animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+            label = "bottomNavOrbBg"
+        )
+        val orbFg by animateColorAsState(
+            targetValue = if (searchActive) GravitPillText else GravitTextPrimary,
+            animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+            label = "bottomNavOrbFg"
+        )
+
+        Box(
+            modifier = Modifier
+                .size(60.dp)
+                .graphicsLayer {
+                    scaleX = orbScale
+                    scaleY = orbScale
+                }
+                .shadow(
+                    elevation = dockShadowElevation,
+                    shape = CircleShape,
+                    ambientColor = dockAmbientColor,
+                    spotColor = dockSpotColor
+                )
+                .clip(CircleShape)
+                .background(orbBg)
+                .clickable(
+                    interactionSource = orbInteraction,
+                    indication = null
+                ) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleSearch()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (searchActive) Icons.Default.Close else Icons.Rounded.Search,
+                contentDescription = if (searchActive) "Close Search" else "Search",
+                tint = orbFg,
+                modifier = Modifier.size(21.dp)
+            )
         }
     }
 }

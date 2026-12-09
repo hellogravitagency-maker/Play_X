@@ -56,6 +56,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.lifecycle.lifecycleScope
 import com.playx.player.audio.AudioDspController
 import com.playx.player.data.PlaylistHolder
@@ -90,6 +91,7 @@ import com.playx.player.ui.components.PlayerSideTab
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.screens.PlayerScreen
 import com.playx.player.ui.theme.PlayXTheme
+import com.playx.player.util.PerfTrace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -97,6 +99,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -131,9 +134,10 @@ class PlayerActivity : ComponentActivity() {
             val s = settingsRepository.settings.value
             svc.setStereoMode(s.stereoMode)
             svc.setHttpUserAgent(s.httpUserAgent)
-            val exo = svc.ensurePlayer(s.defaultDecoderMode)
+            val jamActiveNow = svc.jamCoordinator.sessionState.value.active
+            val exo = svc.ensurePlayer(s.defaultDecoderMode, jamLoadControl = jamActiveNow)
             activeExoPlayer = exo
-            activeSessionPlayer = if (svc.jamCoordinator.sessionState.value.active) {
+            activeSessionPlayer = if (jamActiveNow) {
                 svc.attachJamWrapper() ?: exo
             } else {
                 svc.sessionPlayer ?: exo
@@ -408,12 +412,12 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(jamSessionState.active, jamSessionState.isHost) {
+                LaunchedEffect(player, jamSessionState.active, jamSessionState.isHost) {
                     if (jamSessionState.active && jamSessionState.isHost && player.currentMediaItem != null) {
                         jamCoordinator?.syncHostFromPlayer(
                             positionMs = player.currentPosition.coerceAtLeast(0L),
                             playing = player.isPlaying,
-                            rate = playbackSpeed
+                            rate = activeExoPlayer?.playbackParameters?.speed ?: playbackSpeed
                         )
                     }
                 }
@@ -470,6 +474,12 @@ class PlayerActivity : ComponentActivity() {
                             player.seekTo(resumeMs)
                         }
                         player.playWhenReady = true
+                    } else if (jamSessionState.isHost) {
+                        jamCoordinator?.syncHostFromPlayer(
+                            positionMs = player.currentPosition.coerceAtLeast(0L),
+                            playing = player.isPlaying,
+                            rate = activeExoPlayer?.playbackParameters?.speed ?: playbackSpeed
+                        )
                     }
                 }
 
@@ -499,8 +509,26 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
+                var playWhenReadyState by remember(player) { mutableStateOf(player.playWhenReady) }
+
+                // Debounced Jam buffering reporter: only mark peer stalled after >= 450 ms while playWhenReady is true,
+                // preventing seeks, paused prepares, and transient rebuffers from pausing the whole room.
+                LaunchedEffect(player, jamSessionState.active, isBuffering, playWhenReadyState) {
+                    val coord = jamCoordinator ?: return@LaunchedEffect
+                    if (!jamSessionState.active) return@LaunchedEffect
+                    if (!isBuffering || !playWhenReadyState) {
+                        coord.buildSessionRequests().onBuffering(false)
+                    } else {
+                        delay(450L)
+                        if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+                            coord.buildSessionRequests().onBuffering(true)
+                        }
+                    }
+                }
+
                 // Player listeners (playback state, audio session DSP, embedded tracks, loop/auto-advance)
                 DisposableEffect(player) {
+                    val reportedFirstFrame = AtomicBoolean(false)
                     val listener = object : Player.Listener {
                         override fun onIsPlayingChanged(playing: Boolean) {
                             isPlaying = playing
@@ -513,11 +541,12 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
 
+                        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                            playWhenReadyState = playWhenReady
+                        }
+
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             isBuffering = playbackState == Player.STATE_BUFFERING
-                            if (jamSessionState.active) {
-                                jamCoordinator?.buildSessionRequests()?.onBuffering(isBuffering)
-                            }
                             isEnded = playbackState == Player.STATE_ENDED
                             if (playbackState == Player.STATE_READY) {
                                 durationState.longValue = player.duration.coerceAtLeast(0L)
@@ -591,19 +620,46 @@ class PlayerActivity : ComponentActivity() {
                         }
 
                         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-                            playbackSpeed = playbackParameters.speed
+                            if (!jamSessionState.active) {
+                                playbackSpeed = playbackParameters.speed
+                            }
                         }
 
                         override fun onCues(cueGroup: CueGroup) {
                             embeddedSubtitleText = cueGroup.cues.joinToString("\n") { it.text?.toString().orEmpty() }
                                 .takeIf { it.isNotBlank() }
                         }
+
+                        override fun onRenderedFirstFrame() {
+                            PerfTrace.endTapToFirstFrame()
+                            if (reportedFirstFrame.compareAndSet(false, true)) {
+                                runCatching { reportFullyDrawn() }
+                            }
+                        }
+
+                        override fun onPositionDiscontinuity(
+                            oldPosition: Player.PositionInfo,
+                            newPosition: Player.PositionInfo,
+                            reason: Int
+                        ) {
+                            if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                                reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+                            ) {
+                                PerfTrace.onSeekDiscontinuity()
+                            }
+                        }
                     }
+                    val frameMetadataListener = VideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
+                        PerfTrace.onVideoFrameRendered(presentationTimeUs)
+                    }
+                    activeExoPlayer?.setVideoFrameMetadataListener(frameMetadataListener)
                     player.addListener(listener)
                     if (player.audioSessionId > 0) {
                         audioDsp.attachToSession(player.audioSessionId)
                     }
                     onDispose {
+                        PerfTrace.reset()
+                        activeExoPlayer?.clearVideoFrameMetadataListener(frameMetadataListener)
                         player.removeListener(listener)
                     }
                 }
@@ -762,13 +818,15 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
+                val displayedPlaybackSpeed = if (jamSessionState.active) jamSessionState.roomRate else playbackSpeed
+
                 PlayerScreen(
                     player = controlPlayer,
                     title = currentTitle,
                     isPlaying = isPlaying,
                     positionState = currentPosState,
                     durationState = durationState,
-                    playbackSpeed = playbackSpeed,
+                    playbackSpeed = displayedPlaybackSpeed,
                     decoderMode = decoderMode,
                     aspectMode = aspectMode,
                     settings = settings,
@@ -801,12 +859,16 @@ class PlayerActivity : ComponentActivity() {
                         if (controlPlayer.isPlaying) controlPlayer.pause() else controlPlayer.play()
                     },
                     onSeekTo = { pos ->
+                        val fromMs = controlPlayer.currentPosition.coerceAtLeast(0L)
                         val clamped = pos.coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
+                        PerfTrace.beginLocalSeekToFrame(fromMs = fromMs, targetMs = clamped)
                         controlPlayer.seekTo(clamped)
                         currentPosState.longValue = clamped
                     },
                     onSeekBy = { delta ->
-                        val clamped = (controlPlayer.currentPosition + delta).coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
+                        val fromMs = controlPlayer.currentPosition.coerceAtLeast(0L)
+                        val clamped = (fromMs + delta).coerceIn(0L, durationState.longValue.coerceAtLeast(1L))
+                        PerfTrace.beginLocalSeekToFrame(fromMs = fromMs, targetMs = clamped)
                         controlPlayer.seekTo(clamped)
                         currentPosState.longValue = clamped
                     },
@@ -822,7 +884,9 @@ class PlayerActivity : ComponentActivity() {
                             Toast.makeText(this, "Host-only playback control", Toast.LENGTH_SHORT).show()
                         } else {
                             val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
-                            playbackSpeed = clamped
+                            if (!jamSessionState.active) {
+                                playbackSpeed = clamped
+                            }
                             controlPlayer.playbackParameters = PlaybackParameters(clamped)
                         }
                     },
@@ -1195,7 +1259,9 @@ class PlayerActivity : ComponentActivity() {
                             Toast.makeText(this, "Host-only playback control", Toast.LENGTH_SHORT).show()
                         } else {
                             val clamped = speed.coerceIn(GestureEngine.MIN_SPEED, GestureEngine.MAX_SPEED)
-                            playbackSpeed = clamped
+                            if (!jamSessionState.active) {
+                                playbackSpeed = clamped
+                            }
                             controlPlayer.playbackParameters = PlaybackParameters(clamped)
                         }
                     },

@@ -17,7 +17,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -130,6 +129,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -165,32 +167,32 @@ import com.playx.player.player.GestureEngine
 import com.playx.player.player.SwipeDirection
 import com.playx.player.player.TapZone
 import com.playx.player.player.VerticalTarget
-import com.playx.player.ui.components.AMBIENT_FOG_ZONES
+import com.playx.player.ui.components.AMBIENT_GRID_CELLS
+import com.playx.player.ui.components.AmbientLightmapRenderer
 import com.playx.player.ui.components.AppleAnimatedPlayPauseIcon
 import com.playx.player.ui.components.GravitGlassSurface
 import com.playx.player.ui.components.GravitMotion
 import com.playx.player.ui.components.computeVisualVideoRect
+import com.playx.player.util.PerfTrace
 import com.playx.player.ui.components.defaultAmbientFogSample
-import com.playx.player.ui.components.drawAmbientEdgeFog
-import com.playx.player.ui.components.drawAmbientEdgeRim
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.gravitPressScale
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.components.sampleAmbientFogFromArgb
+import com.playx.player.ui.components.stepCriticallyDamped
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPitch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.roundToInt
 
 private val CinemaGlass = Color(0xCC121216)
 private val CinemaPillCapsule = Color(0x9E121216)
 private val CinemaChipFill = Color(0xFF242429)
-private val CinemaBorder = Color(0x18FFFFFF)
-private val CinemaBorderSubtle = Color(0x10FFFFFF)
+private val CinemaBorder = Color.Transparent
+private val CinemaBorderSubtle = Color.Transparent
 private val CinemaInk = Color(0xFFF5F5F7)
 private val CinemaInkMuted = Color(0xFFA0A0A8)
 
@@ -354,6 +356,7 @@ fun PlayerScreen(
     var seekDeltaMs by remember { mutableLongStateOf(0L) }
     var isScrubbingBar by remember { mutableStateOf(false) }
     var scrubBarTargetMs by remember { mutableLongStateOf(0L) }
+    var scrubMoved by remember { mutableStateOf(false) }
     var boostHintShown by remember { mutableStateOf(false) }
     var subtitleSizeHudSp by remember { mutableStateOf<Float?>(null) }
     var subtitleSizeHudJob by remember { mutableStateOf<Job?>(null) }
@@ -418,18 +421,25 @@ fun PlayerScreen(
     }
 
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-    val ambientBitmap = remember { Bitmap.createBitmap(24, 14, Bitmap.Config.ARGB_8888) }
-    val ambientPixelBuf = remember { IntArray(24 * 14) }
+    val ambientBitmap = remember { Bitmap.createBitmap(24, 16, Bitmap.Config.ARGB_8888) }
+    val ambientPixelBuf = remember { IntArray(24 * 16) }
+    val ambientRenderer = remember { AmbientLightmapRenderer() }
     DisposableEffect(Unit) {
         onDispose {
             if (!ambientBitmap.isRecycled) ambientBitmap.recycle()
+            ambientRenderer.release()
         }
     }
     val initialFog = remember { defaultAmbientFogSample() }
-    val ambientTargets = remember { initialFog.zones.copyOf() }
-    val ambientCoreTarget = remember { initialFog.core.copyOf() }
-    val ambientSmoothed = remember { initialFog.zones.copyOf() }
-    val ambientCoreSmoothed = remember { initialFog.core.copyOf() }
+    val ambientGridTargets = remember { initialFog.grid.copyOf() }
+    val ambientGridSmoothed = remember { initialFog.grid.copyOf() }
+    val ambientGridVel = remember { FloatArray(AMBIENT_GRID_CELLS * 3) }
+    val ambientInsetsTarget = remember { initialFog.insets.copyOf() }
+    val ambientInsetsSmoothed = remember { initialFog.insets.copyOf() }
+    val ambientInsetsVel = remember { FloatArray(4) }
+    val ambientVis = remember { floatArrayOf(0f) }
+    val ambientVisTarget = remember { floatArrayOf(0f) }
+    val ambientVisVel = remember { floatArrayOf(0f) }
     var ambientDrawTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(
@@ -447,51 +457,74 @@ fun PlayerScreen(
             if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0 && !ambientBitmap.isRecycled) {
                 try {
                     tv.getBitmap(ambientBitmap)
-                    ambientBitmap.getPixels(ambientPixelBuf, 0, 24, 0, 0, 24, 14)
+                    ambientBitmap.getPixels(ambientPixelBuf, 0, 24, 0, 0, 24, 16)
                     sampleAmbientFogFromArgb(
                         pixels = ambientPixelBuf,
                         width = 24,
-                        height = 14,
+                        height = 16,
                         mirrorHorizontal = mirrorHorizontal,
                         flipVertical = flipVertical,
                         rotationDeg = videoRotationDeg
                     )?.let { sample ->
-                        sample.zones.copyInto(ambientTargets)
-                        sample.core.copyInto(ambientCoreTarget)
+                        sample.grid.copyInto(ambientGridTargets)
+                        if (sample.validBounds) {
+                            sample.insets.copyInto(ambientInsetsTarget)
+                        }
                     }
                 } catch (_: Throwable) {
                 }
             }
-            delay(if (isPlaying) 110L else 420L)
+            delay(if (isPlaying) 66L else 360L)
         }
     }
 
-    LaunchedEffect(settings.ambientGlowEnabled, isInPipMode, reduceMotion) {
-        if (!settings.ambientGlowEnabled || isInPipMode) return@LaunchedEffect
+    LaunchedEffect(settings.ambientGlowEnabled, isInPipMode, reduceMotion, videoTrackOff) {
+        if (isInPipMode) return@LaunchedEffect
+        val activeTarget = settings.ambientGlowEnabled && !videoTrackOff
+        ambientVisTarget[0] = if (activeTarget) 1f else 0f
+        if (!activeTarget && ambientVis[0] <= 0.002f) {
+            ambientVis[0] = 0f
+            ambientVisVel[0] = 0f
+            return@LaunchedEffect
+        }
         var lastNs = 0L
-        val rate = if (reduceMotion) 1.4f else 3.2f
+        val colorResponse = if (reduceMotion) 1.15f else 0.48f
+        val visResponse = if (reduceMotion) 0.42f else if (activeTarget) 0.34f else 0.24f
         while (true) {
             var settled = false
             withFrameNanos { now ->
-                val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNs = now
-                val kEase = 1f - exp(-dt * rate)
-                var maxDiff = 0f
-                for (i in 0 until AMBIENT_FOG_ZONES * 3) {
-                    val d = ambientTargets[i] - ambientSmoothed[i]
-                    maxDiff = maxOf(maxDiff, abs(d))
-                    ambientSmoothed[i] += d * kEase
+                var moving = stepCriticallyDamped(ambientVis, ambientVisVel, ambientVisTarget, 1, dt, visResponse)
+                if (ambientVis[0] > 0.002f || activeTarget) {
+                    moving = stepCriticallyDamped(
+                        ambientGridSmoothed,
+                        ambientGridVel,
+                        ambientGridTargets,
+                        AMBIENT_GRID_CELLS * 3,
+                        dt,
+                        colorResponse
+                    ) || moving
+                    moving = stepCriticallyDamped(
+                        ambientInsetsSmoothed,
+                        ambientInsetsVel,
+                        ambientInsetsTarget,
+                        4,
+                        dt,
+                        0.65f
+                    ) || moving
                 }
-                for (i in 0 until 3) {
-                    val d = ambientCoreTarget[i] - ambientCoreSmoothed[i]
-                    maxDiff = maxOf(maxDiff, abs(d))
-                    ambientCoreSmoothed[i] += d * kEase
-                }
-                if (maxDiff > 0.35f) {
+                if (moving) {
                     ambientDrawTick++
                 } else {
                     settled = true
                 }
+            }
+            if (!activeTarget && ambientVis[0] <= 0.002f) {
+                ambientVis[0] = 0f
+                ambientVisVel[0] = 0f
+                ambientDrawTick++
+                return@LaunchedEffect
             }
             if (settled) {
                 delay(60L)
@@ -503,6 +536,8 @@ fun PlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .semantics { testTagsAsResourceId = true }
+            .testTag("player_root")
             .background(GravitPitch)
             .onSizeChanged { containerSize = it }
     ) {
@@ -546,11 +581,10 @@ fun PlayerScreen(
                     label = "videoBoxH"
                 )
 
-                // Smooth continuous multi-zone fog aura around the video edges (zero squares/steps)
-                if (settings.ambientGlowEnabled && !isInPipMode && !videoTrackOff) {
+                // Smooth Apple-style Gaussian-diffused GPU ambient lightmap behind the video frame
+                if (!isInPipMode && (settings.ambientGlowEnabled || ambientVis[0] > 0.002f) && !videoTrackOff) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        @Suppress("UNUSED_EXPRESSION")
-                        ambientDrawTick
+                        val tick = ambientDrawTick
                         val visualRect = computeVisualVideoRect(
                             containerW = size.width,
                             containerH = size.height,
@@ -564,10 +598,13 @@ fun PlayerScreen(
                             zoomScale = animatedZoomScale,
                             panOffset = panOffset
                         )
-                        drawAmbientEdgeFog(
+                        ambientRenderer.drawGlow(
+                            scope = this,
                             videoRect = visualRect,
-                            zones = ambientSmoothed,
-                            core = ambientCoreSmoothed
+                            grid = ambientGridSmoothed,
+                            insets = ambientInsetsSmoothed,
+                            vis = ambientVis[0],
+                            tick = tick
                         )
                     }
                 }
@@ -633,10 +670,9 @@ fun PlayerScreen(
                             Text("Audio only", color = CinemaInkMuted, fontSize = 12.sp)
                         }
                     }
-                } else if (settings.ambientGlowEnabled && !isInPipMode) {
+                } else if (!isInPipMode && (settings.ambientGlowEnabled || ambientVis[0] > 0.002f)) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        @Suppress("UNUSED_EXPRESSION")
-                        ambientDrawTick
+                        val tick = ambientDrawTick
                         val visualRect = computeVisualVideoRect(
                             containerW = size.width,
                             containerH = size.height,
@@ -650,10 +686,13 @@ fun PlayerScreen(
                             zoomScale = animatedZoomScale,
                             panOffset = panOffset
                         )
-                        drawAmbientEdgeRim(
+                        ambientRenderer.drawRim(
+                            scope = this,
                             videoRect = visualRect,
-                            zones = ambientSmoothed,
-                            core = ambientCoreSmoothed
+                            grid = ambientGridSmoothed,
+                            insets = ambientInsetsSmoothed,
+                            vis = ambientVis[0],
+                            tick = tick
                         )
                     }
                 }
@@ -1496,7 +1535,7 @@ fun PlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val topBtnSize = if (wideHud) 38.dp else 36.dp
+                        val topBtnSize = if (wideHud) 40.dp else 38.dp
                         val topIconSize = if (wideHud) 20.dp else 18.dp
                         Box(
                             modifier = Modifier
@@ -1791,15 +1830,22 @@ fun PlayerScreen(
                                 showRemainingTime = settings.showRemainingTime,
                                 reduceMotion = reduceMotion,
                                 onScrubStart = { posMs ->
+                                    scrubMoved = false
                                     isScrubbingBar = true
                                     scrubBarTargetMs = posMs
                                     onSeekTo(posMs)
                                 },
                                 onScrubMove = { posMs ->
+                                    scrubMoved = true
                                     scrubBarTargetMs = posMs
+                                    PerfTrace.suppressNextSeek()
                                     onSeekTo(posMs)
                                 },
                                 onScrubEnd = {
+                                    if (scrubMoved) {
+                                        onSeekTo(scrubBarTargetMs)
+                                    }
+                                    scrubMoved = false
                                     isScrubbingBar = false
                                 },
                                 onToggleRemainingTime = onToggleRemainingTime
@@ -1807,10 +1853,10 @@ fun PlayerScreen(
 
                             Spacer(Modifier.height(6.dp))
 
-                            val navBtnSize = if (wideHud) 34.dp else 28.dp
-                            val navIconSize = if (wideHud) 18.dp else 16.dp
-                            val orbSize = if (wideHud) 42.dp else 38.dp
-                            val pillPad = if (wideHud) 10.dp else 8.dp
+                            val navBtnSize = if (wideHud) 38.dp else 34.dp
+                            val navIconSize = if (wideHud) 19.dp else 17.dp
+                            val orbSize = if (wideHud) 46.dp else 44.dp
+                            val pillPad = if (wideHud) 11.dp else 8.dp
 
                             Box(
                                 modifier = Modifier.fillMaxWidth()
@@ -2032,7 +2078,8 @@ fun PlayerScreen(
                         Text(
                             text = "UP NEXT · ${(remMs / 1000L).coerceAtLeast(1L)}s",
                             style = GravitMonoStyle,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = CinemaInkMuted
                         )
                         Text(
@@ -2166,6 +2213,7 @@ private fun PlayerTimelineSection(
             onScrubEnd = onScrubEnd,
             modifier = Modifier
                 .weight(1f)
+                .testTag("player_scrubber")
                 .padding(horizontal = 10.dp)
         )
 

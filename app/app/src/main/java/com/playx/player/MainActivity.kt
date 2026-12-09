@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,6 +73,7 @@ import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.SortOrder
 import com.playx.player.model.VideoItem
 import com.playx.player.player.PlaybackService
+import com.playx.player.util.PerfTrace
 import com.playx.player.ui.components.AppUpdateDialog
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitMotion
@@ -114,6 +116,8 @@ class MainActivity : ComponentActivity() {
     private var serviceBound = false
     private var pendingDeepLinkCode by mutableStateOf<String?>(null)
     private var pendingUpdateCheckTrigger by mutableIntStateOf(0)
+    private var benchmarkSeedCount by mutableIntStateOf(0)
+    private var benchmarkOpenVideosTab by mutableStateOf(false)
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -133,6 +137,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (BuildConfig.ENABLE_BENCHMARK_HOOKS && intent != null) {
+            val seedCount = intent.getIntExtra(EXTRA_BENCHMARK_SEED_COUNT, 0)
+            if (seedCount > 0) {
+                benchmarkSeedCount = seedCount.coerceAtMost(1_000)
+            }
+            if (intent.getBooleanExtra(EXTRA_BENCHMARK_OPEN_VIDEOS_TAB, false)) {
+                benchmarkOpenVideosTab = true
+            }
+        }
         extractDeepLinkJamCode(intent)?.let { pendingDeepLinkCode = it }
         when (intent?.action) {
             JamFirebaseMessagingService.ACTION_ACCEPT_INVITE -> {
@@ -241,6 +254,7 @@ class MainActivity : ComponentActivity() {
                 var verifiedCustomFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
                 var refreshJob by remember { mutableStateOf<Job?>(null) }
                 var bootPreloadConsumed by remember { mutableStateOf(false) }
+                ReportDrawnWhen { !isLoading }
                 var showSettingsScreen by remember { mutableStateOf(false) }
                 var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
                 var showHostPickerSheet by remember { mutableStateOf(false) }
@@ -351,6 +365,7 @@ class MainActivity : ComponentActivity() {
                     showHidden: Boolean = settings.showHiddenFiles,
                     reversed: Boolean = settings.sortReversed
                 ) {
+                    if (BuildConfig.ENABLE_BENCHMARK_HOOKS && benchmarkSeedCount > 0) return
                     refreshJob?.cancel()
                     val useBootPreload = !bootPreloadConsumed &&
                         order == bootSettings.sortOrder &&
@@ -427,6 +442,45 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(settings.showHiddenFiles) {
                     refreshLibrary(settings.sortOrder, settings.showHiddenFiles, settings.sortReversed)
+                }
+
+                if (BuildConfig.ENABLE_BENCHMARK_HOOKS) {
+                    LaunchedEffect(benchmarkSeedCount) {
+                        if (benchmarkSeedCount > 0) {
+                            val demo = withContext(Dispatchers.IO) {
+                                DemoVideoGenerator.ensureDemoMediaExists(applicationContext)
+                            }
+                            val demoFile = demo?.first
+                            if (demoFile != null) {
+                                val demoUri = Uri.fromFile(demoFile)
+                                val subUri = demo.second.let { Uri.fromFile(it) }
+                                val baseSec = System.currentTimeMillis() / 1000L
+                                val seeded = List(benchmarkSeedCount) { idx ->
+                                    val folderIdx = (idx % 10) + 1
+                                    VideoItem(
+                                        id = 9_000_000L + idx,
+                                        title = "Benchmark Reel %03d".format(idx + 1),
+                                        displayName = "Benchmark Reel %03d.mp4".format(idx + 1),
+                                        uri = demoUri,
+                                        folderName = "Studio %02d".format(folderIdx),
+                                        folderPath = "/storage/emulated/0/Movies/Studio %02d".format(folderIdx),
+                                        durationMs = 15_000L + (idx % 120) * 1_000L,
+                                        sizeBytes = demoFile.length() + idx * 4_096L,
+                                        width = 1280,
+                                        height = 720,
+                                        dateModifiedSec = baseSec - idx,
+                                        mimeType = "video/mp4",
+                                        subtitleUri = subUri,
+                                        resumePositionMs = if (idx % 4 == 0) 4_000L else 0L,
+                                        isBuiltInSample = true
+                                    )
+                                }
+                                hasPermission = true
+                                videos = seeded
+                                isLoading = false
+                            }
+                        }
+                    }
                 }
 
                 LaunchedEffect(settings.sortOrder, settings.sortReversed) {
@@ -610,6 +664,7 @@ class MainActivity : ComponentActivity() {
                             folders = folders,
                             volumes = volumes,
                             hasStoragePermission = hasPermission,
+                            initialOpenVideosTab = BuildConfig.ENABLE_BENCHMARK_HOOKS && benchmarkOpenVideosTab,
                             sortOrder = settings.sortOrder,
                             sortReversed = settings.sortReversed,
                             foldersFirst = settings.foldersFirst,
@@ -695,6 +750,7 @@ class MainActivity : ComponentActivity() {
                                     jamCoordinator?.changeVideo(item.uri, item.title, item.durationMs)
                                     jamCoordinator?.enterPlayerInSession()
                                 }
+                                PerfTrace.beginTapToFirstFrame()
                                 startActivity(
                                     PlayerActivity.createIntent(
                                         context = this@MainActivity,
@@ -738,6 +794,7 @@ class MainActivity : ComponentActivity() {
                                             jamCoordinator?.changeVideo(demoUri, "Reference Studio Reel")
                                             jamCoordinator?.enterPlayerInSession()
                                         }
+                                        PerfTrace.beginTapToFirstFrame()
                                         startActivity(
                                             PlayerActivity.createIntent(
                                                 context = this@MainActivity,
@@ -1223,5 +1280,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_BENCHMARK_SEED_COUNT = "extra_benchmark_seed_count"
+        const val EXTRA_BENCHMARK_OPEN_VIDEOS_TAB = "extra_benchmark_open_videos_tab"
     }
 }
