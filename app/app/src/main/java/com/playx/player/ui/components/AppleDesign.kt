@@ -5,23 +5,21 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +39,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,11 +66,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,7 +78,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import com.playx.player.R
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -85,11 +88,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.playx.player.R
+import com.playx.player.model.ProfileAvatarStyle
 import com.playx.player.ui.theme.GravitAccent
-import com.playx.player.ui.theme.GravitBorder
-import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitElevatedHigh
 import com.playx.player.ui.theme.GravitGlass
@@ -99,54 +101,52 @@ import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
 import com.playx.player.ui.theme.GravitProfileColors
 import com.playx.player.ui.theme.GravitRadius
-import com.playx.player.ui.theme.GravitSpecularRim
-import com.playx.player.ui.theme.GravitTrackNeutral
 import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
+import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GravitTitanium
+import com.playx.player.ui.theme.GravitTrackNeutral
 import com.playx.player.ui.theme.GravitVoid
+import com.playx.player.ui.theme.GxTokens
+import com.playx.player.ui.theme.GxType
 import com.playx.player.ui.theme.LocalGravitColors
 import com.playx.player.ui.theme.LocalReduceMotionOverride
-import com.playx.player.model.ProfileAvatarStyle
+import com.playx.player.ui.theme.LocalReduceTransparencyOverride
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * PlayX Pro — GRAVIT × Apple Motion & Material Primitives
- *
- * Motion tiers:
- * - Micro (100-160ms): snappy critically damped spring (`microSpring`)
- * - Standard (180-260ms): critically damped UI spring (`uiSpring`)
- * - Sheet (280-380ms): smooth momentum spring (`sheetSpring`)
- * - Major (300-450ms): decisive editorial reveal spring (`majorSpring`)
+ * GX Player motion curves backed by [GxTokens.Motion].
  */
 object GravitMotion {
     val TabularStyle = TextStyle(fontFeatureSettings = "tnum")
 
-    /** 100-160ms equivalent crisp micro spring */
+    /** Crisp micro spring matching Phase 0 tokens */
     fun <T> microSpring() = spring<T>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 780f
+        dampingRatio = GxTokens.Motion.microSpringDampingRatio,
+        stiffness = GxTokens.Motion.microSpringStiffness
     )
 
-    /** 180-260ms standard transition spring */
+    /** Standard transition spring matching Phase 0 tokens */
     fun <T> uiSpring() = spring<T>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = GxTokens.Motion.uiSpringDampingRatio,
+        stiffness = GxTokens.Motion.uiSpringStiffness
     )
 
-    /** 280-380ms sheet/drawer momentum spring */
+    /** Sheet/drawer momentum spring matching Phase 0 tokens */
     fun <T> sheetSpring() = spring<T>(
-        dampingRatio = 0.88f,
-        stiffness = Spring.StiffnessMediumLow
+        dampingRatio = GxTokens.Motion.sheetSpringDampingRatio,
+        stiffness = GxTokens.Motion.sheetSpringStiffness
     )
 
-    /** 300-450ms major view transition spring */
+    /** Major view transition spring matching Phase 0 tokens */
     fun <T> majorSpring() = spring<T>(
-        dampingRatio = 0.92f,
-        stiffness = 320f
+        dampingRatio = GxTokens.Motion.majorSpringDampingRatio,
+        stiffness = GxTokens.Motion.majorSpringStiffness
     )
+
+    fun <T> fadeSpec() = tween<T>(durationMillis = GxTokens.Motion.fadeDurationMs)
 
     fun <T> snappySpring() = microSpring<T>()
 
@@ -154,6 +154,9 @@ object GravitMotion {
 
     fun <T> adaptiveSpring(reduceMotion: Boolean) =
         if (reduceMotion) snap<T>() else uiSpring<T>()
+
+    fun <T> adaptiveFade(reduceMotion: Boolean) =
+        if (reduceMotion) snap<T>() else fadeSpec<T>()
 
     fun rubberband(overshoot: Float, dimension: Float, constant: Float = 0.55f): Float {
         if (dimension <= 1f) return 0f
@@ -197,8 +200,11 @@ fun rememberReduceMotion(): Boolean {
     }
 }
 
+@Composable
+fun rememberReduceTransparency(): Boolean = LocalReduceTransparencyOverride.current
+
 /**
- * Instant pointer-down tactile compression (`0.97f` default matching GRAVIT `.tap`),
+ * Instant pointer-down tactile compression (`0.97f` default),
  * with optional haptic feedback on commit.
  */
 fun Modifier.gravitPressScale(
@@ -256,25 +262,46 @@ fun Modifier.applePressScale(
 ): Modifier = gravitPressScale(pressedScale, enableHaptic, onClick)
 
 /**
- * Clean monochrome container matching Windows `ui_kit.rs` surface/glass frames.
+ * Floating-only shadow helper matching Phase 0 elevation (y 8, blur 24, black 18%).
+ */
+fun Modifier.gxFloatingElevation(shape: Shape): Modifier = shadow(
+    elevation = GxTokens.Elevation.floatingOffsetY,
+    shape = shape,
+    ambientColor = GxTokens.Colors.Dark.background.copy(alpha = GxTokens.Elevation.floatingShadowAlpha),
+    spotColor = GxTokens.Colors.Dark.background.copy(alpha = GxTokens.Elevation.floatingShadowAlpha)
+)
+
+/**
+ * Clean surface/glass container honoring Reduce Transparency (solid `#1C1C1E` for dark/HUD, solid surface for light).
  */
 @Composable
 fun GravitGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(GravitRadius.lg),
+    shape: Shape = RoundedCornerShape(GxTokens.Radius.sheet),
     fillColor: Color = GravitGlass,
-    borderColor: Color = GravitBorder,
+    borderColor: Color = Color.Transparent,
     opaqueFallback: Boolean = false,
+    shadowElevation: Dp = GxTokens.Spacing.none,
+    solidFallbackColor: Color = GxTokens.Colors.VideoHud.solidFallback,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val effectiveFill = if (opaqueFallback) GravitGlassOpaque else fillColor
+    val reduceTransparency = rememberReduceTransparency()
+    val effectiveFill = if (opaqueFallback || reduceTransparency) solidFallbackColor else fillColor
+    val effectiveBorder = if (borderColor != Color.Transparent) borderColor else null
     Box(
         modifier = modifier
+            .then(
+                if (shadowElevation > GxTokens.Spacing.none) {
+                    Modifier.gxFloatingElevation(shape)
+                } else {
+                    Modifier
+                }
+            )
             .clip(shape)
             .background(effectiveFill)
             .then(
-                if (borderColor.alpha > 0.005f) {
-                    Modifier.border(width = 0.85.dp, color = borderColor, shape = shape)
+                if (effectiveBorder != null) {
+                    Modifier.border(GxTokens.Spacing.hairline, effectiveBorder, shape)
                 } else {
                     Modifier
                 }
@@ -286,13 +313,13 @@ fun GravitGlassSurface(
 @Composable
 fun AppleGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(GxTokens.Radius.sheet),
     fillColor: Color = GravitGlass,
     content: @Composable BoxScope.() -> Unit
-) = GravitGlassSurface(modifier = modifier, shape = shape, fillColor = fillColor, content = content)
+) = GravitGlassSurface(modifier = modifier, shape = shape, fillColor = fillColor, solidFallbackColor = GravitGlassOpaque, content = content)
 
 /**
- * Flat Apple White & Black monochrome backdrop with zero gradients (matches Windows `paint_backdrop`).
+ * Flat Apple White & Black monochrome backdrop with zero gradients.
  */
 @Composable
 fun GravitMeshBackground(modifier: Modifier = Modifier) {
@@ -304,15 +331,15 @@ fun GravitMeshBackground(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun gravitSheetCardFill(): Color = if (GravitIsDark) Color(0xFF161619) else GravitVoid
+fun gravitSheetCardFill(): Color = GravitVoid
 
 /**
- * Clean flat tonal surface matching Apple / minimal mobile UI restraint.
+ * Flat grouped card container (`surface`, radius 12 by default, zero shadow on flat surfaces).
  */
 @Composable
 fun GravitBentoCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = GxTokens.Radius.card,
     fillColor: Color = GravitTitanium,
     borderColor: Color = Color.Transparent,
     content: @Composable ColumnScope.() -> Unit
@@ -324,8 +351,8 @@ fun GravitBentoCard(
             .clip(shape)
             .background(fillColor)
             .then(
-                if (borderColor.alpha > 0.005f) {
-                    Modifier.border(0.75.dp, borderColor, shape)
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(GxTokens.Spacing.hairline, borderColor, shape)
                 } else {
                     Modifier
                 }
@@ -337,42 +364,42 @@ fun GravitBentoCard(
 @Composable
 fun AppleGroupedCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = GxTokens.Radius.card,
     content: @Composable ColumnScope.() -> Unit
 ) = GravitBentoCard(modifier = modifier, cornerRadius = cornerRadius, content = content)
 
 /**
- * Signature GRAVIT Two-Tone Editorial Heading (line 1 primary, line 2 secondary slate).
+ * Two-tone editorial heading matching the Phase 0 type scale.
  */
 @Composable
 fun GravitTwoToneTitle(
     primary: String,
     secondary: String,
-    fontSize: TextUnit = 30.sp,
-    lineHeight: TextUnit = 34.sp,
+    fontSize: TextUnit = GxTokens.Type.largeTitleSize,
+    lineHeight: TextUnit = GxTokens.Type.largeTitleLineHeight,
     modifier: Modifier = Modifier
 ) {
     Text(
         text = buildAnnotatedString {
-            withStyle(SpanStyle(color = GravitTextPrimary, fontWeight = FontWeight.SemiBold)) {
+            withStyle(SpanStyle(color = GravitTextPrimary, fontWeight = FontWeight.Bold)) {
                 append(primary)
             }
             if (secondary.isNotBlank()) {
                 append("\n")
-                withStyle(SpanStyle(color = GravitTextSecondary, fontWeight = FontWeight.SemiBold)) {
+                withStyle(SpanStyle(color = GravitTextSecondaryAccessible, fontWeight = FontWeight.SemiBold)) {
                     append(secondary)
                 }
             }
         },
         fontSize = fontSize,
         lineHeight = lineHeight,
-        letterSpacing = (-0.75).sp,
+        letterSpacing = GxTokens.Type.largeTitleLetterSpacing,
         modifier = modifier
     )
 }
 
 /**
- * Monochrome Apple Pill Button (Primary solid contrast ink / Secondary frosted glass).
+ * Monochrome Apple Pill Button with minimum 48 dp touch target.
  */
 @Composable
 fun GravitPillButton(
@@ -390,38 +417,35 @@ fun GravitPillButton(
 
     Row(
         modifier = modifier
-            .height(42.dp)
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .clip(CircleShape)
             .background(bg)
             .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         if (accentDot) {
             Box(
                 modifier = Modifier
-                    .size(5.dp)
+                    .size(GxTokens.Spacing.s6)
                     .clip(CircleShape)
                     .background(fg.copy(alpha = 0.78f))
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(GxTokens.Spacing.s8))
         }
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(GxTokens.Size.iconMedium)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(GxTokens.Spacing.s8))
         }
         Text(
             text = text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.2).sp,
-            color = fg,
+            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold, color = fg),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -429,7 +453,7 @@ fun GravitPillButton(
 }
 
 /**
- * Floating Segmented Switcher with spring-gliding frosted glass thumb and optional icons.
+ * Floating Segmented Switcher with spring-gliding thumb and minimum 48 dp hit height.
  */
 @Composable
 fun GravitSegmentedPill(
@@ -441,62 +465,66 @@ fun GravitSegmentedPill(
 ) {
     val reduceMotion = rememberReduceMotion()
     val trackBg = if (GravitIsDark) GravitTitanium else GravitElevated
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(38.dp)
-            .clip(CircleShape)
-            .background(trackBg)
-            .padding(3.dp)
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid),
+        contentAlignment = Alignment.Center
     ) {
-        val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
-        val indicatorOffset by animateDpAsState(
-            targetValue = tabWidth * selectedIndex,
-            animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
-            label = "gravitSegmentIndicator"
-        )
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
-                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
-                .width(tabWidth)
-                .fillMaxHeight()
-                .then(
-                    if (!GravitIsDark) Modifier.shadow(1.5.dp, CircleShape, ambientColor = Color(0x12000000), spotColor = Color(0x16000000)) else Modifier
-                )
+                .fillMaxWidth()
+                .height(GxTokens.Size.segmentedHeight)
                 .clip(CircleShape)
-                .background(GravitElevatedHigh)
-        )
-        Row(modifier = Modifier.fillMaxSize()) {
-            tabs.forEachIndexed { idx, label ->
-                val selected = idx == selectedIndex
-                val tabIcon = icons?.getOrNull(idx)
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable { onSelect(idx) },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    if (tabIcon != null) {
-                        Icon(
-                            imageVector = tabIcon,
-                            contentDescription = null,
-                            tint = if (selected) GravitTextPrimary else GravitTextSecondary,
-                            modifier = Modifier.size(15.dp)
+                .background(trackBg)
+                .padding(GxTokens.Spacing.s4)
+        ) {
+            val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
+            val indicatorOffset by animateDpAsState(
+                targetValue = tabWidth * selectedIndex,
+                animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
+                label = "gravitSegmentIndicator"
+            )
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
+                    .width(tabWidth)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(GravitElevatedHigh)
+            )
+            Row(modifier = Modifier.fillMaxSize()) {
+                tabs.forEachIndexed { idx, label ->
+                    val selected = idx == selectedIndex
+                    val tabIcon = icons?.getOrNull(idx)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .clickable { onSelect(idx) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (tabIcon != null) {
+                            Icon(
+                                imageVector = tabIcon,
+                                contentDescription = null,
+                                tint = if (selected) GravitTextPrimary else GravitTextSecondaryAccessible,
+                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                            )
+                            Spacer(Modifier.width(GxTokens.Spacing.s4))
+                        }
+                        Text(
+                            text = label,
+                            style = GxType.Footnote.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) GravitTextPrimary else GravitTextSecondaryAccessible
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(5.dp))
                     }
-                    Text(
-                        text = label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        letterSpacing = (-0.15).sp,
-                        color = if (selected) GravitTextPrimary else GravitTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
@@ -505,33 +533,36 @@ fun GravitSegmentedPill(
 
 @Composable
 fun GravitSkeletonRow(modifier: Modifier = Modifier) {
-    GravitBentoCard(modifier = modifier) {
+    GravitBentoCard(modifier = modifier, cornerRadius = GxTokens.Radius.card) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(92.dp)
-                    .height(54.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .width(GxTokens.Size.thumbListWidth)
+                    .height(GxTokens.Size.thumbListHeight)
+                    .clip(RoundedCornerShape(GxTokens.Radius.thumbnail))
                     .background(GravitElevated)
             )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.width(GxTokens.Spacing.s12))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.7f)
-                        .height(14.dp)
+                        .height(GxTokens.Spacing.s16)
                         .clip(CircleShape)
                         .background(GravitElevated)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.45f)
-                        .height(10.dp)
+                        .height(GxTokens.Spacing.s12)
                         .clip(CircleShape)
                         .background(GravitElevated.copy(alpha = 0.65f))
                 )
@@ -545,13 +576,13 @@ fun AppleSheetDragHandle(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 12.dp, bottom = 6.dp),
+            .padding(top = GxTokens.Spacing.s12, bottom = GxTokens.Spacing.s8),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .width(40.dp)
-                .height(4.dp)
+                .width(GxTokens.Size.sheetHandleWidth)
+                .height(GxTokens.Size.sheetHandleHeight)
                 .clip(CircleShape)
                 .background(GravitTextMuted.copy(alpha = 0.42f))
         )
@@ -567,8 +598,9 @@ fun GravitMonochromeSwitch(
 ) {
     val palette = LocalGravitColors.current
     val reduceMotion = rememberReduceMotion()
+    val knobTravel = GxTokens.Size.switchTrackWidth - GxTokens.Size.switchThumbSize - GxTokens.Spacing.s4
     val knobOffset by animateDpAsState(
-        targetValue = if (checked) 20.dp else 0.dp,
+        targetValue = if (checked) knobTravel else GxTokens.Spacing.none,
         animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
         label = "monoSwitch"
     )
@@ -577,22 +609,28 @@ fun GravitMonochromeSwitch(
     val _unusedAccent = accentColor
     Box(
         modifier = modifier
-            .width(46.dp)
-            .height(26.dp)
-            .clip(CircleShape)
-            .background(track)
+            .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
             .clickable { onCheckedChange(!checked) }
-            .padding(3.dp),
-        contentAlignment = Alignment.CenterStart
+            .semantics(mergeDescendants = true) {},
+        contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .offset { IntOffset(knobOffset.roundToPx(), 0) }
-                .size(20.dp)
-                .shadow(1.5.dp, CircleShape)
+                .width(GxTokens.Size.switchTrackWidth)
+                .height(GxTokens.Size.switchTrackHeight)
                 .clip(CircleShape)
-                .background(knob)
-        )
+                .background(track)
+                .padding(GxTokens.Spacing.s2),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(knobOffset.roundToPx(), 0) }
+                    .size(GxTokens.Size.switchThumbSize)
+                    .clip(CircleShape)
+                    .background(knob)
+            )
+        }
     }
 }
 
@@ -628,16 +666,16 @@ fun AppleAnimatedPlayPauseIcon(
 }
 
 /**
- * Displays a cached real video thumbnail with smooth fade-in, or a refined titanium placeholder.
+ * Displays a cached real video thumbnail with smooth fade-in or a clean placeholder.
  */
 @Composable
 fun AppleVideoThumbnail(
     uri: Uri,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(10.dp),
+    shape: Shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
     showPlayIconOnEmpty: Boolean = true,
-    showBorder: Boolean = true,
-    iconSize: Dp = 20.dp,
+    showBorder: Boolean = false,
+    iconSize: Dp = GxTokens.Size.iconMedium,
     targetWidth: Int = 320,
     targetHeight: Int = 180
 ) {
@@ -659,7 +697,7 @@ fun AppleVideoThumbnail(
                 if (reduceMotion) {
                     fadeAnim.snapTo(1f)
                 } else {
-                    fadeAnim.animateTo(1f, GravitMotion.uiSpring())
+                    fadeAnim.animateTo(1f, GravitMotion.fadeSpec())
                 }
             }
         }
@@ -668,8 +706,7 @@ fun AppleVideoThumbnail(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(GravitElevated)
-            .then(if (showBorder) Modifier.border(0.6.dp, GravitBorderSubtle, shape) else Modifier),
+            .background(GravitElevated),
         contentAlignment = Alignment.Center
     ) {
         val bmp = image
@@ -689,7 +726,7 @@ fun AppleVideoThumbnail(
             Icon(
                 imageVector = Icons.Default.PlayArrow,
                 contentDescription = null,
-                tint = GravitTextMuted,
+                tint = GravitTextSecondaryAccessible,
                 modifier = Modifier.size(iconSize)
             )
         }
@@ -697,7 +734,7 @@ fun AppleVideoThumbnail(
 }
 
 /**
- * Monochrome Apple Continuous Capsule Slider.
+ * Monochrome Apple Continuous Capsule Slider with 48 dp touch height.
  */
 @Composable
 fun GravitSlider(
@@ -727,36 +764,57 @@ fun GravitSlider(
         }
     }
 
-    val isDark = GravitIsDark
+    val reduceMotion = rememberReduceMotion()
+    val haptic = LocalHapticFeedback.current
+    var isDragging by remember { mutableStateOf(false) }
+    val thumbSize by animateDpAsState(
+        targetValue = if (isDragging) GxTokens.Size.sliderThumbActive else GxTokens.Size.sliderThumbRest,
+        animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
+        label = "gravitSliderThumb"
+    )
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragging) GxTokens.Size.sliderTrackActive else GxTokens.Size.sliderTrackRest,
+        animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
+        label = "gravitSliderTrack"
+    )
     val activeColor = GravitAccent
     val inactiveColor = GravitTrackNeutral
-    val thumbFill = Color.White
-    val thumbStroke = if (isDark) Color(0x33FFFFFF) else Color(0x28000000)
+    val thumbFill = GxTokens.Colors.VideoHud.text
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .height(GxTokens.Size.sliderHitHeight)
             .pointerInput(valueRange, steps) {
                 detectTapGestures { offset ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     latestOnChange(mapX(offset.x, size.width.toFloat()))
                 }
             }
             .pointerInput(valueRange, steps) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    latestOnChange(mapX(change.position.x, size.width.toFloat()))
-                }
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        latestOnChange(mapX(change.position.x, size.width.toFloat()))
+                    }
+                )
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        val thumbSize = 16.dp
-        val travelWidth = (maxWidth - thumbSize).coerceAtLeast(1.dp)
+        val restThumb = GxTokens.Size.sliderThumbRest
+        val travelWidth = (maxWidth - restThumb).coerceAtLeast(GxTokens.Spacing.hairline)
+        val extraOffset = (thumbSize - restThumb) / 2f
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(trackHeight)
                 .clip(CircleShape)
                 .background(inactiveColor)
         ) {
@@ -771,19 +829,15 @@ fun GravitSlider(
 
         Box(
             modifier = Modifier
-                .offset(x = travelWidth * rawFraction)
+                .offset(x = (travelWidth * rawFraction - extraOffset).coerceIn(GxTokens.Spacing.none, travelWidth))
                 .size(thumbSize)
-                .shadow(2.5.dp, CircleShape)
+                .gxFloatingElevation(CircleShape)
                 .clip(CircleShape)
                 .background(thumbFill)
-                .border(0.75.dp, thumbStroke, CircleShape)
         )
     }
 }
 
-/**
- * Returns the sculpted Rounded icon in Dark Theme (or active states), and crisp Outlined icon in White Theme.
- */
 @Composable
 fun gravitThemedIcon(
     filled: ImageVector,
@@ -791,12 +845,9 @@ fun gravitThemedIcon(
     forceFilled: Boolean = false
 ): ImageVector = if (GravitIsDark || forceFilled) filled else outlined
 
-/**
- * Theme-matched glossy orb brand logo (matches Windows `paint_brand_badge`).
- */
 @Composable
 fun GravitBrandBadge(
-    size: Dp = 36.dp,
+    size: Dp = GxTokens.Size.avatarTopBar,
     modifier: Modifier = Modifier
 ) {
     val logoRes = if (GravitIsDark) R.drawable.playx_logo_black else R.drawable.playx_logo_white
@@ -810,17 +861,14 @@ fun GravitBrandBadge(
     )
 }
 
-/**
- * Flat minimal tonal icon container (zero borders, gradients, or shadows).
- */
 @Composable
 fun GravitIconTile(
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier,
-    tileSize: Dp = 36.dp,
-    cornerRadius: Dp = 10.dp,
-    iconSize: Dp = 18.dp
+    tileSize: Dp = GxTokens.Size.avatarTopBar,
+    cornerRadius: Dp = GxTokens.Radius.chip,
+    iconSize: Dp = GxTokens.Size.iconMedium
 ) {
     val _unusedTint = tint
     val shape = RoundedCornerShape(cornerRadius)
@@ -840,9 +888,6 @@ fun GravitIconTile(
     }
 }
 
-/**
- * Compact tinted pill badge for metadata (NEW, 4K, CC, Live, Boost, etc.).
- */
 @Composable
 fun GravitBadgePill(
     text: String,
@@ -853,19 +898,14 @@ fun GravitBadgePill(
 ) {
     Box(
         modifier = modifier
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(GxTokens.Radius.chip))
             .background(backgroundColor)
-            .then(
-                if (borderColor.alpha > 0.005f) Modifier.border(0.7.dp, borderColor, CircleShape) else Modifier
-            )
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = contentColor,
+            style = GxType.Caption.copy(color = contentColor),
             maxLines = 1
         )
     }
@@ -880,15 +920,12 @@ fun profileAvatarIcon(style: ProfileAvatarStyle): ImageVector? = when (style) {
     ProfileAvatarStyle.BOLT -> Icons.Default.Bolt
 }
 
-/**
- * Clean circular profile avatar rendering initials or a minimal icon in the user's chosen color.
- */
 @Composable
 fun GravitProfileAvatar(
     displayName: String,
     avatarStyle: ProfileAvatarStyle = ProfileAvatarStyle.INITIALS,
     colorArgb: Long = 0L,
-    size: Dp = 44.dp,
+    size: Dp = GxTokens.Size.avatarProfile,
     ringColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
@@ -904,9 +941,7 @@ fun GravitProfileAvatar(
             .background(bgColor)
             .then(
                 if (ringColor != null) {
-                    Modifier.border(1.5.dp, ringColor, CircleShape)
-                } else if (bgColor == GravitVoid || bgColor == Color(0xFF000000)) {
-                    Modifier.border(1.dp, GravitBorder, CircleShape)
+                    Modifier.border(GxTokens.Spacing.s1_5, ringColor, CircleShape)
                 } else {
                     Modifier
                 }
@@ -925,10 +960,99 @@ fun GravitProfileAvatar(
                 text = initials,
                 fontSize = (size.value * (if (initials.length > 1) 0.36f else 0.42f)).sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
+                letterSpacing = GxTokens.Type.titleLetterSpacing,
                 color = fgColor,
                 maxLines = 1
             )
         }
     }
+}
+
+@Composable
+fun GravitTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    fillColor: Color = GravitElevated,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    textStyle: TextStyle = GxType.Subhead.copy(color = GravitTextPrimary)
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(GxTokens.Radius.card)
+
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = singleLine,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        cursorBrush = SolidColor(GravitTextPrimary),
+        textStyle = textStyle.copy(color = GravitTextPrimary),
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .onFocusChanged { focused = it.isFocused },
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(fillColor)
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = if (focused) GravitTextPrimary else GravitTextSecondaryAccessible,
+                        modifier = Modifier.size(GxTokens.Size.iconMedium)
+                    )
+                }
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = textStyle.copy(color = GravitTextSecondaryAccessible),
+                            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    inner()
+                }
+                if (value.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                minHeight = GxTokens.Size.touchTargetAndroid
+                            )
+                            .clip(CircleShape)
+                            .clickable { onValueChange("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(GxTokens.Spacing.s24)
+                                .clip(CircleShape)
+                                .background(GravitTextMuted.copy(alpha = 0.25f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear",
+                                tint = GravitTextPrimary,
+                                modifier = Modifier.size(GxTokens.Size.iconTiny)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    )
 }

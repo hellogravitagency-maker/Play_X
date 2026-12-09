@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -6,6 +7,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
+    id("io.github.takahirom.roborazzi")
 }
 
 if (file("google-services.json").exists()) {
@@ -141,8 +143,12 @@ android {
     }
 
     testOptions {
-        unitTests.all {
-            it.useJUnitPlatform()
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.useJUnitPlatform()
+                it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
+            }
         }
     }
 
@@ -283,6 +289,13 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
+    testImplementation("org.robolectric:robolectric:4.18")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.79.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.79.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.79.0")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("junit:junit:4.13.2")
@@ -290,6 +303,138 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     baselineProfile(project(":baselineprofile"))
+}
+
+abstract class GenerateGxTokensTask : DefaultTask() {
+    @get:InputFile
+    abstract val tokensFile: RegularFileProperty
+
+    @get:OutputFile
+    abstract val outputFile: RegularFileProperty
+
+    @TaskAction
+    fun generate() {
+        @Suppress("UNCHECKED_CAST")
+        val root = JsonSlurper().parse(tokensFile.get().asFile) as Map<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val colors = root["colors"] as Map<String, Map<String, String>>
+        @Suppress("UNCHECKED_CAST")
+        val typography = root["typography"] as Map<String, Map<String, Any>>
+        @Suppress("UNCHECKED_CAST")
+        val spacing = root["spacing"] as Map<String, Number>
+        @Suppress("UNCHECKED_CAST")
+        val radius = root["radius"] as Map<String, Number>
+        @Suppress("UNCHECKED_CAST")
+        val size = root["size"] as Map<String, Number>
+        @Suppress("UNCHECKED_CAST")
+        val motion = root["motion"] as Map<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val elevation = root["elevation"] as Map<String, Map<String, Number>>
+
+        fun cap(s: String): String = s.replaceFirstChar { it.uppercaseChar() }
+        fun weightExpr(w: Int): String = when (w) {
+            700 -> "FontWeight.Bold"
+            600 -> "FontWeight.SemiBold"
+            500 -> "FontWeight.Medium"
+            else -> "FontWeight.Normal"
+        }
+
+        val sb = StringBuilder()
+        sb.appendLine("// @generated from design/design-tokens.json by :app:generateGxTokens. DO NOT EDIT.")
+        sb.appendLine("package com.playx.player.ui.theme")
+        sb.appendLine()
+        sb.appendLine("import androidx.compose.ui.graphics.Color")
+        sb.appendLine("import androidx.compose.ui.text.font.FontWeight")
+        sb.appendLine("import androidx.compose.ui.unit.dp")
+        sb.appendLine("import androidx.compose.ui.unit.sp")
+        sb.appendLine()
+        sb.appendLine("object GxTokens {")
+        sb.appendLine("    object Colors {")
+        listOf("light", "dark", "videoHud").forEach { group ->
+            sb.appendLine("        object ${cap(group)} {")
+            colors.getValue(group).forEach { (k, hex) ->
+                sb.appendLine("            val $k: Color = Color($hex)")
+            }
+            sb.appendLine("        }")
+        }
+        sb.appendLine("    }")
+        sb.appendLine()
+        sb.appendLine("    object Type {")
+        typography.forEach { (name, spec) ->
+            val sz = (spec["size"] as Number).toInt()
+            val lh = (spec["lineHeight"] as Number).toInt()
+            val wt = (spec["weight"] as Number).toInt()
+            val ls = (spec["letterSpacing"] as Number).toDouble()
+            sb.appendLine("        val ${name}Size = $sz.sp")
+            sb.appendLine("        val ${name}LineHeight = $lh.sp")
+            sb.appendLine("        val ${name}Weight = ${weightExpr(wt)}")
+            sb.appendLine("        val ${name}LetterSpacing = (${ls}f).sp")
+        }
+        sb.appendLine("    }")
+        sb.appendLine()
+        sb.appendLine("    object Spacing {")
+        spacing.forEach { (k, v) ->
+            val formatted = if (v.toDouble() % 1.0 == 0.0) v.toInt().toString() else v.toDouble().toString()
+            sb.appendLine("        val $k = $formatted.dp")
+        }
+        sb.appendLine("    }")
+        sb.appendLine()
+        sb.appendLine("    object Radius {")
+        radius.forEach { (k, v) ->
+            val formatted = if (v.toDouble() % 1.0 == 0.0) v.toInt().toString() else v.toDouble().toString()
+            sb.appendLine("        val $k = $formatted.dp")
+        }
+        sb.appendLine("    }")
+        sb.appendLine()
+        sb.appendLine("    object Size {")
+        size.forEach { (k, v) ->
+            if (k == "iconStroke") {
+                sb.appendLine("        const val iconStroke = ${v.toFloat()}f")
+            } else {
+                val formatted = if (v.toDouble() % 1.0 == 0.0) v.toInt().toString() else v.toDouble().toString()
+                sb.appendLine("        val $k = $formatted.dp")
+            }
+        }
+        sb.appendLine("    }")
+        sb.appendLine()
+        sb.appendLine("    object Motion {")
+        listOf("microSpring", "uiSpring", "sheetSpring", "majorSpring").forEach { key ->
+            @Suppress("UNCHECKED_CAST")
+            val sp = motion[key] as Map<String, Number>
+            sb.appendLine("        const val ${key}DampingRatio = ${sp.getValue("dampingRatio").toFloat()}f")
+            sb.appendLine("        const val ${key}Stiffness = ${sp.getValue("stiffness").toFloat()}f")
+        }
+        sb.appendLine("        const val fadeDurationMs = ${(motion.getValue("fadeDurationMs") as Number).toInt()}")
+        sb.appendLine("        const val hudAutoHideMs = ${(motion.getValue("hudAutoHideMs") as Number).toInt()}")
+        sb.appendLine("        const val firstPlayOverlayMs = ${(motion.getValue("firstPlayOverlayMs") as Number).toInt()}")
+        sb.appendLine("    }")
+        sb.appendLine()
+        sb.appendLine("    object Elevation {")
+        val fl = elevation.getValue("floating")
+        sb.appendLine("        val floatingOffsetY = ${fl.getValue("offsetY").toInt()}.dp")
+        sb.appendLine("        val floatingBlur = ${fl.getValue("blur").toInt()}.dp")
+        sb.appendLine("        const val floatingShadowAlpha = ${fl.getValue("shadowAlpha").toFloat()}f")
+        sb.appendLine("    }")
+        sb.appendLine("}")
+
+        val dest = outputFile.get().asFile
+        dest.parentFile.mkdirs()
+        val nextText = sb.toString()
+        if (!dest.exists() || dest.readText() != nextText) {
+            dest.writeText(nextText)
+        }
+    }
+}
+
+val generateGxTokens = tasks.register<GenerateGxTokensTask>("generateGxTokens") {
+    tokensFile.set(rootProject.file("../design/design-tokens.json"))
+    outputFile.set(layout.projectDirectory.file("src/main/java/com/playx/player/ui/theme/GxTokens.kt"))
+}
+
+tasks.configureEach {
+    if (name == "preBuild" || name.startsWith("ksp")) {
+        dependsOn(generateGxTokens)
+    }
 }
 
 composeCompiler {

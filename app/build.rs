@@ -20,9 +20,288 @@ const ICON_RESOURCES: &[(u16, &str)] = &[
 
 fn main() {
     load_local_properties();
+    generate_gx_tokens();
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_resources();
+    }
+}
+
+fn generate_gx_tokens() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let tokens_path = manifest_dir
+        .parent()
+        .expect("workspace parent")
+        .join("design")
+        .join("design-tokens.json");
+    println!("cargo:rerun-if-changed={}", tokens_path.display());
+
+    let raw = fs::read_to_string(&tokens_path)
+        .unwrap_or_else(|e| panic!("Failed to read {}: {e}", tokens_path.display()));
+    let root: serde_json::Value =
+        serde_json::from_str(&raw).expect("design-tokens.json must be valid JSON");
+
+    let parse_argb = |group: &str, key: &str| -> u32 {
+        let hex_str = root["colors"][group][key]
+            .as_str()
+            .unwrap_or_else(|| panic!("Missing color colors.{group}.{key}"));
+        let stripped = hex_str
+            .strip_prefix("0x")
+            .or_else(|| hex_str.strip_prefix("0X"))
+            .unwrap_or_else(|| panic!("Invalid color format {hex_str} for {group}.{key}"));
+        u32::from_str_radix(stripped, 16)
+            .unwrap_or_else(|e| panic!("Invalid hex {hex_str} for {group}.{key}: {e}"))
+    };
+
+    let f32_val = |section: &str, key: &str| -> f32 {
+        root[section][key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("Missing number {section}.{key}")) as f32
+    };
+
+    let u32_val = |section: &str, key: &str| -> u32 {
+        root[section][key]
+            .as_u64()
+            .unwrap_or_else(|| panic!("Missing int {section}.{key}")) as u32
+    };
+
+    let mut out = String::new();
+    out.push_str("// @generated from design/design-tokens.json by app/build.rs. DO NOT EDIT.\n");
+    out.push_str("#![allow(dead_code)]\n\n");
+
+    let emit_argb = |buf: &mut String, name: &str, argb: u32| {
+        let a = ((argb >> 24) & 0xFF) as u8;
+        let r = ((argb >> 16) & 0xFF) as u8;
+        let g = ((argb >> 8) & 0xFF) as u8;
+        let b = (argb & 0xFF) as u8;
+        buf.push_str(&format!(
+            "        pub const {name}: [u8; 4] = [{r}, {g}, {b}, {a}];\n"
+        ));
+        buf.push_str(&format!(
+            "        pub const {name}_ARGB: u32 = 0x{argb:08X};\n"
+        ));
+    };
+
+    out.push_str("pub mod colors {\n");
+    for (mod_name, group, keys) in [
+        (
+            "light",
+            "light",
+            &[
+                ("BACKGROUND", "background"),
+                ("SURFACE", "surface"),
+                ("ELEVATED_SURFACE", "elevatedSurface"),
+                ("LABEL", "label"),
+                ("SECONDARY_LABEL", "secondaryLabel"),
+                ("ACCESSIBLE_SECONDARY_LABEL", "accessibleSecondaryLabel"),
+                ("TERTIARY_LABEL", "tertiaryLabel"),
+                ("SEPARATOR", "separator"),
+                ("BLUE", "blue"),
+                ("GREEN", "green"),
+                ("ORANGE", "orange"),
+                ("RED", "red"),
+                ("FILL_SUBTLE", "fillSubtle"),
+                ("FILL_TRACK", "fillTrack"),
+                ("DOCK_GLASS", "dockGlass"),
+                ("DOCK_SOLID_FALLBACK", "dockSolidFallback"),
+                ("SCRIM", "scrim"),
+            ][..],
+        ),
+        (
+            "dark",
+            "dark",
+            &[
+                ("BACKGROUND", "background"),
+                ("SURFACE", "surface"),
+                ("ELEVATED_SURFACE", "elevatedSurface"),
+                ("LABEL", "label"),
+                ("SECONDARY_LABEL", "secondaryLabel"),
+                ("ACCESSIBLE_SECONDARY_LABEL", "accessibleSecondaryLabel"),
+                ("TERTIARY_LABEL", "tertiaryLabel"),
+                ("SEPARATOR", "separator"),
+                ("BLUE", "blue"),
+                ("GREEN", "green"),
+                ("ORANGE", "orange"),
+                ("RED", "red"),
+                ("FILL_SUBTLE", "fillSubtle"),
+                ("FILL_TRACK", "fillTrack"),
+                ("DOCK_GLASS", "dockGlass"),
+                ("DOCK_SOLID_FALLBACK", "dockSolidFallback"),
+                ("SCRIM", "scrim"),
+            ][..],
+        ),
+        (
+            "video_hud",
+            "videoHud",
+            &[
+                ("GLASS", "glass"),
+                ("SOLID_FALLBACK", "solidFallback"),
+                ("BORDER", "border"),
+                ("TEXT", "text"),
+                ("SECONDARY_TEXT", "secondaryText"),
+                ("SCRIM_TOP", "scrimTop"),
+                ("SCRIM_BOTTOM", "scrimBottom"),
+                ("TRACK_NEUTRAL", "trackNeutral"),
+            ][..],
+        ),
+    ] {
+        out.push_str(&format!("    pub mod {mod_name} {{\n"));
+        for (const_name, json_key) in keys {
+            emit_argb(&mut out, const_name, parse_argb(group, json_key));
+        }
+        out.push_str("    }\n");
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("pub mod typography {\n");
+    out.push_str("    #[derive(Clone, Copy, Debug)]\n");
+    out.push_str("    pub struct TypeToken {\n");
+    out.push_str("        pub size: f32,\n");
+    out.push_str("        pub line_height: f32,\n");
+    out.push_str("        pub weight: u16,\n");
+    out.push_str("        pub letter_spacing: f32,\n");
+    out.push_str("    }\n");
+    for (const_name, key) in [
+        ("LARGE_TITLE", "largeTitle"),
+        ("TITLE", "title"),
+        ("HEADLINE", "headline"),
+        ("BODY", "body"),
+        ("SUBHEAD", "subhead"),
+        ("FOOTNOTE", "footnote"),
+        ("CAPTION", "caption"),
+    ] {
+        let t = &root["typography"][key];
+        let sz = t["size"].as_f64().unwrap() as f32;
+        let lh = t["lineHeight"].as_f64().unwrap() as f32;
+        let wt = t["weight"].as_u64().unwrap() as u16;
+        let ls = t["letterSpacing"].as_f64().unwrap() as f32;
+        out.push_str(&format!(
+            "    pub const {const_name}: TypeToken = TypeToken {{\n        size: {sz:.1},\n        line_height: {lh:.1},\n        weight: {wt},\n        letter_spacing: {ls:.2},\n    }};\n"
+        ));
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("pub mod spacing {\n");
+    for (const_name, key) in [
+        ("NONE", "none"),
+        ("HAIRLINE", "hairline"),
+        ("S1_5", "s1_5"),
+        ("S2", "s2"),
+        ("S2_5", "s2_5"),
+        ("S3", "s3"),
+        ("S4", "s4"),
+        ("S5", "s5"),
+        ("S6", "s6"),
+        ("S8", "s8"),
+        ("S10", "s10"),
+        ("S12", "s12"),
+        ("S14", "s14"),
+        ("S16", "s16"),
+        ("S18", "s18"),
+        ("S20", "s20"),
+        ("S22", "s22"),
+        ("S24", "s24"),
+        ("S26", "s26"),
+        ("S28", "s28"),
+        ("S32", "s32"),
+        ("S36", "s36"),
+        ("S40", "s40"),
+        ("S44", "s44"),
+        ("S48", "s48"),
+        ("S54", "s54"),
+        ("S64", "s64"),
+        ("S72", "s72"),
+        ("S92", "s92"),
+        ("MARGIN_PHONE", "marginPhone"),
+        ("MARGIN_TABLET_DESKTOP", "marginTabletDesktop"),
+        ("SEPARATOR_INSET", "separatorInset"),
+    ] {
+        out.push_str(&format!(
+            "    pub const {const_name}: f32 = {:.1};\n",
+            f32_val("spacing", key)
+        ));
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("pub mod radius {\n");
+    for (const_name, key) in [
+        ("NONE", "none"),
+        ("CHIP", "chip"),
+        ("CARD", "card"),
+        ("THUMBNAIL", "thumbnail"),
+        ("SHEET", "sheet"),
+        ("DOCK", "dock"),
+        ("PILL", "pill"),
+    ] {
+        out.push_str(&format!(
+            "    pub const {const_name}: f32 = {:.1};\n",
+            f32_val("radius", key)
+        ));
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("pub mod size {\n");
+    if let Some(obj) = root["size"].as_object() {
+        for (k, v) in obj {
+            let mut upper = String::new();
+            for (idx, ch) in k.chars().enumerate() {
+                if ch.is_uppercase() && idx > 0 {
+                    upper.push('_');
+                }
+                upper.extend(ch.to_uppercase());
+            }
+            let val = v.as_f64().expect("size token must be numeric") as f32;
+            out.push_str(&format!("    pub const {upper}: f32 = {val:.1};\n"));
+        }
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("pub mod motion {\n");
+    for (const_name, key) in [
+        ("MICRO_SPRING", "microSpring"),
+        ("UI_SPRING", "uiSpring"),
+        ("SHEET_SPRING", "sheetSpring"),
+        ("MAJOR_SPRING", "majorSpring"),
+    ] {
+        let d = root["motion"][key]["dampingRatio"].as_f64().unwrap() as f32;
+        let s = root["motion"][key]["stiffness"].as_f64().unwrap() as f32;
+        out.push_str(&format!(
+            "    pub const {const_name}_DAMPING: f32 = {d:.3};\n    pub const {const_name}_STIFFNESS: f32 = {s:.1};\n"
+        ));
+    }
+    out.push_str(&format!(
+        "    pub const FADE_DURATION_MS: u32 = {};\n",
+        u32_val("motion", "fadeDurationMs")
+    ));
+    out.push_str(&format!(
+        "    pub const HUD_AUTO_HIDE_MS: u32 = {};\n",
+        u32_val("motion", "hudAutoHideMs")
+    ));
+    out.push_str(&format!(
+        "    pub const FIRST_PLAY_OVERLAY_MS: u32 = {};\n",
+        u32_val("motion", "firstPlayOverlayMs")
+    ));
+    out.push_str("}\n\n");
+
+    out.push_str("pub mod elevation {\n");
+    let elev = &root["elevation"]["floating"];
+    out.push_str(&format!(
+        "    pub const FLOATING_OFFSET_Y: f32 = {:.1};\n",
+        elev["offsetY"].as_f64().unwrap() as f32
+    ));
+    out.push_str(&format!(
+        "    pub const FLOATING_BLUR: f32 = {:.1};\n",
+        elev["blur"].as_f64().unwrap() as f32
+    ));
+    out.push_str(&format!(
+        "    pub const FLOATING_SHADOW_ALPHA: f32 = {:.2};\n",
+        elev["shadowAlpha"].as_f64().unwrap() as f32
+    ));
+    out.push_str("}\n");
+
+    let dest_path = manifest_dir.join("src").join("gx_tokens.rs");
+    if fs::read_to_string(&dest_path).ok().as_deref() != Some(&out) {
+        fs::write(&dest_path, out).expect("write src/gx_tokens.rs");
     }
 }
 
@@ -50,7 +329,9 @@ fn load_local_properties() {
 
 fn parse_pkg_version() -> (u16, u16, u16, u16) {
     let ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.0".into());
-    let mut parts = ver.split(['.', '-', '+']).filter_map(|p| p.parse::<u16>().ok());
+    let mut parts = ver
+        .split(['.', '-', '+'])
+        .filter_map(|p| p.parse::<u16>().ok());
     (
         parts.next().unwrap_or(1),
         parts.next().unwrap_or(0),

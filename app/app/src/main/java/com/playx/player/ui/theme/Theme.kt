@@ -15,13 +15,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.playx.player.model.AppThemeMode
 
 /**
- * GX Player — Apple White & Black Monochrome Design System (`White` & `Black`).
- * Matches the Windows GX-Player (`ui_kit.rs`) pure monochrome palette with zero gradients.
+ * GX Player — Apple-style calm monochrome design system backed strictly by [GxTokens].
  */
 @Immutable
 data class GravitPalette(
@@ -40,6 +37,7 @@ data class GravitPalette(
     val borderSubtle: Color,
     val textPrimary: Color,
     val textSecondary: Color,
+    val textSecondaryAccessible: Color,
     val textMuted: Color,
     val pillFill: Color,
     val pillText: Color,
@@ -47,6 +45,10 @@ data class GravitPalette(
     val switchOffTrack: Color,
     val switchKnobOn: Color,
     val switchKnobOff: Color,
+    val systemBlue: Color,
+    val systemGreen: Color,
+    val systemOrange: Color,
+    val systemRed: Color,
     val accentPrimary: Color,
     val accentCyan: Color,
     val accentAmber: Color,
@@ -59,68 +61,78 @@ data class GravitPalette(
 
 private val GravitLightPalette = GravitPalette(
     isDark = false,
-    pitch = Color(0xFF000000),
-    background = Color(0xFFF4F4F6),        // Soft Porcelain canvas so white cards breathe cleanly
-    surface = Color(0xFFFFFFFF),           // Crisp pure white cards
-    surfaceHover = Color(0xFFEAEAEF),      // Subtle neutral well / pressed state
-    surfaceRaised = Color(0xFFFFFFFF),     // Active floating pill
-    glass = Color(0xF2FFFFFF),             // Frosted white dock
-    glassClear = Color(0xD9121216),        // Cinema video overlay HUD glass
-    glassOpaque = Color(0xFFFFFFFF),       // Sheet surface
-    scrim = Color(0x47000000),
-    specularRim = Color(0x18000000),
-    border = Color(0x18000000),            // Whisper-thin control outline
-    borderSubtle = Color(0x0D000000),      // Ultra-soft hairline divider
-    textPrimary = Color(0xFF111114),
-    textSecondary = Color(0xFF63636B),
-    textMuted = Color(0xFF8E8E96),
-    pillFill = Color(0xFF111114),          // Deep ink pill CTA
-    pillText = Color(0xFFFFFFFF),
-    trackNeutral = Color(0xFFE2E2E8),
-    switchOffTrack = Color(0xFFDCDCE3),
-    switchKnobOn = Color(0xFFFFFFFF),
-    switchKnobOff = Color(0xFFFFFFFF),
-    accentPrimary = Color(0xFF111114),
-    accentCyan = Color(0xFF111114),
-    accentAmber = Color(0xFF111114),
-    accentEmerald = Color(0xFF111114),
-    accentViolet = Color(0xFF111114),
-    accentSky = Color(0xFF63636B),
-    accentCoral = Color(0xFF111114),
-    accentWarm = Color(0xFF111114)
+    pitch = GxTokens.Colors.Dark.background,
+    background = GxTokens.Colors.Light.background,
+    surface = GxTokens.Colors.Light.surface,
+    surfaceHover = GxTokens.Colors.Light.fillSubtle,
+    surfaceRaised = GxTokens.Colors.Light.elevatedSurface,
+    glass = GxTokens.Colors.Light.dockGlass,
+    glassClear = GxTokens.Colors.VideoHud.glass,
+    glassOpaque = GxTokens.Colors.Light.dockSolidFallback,
+    scrim = GxTokens.Colors.Light.scrim,
+    specularRim = GxTokens.Colors.VideoHud.border,
+    border = GxTokens.Colors.Light.separator,
+    borderSubtle = GxTokens.Colors.Light.separator,
+    textPrimary = GxTokens.Colors.Light.label,
+    textSecondary = GxTokens.Colors.Light.secondaryLabel,
+    textSecondaryAccessible = GxTokens.Colors.Light.accessibleSecondaryLabel,
+    textMuted = GxTokens.Colors.Light.tertiaryLabel,
+    pillFill = GxTokens.Colors.Light.label,
+    pillText = GxTokens.Colors.Light.surface,
+    trackNeutral = GxTokens.Colors.Light.fillTrack,
+    switchOffTrack = GxTokens.Colors.Light.separator,
+    switchKnobOn = GxTokens.Colors.Light.surface,
+    switchKnobOff = GxTokens.Colors.Light.surface,
+    systemBlue = GxTokens.Colors.Light.blue,
+    systemGreen = GxTokens.Colors.Light.green,
+    systemOrange = GxTokens.Colors.Light.orange,
+    systemRed = GxTokens.Colors.Light.red,
+    accentPrimary = GxTokens.Colors.Light.label,
+    accentCyan = GxTokens.Colors.Light.label,
+    accentAmber = GxTokens.Colors.Light.label,
+    accentEmerald = GxTokens.Colors.Light.label,
+    accentViolet = GxTokens.Colors.Light.label,
+    accentSky = GxTokens.Colors.Light.secondaryLabel,
+    accentCoral = GxTokens.Colors.Light.label,
+    accentWarm = GxTokens.Colors.Light.label
 )
 
 private val GravitDarkPalette = GravitPalette(
     isDark = true,
-    pitch = Color(0xFF000000),
-    background = Color(0xFF000000),        // Pure OLED black matching Windows ui_kit.rs
-    surface = Color(0xFF121215),           // Subtle matte carbon card matching Windows rgb(18,18,21)
-    surfaceHover = Color(0xFF1C1C20),      // Elevated carbon well matching Windows rgb(28,28,32)
-    surfaceRaised = Color(0xFF28282D),     // Active floating pill matching Windows rgb(40,40,45)
-    glass = Color(0xF2121215),             // Frosted dark dock matching Windows glass()
-    glassClear = Color(0xD90E0E11),        // Cinema video overlay HUD glass
-    glassOpaque = Color(0xFF0B0B0D),       // Near-black modal sheet surface
-    scrim = Color(0x99000000),
-    specularRim = Color(0x14FFFFFF),
-    border = Color(0x1AFFFFFF),            // Subtle glass rim
-    borderSubtle = Color(0x10FFFFFF),      // Hairline divider
-    textPrimary = Color(0xFFF5F5F7),
-    textSecondary = Color(0xFFA1A1A6),
-    textMuted = Color(0xFF6E6E73),
-    pillFill = Color(0xFFFFFFFF),          // Pure white monochrome CTA matching Windows
-    pillText = Color(0xFF000000),
-    trackNeutral = Color(0xFF2C2C2E),
-    switchOffTrack = Color(0xFF2C2C2E),
-    switchKnobOn = Color(0xFF000000),
-    switchKnobOff = Color(0xFFA1A1A6),
-    accentPrimary = Color(0xFFFFFFFF),
-    accentCyan = Color(0xFFFFFFFF),
-    accentAmber = Color(0xFFFFFFFF),
-    accentEmerald = Color(0xFFFFFFFF),
-    accentViolet = Color(0xFFFFFFFF),
-    accentSky = Color(0xFFA1A1A6),
-    accentCoral = Color(0xFFFFFFFF),
-    accentWarm = Color(0xFFFFFFFF)
+    pitch = GxTokens.Colors.Dark.background,
+    background = GxTokens.Colors.Dark.background,
+    surface = GxTokens.Colors.Dark.surface,
+    surfaceHover = GxTokens.Colors.Dark.fillSubtle,
+    surfaceRaised = GxTokens.Colors.Dark.elevatedSurface,
+    glass = GxTokens.Colors.Dark.dockGlass,
+    glassClear = GxTokens.Colors.VideoHud.glass,
+    glassOpaque = GxTokens.Colors.Dark.dockSolidFallback,
+    scrim = GxTokens.Colors.Dark.scrim,
+    specularRim = GxTokens.Colors.VideoHud.border,
+    border = GxTokens.Colors.Dark.separator,
+    borderSubtle = GxTokens.Colors.Dark.separator,
+    textPrimary = GxTokens.Colors.Dark.label,
+    textSecondary = GxTokens.Colors.Dark.secondaryLabel,
+    textSecondaryAccessible = GxTokens.Colors.Dark.accessibleSecondaryLabel,
+    textMuted = GxTokens.Colors.Dark.tertiaryLabel,
+    pillFill = GxTokens.Colors.Dark.label,
+    pillText = GxTokens.Colors.Dark.background,
+    trackNeutral = GxTokens.Colors.Dark.fillTrack,
+    switchOffTrack = GxTokens.Colors.Dark.separator,
+    switchKnobOn = GxTokens.Colors.Dark.background,
+    switchKnobOff = GxTokens.Colors.Dark.label,
+    systemBlue = GxTokens.Colors.Dark.blue,
+    systemGreen = GxTokens.Colors.Dark.green,
+    systemOrange = GxTokens.Colors.Dark.orange,
+    systemRed = GxTokens.Colors.Dark.red,
+    accentPrimary = GxTokens.Colors.Dark.label,
+    accentCyan = GxTokens.Colors.Dark.label,
+    accentAmber = GxTokens.Colors.Dark.label,
+    accentEmerald = GxTokens.Colors.Dark.label,
+    accentViolet = GxTokens.Colors.Dark.label,
+    accentSky = GxTokens.Colors.Dark.secondaryLabel,
+    accentCoral = GxTokens.Colors.Dark.label,
+    accentWarm = GxTokens.Colors.Dark.label
 )
 
 @Immutable
@@ -148,7 +160,7 @@ object GravitProfileColors {
 
     fun contrastInk(bg: Color): Color {
         val lum = 0.2126f * bg.red + 0.7152f * bg.green + 0.0722f * bg.blue
-        return if (lum > 0.50f) Color(0xFF000000) else Color(0xFFFFFFFF)
+        return if (lum > 0.50f) GxTokens.Colors.Light.label else GxTokens.Colors.Dark.label
     }
 
     fun initialsFor(name: String): String {
@@ -164,7 +176,7 @@ object GravitProfileColors {
 private fun applyAccentToPalette(base: GravitPalette, accentColorArgb: Long): GravitPalette {
     if (accentColorArgb == 0L) return base
     val rawAccent = Color(accentColorArgb)
-    val accent = if (!base.isDark && rawAccent == Color.White) Color(0xFF111114) else rawAccent
+    val accent = if (!base.isDark && rawAccent == Color.White) GxTokens.Colors.Light.label else rawAccent
     val onAccent = GravitProfileColors.contrastInk(accent)
     return base.copy(
         pillFill = accent,
@@ -182,6 +194,7 @@ private fun applyAccentToPalette(base: GravitPalette, accentColorArgb: Long): Gr
 
 val LocalGravitColors = staticCompositionLocalOf { GravitDarkPalette }
 val LocalReduceMotionOverride = staticCompositionLocalOf { false }
+val LocalReduceTransparencyOverride = staticCompositionLocalOf { false }
 
 val GravitIsDark: Boolean @Composable @ReadOnlyComposable get() = LocalGravitColors.current.isDark
 val GravitPitch: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.pitch
@@ -201,10 +214,16 @@ val GravitBorderSubtle: Color @Composable @ReadOnlyComposable get() = LocalGravi
 
 val GravitTextPrimary: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textPrimary
 val GravitTextSecondary: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textSecondary
+val GravitTextSecondaryAccessible: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textSecondaryAccessible
 val GravitTextMuted: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.textMuted
 val GravitPillFill: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.pillFill
 val GravitPillText: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.pillText
 val GravitTrackNeutral: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.trackNeutral
+
+val GravitSystemBlue: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.systemBlue
+val GravitSystemGreen: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.systemGreen
+val GravitSystemOrange: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.systemOrange
+val GravitSystemRed: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.systemRed
 
 // Semantic Monochrome Tokens
 val GravitAccent: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentPrimary
@@ -223,9 +242,9 @@ val GravitEmber: Color @Composable @ReadOnlyComposable get() = LocalGravitColors
 val GravitEmberHover: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentPrimary
 val GravitEmberSubtle: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.surfaceHover
 val GravitIndigo: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentViolet
-val GravitSuccess: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentEmerald
-val GravitWarning: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentAmber
-val GravitDestructive: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.accentCoral
+val GravitSuccess: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.systemGreen
+val GravitWarning: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.systemOrange
+val GravitDestructive: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.systemRed
 
 // Compatibility aliases
 val AppleBlack: Color @Composable @ReadOnlyComposable get() = GravitPitch
@@ -238,32 +257,88 @@ val AppleGlassClear: Color @Composable @ReadOnlyComposable get() = GravitGlassCl
 val AppleGlassOpaque: Color @Composable @ReadOnlyComposable get() = GravitGlassOpaque
 val AppleGlassLight: Color @Composable @ReadOnlyComposable get() = GravitSpecularRim
 val AppleHairline: Color @Composable @ReadOnlyComposable get() = GravitBorderSubtle
-val AppleBlue: Color @Composable @ReadOnlyComposable get() = GravitAccent
+val AppleBlue: Color @Composable @ReadOnlyComposable get() = GravitSystemBlue
 val AppleTeal: Color @Composable @ReadOnlyComposable get() = GravitCyan
 val AppleIndigo: Color @Composable @ReadOnlyComposable get() = GravitViolet
-val AppleGreen: Color @Composable @ReadOnlyComposable get() = GravitEmerald
-val AppleAmber: Color @Composable @ReadOnlyComposable get() = GravitAmber
-val AppleRed: Color @Composable @ReadOnlyComposable get() = GravitCoral
+val AppleGreen: Color @Composable @ReadOnlyComposable get() = GravitSystemGreen
+val AppleAmber: Color @Composable @ReadOnlyComposable get() = GravitSystemOrange
+val AppleRed: Color @Composable @ReadOnlyComposable get() = GravitSystemRed
 val TextPrimary: Color @Composable @ReadOnlyComposable get() = GravitTextPrimary
 val TextSecondary: Color @Composable @ReadOnlyComposable get() = GravitTextSecondary
 val TextTertiary: Color @Composable @ReadOnlyComposable get() = GravitTextMuted
 
 object GravitSpacing {
-    val xs = 4.dp
-    val sm = 8.dp
-    val md = 12.dp
-    val lg = 16.dp
-    val xl = 20.dp
-    val xxl = 24.dp
-    val xxxl = 32.dp
+    val none = GxTokens.Spacing.none
+    val hairline = GxTokens.Spacing.hairline
+    val xs = GxTokens.Spacing.s4
+    val sm = GxTokens.Spacing.s8
+    val md = GxTokens.Spacing.s12
+    val lg = GxTokens.Spacing.s16
+    val xl = GxTokens.Spacing.s24
+    val xxl = GxTokens.Spacing.s24
+    val xxxl = GxTokens.Spacing.s32
+    val section = GxTokens.Spacing.s48
 }
 
 object GravitRadius {
-    val xs = 6.dp
-    val sm = 10.dp
-    val md = 14.dp
-    val lg = 20.dp
-    val xl = 26.dp
+    val none = GxTokens.Radius.none
+    val xs = GxTokens.Radius.chip
+    val sm = GxTokens.Radius.chip
+    val md = GxTokens.Radius.card
+    val lg = GxTokens.Radius.sheet
+    val xl = GxTokens.Radius.dock
+}
+
+object GxType {
+    val LargeTitle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = GxTokens.Type.largeTitleSize,
+        lineHeight = GxTokens.Type.largeTitleLineHeight,
+        fontWeight = GxTokens.Type.largeTitleWeight,
+        letterSpacing = GxTokens.Type.largeTitleLetterSpacing
+    )
+    val Title = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = GxTokens.Type.titleSize,
+        lineHeight = GxTokens.Type.titleLineHeight,
+        fontWeight = GxTokens.Type.titleWeight,
+        letterSpacing = GxTokens.Type.titleLetterSpacing
+    )
+    val Headline = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = GxTokens.Type.headlineSize,
+        lineHeight = GxTokens.Type.headlineLineHeight,
+        fontWeight = GxTokens.Type.headlineWeight,
+        letterSpacing = GxTokens.Type.headlineLetterSpacing
+    )
+    val Body = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = GxTokens.Type.bodySize,
+        lineHeight = GxTokens.Type.bodyLineHeight,
+        fontWeight = GxTokens.Type.bodyWeight,
+        letterSpacing = GxTokens.Type.bodyLetterSpacing
+    )
+    val Subhead = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = GxTokens.Type.subheadSize,
+        lineHeight = GxTokens.Type.subheadLineHeight,
+        fontWeight = GxTokens.Type.subheadWeight,
+        letterSpacing = GxTokens.Type.subheadLetterSpacing
+    )
+    val Footnote = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = GxTokens.Type.footnoteSize,
+        lineHeight = GxTokens.Type.footnoteLineHeight,
+        fontWeight = GxTokens.Type.footnoteWeight,
+        letterSpacing = GxTokens.Type.footnoteLetterSpacing
+    )
+    val Caption = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = GxTokens.Type.captionSize,
+        lineHeight = GxTokens.Type.captionLineHeight,
+        fontWeight = GxTokens.Type.captionWeight,
+        letterSpacing = GxTokens.Type.captionLetterSpacing
+    )
 }
 
 val GravitMonoStyle = TextStyle(
@@ -277,68 +352,22 @@ val GravitCodeStyle = TextStyle(
 )
 
 private fun buildGravitTypography(palette: GravitPalette): Typography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 36.sp,
-        lineHeight = 39.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.9).sp,
-        color = palette.textPrimary
-    ),
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 30.sp,
-        lineHeight = 34.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.75).sp,
-        color = palette.textPrimary
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 21.sp,
-        lineHeight = 26.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.42).sp,
-        color = palette.textPrimary
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 16.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.22).sp,
-        color = palette.textPrimary
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 14.5.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal,
-        letterSpacing = (-0.1).sp,
-        color = palette.textPrimary
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 12.5.sp,
-        lineHeight = 17.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.sp,
-        color = palette.textSecondary
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.4.sp,
-        color = palette.textMuted
-    )
+    displayLarge = GxType.LargeTitle.copy(color = palette.textPrimary),
+    displaySmall = GxType.Title.copy(color = palette.textPrimary),
+    headlineSmall = GxType.Title.copy(color = palette.textPrimary),
+    titleMedium = GxType.Headline.copy(color = palette.textPrimary),
+    bodyLarge = GxType.Body.copy(color = palette.textPrimary),
+    bodyMedium = GxType.Subhead.copy(color = palette.textPrimary),
+    bodySmall = GxType.Footnote.copy(color = palette.textSecondaryAccessible),
+    labelMedium = GxType.Caption.copy(color = palette.textSecondaryAccessible),
+    labelSmall = GxType.Caption.copy(color = palette.textSecondaryAccessible)
 )
 
 @Composable
 fun PlayXTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     reduceMotionOverride: Boolean = false,
+    reduceTransparencyOverride: Boolean = false,
     accentColorArgb: Long = 0L,
     content: @Composable () -> Unit
 ) {
@@ -356,32 +385,32 @@ fun PlayXTheme(
             darkColorScheme(
                 primary = palette.pillFill,
                 onPrimary = palette.pillText,
-                secondary = palette.textSecondary,
+                secondary = palette.textSecondaryAccessible,
                 onSecondary = palette.background,
                 tertiary = palette.textMuted,
-                error = palette.textPrimary,
+                error = palette.systemRed,
                 background = palette.background,
                 onBackground = palette.textPrimary,
                 surface = palette.surface,
                 onSurface = palette.textPrimary,
                 surfaceVariant = palette.surfaceHover,
-                onSurfaceVariant = palette.textSecondary,
+                onSurfaceVariant = palette.textSecondaryAccessible,
                 outline = palette.borderSubtle
             )
         } else {
             lightColorScheme(
                 primary = palette.pillFill,
                 onPrimary = palette.pillText,
-                secondary = palette.textSecondary,
+                secondary = palette.textSecondaryAccessible,
                 onSecondary = palette.background,
                 tertiary = palette.textMuted,
-                error = palette.textPrimary,
+                error = palette.systemRed,
                 background = palette.background,
                 onBackground = palette.textPrimary,
                 surface = palette.surface,
                 onSurface = palette.textPrimary,
                 surfaceVariant = palette.surfaceHover,
-                onSurfaceVariant = palette.textSecondary,
+                onSurfaceVariant = palette.textSecondaryAccessible,
                 outline = palette.borderSubtle
             )
         }
@@ -390,7 +419,8 @@ fun PlayXTheme(
 
     CompositionLocalProvider(
         LocalGravitColors provides palette,
-        LocalReduceMotionOverride provides reduceMotionOverride
+        LocalReduceMotionOverride provides reduceMotionOverride,
+        LocalReduceTransparencyOverride provides reduceTransparencyOverride
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
