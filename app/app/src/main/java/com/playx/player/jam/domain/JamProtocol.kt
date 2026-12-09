@@ -37,6 +37,8 @@ enum class JamFrameType {
     QUEUE_OP,
     SCHEDULED_INVITE,
     PRESENCE_HEARTBEAT,
+    DRAW_STROKE,
+    DRAW_CLEAR,
     BYE
 }
 
@@ -202,6 +204,22 @@ data class PresenceHeartbeatPayload(
     val tsMs: Long = 0L,
     val nonceHex: String = "",
     val online: Boolean = true
+)
+
+@Serializable
+data class DrawPoint(
+    val x: Float,
+    val y: Float
+)
+
+@Serializable
+@androidx.compose.runtime.Immutable
+data class DrawStrokePayload(
+    val strokeId: String,
+    val senderId: String = "",
+    val colorIdx: Int = 0,
+    val strokeDp: Float = 4.0f,
+    val points: List<DrawPoint> = emptyList()
 )
 
 @Serializable

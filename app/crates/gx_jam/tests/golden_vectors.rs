@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use gx_jam::protocol::{
     decode_cbor, encode_cbor, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
-    FileFingerprintPayload, FriendSavePayload, HelloPayload, JamFrame, JamFrameType,
-    PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload,
-    ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload,
-    SealedFriendInvitePayload, StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload,
-    StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
-    PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    DrawStrokePayload, FileFingerprintPayload, FriendSavePayload, HelloPayload, JamFrame,
+    JamFrameType, PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload,
+    ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload,
+    ScheduledPartyPayload, SealedFriendInvitePayload, StreamChunkDataPayload,
+    StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload,
+    UdpChunkFragmentPayload, UdpOfferPayload, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
 };
 
 fn vectors_dir() -> PathBuf {
@@ -50,6 +50,7 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, String> {
         | JamFrameType::BUFFERING
         | JamFrameType::READY
         | JamFrameType::REQ_CHANGE_VIDEO
+        | JamFrameType::DRAW_CLEAR
         | JamFrameType::BYE => {
             assert!(
                 frame.payload.is_empty(),
@@ -130,6 +131,10 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, String> {
             &decode_cbor::<PresenceHeartbeatPayload>(&frame.payload).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?,
+        JamFrameType::DRAW_STROKE => encode_cbor(
+            &decode_cbor::<DrawStrokePayload>(&frame.payload).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?,
     };
     assert_eq!(
         re_payload, frame.payload,
@@ -158,8 +163,8 @@ fn all_phase1_golden_vectors_roundtrip_byte_for_byte_through_gx_jam() {
 
     assert_eq!(
         entries.len(),
-        32,
-        "expected 32 golden vectors in {}",
+        34,
+        "expected 34 golden vectors in {}",
         dir.display()
     );
 

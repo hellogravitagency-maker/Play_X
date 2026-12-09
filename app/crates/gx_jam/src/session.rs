@@ -8,12 +8,13 @@ use crate::drift::{
 use crate::error::JamError;
 use crate::protocol::{
     compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
-    BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload, FileFingerprintPayload,
-    FileMatchResult, HelloPayload, JamControlMode, JamFrame, JamFrameType, JamQueueOpKind,
-    JamQueuePlaybackMode, ParticipantSummary, QueueOpPayload, QueueStatePayload, ReactPayload,
-    ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload,
-    SharedQueueItem, SubtitleSharePayload, HOST_LEFT_WAITING_MSG, MAX_PARTICIPANTS,
-    MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
+    BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload, DrawPoint,
+    DrawStrokePayload, FileFingerprintPayload, FileMatchResult, HelloPayload, JamControlMode,
+    JamFrame, JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary,
+    QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload, ReadyCheckPayload,
+    ReqRatePayload, ReqSeekPayload, RoomStatePayload, SharedQueueItem, SubtitleSharePayload,
+    DRAW_MAX_POINTS_PER_STROKE, DRAW_MAX_STROKES, DRAW_STROKE_DP, HOST_LEFT_WAITING_MSG,
+    MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
     RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
 };
 use crate::transport::JamConnectionKind;
@@ -146,6 +147,7 @@ pub struct SessionSnapshot {
     pub queue: Vec<SharedQueueItem>,
     pub local_can_add_queue: bool,
     pub queue_allow_members: bool,
+    pub draw_strokes: Vec<DrawStrokePayload>,
 }
 
 #[derive(Clone, Debug)]
@@ -275,6 +277,7 @@ pub struct SansIoJamSession {
     queue_seq: i64,
     queue_add_seq: i64,
     queue_allow_members: bool,
+    draw_strokes: Vec<DrawStrokePayload>,
     path_type: JamConnectionKind,
     corrections: VecDeque<CorrectionEntry>,
     bytes_in: u64,
@@ -388,6 +391,7 @@ impl SansIoJamSession {
             queue_seq: 0,
             queue_add_seq: 0,
             queue_allow_members: false,
+            draw_strokes: Vec::new(),
             corrections: VecDeque::with_capacity(MAX_DIAGNOSTIC_CORRECTIONS),
             bytes_in: 0,
             bytes_out: 0,
@@ -754,6 +758,9 @@ impl SansIoJamSession {
     ) {
         self.local_player_pos_ms = position_ms.max(0);
         self.local_player_playing = playing;
+        if playing && self.cfg.is_host {
+            self.draw_strokes.clear();
+        }
         self.local_player_rate = rate.clamp(0.25, 4.0);
         self.local_player_attached = attached;
     }
@@ -1100,6 +1107,7 @@ impl SansIoJamSession {
                 if now_ms >= sched {
                     self.host_scheduled_play_at_ms = None;
                     if !self.paused_by_buffering {
+                        self.clear_draw_strokes_internal(now_ms, true, &mut out);
                         if (self.local_player_pos_ms - self.host_scheduled_play_pos_ms).abs() > 250
                         {
                             out.push(JamOutput::PlayerSeek {
@@ -1426,6 +1434,14 @@ impl SansIoJamSession {
                     self.merge_remote_roster(&state.participants);
                 }
 
+                if !state.playing || state.waiting_for_name.is_some() {
+                    if let Some(sched_host) = state.scheduled_start_host_ms {
+                        let _ = sched_host;
+                    }
+                }
+                if state.playing && state.waiting_for_name.is_none() {
+                    self.draw_strokes.clear();
+                }
                 if let Some(sched_host) = state.scheduled_start_host_ms {
                     if state.playing && state.waiting_for_name.is_none() {
                         let local_start = if self.clock_sync.is_synced {
@@ -1725,6 +1741,21 @@ impl SansIoJamSession {
                     .unwrap_or_else(|| peer_id.to_string());
                 self.apply_host_queue_op(peer_id, &actor_name, qop, now_ms, &mut out);
             }
+            JamFrameType::DRAW_STROKE if !self.cfg.is_host => {
+                let raw_stroke = decode_cbor::<DrawStrokePayload>(&frame.payload)?;
+                let paused_now = !self
+                    .last_known_host_state
+                    .as_ref()
+                    .is_some_and(|s| s.playing && s.waiting_for_name.is_none());
+                if paused_now {
+                    if let Some(sanitized) = sanitize_draw_stroke(raw_stroke, peer_id) {
+                        upsert_draw_stroke(&mut self.draw_strokes, sanitized);
+                    }
+                }
+            }
+            JamFrameType::DRAW_CLEAR if !self.cfg.is_host => {
+                self.draw_strokes.clear();
+            }
             JamFrameType::BYE => {
                 if !self.cfg.is_host && peer_id == self.cfg.host_uid {
                     return Ok(self.on_host_left(now_ms));
@@ -2018,6 +2049,60 @@ impl SansIoJamSession {
             }
         }
         out
+    }
+
+    pub fn send_draw_stroke(
+        &mut self,
+        stroke_id: String,
+        color_idx: u8,
+        points: Vec<DrawPoint>,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
+        if !self.cfg.is_host || self.host_state.playing || self.local_player_playing {
+            return Vec::new();
+        }
+        let raw = DrawStrokePayload {
+            stroke_id,
+            sender_id: self.cfg.local_uid.clone(),
+            color_idx,
+            stroke_dp: DRAW_STROKE_DP,
+            points,
+        };
+        let Some(clean) = sanitize_draw_stroke(raw, &self.cfg.local_uid) else {
+            return Vec::new();
+        };
+        upsert_draw_stroke(&mut self.draw_strokes, clean.clone());
+        let mut out = Vec::new();
+        if let Ok(payload) = encode_cbor(&clean) {
+            let frame = self.next_frame(JamFrameType::DRAW_STROKE, payload, now_ms);
+            out.push(JamOutput::BroadcastFrame { frame });
+        }
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    pub fn clear_draw_strokes(&mut self, now_ms: i64) -> Vec<JamOutput> {
+        if !self.cfg.is_host {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        self.clear_draw_strokes_internal(now_ms, true, &mut out);
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    fn clear_draw_strokes_internal(
+        &mut self,
+        now_ms: i64,
+        broadcast: bool,
+        out: &mut Vec<JamOutput>,
+    ) {
+        let had = !self.draw_strokes.is_empty();
+        self.draw_strokes.clear();
+        if broadcast && self.cfg.is_host && had {
+            let frame = self.next_frame(JamFrameType::DRAW_CLEAR, Vec::new(), now_ms);
+            out.push(JamOutput::BroadcastFrame { frame });
+        }
     }
 
     pub fn set_queue_allow_members(&mut self, allowed: bool, now_ms: i64) -> Vec<JamOutput> {
@@ -2367,6 +2452,7 @@ impl SansIoJamSession {
             queue: self.queue_items.clone(),
             local_can_add_queue: self.can_peer_add_to_queue(&self.cfg.local_uid),
             queue_allow_members: self.queue_allow_members,
+            draw_strokes: self.draw_strokes.clone(),
             diagnostics: JamDiagnostics {
                 path_type: self.path_type,
                 rtt_ms: if self.cfg.is_host {
@@ -2527,6 +2613,7 @@ impl SansIoJamSession {
         self.waiting_for_name = None;
         let has_guests = self.participants.len() > 1;
         if !has_guests {
+            self.clear_draw_strokes_internal(now_ms, true, out);
             self.host_scheduled_play_at_ms = None;
             if (self.local_player_pos_ms - position_ms).abs() > 250 {
                 out.push(JamOutput::PlayerSeek { position_ms });
@@ -2864,5 +2951,42 @@ impl SansIoJamSession {
             sent_at: now_ms,
             payload,
         }
+    }
+}
+
+pub fn sanitize_draw_stroke(
+    mut raw: DrawStrokePayload,
+    default_sender_id: &str,
+) -> Option<DrawStrokePayload> {
+    let clean_id: String = raw.stroke_id.trim().chars().take(64).collect();
+    if clean_id.is_empty() || raw.points.is_empty() {
+        return None;
+    }
+    raw.stroke_id = clean_id;
+    if raw.sender_id.trim().is_empty() {
+        raw.sender_id = default_sender_id.to_string();
+    }
+    raw.color_idx = raw.color_idx.min(2);
+    raw.stroke_dp = DRAW_STROKE_DP;
+    raw.points.truncate(DRAW_MAX_POINTS_PER_STROKE);
+    raw.points.retain(|p| p.x.is_finite() && p.y.is_finite());
+    if raw.points.is_empty() {
+        return None;
+    }
+    for p in &mut raw.points {
+        p.x = p.x.clamp(0.0, 1.0);
+        p.y = p.y.clamp(0.0, 1.0);
+    }
+    Some(raw)
+}
+
+pub fn upsert_draw_stroke(strokes: &mut Vec<DrawStrokePayload>, stroke: DrawStrokePayload) {
+    if let Some(existing) = strokes.iter_mut().find(|s| s.stroke_id == stroke.stroke_id) {
+        *existing = stroke;
+    } else {
+        if strokes.len() >= DRAW_MAX_STROKES {
+            strokes.remove(0);
+        }
+        strokes.push(stroke);
     }
 }

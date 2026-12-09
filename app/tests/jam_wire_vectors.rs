@@ -2,13 +2,13 @@ use std::path::{Path, PathBuf};
 
 use playx::jam::{
     decode_cbor, encode_cbor, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
-    FileFingerprintPayload, FriendSavePayload, HelloPayload, JamControlMode, JamFrame,
-    JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary,
-    PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload,
-    ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload,
-    SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload, StreamChunkReqPayload,
-    StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload,
-    UdpOfferPayload,
+    DrawPoint, DrawStrokePayload, FileFingerprintPayload, FriendSavePayload, HelloPayload,
+    JamControlMode, JamFrame, JamFrameType, JamQueueOpKind, JamQueuePlaybackMode,
+    ParticipantSummary, PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload,
+    ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload,
+    ScheduledPartyPayload, SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload,
+    StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload,
+    UdpChunkFragmentPayload, UdpOfferPayload,
 };
 
 fn vectors_dir() -> PathBuf {
@@ -487,6 +487,29 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                 .unwrap(),
             ),
         },
+        VectorSpec {
+            file: "33_draw_stroke.cbor",
+            bytes: frame(
+                33,
+                JamFrameType::DRAW_STROKE,
+                1_700_000_003_300,
+                encode_cbor(&DrawStrokePayload {
+                    stroke_id: "draw-1".into(),
+                    sender_id: "host-01".into(),
+                    color_idx: 1,
+                    stroke_dp: 4.0,
+                    points: vec![
+                        DrawPoint { x: 0.25, y: 0.25 },
+                        DrawPoint { x: 0.75, y: 0.5 },
+                    ],
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "34_draw_clear.cbor",
+            bytes: frame(34, JamFrameType::DRAW_CLEAR, 1_700_000_003_400, Vec::new()),
+        },
     ]
 }
 
@@ -504,6 +527,7 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::erro
         | JamFrameType::BUFFERING
         | JamFrameType::READY
         | JamFrameType::REQ_CHANGE_VIDEO
+        | JamFrameType::DRAW_CLEAR
         | JamFrameType::BYE => {
             assert!(frame.payload.is_empty());
             Vec::new()
@@ -547,6 +571,9 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::erro
         }
         JamFrameType::PRESENCE_HEARTBEAT => {
             encode_cbor(&decode_cbor::<PresenceHeartbeatPayload>(&frame.payload)?)?
+        }
+        JamFrameType::DRAW_STROKE => {
+            encode_cbor(&decode_cbor::<DrawStrokePayload>(&frame.payload)?)?
         }
     };
     assert_eq!(

@@ -3,10 +3,13 @@ package com.playx.player.jam.sync
 import com.playx.player.jam.core.FfiJamAction
 import com.playx.player.jam.core.FfiSessionSnapshot
 import com.playx.player.jam.core.GxJamSession
+import com.playx.player.jam.core.DrawPoint as CoreDrawPoint
 import com.playx.player.jam.core.JamConnectionKind as CoreConnectionKind
 import com.playx.player.jam.core.JamControlMode as CoreControlMode
 import com.playx.player.jam.core.JamQueuePlaybackMode as CoreQueuePlaybackMode
 import com.playx.player.jam.domain.ClockPongPayload
+import com.playx.player.jam.domain.DrawPoint
+import com.playx.player.jam.domain.DrawStrokePayload
 import com.playx.player.jam.domain.FileFingerprintPayload
 import com.playx.player.jam.domain.FriendSaveState
 import com.playx.player.jam.domain.JamCborCodec
@@ -87,7 +90,8 @@ class SessionEngine(
         val pinnedReactions: List<JamPinnedReaction> = emptyList(),
         val queue: List<SharedQueueItem> = emptyList(),
         val localCanAddQueue: Boolean = true,
-        val queueAllowMembers: Boolean = false
+        val queueAllowMembers: Boolean = false,
+        val drawStrokes: List<DrawStrokePayload> = emptyList()
     )
 
     private data class ParticipantExtra(
@@ -228,6 +232,15 @@ class SessionEngine(
                 addedSeq = q.addedSeq
             )
         }
+        val mappedDraw = s.drawStrokes.map { st ->
+            DrawStrokePayload(
+                strokeId = st.strokeId,
+                senderId = st.senderId,
+                colorIdx = st.colorIdx.toInt(),
+                strokeDp = st.strokeDp,
+                points = st.points.map { pt -> DrawPoint(x = pt.x, y = pt.y) }
+            )
+        }
         return Snapshot(
             roomPlaying = s.roomPlaying,
             roomRate = s.roomRate,
@@ -253,7 +266,8 @@ class SessionEngine(
             pinnedReactions = pins,
             queue = mappedQueue,
             localCanAddQueue = s.localCanAddQueue,
-            queueAllowMembers = s.queueAllowMembers
+            queueAllowMembers = s.queueAllowMembers,
+            drawStrokes = mappedDraw
         )
     }
 
@@ -411,6 +425,17 @@ class SessionEngine(
 
     fun setQueueAllowMembers(allowed: Boolean) {
         dispatchActions(rust.setQueueAllowMembers(allowed, clock.elapsedRealtimeMs()))
+    }
+
+    fun sendDrawStroke(strokeId: String, colorIdx: Int, points: List<DrawPoint>) {
+        pushPlayerState()
+        val mapped = points.map { CoreDrawPoint(x = it.x, y = it.y) }
+        dispatchActions(rust.sendDrawStroke(strokeId, colorIdx.coerceIn(0, 2).toUByte(), mapped, clock.elapsedRealtimeMs()))
+    }
+
+    fun clearDrawStrokes() {
+        pushPlayerState()
+        dispatchActions(rust.clearDrawStrokes(clock.elapsedRealtimeMs()))
     }
 
     fun startNextQueueItem(modeOverride: JamQueuePlaybackMode? = null) {

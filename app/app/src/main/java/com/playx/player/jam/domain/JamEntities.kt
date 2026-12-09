@@ -186,5 +186,6 @@ data class JamSessionState(
     val upNextItem: SharedQueueItem? = null,
     val localCanAddQueue: Boolean = true,
     val queueAllowMembers: Boolean = false,
+    val drawStrokes: List<DrawStrokePayload> = emptyList(),
     val localUid: String = ""
 )

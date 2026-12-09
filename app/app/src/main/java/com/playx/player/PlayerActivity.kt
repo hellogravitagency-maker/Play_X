@@ -527,6 +527,13 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 var playWhenReadyState by remember(player) { mutableStateOf(player.playWhenReady) }
+                var jamDrawModeActive by remember { mutableStateOf(false) }
+                var jamDrawColorIdx by remember { mutableIntStateOf(0) }
+                LaunchedEffect(jamSessionState.roomPlaying, jamSessionState.isHost, jamSessionState.active) {
+                    if (jamSessionState.roomPlaying || !jamSessionState.isHost || !jamSessionState.active) {
+                        jamDrawModeActive = false
+                    }
+                }
 
                 // Debounced Jam buffering reporter: only mark peer stalled after >= 450 ms while playWhenReady is true,
                 // preventing seeks, paused prepares, and transient rebuffers from pausing the whole room.
@@ -1069,7 +1076,13 @@ class PlayerActivity : ComponentActivity() {
                     onForceJamResync = { jamCoordinator?.forceResync() },
                     onRespondJamReadyCheck = { ready -> jamCoordinator?.respondReadyCheck(ready) },
                     onForceJamReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() },
-                    onReplayJamPinnedReaction = { reactionId -> jamCoordinator?.replayPinnedReaction(reactionId) }
+                    onReplayJamPinnedReaction = { reactionId -> jamCoordinator?.replayPinnedReaction(reactionId) },
+                    jamDrawModeActive = jamDrawModeActive,
+                    jamDrawColorIdx = jamDrawColorIdx,
+                    onToggleJamDrawMode = { jamDrawModeActive = !jamDrawModeActive },
+                    onSendJamDrawStroke = { sid, colorIdx, pts ->
+                        jamCoordinator?.sendDrawStroke(sid, colorIdx, pts)
+                    }
                 )
 
                 if (showJamSheet) {
@@ -1279,7 +1292,10 @@ class PlayerActivity : ComponentActivity() {
                                     onRemoveQueueItem = { itemId -> jamCoordinator?.removeQueueItem(itemId) },
                                     onSetQueueItemMode = { itemId, mode -> jamCoordinator?.setQueueItemMode(itemId, mode) },
                                     onSetQueueAllowMembers = { allowed -> jamCoordinator?.setQueueAllowMembers(allowed) },
-                                    onStartNextQueueItem = { mode -> jamCoordinator?.startNextQueueItem(mode) }
+                                    onStartNextQueueItem = { mode -> jamCoordinator?.startNextQueueItem(mode) },
+                                    drawColorIdx = jamDrawColorIdx,
+                                    onSelectDrawColor = { idx -> jamDrawColorIdx = idx.coerceIn(0, 2) },
+                                    onClearDrawStrokes = { jamCoordinator?.clearDrawStrokes() }
                                 )
                             }
                         }

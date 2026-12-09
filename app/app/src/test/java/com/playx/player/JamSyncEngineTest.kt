@@ -1101,4 +1101,91 @@ class JamSyncEngineTest {
         com.playx.player.jam.friends.JamInviteBus.pruneStalePresence(nowMs + 95_001L)
         assertTrue(com.playx.player.jam.friends.JamInviteBus.onlineFriends.value.isEmpty())
     }
+
+    @Test
+    fun drawOnPauseSyncsStrokesAndClearsOnPlay() {
+        val clock = FakeClock(nowMs = 10_000L)
+        val hostInbox = ArrayDeque<Pair<String, JamFrame>>()
+        val guestInbox = ArrayDeque<Pair<String, JamFrame>>()
+        val hostPlayback = FakePlayback(clock, posMs = 0L, playing = false)
+        val guestPlayback = FakePlayback(clock, posMs = 0L, playing = false)
+
+        var hostSnap: SessionEngine.Snapshot? = null
+        var guestSnap: SessionEngine.Snapshot? = null
+
+        val host = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            hostUid = "host",
+            clock = clock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {
+                    if (peerId == "g1") guestInbox.add("host" to frame)
+                }
+                override fun broadcast(frame: JamFrame) {
+                    guestInbox.add("host" to frame)
+                }
+            },
+            onStateSnapshot = { hostSnap = it }
+        )
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Alice",
+            hostUid = "host",
+            clock = clock,
+            playback = guestPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {
+                    if (peerId == "host") hostInbox.add("g1" to frame)
+                }
+                override fun broadcast(frame: JamFrame) {
+                    hostInbox.add("g1" to frame)
+                }
+            },
+            onStateSnapshot = { guestSnap = it }
+        )
+        fun pump() {
+            while (hostInbox.isNotEmpty() || guestInbox.isNotEmpty()) {
+                while (hostInbox.isNotEmpty()) {
+                    val (from, f) = hostInbox.removeFirst()
+                    host.onRemoteFrame(from, f)
+                }
+                while (guestInbox.isNotEmpty()) {
+                    val (from, f) = guestInbox.removeFirst()
+                    guest.onRemoteFrame(from, f)
+                }
+            }
+        }
+
+        host.onRemoteFrame("g1", guest.buildHelloFrame())
+        guest.onRemoteFrame("host", host.buildHelloFrame())
+        pump()
+
+        // Host pauses & draws a vector stroke while paused
+        host.sendDrawStroke(
+            strokeId = "stroke-1",
+            colorIdx = 2,
+            points = listOf(
+                com.playx.player.jam.domain.DrawPoint(0.2f, 0.3f),
+                com.playx.player.jam.domain.DrawPoint(0.8f, 0.7f)
+            )
+        )
+        pump()
+        assertEquals(1, hostSnap?.drawStrokes?.size)
+        assertEquals(1, guestSnap?.drawStrokes?.size)
+        assertEquals(2, guestSnap?.drawStrokes?.first()?.colorIdx)
+        assertEquals(4.0f, guestSnap?.drawStrokes?.first()?.strokeDp)
+
+        // Playing clears strokes on host & guest
+        host.onLocalPlayRequest()
+        pump()
+        clock.nowMs += 250L
+        host.onTick()
+        pump()
+        assertTrue(hostSnap?.drawStrokes.orEmpty().isEmpty())
+        assertTrue(guestSnap?.drawStrokes.orEmpty().isEmpty())
+    }
 }

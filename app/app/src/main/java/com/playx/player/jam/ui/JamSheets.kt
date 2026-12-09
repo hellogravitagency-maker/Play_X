@@ -1093,7 +1093,10 @@ fun JamSecurityDetailsContent(
     onRemoveQueueItem: (String) -> Unit = {},
     onSetQueueItemMode: (String, JamQueuePlaybackMode) -> Unit = { _, _ -> },
     onSetQueueAllowMembers: (Boolean) -> Unit = {},
-    onStartNextQueueItem: (JamQueuePlaybackMode?) -> Unit = {}
+    onStartNextQueueItem: (JamQueuePlaybackMode?) -> Unit = {},
+    drawColorIdx: Int = 0,
+    onSelectDrawColor: (Int) -> Unit = {},
+    onClearDrawStrokes: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
@@ -1265,6 +1268,51 @@ fun JamSecurityDetailsContent(
                                     onClick = { onChangeSpeed(sp) }
                                 )
                             }
+                        }
+                    }
+                }
+                if (state.isHost && !state.roomPlaying) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("jam_sheet_draw_controls"),
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Draw on pause",
+                            style = GxType.Footnote,
+                            color = GravitTextSecondaryAccessible,
+                            modifier = Modifier.weight(1f)
+                        )
+                        listOf("Red", "Blue", "Green").forEachIndexed { idx, label ->
+                            val swatch = JAM_DRAW_COLORS[idx]
+                            val selected = drawColorIdx == idx
+                            Box(
+                                modifier = Modifier
+                                    .size(GxTokens.Size.touchTargetAndroid)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (selected) GxTokens.Spacing.s2 else GxTokens.Spacing.hairline,
+                                        color = if (selected) GravitTextPrimary else swatch.copy(alpha = 0.6f),
+                                        shape = CircleShape
+                                    )
+                                    .padding(GxTokens.Spacing.s8)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .clickable { onSelectDrawColor(idx) }
+                                    .testTag("jam_draw_color_$idx")
+                            ) {
+                                Spacer(Modifier.size(GxTokens.Spacing.none))
+                            }
+                        }
+                        if (state.drawStrokes.isNotEmpty()) {
+                            GravitPillButton(
+                                text = "Clear",
+                                primary = false,
+                                onClick = onClearDrawStrokes,
+                                modifier = Modifier.testTag("jam_draw_clear_button")
+                            )
                         }
                     }
                 }

@@ -5,11 +5,12 @@ use crate::drift::{DriftController, DriftCorrection};
 use crate::error::JamError;
 use crate::protocol::{
     decode_cbor, encode_cbor, frame_allowed_over_aead_relay, is_friend_presence_online,
-    scheduled_reminder_trigger_ms, FileFingerprintPayload, JamControlMode, JamFrame, JamFrameType,
-    JamQueuePlaybackMode, SharedQueueItem, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG,
-    MAX_AEAD_FRAME_BYTES, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
-    PRESENCE_HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
-    RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
+    scheduled_reminder_trigger_ms, DrawPoint, DrawStrokePayload, FileFingerprintPayload,
+    JamControlMode, JamFrame, JamFrameType, JamQueuePlaybackMode, SharedQueueItem,
+    AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES,
+    MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS, PRESENCE_HEARTBEAT_INTERVAL_MS,
+    PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG,
+    VERSION_MISMATCH_MESSAGE,
 };
 use crate::session::{
     JamDiagnostics, JamOutput, JamSessionPhase, PinnedReaction, ReadyCheckStatus, SansIoJamSession,
@@ -135,6 +136,7 @@ pub struct FfiSessionSnapshot {
     pub queue: Vec<SharedQueueItem>,
     pub local_can_add_queue: bool,
     pub queue_allow_members: bool,
+    pub draw_strokes: Vec<DrawStrokePayload>,
 }
 
 #[derive(Clone, Debug, uniffi::Enum)]
@@ -234,6 +236,7 @@ fn convert_snapshot(snap: SessionSnapshot) -> FfiSessionSnapshot {
         queue: snap.queue,
         local_can_add_queue: snap.local_can_add_queue,
         queue_allow_members: snap.queue_allow_members,
+        draw_strokes: snap.draw_strokes,
     }
 }
 
@@ -547,6 +550,22 @@ impl GxJamSession {
     pub fn set_queue_allow_members(&self, allowed: bool, now_ms: i64) -> Vec<FfiJamAction> {
         let mut g = self.inner.lock().unwrap();
         convert_outputs(g.set_queue_allow_members(allowed, now_ms))
+    }
+
+    pub fn send_draw_stroke(
+        &self,
+        stroke_id: String,
+        color_idx: u8,
+        points: Vec<DrawPoint>,
+        now_ms: i64,
+    ) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.send_draw_stroke(stroke_id, color_idx, points, now_ms))
+    }
+
+    pub fn clear_draw_strokes(&self, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.clear_draw_strokes(now_ms))
     }
 
     pub fn advance_queue(

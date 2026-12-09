@@ -25,19 +25,22 @@ pub use gx_jam::protocol::{
     compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
     is_friend_presence_online, scheduled_reminder_trigger_ms, validate_cbor_limits,
     BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
-    FileFingerprintPayload, FileMatchResult, FriendSavePayload, HelloPayload, JamControlMode,
-    JamFrame, JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary,
-    PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload, ReadyAckPayload,
-    ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload, ScheduledPartyPayload,
-    SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload, StreamChunkReqPayload,
-    StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload, UdpChunkFragmentPayload,
-    UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES,
-    MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS, MAX_SUBTITLE_SHARE_BYTES,
-    PRESENCE_HEARTBEAT_INTERVAL_MS, PRESENCE_STALE_AFTER_MS, PROTOCOL_VERSION_MAJOR,
-    PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, SCHEDULED_REMINDER_LEAD_MS,
-    STREAM_CHUNK_BYTES, VERSION_MISMATCH_MESSAGE,
+    DrawPoint, DrawStrokePayload, FileFingerprintPayload, FileMatchResult, FriendSavePayload,
+    HelloPayload, JamControlMode, JamFrame, JamFrameType, JamQueueOpKind, JamQueuePlaybackMode,
+    ParticipantSummary, PresenceHeartbeatPayload, QueueOpPayload, QueueStatePayload, ReactPayload,
+    ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload,
+    ScheduledPartyPayload, SealedFriendInvitePayload, SharedQueueItem, StreamChunkDataPayload,
+    StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload, SubtitleSharePayload,
+    UdpChunkFragmentPayload, UdpOfferPayload, AEAD_RELAY_STREAM_BLOCKED_MSG,
+    DRAW_MAX_POINTS_PER_STROKE, DRAW_MAX_STROKES, DRAW_STROKE_DP, HOST_LEFT_WAITING_MSG,
+    MAX_AEAD_FRAME_BYTES, MAX_CBOR_DEPTH, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
+    MAX_SUBTITLE_SHARE_BYTES, PRESENCE_HEARTBEAT_INTERVAL_MS, PRESENCE_STALE_AFTER_MS,
+    PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG,
+    SCHEDULED_REMINDER_LEAD_MS, STREAM_CHUNK_BYTES, VERSION_MISMATCH_MESSAGE,
 };
-pub use gx_jam::session::{CorrectionEntry, SESSION_RESUME_WINDOW_MS};
+pub use gx_jam::session::{
+    sanitize_draw_stroke, upsert_draw_stroke, CorrectionEntry, SESSION_RESUME_WINDOW_MS,
+};
 use gx_jam::session::{
     HOST_HANDOFF_GRACE_MS, MAX_DIAGNOSTIC_CORRECTIONS, READY_CHECK_COUNTDOWN_MS,
     READY_CHECK_TIMEOUT_MS, SLOW_GUEST_STALL_LIMIT, SLOW_GUEST_WINDOW_MS,
@@ -299,6 +302,7 @@ fn try_decode_frame_payload(frame: &JamFrame) {
         | JamFrameType::BUFFERING
         | JamFrameType::READY
         | JamFrameType::REQ_CHANGE_VIDEO
+        | JamFrameType::DRAW_CLEAR
         | JamFrameType::BYE => {}
         JamFrameType::REQ_SEEK => {
             let _ = decode_cbor::<ReqSeekPayload>(&frame.payload);
@@ -353,6 +357,9 @@ fn try_decode_frame_payload(frame: &JamFrame) {
         }
         JamFrameType::PRESENCE_HEARTBEAT => {
             let _ = decode_cbor::<PresenceHeartbeatPayload>(&frame.payload);
+        }
+        JamFrameType::DRAW_STROKE => {
+            let _ = decode_cbor::<DrawStrokePayload>(&frame.payload);
         }
     }
 }
@@ -816,6 +823,7 @@ pub struct JamUiSnapshot {
     pub queue: Vec<SharedQueueItem>,
     pub local_can_add_queue: bool,
     pub queue_allow_members: bool,
+    pub draw_strokes: Vec<DrawStrokePayload>,
     pub local_uid: String,
     pub local_video_path: Option<String>,
 }
@@ -863,6 +871,7 @@ impl Default for JamUiSnapshot {
             queue: Vec::new(),
             local_can_add_queue: true,
             queue_allow_members: false,
+            draw_strokes: Vec::new(),
             local_uid: String::new(),
             local_video_path: None,
         }
@@ -959,6 +968,12 @@ pub enum JamCmd {
     },
     SetQueueAllowMembers(bool),
     AdvanceQueue(Option<JamQueuePlaybackMode>),
+    SendDrawStroke {
+        stroke_id: String,
+        color_idx: u8,
+        points: Vec<DrawPoint>,
+    },
+    ClearDrawStrokes,
     ScheduleWatchParty {
         friends: Vec<DesktopFriend>,
         display_name: String,
@@ -1493,6 +1508,7 @@ struct WorkerState {
     queue_add_seq: i64,
     queue_allow_members: bool,
     queue_local_paths: HashMap<String, PathBuf>,
+    draw_strokes: Vec<DrawStrokePayload>,
     streaming_guests: HashSet<String>,
     seen_invite_nonces: HashMap<String, i64>,
     presence_enabled: bool,
@@ -1979,6 +1995,7 @@ impl WorkerState {
         self.local_stream_meta = None;
         self.proxied_stream_waiters.clear();
         self.streaming_guests.clear();
+        self.draw_strokes.clear();
         self.stream_written_bytes = 0;
         self.stream_ready_emitted = false;
         self.auto_stream_started = false;
@@ -2259,6 +2276,7 @@ impl WorkerState {
             queue: self.queue_items.clone(),
             local_can_add_queue: self.can_peer_add_queue(&self.local_uid),
             queue_allow_members: self.queue_allow_members,
+            draw_strokes: self.draw_strokes.clone(),
             local_uid: self.local_uid.clone(),
             local_video_path: self
                 .local_video_path
@@ -2327,6 +2345,11 @@ impl WorkerState {
             Some(Instant::now() + Duration::from_millis(READY_CHECK_COUNTDOWN_MS as u64));
         self.scheduled_play_pos = pos;
         self.host_playing = true;
+        if !self.draw_strokes.is_empty() {
+            self.draw_strokes.clear();
+            let clr = self.make_frame(JamFrameType::DRAW_CLEAR, Vec::new());
+            self.broadcast_encrypted(&clr);
+        }
         self.host_pos_ms = pos;
         self.host_pos_updated_at = Some(Instant::now());
         self.paused_by_buffering = false;
@@ -2934,6 +2957,7 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         queue_add_seq: 0,
         queue_allow_members: false,
         queue_local_paths: HashMap::new(),
+        draw_strokes: Vec::new(),
         streaming_guests: HashSet::new(),
         seen_invite_nonces: HashMap::new(),
         presence_enabled: false,
@@ -3666,6 +3690,11 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 st.scheduled_play_at = Some(Instant::now() + Duration::from_millis(180));
                 st.scheduled_play_pos = p;
                 st.host_playing = true;
+                if !st.draw_strokes.is_empty() {
+                    st.draw_strokes.clear();
+                    let clr = st.make_frame(JamFrameType::DRAW_CLEAR, Vec::new());
+                    st.broadcast_encrypted(&clr);
+                }
                 st.host_pos_ms = p;
                 st.host_pos_updated_at = Some(Instant::now());
                 st.paused_by_buffering = false;
@@ -3769,6 +3798,12 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     || st.host_override_until.is_some_and(|u| Instant::now() < u);
                 if !locked {
                     st.host_playing = playing;
+                    if playing && !st.draw_strokes.is_empty() {
+                        st.draw_strokes.clear();
+                        let clr = st.make_frame(JamFrameType::DRAW_CLEAR, Vec::new());
+                        st.broadcast_encrypted(&clr);
+                        st.emit_snapshot(tx);
+                    }
                     st.host_pos_ms = pos_ms.max(0);
                     st.host_pos_updated_at = Some(Instant::now());
                     st.host_rate = rate.clamp(0.25, 4.0);
@@ -4001,6 +4036,37 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 local_path,
             });
             st.emit_snapshot(tx);
+        }
+        JamCmd::SendDrawStroke {
+            stroke_id,
+            color_idx,
+            points,
+        } => {
+            if st.is_host && !st.host_playing {
+                let raw = DrawStrokePayload {
+                    stroke_id,
+                    sender_id: st.local_uid.clone(),
+                    color_idx,
+                    stroke_dp: DRAW_STROKE_DP,
+                    points,
+                };
+                if let Some(clean) = sanitize_draw_stroke(raw, &st.local_uid) {
+                    upsert_draw_stroke(&mut st.draw_strokes, clean.clone());
+                    if let Ok(p) = encode_cbor(&clean) {
+                        let f = st.make_frame(JamFrameType::DRAW_STROKE, p);
+                        st.broadcast_encrypted(&f);
+                    }
+                    st.emit_snapshot(tx);
+                }
+            }
+        }
+        JamCmd::ClearDrawStrokes => {
+            if st.is_host && !st.draw_strokes.is_empty() {
+                st.draw_strokes.clear();
+                let f = st.make_frame(JamFrameType::DRAW_CLEAR, Vec::new());
+                st.broadcast_encrypted(&f);
+                st.emit_snapshot(tx);
+            }
         }
         JamCmd::ScheduleWatchParty {
             friends,
@@ -5061,6 +5127,9 @@ fn handle_decrypted_frame_with_origin(
                     st.active_source_peer_id = state.active_source_peer_id.clone();
                 }
                 st.waiting_for = state.waiting_for_name.clone();
+                if state.playing && state.waiting_for_name.is_none() {
+                    st.draw_strokes.clear();
+                }
                 if !state.participants.is_empty() {
                     let prev_map: HashMap<String, JamParticipantView> = st
                         .participants
@@ -5674,6 +5743,26 @@ fn handle_decrypted_frame_with_origin(
                 st.apply_host_queue_op(peer_id, &actor_name, op, tx);
             }
         }
+        JamFrameType::DRAW_STROKE if !st.is_host => {
+            if let Ok(raw) = decode_cbor::<DrawStrokePayload>(&frame.payload) {
+                let paused_now = !st
+                    .last_known_host_state
+                    .as_ref()
+                    .is_some_and(|s| s.playing && s.waiting_for_name.is_none());
+                if paused_now {
+                    if let Some(clean) = sanitize_draw_stroke(raw, peer_id) {
+                        upsert_draw_stroke(&mut st.draw_strokes, clean);
+                        st.emit_snapshot(tx);
+                    }
+                }
+            }
+        }
+        JamFrameType::DRAW_CLEAR if !st.is_host => {
+            if !st.draw_strokes.is_empty() {
+                st.draw_strokes.clear();
+                st.emit_snapshot(tx);
+            }
+        }
         JamFrameType::BYE => {
             if !st.is_host {
                 st.handle_host_handoff(peer_id, tx);
@@ -6171,6 +6260,7 @@ mod tests {
             queue_add_seq: 0,
             queue_allow_members: false,
             queue_local_paths: HashMap::new(),
+            draw_strokes: Vec::new(),
             streaming_guests: HashSet::new(),
             seen_invite_nonces: HashMap::new(),
             presence_enabled: false,
@@ -7773,5 +7863,61 @@ mod tests {
             now_ms,
             now_ms + PRESENCE_STALE_AFTER_MS + 1
         ));
+    }
+
+    #[test]
+    fn desktop_draw_on_pause_syncs_and_clears_on_play() {
+        let (tx, _rx) = mpsc::channel();
+        let mut host = make_test_worker(true);
+        let mut guest = make_test_worker(false);
+
+        host.host_playing = false;
+        handle_cmd(
+            &mut host,
+            JamCmd::SendDrawStroke {
+                stroke_id: "d-1".into(),
+                color_idx: 1,
+                points: vec![DrawPoint { x: 0.1, y: 0.2 }, DrawPoint { x: 0.9, y: 0.8 }],
+            },
+            &tx,
+        );
+        assert_eq!(host.draw_strokes.len(), 1);
+        assert_eq!(host.draw_strokes[0].stroke_dp, DRAW_STROKE_DP);
+
+        let payload = encode_cbor(&host.draw_strokes[0]).unwrap();
+        let frame_bytes = encode_cbor(&JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::DRAW_STROKE,
+            sent_at: 100,
+            payload,
+        })
+        .unwrap();
+        handle_decrypted_frame(&mut guest, "host-1", &frame_bytes, &tx);
+        assert_eq!(guest.draw_strokes.len(), 1);
+        assert_eq!(guest.draw_strokes[0].color_idx, 1);
+
+        // Resuming playback clears strokes cleanly on host and guest
+        handle_cmd(
+            &mut host,
+            JamCmd::UpdateHostPlayback {
+                playing: true,
+                pos_ms: 1_000,
+                rate: 1.0,
+            },
+            &tx,
+        );
+        assert!(host.draw_strokes.is_empty());
+
+        let clear_bytes = encode_cbor(&JamFrame {
+            v: 1,
+            seq: 2,
+            frame_type: JamFrameType::DRAW_CLEAR,
+            sent_at: 200,
+            payload: Vec::new(),
+        })
+        .unwrap();
+        handle_decrypted_frame(&mut guest, "host-1", &clear_bytes, &tx);
+        assert!(guest.draw_strokes.is_empty());
     }
 }

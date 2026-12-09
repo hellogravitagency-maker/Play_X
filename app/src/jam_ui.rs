@@ -1202,6 +1202,22 @@ impl PlayerApp {
                             }
                         });
                     }
+                    if snap.is_host && !snap.room_playing {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Draw on pause").size(12.0).color(k::text2()));
+                            for (idx, lbl) in [(0u8, "Red"), (1u8, "Blue"), (2u8, "Green")] {
+                                if k::chip(ui, lbl, self.jam_draw_color_idx == idx).clicked() {
+                                    self.jam_draw_color_idx = idx;
+                                }
+                            }
+                            if !snap.draw_strokes.is_empty()
+                                && k::chip(ui, "Clear", false).clicked()
+                            {
+                                self.jam.send(JamCmd::ClearDrawStrokes);
+                            }
+                        });
+                    }
                 });
 
                 ui.add_space(8.0);
@@ -2332,6 +2348,51 @@ impl PlayerApp {
                     .clicked()
                 {
                     self.jam.send(JamCmd::ForceResync);
+                }
+            }
+        }
+        if self.jam.snap.is_host && !self.jam.snap.room_playing {
+            let draw_x = hud_pos.x;
+            let draw_y = if self.s.jam_show_hud_chip {
+                hud_pos.y + 38.0
+            } else {
+                hud_pos.y
+            };
+            let draw_rect = Rect::from_min_size(pos2(draw_x, draw_y), vec2(74.0, 28.0));
+            let draw_resp = ui.interact(
+                draw_rect,
+                egui::Id::new("player-jam-hud-draw"),
+                Sense::click(),
+            );
+            let dp = ui.painter();
+            dp.rect_filled(
+                draw_rect,
+                14.0,
+                if self.jam_draw_active {
+                    Color32::WHITE
+                } else {
+                    Color32::from_black_alpha(208)
+                },
+            );
+            dp.text(
+                draw_rect.center(),
+                Align2::CENTER_CENTER,
+                if self.jam_draw_active {
+                    "Draw ✓"
+                } else {
+                    "Draw"
+                },
+                FontId::proportional(11.5),
+                if self.jam_draw_active {
+                    Color32::BLACK
+                } else {
+                    k::CINEMA_INK
+                },
+            );
+            if draw_resp.on_hover_text("Draw on paused frame").clicked() {
+                self.jam_draw_active = !self.jam_draw_active;
+                if !self.jam_draw_active {
+                    self.jam_draw_points.clear();
                 }
             }
         }

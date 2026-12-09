@@ -420,6 +420,10 @@ pub struct PlayerApp {
     pub(crate) show_home_jam_sheet: bool,
     pub(crate) show_player_jam_popup: bool,
     pub(crate) jam_shared_subtitle: Option<(String, String)>,
+    pub(crate) jam_draw_active: bool,
+    pub(crate) jam_draw_color_idx: u8,
+    pub(crate) jam_draw_points: Vec<crate::jam::DrawPoint>,
+    pub(crate) jam_draw_stroke_seq: i64,
     // GitHub OTA Updates
     pub(crate) update_rx: Option<Receiver<UpdateEvent>>,
     pub(crate) update_checking: bool,
@@ -630,6 +634,10 @@ impl PlayerApp {
             show_home_jam_sheet: false,
             show_player_jam_popup: false,
             jam_shared_subtitle: None,
+            jam_draw_active: false,
+            jam_draw_color_idx: 0,
+            jam_draw_points: Vec::new(),
+            jam_draw_stroke_seq: 0,
             update_rx: None,
             update_checking: false,
             update_downloading: false,
@@ -875,6 +883,10 @@ impl PlayerApp {
             show_home_jam_sheet: false,
             show_player_jam_popup: false,
             jam_shared_subtitle: None,
+            jam_draw_active: false,
+            jam_draw_color_idx: 0,
+            jam_draw_points: Vec::new(),
+            jam_draw_stroke_seq: 0,
             update_rx: None,
             update_checking: false,
             update_downloading: false,
@@ -3603,6 +3615,10 @@ impl PlayerApp {
                 i.pointer.primary_down(),
             )
         });
+        if self.playing || !self.jam.snap.active || !self.jam.snap.is_host {
+            self.jam_draw_active = false;
+            self.jam_draw_points.clear();
+        }
         if resp.hovered() && moved.length_sq() > 0.5 {
             self.wake();
         }
@@ -3613,6 +3629,38 @@ impl PlayerApp {
             if resp.clicked() {
                 self.hud_visible = !self.hud_visible;
                 self.last_activity = now;
+            }
+            return;
+        }
+        if self.jam_draw_active
+            && self.jam.snap.active
+            && self.jam.snap.is_host
+            && !self.playing
+            && !self.jam.snap.room_playing
+        {
+            if let Some(pos) = hover.filter(|_| primary_down) {
+                let w = canvas.width().max(1.0);
+                let h = canvas.height().max(1.0);
+                let pt = crate::jam::DrawPoint {
+                    x: ((pos.x - canvas.left()) / w).clamp(0.0, 1.0),
+                    y: ((pos.y - canvas.top()) / h).clamp(0.0, 1.0),
+                };
+                if self.jam_draw_points.len() < crate::jam::DRAW_MAX_POINTS_PER_STROKE {
+                    let push = self.jam_draw_points.last().is_none_or(|prev| {
+                        (prev.x - pt.x).abs() > 0.002 || (prev.y - pt.y).abs() > 0.002
+                    });
+                    if push {
+                        self.jam_draw_points.push(pt);
+                    }
+                }
+            } else if !primary_down && !self.jam_draw_points.is_empty() {
+                self.jam_draw_stroke_seq += 1;
+                let pts = std::mem::take(&mut self.jam_draw_points);
+                self.jam.send(JamCmd::SendDrawStroke {
+                    stroke_id: format!("win-d-{}", self.jam_draw_stroke_seq),
+                    color_idx: self.jam_draw_color_idx.min(2),
+                    points: pts,
+                });
             }
             return;
         }
@@ -4432,6 +4480,7 @@ impl PlayerApp {
             self.paint_subtitles(&painter, canvas, pos, stage_tint)
         };
         self.paint_badges(&painter, canvas);
+        self.paint_jam_draw_strokes(&painter, canvas);
         self.paint_player_jam_overlay(ui);
 
         if self.waiting_since.is_some_and(|t| t.elapsed() > ms(350)) {
@@ -4608,6 +4657,49 @@ impl PlayerApp {
             painter.galley(top_left, g, color);
         }
         (Some(text_rect), Some(text_rect.top().min(empty_top)))
+    }
+
+    fn paint_jam_draw_strokes(&self, painter: &egui::Painter, canvas: Rect) {
+        if !self.jam.snap.active || self.playing || self.jam.snap.room_playing {
+            return;
+        }
+        let to_c = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
+        let palette = [
+            to_c(crate::gx_tokens::colors::light::RED),
+            to_c(crate::gx_tokens::colors::dark::BLUE),
+            to_c(crate::gx_tokens::colors::dark::GREEN),
+        ];
+        let stroke_w = crate::jam::DRAW_STROKE_DP;
+        let paint_pts = |pts: &[crate::jam::DrawPoint], color_idx: u8| {
+            if pts.is_empty() {
+                return;
+            }
+            let col = palette[(color_idx as usize).min(2)];
+            if pts.len() == 1 {
+                let pt = pos2(
+                    canvas.left() + pts[0].x * canvas.width(),
+                    canvas.top() + pts[0].y * canvas.height(),
+                );
+                painter.circle_filled(pt, stroke_w * 0.5, col);
+                return;
+            }
+            let screen_pts: Vec<Pos2> = pts
+                .iter()
+                .map(|p| {
+                    pos2(
+                        canvas.left() + p.x * canvas.width(),
+                        canvas.top() + p.y * canvas.height(),
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(screen_pts, Stroke::new(stroke_w, col)));
+        };
+        for s in &self.jam.snap.draw_strokes {
+            paint_pts(&s.points, s.color_idx);
+        }
+        if !self.jam_draw_points.is_empty() {
+            paint_pts(&self.jam_draw_points, self.jam_draw_color_idx);
+        }
     }
 
     fn paint_badges(&self, painter: &egui::Painter, canvas: Rect) {

@@ -5,6 +5,7 @@ import com.playx.player.jam.domain.ChatPayload
 import com.playx.player.jam.domain.ClockPingPayload
 import com.playx.player.jam.domain.ClockPongPayload
 import com.playx.player.jam.domain.DirectOfferPayload
+import com.playx.player.jam.domain.DrawStrokePayload
 import com.playx.player.jam.domain.FileFingerprintPayload
 import com.playx.player.jam.domain.FriendSavePayload
 import com.playx.player.jam.domain.HelloPayload
@@ -203,6 +204,7 @@ class JamWireVectorsTest {
             JamFrameType.BUFFERING,
             JamFrameType.READY,
             JamFrameType.REQ_CHANGE_VIDEO,
+            JamFrameType.DRAW_CLEAR,
             JamFrameType.BYE -> {
                 assertEquals(0, frame.payload.size)
                 ByteArray(0)
@@ -347,6 +349,15 @@ class JamWireVectorsTest {
                 assertTrue(p.online)
                 val re = JamCborCodec.encodePayload(p)
                 assertEquals(p, JamCborCodec.decodePayload<PresenceHeartbeatPayload>(re))
+                re
+            }
+            JamFrameType.DRAW_STROKE -> {
+                val p = JamCborCodec.decodePayload<DrawStrokePayload>(frame.payload)
+                assertEquals("draw-1", p.strokeId)
+                assertEquals(2, p.points.size)
+                assertEquals(4.0f, p.strokeDp)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<DrawStrokePayload>(re))
                 re
             }
         }

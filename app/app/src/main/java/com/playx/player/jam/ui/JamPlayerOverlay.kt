@@ -8,9 +8,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,7 +53,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +63,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
+import com.playx.player.jam.domain.DrawPoint
+import com.playx.player.jam.domain.DrawStrokePayload
 import com.playx.player.jam.domain.JamChatMessage
 import com.playx.player.jam.domain.JamFloatingReaction
 import com.playx.player.jam.domain.JamParticipant
@@ -130,6 +143,8 @@ fun JamPlayerOverlayHud(
     onRespondReadyCheck: (Boolean) -> Unit = {},
     onForceReadyCheckStart: () -> Unit = {},
     onOpenQueue: () -> Unit = onOpenSecuritySheet,
+    drawModeActive: Boolean = false,
+    onToggleDrawMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
@@ -344,6 +359,26 @@ fun JamPlayerOverlayHud(
                     color = GxTokens.Colors.VideoHud.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (sessionState.isHost && !sessionState.roomPlaying) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                    .clip(RoundedCornerShape(GxTokens.Radius.dock))
+                    .background(if (drawModeActive) GxTokens.Colors.VideoHud.text else hudFill)
+                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
+                    .clickable(onClick = onToggleDrawMode)
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
+                    .testTag("jam_draw_hud_pill"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (drawModeActive) "Draw ✓" else "Draw",
+                    style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (drawModeActive) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.text
                 )
             }
         }
@@ -760,6 +795,110 @@ fun JamChatPanelContent(
                     tint = if (draft.isNotBlank()) GravitPillText else GravitTextSecondaryAccessible
                 )
             }
+        }
+    }
+}
+
+val JAM_DRAW_COLORS: List<Color> = listOf(
+    GxTokens.Colors.Light.red,
+    GxTokens.Colors.Dark.blue,
+    GxTokens.Colors.Dark.green
+)
+
+@Composable
+fun JamDrawOnPauseOverlay(
+    strokes: List<DrawStrokePayload>,
+    roomPlaying: Boolean,
+    canDraw: Boolean,
+    drawModeActive: Boolean,
+    selectedColorIdx: Int,
+    onCommitStroke: (strokeId: String, colorIdx: Int, points: List<DrawPoint>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (roomPlaying) return
+    val activePoints = remember { mutableStateListOf<DrawPoint>() }
+    var strokeSeq by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+
+    val interactive = canDraw && drawModeActive
+    val pointerMod = if (interactive) {
+        Modifier.pointerInput(selectedColorIdx, canDraw, drawModeActive) {
+            detectDragGestures(
+                onDragStart = { offset ->
+                    activePoints.clear()
+                    val w = size.width.coerceAtLeast(1).toFloat()
+                    val h = size.height.coerceAtLeast(1).toFloat()
+                    activePoints += DrawPoint(
+                        x = (offset.x / w).coerceIn(0f, 1f),
+                        y = (offset.y / h).coerceIn(0f, 1f)
+                    )
+                },
+                onDrag = { change, _ ->
+                    change.consume()
+                    val w = size.width.coerceAtLeast(1).toFloat()
+                    val h = size.height.coerceAtLeast(1).toFloat()
+                    if (activePoints.size < 256) {
+                        activePoints += DrawPoint(
+                            x = (change.position.x / w).coerceIn(0f, 1f),
+                            y = (change.position.y / h).coerceIn(0f, 1f)
+                        )
+                    }
+                },
+                onDragEnd = {
+                    if (activePoints.isNotEmpty()) {
+                        strokeSeq++
+                        onCommitStroke(
+                            "d-${System.currentTimeMillis()}-$strokeSeq",
+                            selectedColorIdx.coerceIn(0, 2),
+                            activePoints.toList()
+                        )
+                    }
+                    activePoints.clear()
+                },
+                onDragCancel = {
+                    activePoints.clear()
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    if (strokes.isEmpty() && !interactive) return
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .then(pointerMod)
+            .testTag("jam_draw_canvas")
+    ) {
+        val strokePx = with(density) { GxTokens.Spacing.s4.toPx() }
+        fun paintPoints(pts: List<DrawPoint>, cIdx: Int) {
+            if (pts.isEmpty()) return
+            val color = JAM_DRAW_COLORS.getOrElse(cIdx.coerceIn(0, 2)) { JAM_DRAW_COLORS[0] }
+            if (pts.size == 1) {
+                drawCircle(
+                    color = color,
+                    radius = strokePx * 0.5f,
+                    center = androidx.compose.ui.geometry.Offset(pts[0].x * size.width, pts[0].y * size.height)
+                )
+                return
+            }
+            val path = Path().apply {
+                moveTo(pts[0].x * size.width, pts[0].y * size.height)
+                for (i in 1 until pts.size) {
+                    lineTo(pts[i].x * size.width, pts[i].y * size.height)
+                }
+            }
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+        strokes.forEach { s -> paintPoints(s.points, s.colorIdx) }
+        if (activePoints.isNotEmpty()) {
+            paintPoints(activePoints, selectedColorIdx)
         }
     }
 }

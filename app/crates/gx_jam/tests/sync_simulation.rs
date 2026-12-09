@@ -1425,3 +1425,72 @@ fn presence_heartbeat_expires_after_stale_window_and_uses_60s_cadence() {
     ));
     assert!(!is_friend_presence_online(0, now_ms));
 }
+
+#[test]
+fn draw_on_pause_syncs_host_strokes_and_clears_on_play() {
+    use gx_jam::protocol::{DrawPoint, DRAW_STROKE_DP};
+
+    let t0 = 80_000i64;
+    let peers = ["host", "g1"];
+    let mut net = FakeNetwork::new(0x5B71_6008, 15, 3, 0.0);
+
+    let mut host = SansIoJamSession::new(make_cfg("host", "Host", "host", true, false), t0);
+    let mut g1 = SansIoJamSession::new(make_cfg("g1", "Alice", "host", false, false), t0);
+    let mut host_pb = SimPlayback::new(0, true);
+    let mut g1_pb = SimPlayback::new(0, true);
+
+    let h_hello = host.build_hello_frame(t0);
+    let g1_hello = g1.build_hello_frame(t0);
+    let _ = host.on_remote_frame("g1", g1_hello, false, 64, t0);
+    let _ = g1.on_remote_frame("host", h_hello, false, 64, t0);
+
+    host.update_local_player(5_000, false, 1.0, true);
+    let out = host.send_draw_stroke(
+        "s-1".into(),
+        2,
+        vec![
+            DrawPoint { x: -0.2, y: 0.25 },
+            DrawPoint { x: 1.5, y: 0.75 },
+        ],
+        t0 + 50,
+    );
+    host_pb.apply_outputs("host", &peers, out, t0 + 50, &mut net);
+    for t in (t0 + 55..=t0 + 200).step_by(15) {
+        for pkt in net.drain_ready(t) {
+            if pkt.to == "g1" {
+                let outs = g1
+                    .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                    .unwrap();
+                g1_pb.apply_outputs("g1", &peers, outs, t, &mut net);
+            }
+        }
+    }
+    let g_strokes = g1.snapshot(t0 + 200).draw_strokes;
+    assert_eq!(g_strokes.len(), 1);
+    assert_eq!(g_strokes[0].color_idx, 2);
+    assert_eq!(g_strokes[0].stroke_dp, DRAW_STROKE_DP);
+    assert_eq!(g_strokes[0].points[0].x, 0.0);
+    assert_eq!(g_strokes[0].points[1].x, 1.0);
+
+    let play_out = host.on_local_play_request(t0 + 300);
+    host_pb.apply_outputs("host", &peers, play_out, t0 + 300, &mut net);
+    for t in (t0 + 305..=t0 + 700).step_by(15) {
+        let _ = host.on_tick(t);
+        for pkt in net.drain_ready(t) {
+            match pkt.to.as_str() {
+                "host" => {
+                    let _ = host.on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t);
+                }
+                "g1" => {
+                    let outs = g1
+                        .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                        .unwrap();
+                    g1_pb.apply_outputs("g1", &peers, outs, t, &mut net);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(host.snapshot(t0 + 700).draw_strokes.is_empty());
+    assert!(g1.snapshot(t0 + 700).draw_strokes.is_empty());
+}

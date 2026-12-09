@@ -5,10 +5,13 @@ use sha2::{Digest, Sha256};
 use crate::error::JamError;
 
 pub const PROTOCOL_VERSION_MAJOR: u16 = 1;
-pub const PROTOCOL_VERSION_MINOR: u16 = 5;
+pub const PROTOCOL_VERSION_MINOR: u16 = 6;
 pub const SCHEDULED_REMINDER_LEAD_MS: i64 = 10 * 60 * 1000;
 pub const PRESENCE_HEARTBEAT_INTERVAL_MS: i64 = 60 * 1000;
 pub const PRESENCE_STALE_AFTER_MS: i64 = 95 * 1000;
+pub const DRAW_STROKE_DP: f32 = 4.0;
+pub const DRAW_MAX_POINTS_PER_STROKE: usize = 256;
+pub const DRAW_MAX_STROKES: usize = 64;
 
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
@@ -99,6 +102,8 @@ pub enum JamFrameType {
     QUEUE_OP,
     SCHEDULED_INVITE,
     PRESENCE_HEARTBEAT,
+    DRAW_STROKE,
+    DRAW_CLEAR,
     BYE,
 }
 
@@ -420,6 +425,27 @@ pub struct PresenceHeartbeatPayload {
 
 pub fn is_friend_presence_online(last_seen_ms: i64, now_ms: i64) -> bool {
     last_seen_ms > 0 && now_ms >= last_seen_ms && (now_ms - last_seen_ms) <= PRESENCE_STALE_AFTER_MS
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawStrokePayload {
+    pub stroke_id: String,
+    #[serde(default)]
+    pub sender_id: String,
+    #[serde(default)]
+    pub color_idx: u8,
+    #[serde(default)]
+    pub stroke_dp: f32,
+    #[serde(default)]
+    pub points: Vec<DrawPoint>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

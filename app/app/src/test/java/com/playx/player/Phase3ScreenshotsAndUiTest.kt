@@ -1058,6 +1058,60 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("jam_friend_online_GX-5566-7788", useUnmergedTree = true).assertDoesNotExist()
     }
 
+    @Test
+    fun ui_jam_draw_on_pause_hud_pill_and_canvas_work() {
+        var drawToggled = 0
+        val pausedState = JamSessionState(
+            active = true,
+            isHost = true,
+            roomPlaying = false,
+            participants = listOf(JamParticipant("h", "Host", 0, isHost = true)),
+            drawStrokes = listOf(
+                com.playx.player.jam.domain.DrawStrokePayload(
+                    strokeId = "s-1",
+                    senderId = "h",
+                    colorIdx = 1,
+                    strokeDp = 4.0f,
+                    points = listOf(
+                        com.playx.player.jam.domain.DrawPoint(0.2f, 0.2f),
+                        com.playx.player.jam.domain.DrawPoint(0.8f, 0.6f)
+                    )
+                )
+            )
+        )
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                androidx.compose.foundation.layout.Box {
+                    com.playx.player.jam.ui.JamDrawOnPauseOverlay(
+                        strokes = pausedState.drawStrokes,
+                        roomPlaying = pausedState.roomPlaying,
+                        canDraw = true,
+                        drawModeActive = true,
+                        selectedColorIdx = 1,
+                        onCommitStroke = { _, _, _ -> }
+                    )
+                    JamPlayerOverlayHud(
+                        sessionState = pausedState,
+                        unreadChatCount = 0,
+                        showHudChip = true,
+                        onOpenSecuritySheet = {},
+                        onOpenChat = {},
+                        onSendReaction = {},
+                        onSaveFriend = {},
+                        onIgnoreFriend = {},
+                        onForceResync = {},
+                        drawModeActive = true,
+                        onToggleDrawMode = { drawToggled++ }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_draw_hud_pill").assertIsDisplayed().performClick()
+        assertEquals(1, drawToggled)
+        composeRule.onNodeWithTag("jam_draw_canvas").assertIsDisplayed()
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

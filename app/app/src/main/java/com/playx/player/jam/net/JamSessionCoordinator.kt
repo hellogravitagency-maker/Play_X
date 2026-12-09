@@ -20,6 +20,7 @@ import com.playx.player.jam.crypto.Spake2Session
 import com.playx.player.jam.crypto.hexToByteArray
 import com.playx.player.jam.crypto.toHexString
 import com.playx.player.jam.domain.DirectOfferPayload
+import com.playx.player.jam.domain.DrawPoint
 import com.playx.player.jam.domain.FileFingerprintPayload
 import com.playx.player.jam.domain.FriendSavePayload
 import com.playx.player.jam.domain.FriendSaveState
@@ -1012,6 +1013,14 @@ class JamSessionCoordinator(
         sessionEngine?.forceReadyCheckStart()
     }
 
+    fun sendDrawStroke(strokeId: String, colorIdx: Int, points: List<DrawPoint>) {
+        sessionEngine?.sendDrawStroke(strokeId, colorIdx, points)
+    }
+
+    fun clearDrawStrokes() {
+        sessionEngine?.clearDrawStrokes()
+    }
+
     fun syncHostFromPlayer(positionMs: Long, playing: Boolean, rate: Float) {
         sessionEngine?.initializeHostFromCurrentPlayback(positionMs, playing, rate)
     }
@@ -1862,6 +1871,7 @@ class JamSessionCoordinator(
                 upNextItem = snap.queue.firstOrNull(),
                 localCanAddQueue = snap.localCanAddQueue,
                 queueAllowMembers = snap.queueAllowMembers,
+                drawStrokes = snap.drawStrokes,
                 localUid = localUid
             )
             onNotificationUpdate?.invoke(snap.participants.size.coerceAtLeast(1))

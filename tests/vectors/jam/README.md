@@ -37,6 +37,8 @@ Each `.cbor` fixture in this directory contains a canonical definite-length CBOR
 | `30_queue_op.cbor` | `JamFrameType::QUEUE_OP` | `QueueOpPayload` | Shared queue operation (add, upvote, remove, advance, mode select, permission update) |
 | `31_scheduled_party.cbor` | `JamFrameType::SCHEDULED_INVITE` | `ScheduledPartyPayload` | E2EE scheduled watch party invite with target start epoch (`scheduledStartEpochMs`) |
 | `32_presence_heartbeat.cbor` | `JamFrameType::PRESENCE_HEARTBEAT` | `PresenceHeartbeatPayload` | Opt-in E2EE mailbox presence heartbeat (`online`, `tsMs`, `nonceHex`) sent every 60 s |
+| `33_draw_stroke.cbor` | `JamFrameType::DRAW_STROKE` | `DrawStrokePayload` | Host pause-frame vector stroke (normalized 0..1 points, 3-colour index, 4 dp width) |
+| `34_draw_clear.cbor` | `JamFrameType::DRAW_CLEAR` | *(empty)* | Clears all draw-on-pause vector strokes across the room |
 
 ## Cross-Platform Protocol Divergences Found (`JamProtocol.kt` vs `app/src/jam.rs`)
 

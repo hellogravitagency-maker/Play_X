@@ -143,6 +143,8 @@ import com.playx.player.jam.ui.JamFloatingReactionsOverlay
 import com.playx.player.jam.ui.JamLandscapeChatDrawer
 import com.playx.player.jam.ui.JamModalSheet
 import com.playx.player.jam.ui.JamPlayerOverlayHud
+import com.playx.player.jam.domain.DrawPoint
+import com.playx.player.jam.ui.JamDrawOnPauseOverlay
 import com.playx.player.jam.ui.JamReadyCountdownOverlay
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AspectMode
@@ -293,7 +295,11 @@ fun PlayerScreen(
     onRespondJamReadyCheck: (Boolean) -> Unit = {},
     onForceJamReadyCheckStart: () -> Unit = {},
     onReplayJamPinnedReaction: (Long) -> Unit = {},
-    onOpenJamQueue: () -> Unit = onOpenJamSheet
+    onOpenJamQueue: () -> Unit = onOpenJamSheet,
+    jamDrawModeActive: Boolean = false,
+    jamDrawColorIdx: Int = 0,
+    onToggleJamDrawMode: () -> Unit = {},
+    onSendJamDrawStroke: (String, Int, List<DrawPoint>) -> Unit = { _, _, _ -> }
 ) {
     val recompositionProbe = LocalPlayerRecompositionProbe.current
     if (recompositionProbe != null) {
@@ -1073,6 +1079,18 @@ fun PlayerScreen(
             )
         }
 
+        // 3b. Draw-on-pause vector canvas
+        if (jamSessionState.active && !isInPipMode) {
+            JamDrawOnPauseOverlay(
+                strokes = jamSessionState.drawStrokes,
+                roomPlaying = jamSessionState.roomPlaying,
+                canDraw = jamSessionState.isHost && !isLocked,
+                drawModeActive = jamDrawModeActive,
+                selectedColorIdx = jamDrawColorIdx,
+                onCommitStroke = onSendJamDrawStroke
+            )
+        }
+
         // 4. Subtitle Overlay (borderless by default; supports scroll, move, pinch resize)
         val effectiveBottomPadding by animateDpAsState(
             targetValue = when {
@@ -1410,6 +1428,8 @@ fun PlayerScreen(
                 onRespondReadyCheck = onRespondJamReadyCheck,
                 onForceReadyCheckStart = onForceJamReadyCheckStart,
                 onOpenQueue = onOpenJamQueue,
+                drawModeActive = jamDrawModeActive,
+                onToggleDrawMode = onToggleJamDrawMode,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
