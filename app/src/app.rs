@@ -8,6 +8,10 @@ use crate::mechanics::{self as m, bits, Direction, TapZone};
 use crate::media::{
     self, AudioOut, AudioParams, MediaInfo, ScanEntry, Tools, VideoDecoder, VideoFrame, VideoParams,
 };
+use crate::player::{
+    AudioEffectsConfig, EngineEvent, EngineKind, OpenMediaRequest, PlayerEngine,
+    SubtitleRenderConfig, VideoTransformConfig, mpv::{self, MpvEngine},
+};
 use crate::settings::{
     Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SortMode, ThemeMode,
 };
@@ -302,6 +306,9 @@ pub struct PlayerApp {
     pub(crate) system_dark: bool,
     pub(crate) tools: Option<Tools>,
     pub(crate) audio: Option<AudioOut>,
+    pub(crate) engine_kind: EngineKind,
+    pub(crate) mpv: Option<MpvEngine>,
+    pub(crate) last_ambient_sample_at: Instant,
     // library
     pub(crate) in_player: bool,
     pub(crate) items: Vec<MediaItem>,
@@ -424,18 +431,33 @@ pub struct PlayerApp {
     // Windows Explorer File Icons & Associations
     pub(crate) win_assoc_status: crate::win_assoc::AssocStatus,
     pub(crate) win_assoc_note: Option<String>,
+    pub(crate) win_media: crate::win_smtc::WinMediaBridge,
 }
 
-fn spawn_worker(tools: Tools, results: Sender<WorkResult>, ctx: egui::Context) -> Sender<PathBuf> {
+fn spawn_worker(
+    tools: Option<Tools>,
+    results: Sender<WorkResult>,
+    ctx: egui::Context,
+) -> Sender<PathBuf> {
     let (tx, rx) = mpsc::channel::<PathBuf>();
     std::thread::spawn(move || {
         while let Ok(path) = rx.recv() {
             let src = path.to_string_lossy().to_string();
-            let info = media::probe(&tools, &src);
+            let info = match &tools {
+                Some(t) => media::probe(t, &src).or_else(|| mpv::probe_with_mpv(&src, None)),
+                None => mpv::probe_with_mpv(&src, None),
+            };
             let thumb = info
                 .as_ref()
                 .filter(|i| i.width > 0)
-                .and_then(|i| media::thumbnail(&tools, &src, (i.duration * 0.1).min(20.0)));
+                .and_then(|i| {
+                    let at = (i.duration * 0.1).min(20.0);
+                    match &tools {
+                        Some(t) => media::thumbnail(t, &src, at)
+                            .or_else(|| mpv::thumbnail_with_mpv(&src, at)),
+                        None => mpv::thumbnail_with_mpv(&src, at),
+                    }
+                });
             if results.send((path, info, thumb)).is_err() {
                 break;
             }
@@ -448,7 +470,7 @@ fn spawn_worker(tools: Tools, results: Sender<WorkResult>, ctx: egui::Context) -
 /// Makes timeline hover thumbnails; only the newest request is served, so moving the pointer
 /// quickly never queues up stale work. Requests are (source, two-second bucket).
 fn spawn_preview_worker(
-    tools: Tools,
+    tools: Option<Tools>,
     results: Sender<(String, u64, ColorImage)>,
     ctx: egui::Context,
 ) -> Sender<(String, u64)> {
@@ -459,7 +481,14 @@ fn spawn_preview_worker(
                 req = newer;
             }
             let (src, bucket) = req;
-            if let Some(img) = media::thumbnail(&tools, &src, bucket as f64 * 2.0) {
+            let at = bucket as f64 * 2.0;
+            let thumb = match &tools {
+                Some(t) => {
+                    media::thumbnail(t, &src, at).or_else(|| mpv::thumbnail_with_mpv(&src, at))
+                }
+                None => mpv::thumbnail_with_mpv(&src, at),
+            };
+            if let Some(img) = thumb {
                 if results.send((src, bucket, img)).is_err() {
                     break;
                 }
@@ -471,8 +500,7 @@ fn spawn_preview_worker(
 }
 
 impl PlayerApp {
-    #[cfg(test)]
-    pub(crate) fn new_for_test(ctx: &egui::Context) -> Self {
+    pub fn new_for_test(ctx: &egui::Context) -> Self {
         k::setup_style(ctx);
         k::apply_theme(ctx, true);
         let (_, work_rx) = mpsc::channel();
@@ -485,6 +513,9 @@ impl PlayerApp {
             system_dark: true,
             tools: None,
             audio: None,
+            engine_kind: EngineKind::Legacy,
+            mpv: None,
+            last_ambient_sample_at: Instant::now(),
             in_player: false,
             items: Vec::new(),
             scan_rx: None,
@@ -607,6 +638,7 @@ impl PlayerApp {
             show_current_update: false,
             win_assoc_status: crate::win_assoc::AssocStatus::default(),
             win_assoc_note: None,
+            win_media: crate::win_smtc::WinMediaBridge::new(),
         }
     }
 
@@ -621,6 +653,31 @@ impl PlayerApp {
         initial_sheet: Option<String>,
         initial_theme: Option<ThemeMode>,
     ) -> Self {
+        Self::new_with_engine(
+            cc,
+            shot_path,
+            shoot_out,
+            open,
+            demo_mode,
+            showcase,
+            initial_sheet,
+            initial_theme,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_engine(
+        cc: &eframe::CreationContext<'_>,
+        shot_path: Option<PathBuf>,
+        shoot_out: Option<PathBuf>,
+        open: Option<PathBuf>,
+        demo_mode: bool,
+        showcase: bool,
+        initial_sheet: Option<String>,
+        initial_theme: Option<ThemeMode>,
+        legacy_cli: bool,
+    ) -> Self {
         let system_dark = cc.egui_ctx.global_style().visuals.dark_mode;
         k::setup_style(&cc.egui_ctx);
         let mut s = Settings::load();
@@ -633,23 +690,41 @@ impl PlayerApp {
             ThemeMode::System => system_dark,
         };
         k::apply_theme(&cc.egui_ctx, init_dark);
+        #[allow(unused_mut)]
+        let mut win_media = crate::win_smtc::WinMediaBridge::new();
         #[cfg(windows)]
         {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             if let Ok(handle) = cc.window_handle() {
                 if let RawWindowHandle::Win32(h) = handle.as_raw() {
                     crate::win_frame::install(h.hwnd.get(), init_dark);
+                    win_media.attach_hwnd(h.hwnd.get());
                 }
             }
         }
-        let tools = media::find_tools();
+        let use_legacy = legacy_cli || s.legacy_engine;
+        let tools = media::find_tools_with_discovery(use_legacy);
         let shoot = shoot_out.map(|out_mp4| {
             let ff = tools
                 .as_ref()
                 .map_or_else(|| PathBuf::from("ffmpeg"), |t| t.ffmpeg.clone());
             ShootController::new(out_mp4, ff)
         });
-        let mut audio = if shoot.is_some() {
+        let mpv = if !use_legacy {
+            if let Some(gpa) = cc.get_proc_address.clone() {
+                MpvEngine::new_with_glow(gpa, cc.egui_ctx.clone()).ok()
+            } else {
+                MpvEngine::new_headless(shoot.is_some()).ok()
+            }
+        } else {
+            None
+        };
+        let engine_kind = if mpv.is_some() && !use_legacy {
+            EngineKind::Mpv
+        } else {
+            EngineKind::Legacy
+        };
+        let mut audio = if shoot.is_some() || engine_kind == EngineKind::Mpv {
             None
         } else {
             AudioOut::new()
@@ -658,17 +733,21 @@ impl PlayerApp {
             a.set_volume(s.volume_pct / 100.0);
         }
         let (res_tx, work_rx) = mpsc::channel();
-        let work_tx = if shot_path.is_none() {
-            tools
-                .clone()
-                .map(|t| spawn_worker(t, res_tx, cc.egui_ctx.clone()))
+        let work_tx = if shot_path.is_none() && (mpv.is_some() || tools.is_some()) {
+            Some(spawn_worker(tools.clone(), res_tx, cc.egui_ctx.clone()))
         } else {
             None
         };
         let (prev_res_tx, preview_rx) = mpsc::channel();
-        let preview_tx = tools
-            .clone()
-            .map(|t| spawn_preview_worker(t, prev_res_tx, cc.egui_ctx.clone()));
+        let preview_tx = if mpv.is_some() || tools.is_some() {
+            Some(spawn_preview_worker(
+                tools.clone(),
+                prev_res_tx,
+                cc.egui_ctx.clone(),
+            ))
+        } else {
+            None
+        };
         let fast_hold_speed = s.fast_speed;
         let jam_display_name = s.jam_display_name.clone();
         let mut app = Self {
@@ -676,6 +755,9 @@ impl PlayerApp {
             system_dark,
             tools,
             audio,
+            engine_kind,
+            mpv,
+            last_ambient_sample_at: Instant::now(),
             in_player: false,
             items: Vec::new(),
             scan_rx: None,
@@ -798,7 +880,9 @@ impl PlayerApp {
             show_current_update: false,
             win_assoc_status: crate::win_assoc::AssocStatus::default(),
             win_assoc_note: None,
+            win_media,
         };
+        app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
         if app.shot_path.is_none() && !app.showcase {
             crate::win_assoc::sync_on_startup();
@@ -1172,13 +1256,17 @@ impl PlayerApp {
                         let target = m::clamp_speed(rate as f64);
                         if (self.speed - target).abs() > 0.002 {
                             self.speed = target;
-                            let base = self
-                                .audio
-                                .as_ref()
-                                .map(|a| a.base_speed() as f64)
-                                .unwrap_or(target);
-                            let restart_audio = (target - base).abs() > 0.14;
-                            self.apply_rate(restart_audio);
+                            if self.using_mpv() {
+                                self.apply_rate(false);
+                            } else {
+                                let base = self
+                                    .audio
+                                    .as_ref()
+                                    .map(|a| a.base_speed() as f64)
+                                    .unwrap_or(target);
+                                let restart_audio = (target - base).abs() > 0.14;
+                                self.apply_rate(restart_audio);
+                            }
                         }
                     }
                 }
@@ -1685,16 +1773,27 @@ impl PlayerApp {
     }
 
     pub(crate) fn open_media(&mut self, source: String, title: String) {
-        let Some(tools) = self.tools.clone() else {
-            self.toast("Install FFmpeg to play your own videos (the demo works without it)".into());
-            return;
-        };
         let cached = self
             .items
             .iter()
             .find(|i| i.key == source)
             .and_then(|i| i.info.clone());
         let ua = self.s.http_user_agent.clone();
+        if self.using_mpv() {
+            let info = cached
+                .or_else(|| mpv::probe_with_mpv(&source, Some(&ua)))
+                .or_else(|| {
+                    self.tools
+                        .as_ref()
+                        .and_then(|t| media::probe_with_ua(t, &source, Some(&ua)))
+                });
+            self.open_source(source, title, info, false);
+            return;
+        }
+        let Some(tools) = self.tools.clone() else {
+            self.toast("Install FFmpeg to play your own videos with the legacy engine".into());
+            return;
+        };
         let Some(info) = cached.or_else(|| media::probe_with_ua(&tools, &source, Some(&ua))) else {
             self.toast(format!("Couldn't open \"{title}\""));
             return;
@@ -1707,6 +1806,11 @@ impl PlayerApp {
         self.video = None;
         if let Some(a) = &mut self.audio {
             a.stop();
+        }
+        if demo {
+            if let Some(mpv) = &mut self.mpv {
+                mpv.stop();
+            }
         }
         self.subs.clear();
         self.sub_name.clear();
@@ -1750,6 +1854,11 @@ impl PlayerApp {
         };
         let source_for_jam = source.clone();
         let title_for_jam = title.clone();
+        if !demo && !is_http && Path::new(&source).is_file() {
+            self.s.push_recent_file(&source);
+            self.s.save();
+            self.win_media.sync_jump_list(&self.s.recent_files);
+        }
         self.previews.clear();
         self.preview_asked = None;
         self.preview_source = source.clone();
@@ -1794,6 +1903,21 @@ impl PlayerApp {
     }
 
     pub(crate) fn load_subtitle_file(&mut self, p: &Path) {
+        if self.using_mpv() && !self.is_demo() {
+            let path_str = p.to_string_lossy().to_string();
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.load_external_subtitle(&path_str);
+            }
+            self.subs = subtitles::load(p).unwrap_or_default();
+            self.sub_name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            self.subs_visible = true;
+            self.apply_live_subtitle_config();
+            self.toast(format!("Loaded subtitle {}", self.sub_name));
+            return;
+        }
         match subtitles::load(p) {
             Some(c) => {
                 self.toast(format!("Loaded {} subtitle lines", c.len()));
@@ -1860,6 +1984,125 @@ impl PlayerApp {
     }
 
     // ---------- playback engine ----------
+
+    pub(crate) fn using_mpv(&self) -> bool {
+        self.engine_kind == EngineKind::Mpv && !self.s.legacy_engine && self.mpv.is_some()
+    }
+
+    pub(crate) fn set_legacy_engine(&mut self, ctx: &egui::Context, legacy: bool) {
+        self.s.legacy_engine = legacy;
+        self.engine_kind = if legacy || self.mpv.is_none() {
+            EngineKind::Legacy
+        } else {
+            EngineKind::Mpv
+        };
+        if legacy && self.tools.is_none() {
+            self.tools = media::find_tools_with_discovery(true);
+            let vol = self.effective_volume();
+            if self.audio.is_none() && self.shoot.is_none() {
+                self.audio = AudioOut::new();
+                if let Some(a) = &mut self.audio {
+                    a.set_volume(vol);
+                }
+            }
+        }
+        self.s.save();
+        if self.in_player && !self.is_demo() {
+            let pos = self.pos();
+            if !legacy {
+                if let Some(a) = &mut self.audio {
+                    a.stop();
+                }
+                self.video = None;
+            } else if let Some(mpv) = &mut self.mpv {
+                mpv.stop();
+            }
+            self.restart_at(pos);
+        }
+        ctx.request_repaint();
+    }
+
+    fn build_audio_effects_config(&self) -> AudioEffectsConfig {
+        AudioEffectsConfig {
+            eq_enabled: self.s.eq_enabled,
+            eq_bands: self.s.eq_gains,
+            bass_boost: self.s.bass_boost,
+            dialogue_boost: self.s.dialogue_boost,
+            spatial: self.s.spatial_audio,
+            reverb_preset: self.s.reverb_preset as usize,
+            night_mode: self.s.night_mode,
+            normalize: self.s.normalize_audio,
+            mono: self.s.mono_audio,
+            reverse_stereo: self.s.reverse_stereo,
+            audio_delay_secs: self.audio_delay,
+            pitch_correction: true,
+            fade_in: self.fade_next_start,
+        }
+    }
+
+    fn build_subtitle_render_config(&self) -> SubtitleRenderConfig {
+        SubtitleRenderConfig {
+            visible: self.subs_visible,
+            track_id: None,
+            delay_secs: self.sub_delay,
+            speed: self.sub_speed,
+            scale: self.s.sub_scale,
+            color_rgb: self.s.sub_color,
+            background: self.s.sub_background,
+            bottom_offset: self.s.sub_bottom,
+            alignment: self.s.sub_alignment,
+        }
+    }
+
+    fn build_video_transform_config(&self) -> VideoTransformConfig {
+        VideoTransformConfig {
+            rotate_deg: self.tune.rotate,
+            mirror: self.tune.mirror,
+            flip: self.tune.flip,
+            deinterlace: self.tune.deinterlace,
+            brightness: self.tune.brightness,
+            contrast: self.tune.contrast,
+            saturation: self.tune.saturation,
+            gamma: self.tune.gamma,
+        }
+    }
+
+    pub(crate) fn apply_live_audio_effects(&mut self) {
+        if !self.using_mpv() || self.is_demo() {
+            return;
+        }
+        let cfg = self.build_audio_effects_config();
+        let aid = (self.audio_track + 1) as i64;
+        let ext = self.external_audio.clone();
+        if let Some(mpv) = &mut self.mpv {
+            let _ = mpv.set_audio_filters(&cfg);
+            if let Some(path) = ext {
+                let _ = mpv.load_external_audio(&path);
+            } else {
+                let _ = mpv.select_audio_track(aid);
+            }
+        }
+    }
+
+    pub(crate) fn apply_live_subtitle_config(&mut self) {
+        if !self.using_mpv() || self.is_demo() {
+            return;
+        }
+        let cfg = self.build_subtitle_render_config();
+        if let Some(mpv) = &mut self.mpv {
+            let _ = mpv.apply_subtitle_style(&cfg);
+        }
+    }
+
+    pub(crate) fn apply_live_video_transform(&mut self) {
+        if !self.using_mpv() || self.is_demo() {
+            return;
+        }
+        let cfg = self.build_video_transform_config();
+        if let Some(mpv) = &mut self.mpv {
+            let _ = mpv.apply_video_transform(&cfg);
+        }
+    }
 
     pub(crate) fn is_demo(&self) -> bool {
         self.current.as_ref().is_some_and(|c| c.demo)
@@ -1978,6 +2221,47 @@ impl PlayerApp {
             }
             return;
         }
+        if self.using_mpv() {
+            let req = OpenMediaRequest {
+                source: cur.source.clone(),
+                start_pos: pos.max(0.0),
+                start_paused: !self.playing,
+                speed: self.effective_speed(),
+                volume_percent: self.s.volume_pct,
+                muted: self.muted,
+                audio_track_index: Some((self.audio_track + 1) as i64),
+                external_audio: self.external_audio.clone(),
+                sub_track_index: None,
+                external_sub: None,
+                http_user_agent: Some(self.s.http_user_agent.clone()),
+                hwdec: self.s.hw_decode,
+                video_off: self.video_off,
+            };
+            let audio_cfg = self.build_audio_effects_config();
+            let sub_cfg = self.build_subtitle_render_config();
+            let vid_cfg = self.build_video_transform_config();
+            let open_res = self
+                .mpv
+                .as_mut()
+                .map(|m| {
+                    m.open(&req)?;
+                    let _ = m.set_audio_filters(&audio_cfg);
+                    let _ = m.apply_subtitle_style(&sub_cfg);
+                    let _ = m.apply_video_transform(&vid_cfg);
+                    Ok::<(), String>(())
+                })
+                .transpose();
+            self.fade_next_start = false;
+            if let Err(e) = open_res {
+                self.toast(format!("Couldn't start playback: {e}"));
+                return;
+            }
+            if self.playing {
+                self.clock.run();
+            }
+            self.waiting_since = Some(Instant::now());
+            return;
+        }
         let (Some(tools), Some(info)) = (self.tools.clone(), cur.info.clone()) else {
             return;
         };
@@ -2044,7 +2328,14 @@ impl PlayerApp {
     /// Restarts only the sound (after speed, equalizer or track changes) and waits for it.
     pub(crate) fn restart_audio(&mut self) {
         let has_audio = self.info().is_some_and(|i| !i.audio.is_empty());
-        if self.is_demo() || !has_audio {
+        if self.is_demo() {
+            return;
+        }
+        if self.using_mpv() {
+            self.apply_live_audio_effects();
+            return;
+        }
+        if !has_audio {
             return;
         }
         let pos = self.clock.pos();
@@ -2060,6 +2351,21 @@ impl PlayerApp {
             return;
         }
         self.playing = on;
+        if self.using_mpv() && !self.is_demo() {
+            if let Some(mpv) = &mut self.mpv {
+                if on {
+                    let _ = mpv.play();
+                    self.clock.run();
+                } else {
+                    let _ = mpv.pause();
+                    self.clock.hold();
+                    self.save_resume();
+                    self.s.save();
+                }
+            }
+            self.wake();
+            return;
+        }
         if on {
             if self.waiting_since.is_none() {
                 self.clock.run();
@@ -2135,6 +2441,14 @@ impl PlayerApp {
             if self.playing {
                 self.clock.run();
             }
+        } else if self.using_mpv() {
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.seek_exact(to);
+            }
+            self.clock.set(to);
+            if self.playing {
+                self.clock.run();
+            }
         } else {
             self.restart_at(to);
         }
@@ -2179,6 +2493,12 @@ impl PlayerApp {
     pub(crate) fn apply_rate(&mut self, restart_audio: bool) {
         let eff = self.effective_speed();
         self.clock.set_rate(eff);
+        if self.using_mpv() && !self.is_demo() {
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.set_speed(eff);
+            }
+            return;
+        }
         if restart_audio {
             self.restart_audio();
         } else if let Some(a) = &self.audio {
@@ -2189,18 +2509,33 @@ impl PlayerApp {
     pub(crate) fn set_volume(&mut self, v: f32) {
         self.s.volume_pct = v.clamp(0.0, m::VOLUME_MAX_PERCENT).round();
         self.muted = false;
-        let vol = self.effective_volume();
-        if let Some(a) = &mut self.audio {
-            a.set_volume(vol);
+        if self.using_mpv() && !self.is_demo() {
+            let pct = self.s.volume_pct;
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.set_volume(pct, false);
+            }
+        } else {
+            let vol = self.effective_volume();
+            if let Some(a) = &mut self.audio {
+                a.set_volume(vol);
+            }
         }
         self.volume_hud_at = Some(Instant::now());
     }
 
     pub(crate) fn toggle_mute(&mut self) {
         self.muted = !self.muted;
-        let vol = self.effective_volume();
-        if let Some(a) = &mut self.audio {
-            a.set_volume(vol);
+        if self.using_mpv() && !self.is_demo() {
+            let pct = self.s.volume_pct;
+            let muted = self.muted;
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.set_volume(pct, muted);
+            }
+        } else {
+            let vol = self.effective_volume();
+            if let Some(a) = &mut self.audio {
+                a.set_volume(vol);
+            }
         }
         self.volume_hud_at = Some(Instant::now());
     }
@@ -2289,6 +2624,11 @@ impl PlayerApp {
             self.seek(p - step);
         } else if self.is_demo() {
             self.clock.base = (self.clock.base + step).min(self.duration());
+        } else if self.using_mpv() {
+            if let Some(mpv) = &mut self.mpv {
+                let _ = mpv.step_frame(true);
+                self.clock.set(mpv.position());
+            }
         } else if let Some(dec) = &self.video {
             let f = self
                 .pending
@@ -2309,23 +2649,177 @@ impl PlayerApp {
 
     fn tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
-        if let Some(since) = self.waiting_since {
-            let video_ok = self.video.is_none()
-                || self.pending.is_some()
-                || self.frames_since_restart > 0
-                || self.video_eof;
-            let audio_ok = self.audio.as_ref().is_none_or(|a| a.ready());
-            if (video_ok && audio_ok) || since.elapsed() > Duration::from_secs(4) {
-                self.waiting_since = None;
-                if self.playing {
-                    self.clock.run();
-                    if let Some(a) = &self.audio {
-                        a.play();
+        for cmd in self.win_media.poll_commands() {
+            use crate::win_smtc::MediaKeyCommand;
+            match cmd {
+                MediaKeyCommand::Play => {
+                    if !self.playing && self.current.is_some() {
+                        self.set_playing(true);
+                    }
+                }
+                MediaKeyCommand::Pause => {
+                    if self.playing {
+                        self.set_playing(false);
+                    }
+                }
+                MediaKeyCommand::TogglePlayPause => {
+                    if self.current.is_some() {
+                        self.toggle_play();
+                    }
+                }
+                MediaKeyCommand::Next => {
+                    let _ = self.play_neighbour(1);
+                }
+                MediaKeyCommand::Previous => {
+                    let _ = self.play_neighbour(-1);
+                }
+                MediaKeyCommand::Stop => {
+                    if self.in_player {
+                        self.go_home(ctx);
                     }
                 }
             }
         }
-        self.pump_video(ctx);
+        let media_title = self
+            .current
+            .as_ref()
+            .map(|c| c.title.as_str())
+            .unwrap_or("");
+        let media_key = self
+            .current
+            .as_ref()
+            .map(|c| c.source.as_str())
+            .unwrap_or("");
+        let thumb_rgba = self
+            .shown
+            .as_ref()
+            .map(|f| (f.rgba.as_slice(), f.w, f.h));
+        self.win_media.sync_playback(
+            self.in_player && self.current.is_some(),
+            self.playing,
+            media_title,
+            media_key,
+            thumb_rgba,
+        );
+        if self.using_mpv() && !self.is_demo() {
+            let events = self
+                .mpv
+                .as_mut()
+                .map(|m| m.poll_events())
+                .unwrap_or_default();
+            for ev in events {
+                match ev {
+                    EngineEvent::FileLoaded {
+                        duration,
+                        width,
+                        height,
+                        fps,
+                        audio_tracks,
+                        sub_tracks,
+                    } => {
+                        self.waiting_since = None;
+                        if let Some(c) = &mut self.current {
+                            let info = c.info.get_or_insert_with(Default::default);
+                            if duration > 0.0 {
+                                info.duration = duration;
+                            }
+                            if width > 0 && height > 0 {
+                                info.width = width;
+                                info.height = height;
+                            }
+                            if fps > 1.0 {
+                                info.fps = fps;
+                            }
+                            if info.audio.is_empty() && !audio_tracks.is_empty() {
+                                info.audio = audio_tracks
+                                    .iter()
+                                    .map(|t| crate::media::Track {
+                                        codec: t.codec.clone().unwrap_or_default(),
+                                        language: t.lang.clone().unwrap_or_default(),
+                                        title: t.title.clone(),
+                                        channels: 2,
+                                    })
+                                    .collect();
+                            }
+                            if info.subtitles.is_empty() && !sub_tracks.is_empty() {
+                                info.subtitles = sub_tracks
+                                    .iter()
+                                    .map(|t| crate::media::Track {
+                                        codec: t.codec.clone().unwrap_or_default(),
+                                        language: t.lang.clone().unwrap_or_default(),
+                                        title: t.title.clone(),
+                                        channels: 0,
+                                    })
+                                    .collect();
+                            }
+                        }
+                        if self.playing {
+                            self.clock.run();
+                        } else {
+                            self.clock.hold();
+                        }
+                    }
+                    EngineEvent::SeekCompleted => {
+                        self.waiting_since = None;
+                        if let Some(mpv) = &self.mpv {
+                            self.clock.base = mpv.position();
+                            if self.playing {
+                                self.clock.run();
+                            } else {
+                                self.clock.hold();
+                            }
+                        }
+                    }
+                    EngineEvent::EndOfFile { error } => {
+                        self.waiting_since = None;
+                        if let Some(err) = error {
+                            self.toast(err);
+                            self.set_playing(false);
+                        } else {
+                            self.on_end();
+                        }
+                    }
+                    EngineEvent::TracksChanged { .. } => {}
+                }
+            }
+            if let Some(mpv) = &self.mpv {
+                let p = mpv.position();
+                self.clock.base = p;
+                self.clock.since = if self.playing { Some(now) } else { None };
+            }
+            let cadence_ms = if self.playing { 66 } else { 360 };
+            let want_amb = self.s.ambient_light
+                && !self.video_off
+                && self.last_ambient_sample_at.elapsed() >= Duration::from_millis(cadence_ms);
+            if want_amb {
+                self.last_ambient_sample_at = now;
+            }
+            if let Some(cap) = self.mpv.as_ref().and_then(|m| m.take_ambient_capture(want_amb)) {
+                self.ambient.set_sample(ambient::sample_frame(
+                    cap.width,
+                    cap.height,
+                    &cap.rgba,
+                ));
+            }
+        } else {
+            if let Some(since) = self.waiting_since {
+                let video_ok = self.video.is_none()
+                    || self.pending.is_some()
+                    || self.frames_since_restart > 0
+                    || self.video_eof;
+                let audio_ok = self.audio.as_ref().is_none_or(|a| a.ready());
+                if (video_ok && audio_ok) || since.elapsed() > Duration::from_secs(4) {
+                    self.waiting_since = None;
+                    if self.playing {
+                        self.clock.run();
+                        if let Some(a) = &self.audio {
+                            a.play();
+                        }
+                    }
+                }
+            }
+            self.pump_video(ctx);
+        }
 
         if let Some(t) = self.pending_tap {
             if t.elapsed() >= ms(m::DOUBLE_TAP_MS) {
@@ -2368,13 +2862,19 @@ impl PlayerApp {
         }
         let dur = self.duration();
         if self.playing && self.waiting_since.is_none() && self.current.is_some() {
-            let decoded_out = self.video.is_some()
-                && self.video_eof
-                && self.pending.is_none()
-                && self.frames_since_restart > 0
-                && !self.audio.as_ref().is_some_and(|a| a.busy());
-            if (dur > 0.0 && pos >= dur - 0.02) || decoded_out {
-                self.on_end();
+            if self.using_mpv() && !self.is_demo() {
+                if dur > 0.0 && pos >= dur - 0.05 {
+                    self.on_end();
+                }
+            } else {
+                let decoded_out = self.video.is_some()
+                    && self.video_eof
+                    && self.pending.is_none()
+                    && self.frames_since_restart > 0
+                    && !self.audio.as_ref().is_some_and(|a| a.busy());
+                if (dur > 0.0 && pos >= dur - 0.02) || decoded_out {
+                    self.on_end();
+                }
             }
         }
         if let Some(t) = self.sleep_until {
@@ -2513,6 +3013,42 @@ impl PlayerApp {
 
     pub(crate) fn snapshot(&mut self, ctx: &egui::Context) {
         if self.is_demo() || self.shown.is_none() {
+            if self.using_mpv() && !self.is_demo() {
+                let title = self
+                    .current
+                    .as_ref()
+                    .map_or("GX Player".to_string(), |c| c.title.clone());
+                let safe: String = title
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let stamp = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let path = media::snapshot_dir().join(format!(
+                    "{safe}_{}_{stamp}.png",
+                    k::fmt_time(self.pos()).replace(':', "-")
+                ));
+                if let Some(p) = path.parent() {
+                    let _ = std::fs::create_dir_all(p);
+                }
+                if let Some(mpv) = &self.mpv {
+                    if mpv.screenshot_to_file(&path).is_ok() {
+                        if self.showcase {
+                            self.toast("Snapshot saved".into());
+                        } else {
+                            self.toast(format!("Snapshot saved to {}", path.display()));
+                        }
+                        return;
+                    }
+                }
+            }
             self.snapshot_pending = true;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             return;
@@ -2950,6 +3486,7 @@ impl PlayerApp {
 
     pub(crate) fn nudge_sub_delay(&mut self, d: f64) {
         self.sub_delay = ((self.sub_delay + d) * 10.0).round() / 10.0;
+        self.apply_live_subtitle_config();
         self.toast(format!("Subtitle delay {:+.1} s", self.sub_delay));
     }
 
@@ -3736,8 +4273,18 @@ impl PlayerApp {
         let demo = self.is_demo();
         let (sw, sh) = if demo {
             (demo::WIDTH, demo::HEIGHT)
+        } else if let Some((mw, mh)) = self
+            .mpv
+            .as_ref()
+            .filter(|_| self.using_mpv())
+            .map(|e| e.video_dimensions())
+            .filter(|&(w, h)| w > 0 && h > 0)
+        {
+            (mw as f32, mh as f32)
         } else if let Some(f) = &self.shown {
             (f.w as f32, f.h as f32)
+        } else if let Some(info) = self.info().filter(|i| i.width > 0 && i.height > 0) {
+            (info.width as f32, info.height as f32)
         } else {
             (1280.0, 720.0)
         };
@@ -3766,6 +4313,26 @@ impl PlayerApp {
         } else if demo {
             demo::paint_tinted(&clipped, rect, pos, stage_tint);
             self.paint_ambient_rim(&painter, canvas, rect, ui.ctx(), stage_tint);
+        } else if self.using_mpv() {
+            let ppp = ui.ctx().pixels_per_point();
+            let target_px = (
+                ((rect.width() * ppp).round() as i32).max(sw as i32).max(16),
+                ((rect.height() * ppp).round() as i32).max(sh as i32).max(16),
+            );
+            let tint = [
+                stage_tint.r() as f32 / 255.0,
+                stage_tint.g() as f32 / 255.0,
+                stage_tint.b() as f32 / 255.0,
+                stage_tint.a() as f32 / 255.0,
+            ];
+            if let Some(cb) = self
+                .mpv
+                .as_ref()
+                .and_then(|m| m.paint_callback(canvas.intersect(rect), rect, target_px, tint))
+            {
+                clipped.add(cb);
+            }
+            self.paint_ambient_rim(&painter, canvas, rect, ui.ctx(), stage_tint);
         } else if let Some(tex) = &self.tex {
             clipped.image(
                 tex.id(),
@@ -3776,8 +4343,18 @@ impl PlayerApp {
             self.paint_ambient_rim(&painter, canvas, rect, ui.ctx(), stage_tint);
         }
 
-        (self.sub_rect, self.sub_area_top) =
-            self.paint_subtitles(&painter, canvas, pos, stage_tint);
+        (self.sub_rect, self.sub_area_top) = if self.using_mpv() && !demo {
+            let size = (m::SUB_BASE_SP * self.s.sub_scale * 1.5).clamp(8.0, 160.0);
+            let lift = if (self.hud_visible || !self.playing || self.ended) && !self.locked {
+                112.0
+            } else {
+                28.0
+            };
+            let bottom = canvas.bottom() - lift - self.s.sub_bottom;
+            (None, Some(bottom - size * 2.6))
+        } else {
+            self.paint_subtitles(&painter, canvas, pos, stage_tint)
+        };
         self.paint_badges(&painter, canvas);
         self.paint_player_jam_overlay(ui);
 
@@ -3798,8 +4375,9 @@ impl PlayerApp {
         ctx: &egui::Context,
         tint: Color32,
     ) {
-        let enabled =
-            !self.video_off && self.s.ambient_light && (self.tex.is_some() || self.is_demo());
+        let enabled = !self.video_off
+            && self.s.ambient_light
+            && (self.tex.is_some() || self.is_demo() || self.using_mpv());
         self.ambient.step_and_paint_glow(
             painter,
             canvas,
@@ -3819,7 +4397,7 @@ impl PlayerApp {
         ctx: &egui::Context,
         tint: Color32,
     ) {
-        let enabled = !self.video_off && (self.tex.is_some() || self.is_demo());
+        let enabled = !self.video_off && (self.tex.is_some() || self.is_demo() || self.using_mpv());
         self.ambient
             .paint_rim(painter, canvas, video, ctx, tint, enabled);
     }
@@ -5336,6 +5914,7 @@ impl eframe::App for PlayerApp {
         k::apply_theme(&ctx, effective_dark);
         k::sync_window_icon(&ctx, dark);
         crate::win_frame::set_dark_mode(effective_dark);
+        crate::win_frame::set_backdrop(!self.s.reduce_transparency);
         k::set_reduce_motion(&ctx, self.s.reduce_motion);
         if !self.in_player && self.fullscreen {
             self.fullscreen = false;
@@ -5497,10 +6076,7 @@ impl eframe::App for PlayerApp {
         self.home_update_modal_ui(&ctx);
         self.screenshot_mode(&ctx);
         self.step_shoot(&ctx);
-        let busy = self.playing
-            || self.waiting_since.is_some()
-            || self.update_rx.is_some()
-            || (!self.s.reduce_motion && self.lib_shown_at.elapsed() < ms(650))
+        let continuous_animation = (!self.s.reduce_motion && self.lib_shown_at.elapsed() < ms(650))
             || self.osd.as_ref().is_some_and(|o| o.at.elapsed() < ms(1000))
             || matches!(self.gesture.mode, GMode::Volume | GMode::Brightness)
             || self.volume_hud_at.is_some_and(|at| at.elapsed() < ms(1450))
@@ -5513,9 +6089,18 @@ impl eframe::App for PlayerApp {
                 .is_some_and(|t| t.1.elapsed() < ms(2700))
             || self.tap_seek.is_some()
             || self.pending_tap.is_some()
-            || self.gesture.press_at.is_some();
+            || self.gesture.press_at.is_some()
+            || self.update_rx.is_some();
+        let active_legacy_or_demo = self.playing && (!self.using_mpv() || self.is_demo());
+        let busy = active_legacy_or_demo
+            || self.waiting_since.is_some()
+            || continuous_animation;
         if busy {
             ctx.request_repaint();
+        } else if self.playing && self.using_mpv() {
+            // Video frames trigger immediate repaints via libmpv's render update callback;
+            // keep a gentle 100 ms tick for HUD auto-hide, clocks, and progress scrubber.
+            ctx.request_repaint_after(ms(100));
         } else if self.scan_rx.is_some() {
             ctx.request_repaint_after(ms(33));
         } else {

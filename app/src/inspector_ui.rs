@@ -4,6 +4,7 @@ use crate::app::{committed, Aspect, PlayerApp, Sheet, VideoTune};
 use crate::jam::DesktopJamController;
 use crate::mechanics as m;
 use crate::media;
+use crate::player::PlayerEngine;
 use crate::settings::{LoopMode, ThemeMode};
 use crate::ui_kit::{self as k, Icon};
 use eframe::egui::{
@@ -747,13 +748,17 @@ impl PlayerApp {
     }
 
     fn subtitle_sheet(&mut self, ui: &mut Ui) {
-        k::switch_colored(
+        if k::switch_colored(
             ui,
             &mut self.subs_visible,
             "Show subtitles",
             Some(Icon::Subs),
             k::text(),
-        );
+        )
+        .changed()
+        {
+            self.apply_live_subtitle_config();
+        }
         let name = if self.subs.is_empty() {
             "No subtitle file loaded".to_string()
         } else {
@@ -781,7 +786,15 @@ impl PlayerApp {
             k::section(ui, "EMBEDDED TRACKS");
             for (i, t) in embedded.iter().enumerate() {
                 if k::chip(ui, &t.label(i), false).clicked() {
-                    if let (Some(tools), Some(c)) = (self.tools.clone(), self.current.as_ref()) {
+                    if self.using_mpv() && !self.is_demo() {
+                        let sid = (i + 1) as i64;
+                        if let Some(mpv) = &mut self.mpv {
+                            let _ = mpv.select_subtitle_track(Some(sid));
+                        }
+                        self.subs_visible = true;
+                        self.sub_name = t.label(i);
+                        self.apply_live_subtitle_config();
+                    } else if let (Some(tools), Some(c)) = (self.tools.clone(), self.current.as_ref()) {
                         let (tx, rx) = mpsc::channel();
                         let src = c.source.clone();
                         std::thread::spawn(move || {
@@ -818,11 +831,14 @@ impl PlayerApp {
             }
             if k::chip(ui, "Reset", false).clicked() {
                 self.sub_delay = 0.0;
+                self.apply_live_subtitle_config();
             }
         });
         ui.horizontal_wrapped(|ui| {
+            let mut sub_sync_changed = false;
             if k::chip(ui, "−0.1%", false).clicked() {
                 self.sub_speed = (self.sub_speed - 0.001).clamp(0.5, 2.0);
+                sub_sync_changed = true;
             }
             ui.label(
                 RichText::new(format!("{:.1}%", self.sub_speed * 100.0))
@@ -831,9 +847,14 @@ impl PlayerApp {
             );
             if k::chip(ui, "+0.1%", false).clicked() {
                 self.sub_speed = (self.sub_speed + 0.001).clamp(0.5, 2.0);
+                sub_sync_changed = true;
             }
             if k::chip(ui, "100%", (self.sub_speed - 1.0).abs() < 1e-4).clicked() {
                 self.sub_speed = 1.0;
+                sub_sync_changed = true;
+            }
+            if sub_sync_changed {
+                self.apply_live_subtitle_config();
             }
         });
         if !self.subs.is_empty() {
@@ -964,6 +985,7 @@ impl PlayerApp {
         });
         if changed {
             self.s.save();
+            self.apply_live_subtitle_config();
         }
         ui.add_space(4.0);
         ui.label(
@@ -1160,8 +1182,15 @@ impl PlayerApp {
         commit |= k::switch(ui, &mut self.tune.flip, "Flip vertical").changed();
         commit |= k::switch(ui, &mut self.tune.deinterlace, "Deinterlace").changed();
         if k::switch(ui, &mut self.video_off, "Audio-only mode (hide video)").changed() {
-            let p = self.pos();
-            self.restart_at(p);
+            if self.using_mpv() && !self.is_demo() {
+                let off = self.video_off;
+                if let Some(mpv) = &mut self.mpv {
+                    let _ = mpv.set_video_enabled(!off);
+                }
+            } else {
+                let p = self.pos();
+                self.restart_at(p);
+            }
         }
 
         k::section(ui, "PICTURE ENHANCEMENT");
@@ -1251,8 +1280,12 @@ impl PlayerApp {
                 }
             });
         if commit && !self.is_demo() {
-            let p = self.pos();
-            self.restart_at(p);
+            if self.using_mpv() {
+                self.apply_live_video_transform();
+            } else {
+                let p = self.pos();
+                self.restart_at(p);
+            }
         }
         if commit && self.is_demo() {
             self.toast("Picture filters apply to local/stream files".into());

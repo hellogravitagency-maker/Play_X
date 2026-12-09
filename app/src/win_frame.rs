@@ -11,13 +11,20 @@
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
+    #[allow(clippy::upper_case_acronyms)]
     type HWND = isize;
+    #[allow(clippy::upper_case_acronyms)]
     type UINT = u32;
+    #[allow(clippy::upper_case_acronyms)]
     type WPARAM = usize;
+    #[allow(clippy::upper_case_acronyms)]
     type LPARAM = isize;
+    #[allow(clippy::upper_case_acronyms)]
     type LRESULT = isize;
+    #[allow(clippy::upper_case_acronyms)]
     type BOOL = i32;
     type SubclassProc = unsafe extern "system" fn(
         hwnd: HWND,
@@ -36,6 +43,8 @@ mod imp {
     const WM_NCDESTROY: UINT = 0x0082;
     const WM_NCPAINT: UINT = 0x0085;
     const WM_NCACTIVATE: UINT = 0x0086;
+    const WM_COMMAND: UINT = 0x0111;
+    const THBN_CLICKED: usize = 0x1800;
 
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOMOVE: u32 = 0x0002;
@@ -44,10 +53,16 @@ mod imp {
     const SWP_FRAMECHANGED: u32 = 0x0020;
 
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_NONE: i32 = 1;
+    const DWMSBT_MAINWINDOW: i32 = 2;
 
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
     static LAST_DARK_INIT: AtomicBool = AtomicBool::new(false);
     static LAST_DARK_VAL: AtomicBool = AtomicBool::new(true);
+    static LAST_MICA_INIT: AtomicBool = AtomicBool::new(false);
+    static LAST_MICA_VAL: AtomicBool = AtomicBool::new(false);
+    static THUMB_EVENTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
     #[link(name = "comctl32")]
     unsafe extern "system" {
@@ -119,9 +134,21 @@ mod imp {
                 }
                 res
             }
+            WM_COMMAND => {
+                if ((w_param >> 16) & 0xFFFF) == THBN_CLICKED {
+                    let btn_id = (w_param & 0xFFFF) as u16;
+                    if let Ok(mut q) = THUMB_EVENTS.lock() {
+                        q.push(btn_id);
+                    }
+                    return 0;
+                }
+                unsafe { DefSubclassProc(hwnd, u_msg, w_param, l_param) }
+            }
             WM_NCDESTROY => {
                 unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID) };
-                MAIN_HWND.compare_exchange(hwnd, 0, Ordering::SeqCst, Ordering::SeqCst).ok();
+                MAIN_HWND
+                    .compare_exchange(hwnd, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .ok();
                 unsafe { DefSubclassProc(hwnd, u_msg, w_param, l_param) }
             }
             _ => unsafe { DefSubclassProc(hwnd, u_msg, w_param, l_param) },
@@ -140,6 +167,41 @@ mod imp {
         }
     }
 
+    pub fn is_mica_supported() -> bool {
+        use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn RtlGetVersion(lpVersionInformation: *mut OSVERSIONINFOW) -> i32;
+        }
+        unsafe {
+            let mut info = OSVERSIONINFOW {
+                dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+                ..Default::default()
+            };
+            if RtlGetVersion(&mut info) == 0 {
+                // Windows 11 22H2+ (build 22621+) reliably supports `DWMWA_SYSTEMBACKDROP_TYPE` Mica.
+                info.dwMajorVersion >= 10 && info.dwBuildNumber >= 22621
+            } else {
+                false
+            }
+        }
+    }
+
+    fn apply_dwm_backdrop(hwnd: HWND, mica: bool) {
+        if !is_mica_supported() {
+            return;
+        }
+        let val: i32 = if mica { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&val as *const i32).cast::<c_void>(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
     pub fn install(hwnd: isize, dark: bool) {
         if hwnd == 0 {
             return;
@@ -149,6 +211,7 @@ mod imp {
             unsafe {
                 SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0);
                 apply_dwm_dark(hwnd, dark);
+                apply_dwm_backdrop(hwnd, true);
                 SetWindowPos(
                     hwnd,
                     0,
@@ -161,6 +224,8 @@ mod imp {
             }
             LAST_DARK_VAL.store(dark, Ordering::SeqCst);
             LAST_DARK_INIT.store(true, Ordering::SeqCst);
+            LAST_MICA_VAL.store(true, Ordering::SeqCst);
+            LAST_MICA_INIT.store(true, Ordering::SeqCst);
         } else {
             set_dark_mode(dark);
         }
@@ -177,12 +242,38 @@ mod imp {
             apply_dwm_dark(hwnd, dark);
         }
     }
+
+    pub fn set_backdrop(mica: bool) {
+        let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+        if hwnd == 0 {
+            return;
+        }
+        let was_init = LAST_MICA_INIT.swap(true, Ordering::SeqCst);
+        let prev_mica = LAST_MICA_VAL.swap(mica, Ordering::SeqCst);
+        if !was_init || prev_mica != mica {
+            apply_dwm_backdrop(hwnd, mica);
+        }
+    }
+
+    pub fn drain_thumb_buttons() -> Vec<u16> {
+        THUMB_EVENTS
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(not(windows))]
 mod imp {
     pub fn install(_hwnd: isize, _dark: bool) {}
     pub fn set_dark_mode(_dark: bool) {}
+    pub fn set_backdrop(_mica: bool) {}
+    pub fn is_mica_supported() -> bool {
+        false
+    }
+    pub fn drain_thumb_buttons() -> Vec<u16> {
+        Vec::new()
+    }
 }
 
-pub use imp::{install, set_dark_mode};
+pub use imp::{drain_thumb_buttons, install, is_mica_supported, set_backdrop, set_dark_mode};

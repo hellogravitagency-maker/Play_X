@@ -1,21 +1,6 @@
 #![windows_subsystem = "windows"]
 
-mod ambient;
-mod app;
-mod demo;
-mod home_ui;
-mod inspector_ui;
-mod jam_ui;
-mod mechanics;
-mod media;
-mod settings;
-mod shoot;
-mod subtitles;
-mod ui_kit;
-mod win_assoc;
-mod win_frame;
-
-use playx::{jam, update};
+use playx::{app, settings, win_assoc};
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -25,6 +10,7 @@ fn main() -> eframe::Result<()> {
     let mut shoot_out: Option<PathBuf> = None;
     let mut open: Option<PathBuf> = None;
     let mut demo_mode = false;
+    let mut legacy_engine = false;
     let mut showcase = false;
     let mut maximized = false;
     let mut topmost = false;
@@ -42,6 +28,8 @@ fn main() -> eframe::Result<()> {
             showcase = true;
         } else if a == "--demo" {
             demo_mode = true;
+        } else if a == "--legacy-engine" {
+            legacy_engine = true;
         } else if a == "--showcase" {
             showcase = true;
         } else if a == "--maximized" {
@@ -149,7 +137,7 @@ fn main() -> eframe::Result<()> {
         "GX Player",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(app::PlayerApp::new(
+            Ok(Box::new(app::PlayerApp::new_with_engine(
                 cc,
                 screenshot,
                 shoot_out,
@@ -158,6 +146,7 @@ fn main() -> eframe::Result<()> {
                 showcase,
                 initial_sheet,
                 initial_theme,
+                legacy_engine,
             )))
         }),
     )

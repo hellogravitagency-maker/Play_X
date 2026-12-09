@@ -12,12 +12,17 @@ use std::time::{Duration, SystemTime};
 
 /// Video extensions (MediaExtensions / ote lists, trimmed to what FFmpeg opens).
 pub const VIDEO_EXTS: &[&str] = &[
-    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "3g2", "ts", "m2ts", "mts", "mpg", "mpeg",
-    "mpe", "ogv", "ogm", "vob", "rm", "rmvb", "asf", "divx", "f4v", "mxf", "dv", "nut", "wtv", "tp", "trp",
+    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "3g2", "ts", "m2ts", "mts",
+    "mpg", "mpeg", "mpe", "ogv", "ogm", "vob", "rm", "rmvb", "asf", "divx", "f4v", "mxf", "dv",
+    "nut", "wtv", "tp", "trp",
 ];
-pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "ac3", "dts"];
+pub const AUDIO_EXTS: &[&str] = &[
+    "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "ac3", "dts",
+];
 /// Text subtitle formats read by the built-in parser (SubtitleFactory lists 13; these are the text ones).
-pub const SUB_EXTS: &[&str] = &["srt", "vtt", "ass", "ssa", "sub", "smi", "sami", "mpl", "txt"];
+pub const SUB_EXTS: &[&str] = &[
+    "srt", "vtt", "ass", "ssa", "sub", "smi", "sami", "mpl", "txt",
+];
 
 #[derive(Clone)]
 pub struct Tools {
@@ -25,34 +30,63 @@ pub struct Tools {
     pub ffprobe: PathBuf,
 }
 
+/// Discovers FFmpeg/FFprobe binaries.
+///
+/// By default only binaries bundled adjacent to the GX Player executable are checked; PATH,
+/// WinGet, and system install locations are scanned only when `legacy_discovery` is true.
 pub fn find_tools() -> Option<Tools> {
-    let exe = |n: &str| if cfg!(windows) { format!("{n}.exe") } else { n.to_string() };
+    find_tools_with_discovery(false)
+}
+
+pub fn find_tools_with_discovery(legacy_discovery: bool) -> Option<Tools> {
+    let exe = |n: &str| {
+        if cfg!(windows) {
+            format!("{n}.exe")
+        } else {
+            n.to_string()
+        }
+    };
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+    if let Some(d) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
         dirs.push(d.join("ffmpeg"));
         dirs.push(d);
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let packages = PathBuf::from(local).join("Microsoft").join("WinGet").join("Packages");
-        for e in std::fs::read_dir(packages).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().to_lowercase().contains("ffmpeg") {
-                for inner in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
-                    dirs.push(inner.path().join("bin"));
+    if legacy_discovery {
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let packages = PathBuf::from(local)
+                .join("Microsoft")
+                .join("WinGet")
+                .join("Packages");
+            for e in std::fs::read_dir(packages).into_iter().flatten().flatten() {
+                if e.file_name()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains("ffmpeg")
+                {
+                    for inner in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
+                        dirs.push(inner.path().join("bin"));
+                    }
                 }
             }
         }
+        dirs.push(PathBuf::from(r"C:\ffmpeg\bin"));
+        dirs.push(PathBuf::from(r"C:\Program Files\ffmpeg\bin"));
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
     }
-    dirs.push(PathBuf::from(r"C:\ffmpeg\bin"));
-    dirs.push(PathBuf::from(r"C:\Program Files\ffmpeg\bin"));
-    dirs.push(PathBuf::from("/opt/homebrew/bin"));
-    dirs.push(PathBuf::from("/usr/local/bin"));
     for d in dirs {
         let (f, p) = (d.join(exe("ffmpeg")), d.join(exe("ffprobe")));
         if f.is_file() && p.is_file() {
-            return Some(Tools { ffmpeg: f, ffprobe: p });
+            return Some(Tools {
+                ffmpeg: f,
+                ffprobe: p,
+            });
         }
     }
     None
@@ -139,7 +173,14 @@ fn is_http_source(source: &str) -> bool {
 
 pub fn append_fast_http_args(cmd: &mut Command, source: &str, user_agent: Option<&str>) {
     if is_http_source(source) {
-        cmd.args(["-fflags", "+nobuffer+fastseek", "-probesize", "1048576", "-analyzeduration", "1500000"]);
+        cmd.args([
+            "-fflags",
+            "+nobuffer+fastseek",
+            "-probesize",
+            "1048576",
+            "-analyzeduration",
+            "1500000",
+        ]);
         if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
             cmd.args(["-user_agent", ua]);
         }
@@ -152,13 +193,17 @@ pub fn probe(tools: &Tools, source: &str) -> Option<MediaInfo> {
 
 pub fn probe_with_ua(tools: &Tools, source: &str, user_agent: Option<&str>) -> Option<MediaInfo> {
     let mut cmd = command(&tools.ffprobe);
-    cmd.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters"]);
+    cmd.args([
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        "-show_chapters",
+    ]);
     append_fast_http_args(&mut cmd, source, user_agent);
-    let out = cmd
-        .arg(source)
-        .stdout(Stdio::piped())
-        .output()
-        .ok()?;
+    let out = cmd.arg(source).stdout(Stdio::piped()).output().ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let mut info = MediaInfo::default();
     let f = &v["format"];
@@ -171,8 +216,13 @@ pub fn probe_with_ua(tools: &Tools, source: &str, user_agent: Option<&str>) -> O
         let tag = |k: &str| s["tags"][k].as_str().unwrap_or("").to_string();
         let codec = s["codec_name"].as_str().unwrap_or("?").to_string();
         match s["codec_type"].as_str() {
-            Some("video") if info.width == 0 && s["disposition"]["attached_pic"].as_i64() != Some(1) => {
-                let (mut w, mut h) = (s["width"].as_u64().unwrap_or(0) as u32, s["height"].as_u64().unwrap_or(0) as u32);
+            Some("video")
+                if info.width == 0 && s["disposition"]["attached_pic"].as_i64() != Some(1) =>
+            {
+                let (mut w, mut h) = (
+                    s["width"].as_u64().unwrap_or(0) as u32,
+                    s["height"].as_u64().unwrap_or(0) as u32,
+                );
                 if rotation(s).abs() % 180 == 90 {
                     std::mem::swap(&mut w, &mut h);
                 }
@@ -193,11 +243,21 @@ pub fn probe_with_ua(tools: &Tools, source: &str, user_agent: Option<&str>) -> O
                 title: tag("title"),
                 channels: s["channels"].as_u64().unwrap_or(0) as u32,
             }),
-            Some("subtitle") => info.subtitles.push(Track { codec, language: tag("language"), title: tag("title"), channels: 0 }),
+            Some("subtitle") => info.subtitles.push(Track {
+                codec,
+                language: tag("language"),
+                title: tag("title"),
+                channels: 0,
+            }),
             _ => {}
         }
     }
-    for (idx, c) in v["chapters"].as_array().unwrap_or(&empty).iter().enumerate() {
+    for (idx, c) in v["chapters"]
+        .as_array()
+        .unwrap_or(&empty)
+        .iter()
+        .enumerate()
+    {
         let start = num(&c["start_time"]).unwrap_or(0.0);
         let end = num(&c["end_time"]).unwrap_or(start);
         let title = c["tags"]["title"]
@@ -232,12 +292,25 @@ pub fn thumbnail(tools: &Tools, source: &str, at: f64) -> Option<ColorImage> {
     let out = command(&tools.ffmpeg)
         .args(["-v", "error", "-nostdin", "-ss", &format!("{at:.2}"), "-i"])
         .arg(source)
-        .args(["-frames:v", "1", "-vf", "scale=192:-2", "-f", "image2pipe", "-c:v", "png", "-"])
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=192:-2",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "png",
+            "-",
+        ])
         .stdout(Stdio::piped())
         .output()
         .ok()?;
     let img = image::load_from_memory(&out.stdout).ok()?.to_rgba8();
-    Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
+    Some(ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        img.as_raw(),
+    ))
 }
 
 /// Text of an embedded subtitle track converted to SubRip (bitmap tracks give nothing).
@@ -261,7 +334,10 @@ struct Proc {
 
 impl Proc {
     fn new(child: Child) -> Self {
-        Self { stop: Arc::new(AtomicBool::new(false)), child: Arc::new(Mutex::new(Some(child))) }
+        Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(Some(child))),
+        }
     }
 }
 
@@ -309,7 +385,11 @@ impl VideoDecoder {
         if !p.filters.is_empty() {
             chain.push(p.filters.clone());
         }
-        let flags = if p.hq { "lanczos+accurate_rnd" } else { "bilinear" };
+        let flags = if p.hq {
+            "lanczos+accurate_rnd"
+        } else {
+            "bilinear"
+        };
         chain.push(format!("scale={}:{}:flags={flags}", p.width, p.height));
         let mut c = command(&tools.ffmpeg);
         c.args(["-v", "error", "-nostdin"]);
@@ -319,7 +399,19 @@ impl VideoDecoder {
         append_fast_http_args(&mut c, &p.source, p.user_agent.as_deref());
         c.args(["-ss", &format!("{:.3}", p.start), "-i"])
             .arg(&p.source)
-            .args(["-map", "0:v:0", "-an", "-sn", "-vf", &chain.join(","), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            .args([
+                "-map",
+                "0:v:0",
+                "-an",
+                "-sn",
+                "-vf",
+                &chain.join(","),
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-",
+            ])
             .stdout(Stdio::piped());
         let mut child = c.spawn().ok()?;
         let mut out = child.stdout.take()?;
@@ -449,13 +541,20 @@ pub struct AudioOut {
 impl AudioOut {
     pub fn new() -> Option<Self> {
         let (stream, handle) = rodio::OutputStream::try_default().ok()?;
-        Some(Self { _stream: stream, handle, session: None, volume: 1.0 })
+        Some(Self {
+            _stream: stream,
+            handle,
+            session: None,
+            volume: 1.0,
+        })
     }
 
     /// Starts decoding paused; call `play` once `ready` says the first samples are queued.
     pub fn start(&mut self, tools: &Tools, p: &AudioParams) {
         self.stop();
-        let Ok(sink) = rodio::Sink::try_new(&self.handle) else { return };
+        let Ok(sink) = rodio::Sink::try_new(&self.handle) else {
+            return;
+        };
         sink.pause();
         sink.set_volume(self.volume);
         let sink = Arc::new(sink);
@@ -469,13 +568,21 @@ impl AudioOut {
         if !af.is_empty() {
             c.args(["-af", &af]);
         }
-        c.args(["-f", "s16le", "-ac", "2", "-ar", "48000", "-"]).stdout(Stdio::piped());
+        c.args(["-f", "s16le", "-ac", "2", "-ar", "48000", "-"])
+            .stdout(Stdio::piped());
         let Ok(mut child) = c.spawn() else { return };
-        let Some(mut out) = child.stdout.take() else { return };
+        let Some(mut out) = child.stdout.take() else {
+            return;
+        };
         let proc = Proc::new(child);
         let ready = Arc::new(AtomicBool::new(false));
         let ended = Arc::new(AtomicBool::new(false));
-        let (stop, s2, r2, e2) = (proc.stop.clone(), sink.clone(), ready.clone(), ended.clone());
+        let (stop, s2, r2, e2) = (
+            proc.stop.clone(),
+            sink.clone(),
+            ready.clone(),
+            ended.clone(),
+        );
         thread::spawn(move || {
             const CHUNK: usize = 4800 * 4; // 0.1 s of 48 kHz stereo s16
             let mut buf = vec![0u8; CHUNK];
@@ -487,8 +594,12 @@ impl AudioOut {
                         Ok(n) => filled += n,
                     }
                 }
-                let samples: Vec<i16> =
-                    buf[..filled & !3].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                let samples: Vec<i16> = buf[..filled & !3]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                    .collect();
                 if !samples.is_empty() {
                     s2.append(rodio::buffer::SamplesBuffer::new(2, 48000, samples));
                     r2.store(true, Ordering::SeqCst);
@@ -504,7 +615,13 @@ impl AudioOut {
             e2.store(true, Ordering::SeqCst);
         });
         let base_speed = (p.speed as f32).clamp(0.25, 4.0);
-        self.session = Some(Session { sink, base_speed, ready, ended, _proc: proc });
+        self.session = Some(Session {
+            sink,
+            base_speed,
+            ready,
+            ended,
+            _proc: proc,
+        });
     }
 
     pub fn stop(&mut self) {
@@ -546,12 +663,16 @@ impl AudioOut {
 
     /// True when nothing is starting up (no session, or the first samples are queued).
     pub fn ready(&self) -> bool {
-        self.session.as_ref().is_none_or(|s| s.ready.load(Ordering::SeqCst))
+        self.session
+            .as_ref()
+            .is_none_or(|s| s.ready.load(Ordering::SeqCst))
     }
 
     /// True while sound is still queued or being decoded.
     pub fn busy(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| !s.ended.load(Ordering::SeqCst) || !s.sink.empty())
+        self.session
+            .as_ref()
+            .is_some_and(|s| !s.ended.load(Ordering::SeqCst) || !s.sink.empty())
     }
 }
 
@@ -563,7 +684,9 @@ pub struct ScanEntry {
 }
 
 pub fn has_ext(p: &Path, list: &[&str]) -> bool {
-    p.extension().and_then(|e| e.to_str()).is_some_and(|e| list.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| list.iter().any(|x| x.eq_ignore_ascii_case(e)))
 }
 
 pub fn is_video(p: &Path) -> bool {
@@ -596,7 +719,11 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
             let nb = take_num(&mut ib);
             let va = na.trim_start_matches('0');
             let vb = nb.trim_start_matches('0');
-            let ord = va.len().cmp(&vb.len()).then_with(|| va.cmp(vb)).then_with(|| na.len().cmp(&nb.len()));
+            let ord = va
+                .len()
+                .cmp(&vb.len())
+                .then_with(|| va.cmp(vb))
+                .then_with(|| na.len().cmp(&nb.len()));
             if ord != std::cmp::Ordering::Equal {
                 return ord;
             }
@@ -620,7 +747,10 @@ pub fn path_drive_root(p: &Path) -> PathBuf {
         (Some(Component::Prefix(prefix)), Some(Component::RootDir)) => {
             let s = prefix.as_os_str().to_string_lossy();
             let mut root = if s.len() == 2 && s.ends_with(':') {
-                PathBuf::from(format!("{}:", s.chars().next().unwrap_or('C').to_ascii_uppercase()))
+                PathBuf::from(format!(
+                    "{}:",
+                    s.chars().next().unwrap_or('C').to_ascii_uppercase()
+                ))
             } else {
                 PathBuf::from(prefix.as_os_str())
             };
@@ -630,7 +760,10 @@ pub fn path_drive_root(p: &Path) -> PathBuf {
         (Some(Component::Prefix(prefix)), _) => {
             let s = prefix.as_os_str().to_string_lossy();
             if s.len() == 2 && s.ends_with(':') {
-                PathBuf::from(format!("{}:", s.chars().next().unwrap_or('C').to_ascii_uppercase()))
+                PathBuf::from(format!(
+                    "{}:",
+                    s.chars().next().unwrap_or('C').to_ascii_uppercase()
+                ))
             } else {
                 PathBuf::from(prefix.as_os_str())
             }
@@ -676,7 +809,10 @@ fn query_volume_label(letter: char) -> Option<String> {
         ) -> i32;
     }
     let root = format!("{letter}:\\");
-    let wide: Vec<u16> = OsStr::new(&root).encode_wide().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = OsStr::new(&root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     let mut buf = [0u16; 260];
     let ok = unsafe {
         GetVolumeInformationW(
@@ -695,7 +831,11 @@ fn query_volume_label(letter: char) -> Option<String> {
     }
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let name = String::from_utf16_lossy(&buf[..len]).trim().to_string();
-    if name.is_empty() { None } else { Some(name) }
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
 }
 
 #[cfg(not(windows))]
@@ -836,7 +976,10 @@ pub fn mounted_drives() -> Vec<PathBuf> {
 /// so the home screen finds all local videos like MX Player.
 pub fn device_scan_roots(extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = extra.iter().filter(|p| p.is_dir()).cloned().collect();
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) {
+    if let Some(home) = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+    {
         if home.is_dir() && !roots.contains(&home) {
             roots.push(home);
         }
@@ -910,10 +1053,18 @@ pub fn find_sidecar(video: &Path) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
-        has_ext(p, SUB_EXTS)
-            && p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with(&format!("{stem}.")))
-    })
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            has_ext(p, SUB_EXTS)
+                && p.file_name().is_some_and(|n| {
+                    n.to_string_lossy()
+                        .to_lowercase()
+                        .starts_with(&format!("{stem}."))
+                })
+        })
 }
 
 fn dir_visit_key(dir: &Path) -> String {
@@ -923,7 +1074,10 @@ fn dir_visit_key(dir: &Path) -> String {
         s.as_ref()
     } else if trimmed.len() == 2 && trimmed.ends_with(':') {
         // Keep drive root distinct (e.g. "c:\\")
-        return format!("{}:\\", trimmed.chars().next().unwrap_or('C').to_ascii_lowercase());
+        return format!(
+            "{}:\\",
+            trimmed.chars().next().unwrap_or('C').to_ascii_lowercase()
+        );
     } else {
         trimmed
     };
@@ -970,10 +1124,15 @@ fn scan_root_dir_streaming(
                 return;
             }
         }
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut entries: Vec<_> = rd.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
-        let names: Vec<String> = entries.iter().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
+        let names: Vec<String> = entries
+            .iter()
+            .map(|e| e.file_name().to_string_lossy().to_lowercase())
+            .collect();
         if !ctx.show_hidden && names.iter().any(|n| n == ".nomedia") {
             return;
         }
@@ -997,14 +1156,20 @@ fn scan_root_dir_streaming(
                 }
             } else if is_video(&p) && ctx.seen_files.insert(p.clone()) {
                 let meta = e.metadata().ok();
-                let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let stem = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
                 let has_subs = names.iter().any(|n| {
-                    n.starts_with(&format!("{stem}.")) && SUB_EXTS.iter().any(|x| n.ends_with(&format!(".{x}")))
+                    n.starts_with(&format!("{stem}."))
+                        && SUB_EXTS.iter().any(|x| n.ends_with(&format!(".{x}")))
                 });
                 ctx.batch.push(ScanEntry {
                     path: p,
                     size: meta.as_ref().map_or(0, |m| m.len()),
-                    modified: meta.and_then(|m| m.modified().ok()).unwrap_or(SystemTime::UNIX_EPOCH),
+                    modified: meta
+                        .and_then(|m| m.modified().ok())
+                        .unwrap_or(SystemTime::UNIX_EPOCH),
                     has_subs,
                 });
                 ctx.total += 1;
@@ -1038,7 +1203,11 @@ pub fn scan_folders_streaming(
     tx: std::sync::mpsc::Sender<Vec<ScanEntry>>,
 ) {
     use std::collections::{HashSet, VecDeque};
-    let roots = if entire_device { device_scan_roots(folders) } else { folders.to_vec() };
+    let roots = if entire_device {
+        device_scan_roots(folders)
+    } else {
+        folders.to_vec()
+    };
     if roots.is_empty() {
         return;
     }
@@ -1050,13 +1219,11 @@ pub fn scan_folders_streaming(
         let q = Arc::clone(&queue);
         let visited = Arc::clone(&visited_dirs);
         let worker_tx = tx.clone();
-        handles.push(std::thread::spawn(move || {
-            loop {
-                let next_root = q.lock().ok().and_then(|mut g| g.pop_front());
-                let Some(root) = next_root else { break };
-                if !scan_root_dir_streaming(&root, 10, show_hidden, 4000, &visited, &worker_tx) {
-                    break;
-                }
+        handles.push(std::thread::spawn(move || loop {
+            let next_root = q.lock().ok().and_then(|mut g| g.pop_front());
+            let Some(root) = next_root else { break };
+            if !scan_root_dir_streaming(&root, 10, show_hidden, 4000, &visited, &worker_tx) {
+                break;
             }
         }));
     }
@@ -1084,15 +1251,19 @@ pub fn scan_folders(folders: &[PathBuf], entire_device: bool, show_hidden: bool)
 }
 
 pub fn snapshot_dir() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
-    home.map(|h| h.join("Pictures").join("PlayX")).unwrap_or_else(|| std::env::temp_dir().join("PlayX"))
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    home.map(|h| h.join("Pictures").join("PlayX"))
+        .unwrap_or_else(|| std::env::temp_dir().join("PlayX"))
 }
 
 pub fn save_png(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), String> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    image::save_buffer(path, rgba, w as u32, h as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
+    image::save_buffer(path, rgba, w as u32, h as u32, image::ColorType::Rgba8)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1103,7 +1274,10 @@ mod tests {
     fn natural_order_sorts_numbers_numerically() {
         let mut names = vec!["ep10.mp4", "ep2.mp4", "Ep1.mp4", "ep20.mp4", "ep03.mp4"];
         names.sort_by(|a, b| natural_cmp(a, b));
-        assert_eq!(names, vec!["Ep1.mp4", "ep2.mp4", "ep03.mp4", "ep10.mp4", "ep20.mp4"]);
+        assert_eq!(
+            names,
+            vec!["Ep1.mp4", "ep2.mp4", "ep03.mp4", "ep10.mp4", "ep20.mp4"]
+        );
     }
 
     #[test]
@@ -1134,7 +1308,9 @@ mod tests {
 
         let std_scan = scan_folders(std::slice::from_ref(&base), false, false);
         assert_eq!(std_scan.len(), 2);
-        assert!(std_scan.iter().all(|e| e.path.parent() == Some(vis.as_path())));
+        assert!(std_scan
+            .iter()
+            .all(|e| e.path.parent() == Some(vis.as_path())));
 
         let full_scan = scan_folders(std::slice::from_ref(&base), false, true);
         assert_eq!(full_scan.len(), 4);
@@ -1151,7 +1327,10 @@ mod tests {
         assert!(crumbs.iter().any(|(label, _)| label == "Movies"));
         assert!(crumbs.iter().any(|(label, _)| label == "SciFi"));
         let disp = drive_display_name(&root);
-        assert!(disp.ends_with("(E:)"), "unexpected drive display name: {disp}");
+        assert!(
+            disp.ends_with("(E:)"),
+            "unexpected drive display name: {disp}"
+        );
     }
 
     #[test]
@@ -1165,7 +1344,11 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         scan_folders_streaming(&[sub.clone(), base.clone()], false, false, tx);
         let all: Vec<ScanEntry> = rx.into_iter().flatten().collect();
-        assert_eq!(all.len(), 1, "nested root must not emit duplicate scan entries");
+        assert_eq!(
+            all.len(),
+            1,
+            "nested root must not emit duplicate scan entries"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1219,8 +1402,15 @@ mod tests {
         assert_eq!(local_cmd.get_args().count(), 0);
 
         let mut http_cmd = Command::new("ffmpeg");
-        append_fast_http_args(&mut http_cmd, "http://127.0.0.1:9090/stream.mkv", Some("GX/1.0"));
-        let args: Vec<String> = http_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        append_fast_http_args(
+            &mut http_cmd,
+            "http://127.0.0.1:9090/stream.mkv",
+            Some("GX/1.0"),
+        );
+        let args: Vec<String> = http_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert!(args.contains(&"+nobuffer+fastseek".to_string()));
         assert!(args.contains(&"1048576".to_string()));
         assert!(args.contains(&"GX/1.0".to_string()));

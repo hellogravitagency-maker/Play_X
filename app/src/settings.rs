@@ -21,6 +21,7 @@ impl LoopMode {
             LoopMode::All => "Loop all",
         }
     }
+    #[allow(dead_code)]
     pub fn next(self) -> Self {
         match self {
             LoopMode::Off => LoopMode::One,
@@ -81,6 +82,7 @@ impl SortMode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn next(self) -> Self {
         let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0);
         Self::ALL[(i + 1) % Self::ALL.len()]
@@ -224,6 +226,8 @@ pub struct Settings {
     pub fast_speed: f64,
     pub auto_hide_index: u32,
     pub hw_decode: bool,
+    #[serde(default)]
+    pub legacy_engine: bool,
     pub resume_enabled: bool,
     pub volume_pct: f32,
     /// Brightness level on BrightnessBar's 0..100 scale.
@@ -264,8 +268,12 @@ pub struct Settings {
     pub ambient_light: bool,
     pub seek_preview: bool,
     pub reduce_motion: bool,
+    #[serde(default)]
+    pub reduce_transparency: bool,
     pub folders: Vec<PathBuf>,
     pub resume: HashMap<String, f64>,
+    #[serde(default)]
+    pub recent_files: Vec<String>,
     pub show_library: bool,
     pub loop_mode: LoopMode,
     pub shuffle: bool,
@@ -299,6 +307,10 @@ pub struct Settings {
     #[serde(default)]
     pub jam_default_host_only: bool,
     #[serde(default = "default_true")]
+    pub jam_pause_on_buffer: bool,
+    #[serde(default)]
+    pub jam_tight_sync: bool,
+    #[serde(default = "default_true")]
     pub jam_show_reactions: bool,
     #[serde(default = "default_true")]
     pub jam_show_hud_chip: bool,
@@ -327,7 +339,8 @@ impl Default for Settings {
             seek_step: m::SEEK_STEP_SECONDS,
             fast_speed: m::FAST_SPEED,
             auto_hide_index: m::AUTO_HIDE_DEFAULT_INDEX,
-            hw_decode: false,
+            hw_decode: true,
+            legacy_engine: false,
             resume_enabled: true,
             volume_pct: 100.0,
             brightness_level: m::BRIGHTNESS_STEPS as f32,
@@ -361,8 +374,10 @@ impl Default for Settings {
             ambient_light: true,
             seek_preview: true,
             reduce_motion: false,
+            reduce_transparency: false,
             folders: default_folders(),
             resume: HashMap::new(),
+            recent_files: Vec::new(),
             show_library: false,
             loop_mode: LoopMode::Off,
             shuffle: false,
@@ -387,6 +402,8 @@ impl Default for Settings {
             jam_stream_default_v2: true,
             jam_display_name: default_jam_display_name(),
             jam_default_host_only: false,
+            jam_pause_on_buffer: true,
+            jam_tight_sync: false,
             jam_show_reactions: true,
             jam_show_hud_chip: true,
         }
@@ -415,16 +432,26 @@ fn file() -> PathBuf {
 
 impl Settings {
     pub fn view_mode(&self) -> VideoViewMode {
-        self.home_view_mode.unwrap_or(if self.home_grid_view {
+        let mode = self.home_view_mode.unwrap_or(if self.home_grid_view {
             VideoViewMode::Grid
         } else {
             VideoViewMode::List
-        })
+        });
+        match mode {
+            VideoViewMode::Details => VideoViewMode::List,
+            VideoViewMode::Flex => VideoViewMode::Grid,
+            other => other,
+        }
     }
 
     pub fn set_view_mode(&mut self, mode: VideoViewMode) {
-        self.home_view_mode = Some(mode);
-        self.home_grid_view = mode.is_card_layout();
+        let normalized = match mode {
+            VideoViewMode::Details => VideoViewMode::List,
+            VideoViewMode::Flex => VideoViewMode::Grid,
+            other => other,
+        };
+        self.home_view_mode = Some(normalized);
+        self.home_grid_view = normalized.is_card_layout();
     }
 
     pub fn load() -> Self {
@@ -432,6 +459,18 @@ impl Settings {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        if let Some(m) = s.home_view_mode {
+            let migrated = match m {
+                VideoViewMode::Details => Some(VideoViewMode::List),
+                VideoViewMode::Flex => Some(VideoViewMode::Grid),
+                _ => None,
+            };
+            if let Some(new_m) = migrated {
+                s.home_view_mode = Some(new_m);
+                s.home_grid_view = new_m.is_card_layout();
+                s.save();
+            }
+        }
         if !s.sub_borderless_v1 {
             s.sub_background = false;
             s.sub_borderless_v1 = true;
@@ -443,6 +482,15 @@ impl Settings {
             s.save();
         }
         s
+    }
+
+    pub fn push_recent_file(&mut self, path: &str) {
+        if path.trim().is_empty() {
+            return;
+        }
+        self.recent_files.retain(|p| !p.eq_ignore_ascii_case(path));
+        self.recent_files.insert(0, path.to_string());
+        self.recent_files.truncate(10);
     }
 
     pub fn save(&self) {
@@ -489,6 +537,8 @@ mod tests {
         assert!(!s.http_user_agent.trim().is_empty());
         assert_eq!(LibraryCategory::ALL.len(), 7);
         assert_eq!(s.jam_display_name, "Desktop");
+        assert!(s.jam_pause_on_buffer);
+        assert!(!s.jam_tight_sync);
         assert!(s.jam_show_reactions);
         assert!(s.jam_show_hud_chip);
         assert!(!s.jam_default_host_only);
