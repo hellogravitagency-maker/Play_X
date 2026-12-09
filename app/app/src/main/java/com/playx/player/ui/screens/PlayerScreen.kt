@@ -2,8 +2,11 @@ package com.playx.player.ui.screens
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.LayoutInflater
-import android.view.TextureView
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -185,6 +188,9 @@ import com.playx.player.ui.theme.GravitPitch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -424,9 +430,19 @@ fun PlayerScreen(
     val ambientBitmap = remember { Bitmap.createBitmap(24, 16, Bitmap.Config.ARGB_8888) }
     val ambientPixelBuf = remember { IntArray(24 * 16) }
     val ambientRenderer = remember { AmbientLightmapRenderer() }
+    val ambientDisposed = remember { AtomicBoolean(false) }
+    val pixelCopyInFlight = remember { AtomicBoolean(false) }
+    val pixelCopyThread = remember {
+        HandlerThread("GXAmbientPixelCopy").apply { start() }
+    }
+    val pixelCopyHandler = remember(pixelCopyThread) { Handler(pixelCopyThread.looper) }
     DisposableEffect(Unit) {
         onDispose {
-            if (!ambientBitmap.isRecycled) ambientBitmap.recycle()
+            ambientDisposed.set(true)
+            pixelCopyHandler.post {
+                if (!ambientBitmap.isRecycled) ambientBitmap.recycle()
+                pixelCopyThread.quitSafely()
+            }
             ambientRenderer.release()
         }
     }
@@ -453,25 +469,58 @@ fun PlayerScreen(
     ) {
         if (!settings.ambientGlowEnabled || isInPipMode || videoTrackOff) return@LaunchedEffect
         while (true) {
-            val tv = playerViewRef?.videoSurfaceView as? TextureView
-            if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0 && !ambientBitmap.isRecycled) {
-                try {
-                    tv.getBitmap(ambientBitmap)
-                    ambientBitmap.getPixels(ambientPixelBuf, 0, 24, 0, 0, 24, 16)
-                    sampleAmbientFogFromArgb(
-                        pixels = ambientPixelBuf,
-                        width = 24,
-                        height = 16,
-                        mirrorHorizontal = mirrorHorizontal,
-                        flipVertical = flipVertical,
-                        rotationDeg = videoRotationDeg
-                    )?.let { sample ->
-                        sample.grid.copyInto(ambientGridTargets)
-                        if (sample.validBounds) {
-                            sample.insets.copyInto(ambientInsetsTarget)
-                        }
+            val sv = playerViewRef?.videoSurfaceView as? SurfaceView
+            if (sv != null &&
+                sv.isAttachedToWindow &&
+                sv.holder.surface?.isValid == true &&
+                sv.width > 0 &&
+                sv.height > 0 &&
+                !ambientDisposed.get() &&
+                !ambientBitmap.isRecycled &&
+                pixelCopyInFlight.compareAndSet(false, true)
+            ) {
+                val sample = suspendCancellableCoroutine { cont ->
+                    try {
+                        PixelCopy.request(
+                            sv,
+                            ambientBitmap,
+                            { result ->
+                                val sampled = try {
+                                    if (result == PixelCopy.SUCCESS &&
+                                        !ambientDisposed.get() &&
+                                        !ambientBitmap.isRecycled
+                                    ) {
+                                        ambientBitmap.getPixels(ambientPixelBuf, 0, 24, 0, 0, 24, 16)
+                                        sampleAmbientFogFromArgb(
+                                            pixels = ambientPixelBuf,
+                                            width = 24,
+                                            height = 16,
+                                            mirrorHorizontal = mirrorHorizontal,
+                                            flipVertical = flipVertical,
+                                            rotationDeg = videoRotationDeg
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    pixelCopyInFlight.set(false)
+                                }
+                                if (cont.isActive) cont.resume(sampled)
+                            },
+                            pixelCopyHandler
+                        )
+                    } catch (_: Throwable) {
+                        pixelCopyInFlight.set(false)
+                        if (cont.isActive) cont.resume(null)
                     }
-                } catch (_: Throwable) {
+                }
+                if (sample != null) {
+                    sample.grid.copyInto(ambientGridTargets)
+                    if (sample.validBounds) {
+                        sample.insets.copyInto(ambientInsetsTarget)
+                    }
                 }
             }
             delay(if (isPlaying) 66L else 360L)
