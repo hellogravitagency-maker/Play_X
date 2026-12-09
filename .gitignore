@@ -24,7 +24,9 @@ app/keystore/
 *.apk
 *.aab
 *.exe
+libmpv-2.dll
 app/dist/
+app/third_party/
 
 # Logs & temporary screenshots
 *.log

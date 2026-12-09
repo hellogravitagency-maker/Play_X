@@ -14,7 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 gx_crypto = { path = "crates/gx_crypto" }
-eframe = "0.31"
+eframe = { version = "0.36.2", default-features = false, features = ["accesskit", "default_fonts", "glow", "links", "wayland", "x11"] }
+libmpv2 = { version = "7.0.1", features = ["render"] }
 rodio = { version = "0.20", default-features = false }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -27,6 +28,9 @@ qrcode = { version = "0.14", default-features = false }
 ureq = { version = "2", features = ["json", "tls"] }
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 
+[dev-dependencies]
+egui_kittest = { version = "0.36.2", features = ["snapshot"] }
+
 [build-dependencies]
 serde_json = "1"
 
@@ -35,6 +39,22 @@ winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
+windows = { version = "0.101.0", features = [
+    "Foundation",
+    "Media",
+    "Media_Control",
+    "Storage",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_SystemInformation",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # Video frames are converted every frame, so keep dependencies fast even in debug builds.
 [profile.dev]

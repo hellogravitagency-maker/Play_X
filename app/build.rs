@@ -21,9 +21,60 @@ const ICON_RESOURCES: &[(u16, &str)] = &[
 fn main() {
     load_local_properties();
     generate_gx_tokens();
+    configure_libmpv();
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_resources();
+    }
+}
+
+fn configure_libmpv() {
+    println!("cargo:rerun-if-env-changed=MPV_DEV_DIR");
+    println!("cargo:rerun-if-env-changed=LIBMPV_DIR");
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let mut candidates = Vec::new();
+    for var in ["MPV_DEV_DIR", "LIBMPV_DIR"] {
+        if let Ok(p) = env::var(var) {
+            let pb = PathBuf::from(p);
+            candidates.push(pb.join("lib"));
+            candidates.push(pb);
+        }
+    }
+    candidates.push(manifest_dir.join("third_party").join("mpv").join("lib"));
+    candidates.push(manifest_dir.join("third_party").join("mpv"));
+
+    for dir in candidates {
+        let has_lib = dir.join("libmpv.dll.a").is_file()
+            || dir.join("mpv.lib").is_file()
+            || dir.join("libmpv-2.dll").is_file();
+        if has_lib {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+            let dll = dir.join("libmpv-2.dll");
+            if dll.is_file() {
+                if let Ok(out_dir) = env::var("OUT_DIR").map(PathBuf::from) {
+                    // OUT_DIR = target/<profile>/build/<pkg>-<hash>/out
+                    if let Some(profile_dir) = out_dir
+                        .parent()
+                        .and_then(|p| p.parent())
+                        .and_then(|p| p.parent())
+                    {
+                        for dest in [
+                            profile_dir.join("libmpv-2.dll"),
+                            profile_dir.join("deps").join("libmpv-2.dll"),
+                        ] {
+                            let needs_copy = !dest.is_file()
+                                || fs::metadata(&dest).ok().map(|m| m.len())
+                                    != fs::metadata(&dll).ok().map(|m| m.len());
+                            if needs_copy {
+                                let _ = fs::create_dir_all(dest.parent().unwrap_or(profile_dir));
+                                let _ = fs::copy(&dll, &dest);
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        }
     }
 }
 

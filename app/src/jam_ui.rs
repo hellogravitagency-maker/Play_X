@@ -257,6 +257,7 @@ impl PlayerApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn jam_popup_modal_inner(
         &mut self,
         ctx: &egui::Context,
@@ -277,7 +278,7 @@ impl PlayerApp {
             return false;
         }
         let was_open = ctx.data(|d| d.get_temp::<bool>(state_id)).unwrap_or(false);
-        let scr = ctx.screen_rect();
+        let scr = ctx.content_rect();
         let modal_w = (scr.width() - 28.0).clamp(320.0, 472.0);
         let modal_h = (scr.height() - 120.0).clamp(280.0, 584.0);
         let mut secondary_clicked = false;
@@ -901,11 +902,10 @@ impl PlayerApp {
                             );
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if !snap.is_host
-                                && k::chip(ui, "Sync Now", snap.drift_ms.abs() > 250).clicked()
+                            if (!snap.is_host
+                                && k::chip(ui, "Sync Now", snap.drift_ms.abs() > 250).clicked())
+                                || (snap.is_host && k::chip(ui, "Pulse", false).clicked())
                             {
-                                self.jam.send(JamCmd::ForceResync);
-                            } else if snap.is_host && k::chip(ui, "Pulse", false).clicked() {
                                 self.jam.send(JamCmd::ForceResync);
                             }
                         });
@@ -1193,8 +1193,9 @@ impl PlayerApp {
                                 role_badge(ui, "HOST", true);
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if snap.is_host && !p.is_host {
-                                    if k::icon_button(
+                                if snap.is_host
+                                    && !p.is_host
+                                    && k::icon_button(
                                         ui,
                                         Icon::Close,
                                         24.0,
@@ -1202,9 +1203,8 @@ impl PlayerApp {
                                         "Remove from Jam",
                                     )
                                     .clicked()
-                                    {
-                                        self.jam.send(JamCmd::KickPeer(p.id.clone()));
-                                    }
+                                {
+                                    self.jam.send(JamCmd::KickPeer(p.id.clone()));
                                 }
                                 if snap.is_host
                                     && !p.is_host

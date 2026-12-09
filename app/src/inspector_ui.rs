@@ -6,7 +6,9 @@ use crate::mechanics as m;
 use crate::media;
 use crate::settings::{LoopMode, ThemeMode};
 use crate::ui_kit::{self as k, Icon};
-use eframe::egui::{self, pos2, vec2, Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
+use eframe::egui::{
+    self, pos2, vec2, Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2,
+};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -15,15 +17,28 @@ impl PlayerApp {
         let mut content = |ui: &mut Ui, inner_w: f32| {
             ui.set_width(inner_w);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("INSPECTOR").size(11.0).monospace().color(k::text3()));
+                ui.label(
+                    RichText::new("INSPECTOR")
+                        .size(11.0)
+                        .monospace()
+                        .color(k::text3()),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if k::icon_button(ui, Icon::Close, 28.0, false, "Close inspector").clicked() {
                         self.sheet = None;
                     }
                     let theme_icon = if k::is_dark() { Icon::Sun } else { Icon::Moon };
-                    let theme_tip = if k::is_dark() { "Switch to White theme" } else { "Switch to Black theme" };
+                    let theme_tip = if k::is_dark() {
+                        "Switch to White theme"
+                    } else {
+                        "Switch to Black theme"
+                    };
                     if k::icon_button(ui, theme_icon, 28.0, false, theme_tip).clicked() {
-                        self.s.theme_mode = if k::is_dark() { ThemeMode::White } else { ThemeMode::Dark };
+                        self.s.theme_mode = if k::is_dark() {
+                            ThemeMode::White
+                        } else {
+                            ThemeMode::Dark
+                        };
                         self.s.save();
                     }
                 });
@@ -75,21 +90,21 @@ impl PlayerApp {
                 scroll = scroll.vertical_scroll_offset(780.0);
             }
             scroll.show(ui, |ui| {
-                    ui.set_width((inner_w - 10.0).max(260.0));
-                    match sheet {
-                        Sheet::Play => self.play_sheet(ui),
-                        Sheet::Audio => self.audio_sheet(ui),
-                        Sheet::Subtitles => self.subtitle_sheet(ui),
-                        Sheet::More => self.more_sheet(ui),
-                        Sheet::Jam => self.jam_inspector_ui(ui),
-                    }
-                });
+                ui.set_width((inner_w - 10.0).max(260.0));
+                match sheet {
+                    Sheet::Play => self.play_sheet(ui),
+                    Sheet::Audio => self.audio_sheet(ui),
+                    Sheet::Subtitles => self.subtitle_sheet(ui),
+                    Sheet::More => self.more_sheet(ui),
+                    Sheet::Jam => self.jam_inspector_ui(ui),
+                }
+            });
         };
 
         if docked {
             content(ui, ui.available_width());
         } else {
-            let float_w = (ui.ctx().screen_rect().width() - 40.0).clamp(260.0, 344.0);
+            let float_w = (ui.ctx().content_rect().width() - 40.0).clamp(260.0, 344.0);
             k::sheet_frame().show(ui, |ui| {
                 content(ui, float_w);
             });
@@ -104,12 +119,29 @@ impl PlayerApp {
         let w3 = ((w - gap * 2.0) / 3.0).floor();
 
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new(format!("{:.2}×", self.speed)).size(36.0).family(k::semibold()).color(k::text()));
-            ui.label(RichText::new("PLAYBACK RATE").size(10.5).monospace().color(k::text3()));
+            ui.label(
+                RichText::new(format!("{:.2}×", self.speed))
+                    .size(36.0)
+                    .family(k::semibold())
+                    .color(k::text()),
+            );
+            ui.label(
+                RichText::new("PLAYBACK RATE")
+                    .size(11.0)
+                    .monospace()
+                    .color(k::text3()),
+            );
         });
         ui.add_space(6.0);
         let mut sp = self.speed;
-        let r = k::gravit_slider(ui, Id::new("insp-speed"), &mut sp, m::SPEED_MIN..=m::SPEED_MAX, m::SPEED_STEP, w);
+        let r = k::gravit_slider(
+            ui,
+            Id::new("insp-speed"),
+            &mut sp,
+            m::SPEED_MIN..=m::SPEED_MAX,
+            m::SPEED_STEP,
+            w,
+        );
         if r.changed() {
             self.set_speed(sp, false);
         }
@@ -134,7 +166,9 @@ impl PlayerApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for &v in chunk {
-                    if k::chip_fixed(ui, &format!("{v}×"), w3, (self.speed - v).abs() < 1e-6).clicked() {
+                    if k::chip_fixed(ui, &format!("{v}×"), w3, (self.speed - v).abs() < 1e-6)
+                        .clicked()
+                    {
                         self.set_speed(v, true);
                     }
                 }
@@ -143,69 +177,162 @@ impl PlayerApp {
         }
 
         k::section(ui, "DECODER & HUD");
-        k::bento_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            let bw = ui.available_width();
-            let bw2 = ((bw - gap) * 0.5).floor();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (hw, name, ic) in [
-                    (false, "Software (SW)", Icon::Tune),
-                    (true, "Hardware (HW)", Icon::Sparkles),
-                ] {
-                    if k::chip_fixed_icon(ui, Some(ic), name, bw2, self.s.hw_decode == hw, k::pill_fill()).clicked() && self.s.hw_decode != hw {
-                        self.s.hw_decode = hw;
-                        let p = self.pos();
-                        self.restart_at(p);
-                        save = true;
+        k::bento_frame()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                let bw = ui.available_width();
+                let bw2 = ((bw - gap) * 0.5).floor();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (hw, name, ic) in [
+                        (false, "Software (SW)", Icon::Tune),
+                        (true, "Hardware (HW)", Icon::Sparkles),
+                    ] {
+                        if k::chip_fixed_icon(
+                            ui,
+                            Some(ic),
+                            name,
+                            bw2,
+                            self.s.hw_decode == hw,
+                            k::pill_fill(),
+                        )
+                        .clicked()
+                            && self.s.hw_decode != hw
+                        {
+                            self.s.hw_decode = hw;
+                            let p = self.pos();
+                            self.restart_at(p);
+                            save = true;
+                        }
                     }
+                });
+                ui.add_space(8.0);
+                let mut idx = self.s.auto_hide_index as f64;
+                let hide_lbl = format!(
+                    "{:.1} s",
+                    m::auto_hide_ms(self.s.auto_hide_index) as f64 / 1000.0
+                );
+                if k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-autohide"),
+                    "Auto-hide HUD",
+                    &hide_lbl,
+                    &mut idx,
+                    0.0..=m::AUTO_HIDE_MAX_INDEX as f64,
+                    1.0,
+                )
+                .changed()
+                {
+                    self.s.auto_hide_index = idx as u32;
+                    save = true;
                 }
+                save |= k::switch_colored(
+                    ui,
+                    &mut self.s.show_remaining_time,
+                    "Show remaining time (−MM:SS)",
+                    Some(Icon::Clock),
+                    k::text(),
+                )
+                .changed();
             });
-            ui.add_space(8.0);
-            let mut idx = self.s.auto_hide_index as f64;
-            let hide_lbl = format!("{:.1} s", m::auto_hide_ms(self.s.auto_hide_index) as f64 / 1000.0);
-            if k::gravit_slider_row(ui, Id::new("insp-autohide"), "Auto-hide HUD", &hide_lbl, &mut idx, 0.0..=m::AUTO_HIDE_MAX_INDEX as f64, 1.0).changed() {
-                self.s.auto_hide_index = idx as u32;
-                save = true;
-            }
-            save |= k::switch_colored(ui, &mut self.s.show_remaining_time, "Show remaining time (−MM:SS)", Some(Icon::Clock), k::text()).changed();
-        });
 
         k::section(ui, "PLAYBACK & REPEAT");
-        k::bento_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            let bw = ui.available_width();
-            let bw3 = ((bw - gap * 2.0) / 3.0).floor();
-            let jump_lbl = format!("{:.0} s", self.s.seek_step);
-            save |= k::gravit_slider_row(ui, Id::new("insp-jump-step"), "Jump step", &jump_lbl, &mut self.s.seek_step, 1.0..=60.0, 1.0).changed();
-            ui.add_space(4.0);
-            let fast_lbl = format!("{:.2}×", self.s.fast_speed);
-            save |= k::gravit_slider_row(ui, Id::new("insp-hold-speed"), "Hold speed", &fast_lbl, &mut self.s.fast_speed, 1.25..=m::SPEED_MAX, 0.25).changed();
-            save |= k::switch_colored(ui, &mut self.s.resume_enabled, "Resume where I left off", Some(Icon::Play), k::text()).changed();
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for l in [LoopMode::Off, LoopMode::One, LoopMode::All] {
-                    if k::chip_fixed_icon(ui, Some(Icon::Repeat), l.label(), bw3, self.s.loop_mode == l, k::pill_fill()).clicked() {
-                        self.s.loop_mode = l;
-                        save = true;
+        k::bento_frame()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                let bw = ui.available_width();
+                let bw3 = ((bw - gap * 2.0) / 3.0).floor();
+                let jump_lbl = format!("{:.0} s", self.s.seek_step);
+                save |= k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-jump-step"),
+                    "Jump step",
+                    &jump_lbl,
+                    &mut self.s.seek_step,
+                    1.0..=60.0,
+                    1.0,
+                )
+                .changed();
+                ui.add_space(4.0);
+                let fast_lbl = format!("{:.2}×", self.s.fast_speed);
+                save |= k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-hold-speed"),
+                    "Hold speed",
+                    &fast_lbl,
+                    &mut self.s.fast_speed,
+                    1.25..=m::SPEED_MAX,
+                    0.25,
+                )
+                .changed();
+                save |= k::switch_colored(
+                    ui,
+                    &mut self.s.resume_enabled,
+                    "Resume where I left off",
+                    Some(Icon::Play),
+                    k::text(),
+                )
+                .changed();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for l in [LoopMode::Off, LoopMode::One, LoopMode::All] {
+                        if k::chip_fixed_icon(
+                            ui,
+                            Some(Icon::Repeat),
+                            l.label(),
+                            bw3,
+                            self.s.loop_mode == l,
+                            k::pill_fill(),
+                        )
+                        .clicked()
+                        {
+                            self.s.loop_mode = l;
+                            save = true;
+                        }
                     }
-                }
+                });
+                ui.add_space(4.0);
+                save |= k::switch_colored(
+                    ui,
+                    &mut self.s.shuffle,
+                    "Shuffle playback order",
+                    Some(Icon::Shuffle),
+                    k::text(),
+                )
+                .changed();
             });
-            ui.add_space(4.0);
-            save |= k::switch_colored(ui, &mut self.s.shuffle, "Shuffle playback order", Some(Icon::Shuffle), k::text()).changed();
-        });
 
         k::section(ui, "SLEEP TIMER");
         ui.horizontal_wrapped(|ui| {
             for mins in [0u32, 15, 30, 60, 90] {
-                let label = if mins == 0 { "Off".to_string() } else { format!("{mins} min") };
-                if k::chip_colored(ui, (mins > 0).then_some(Icon::Timer), &label, self.sleep_minutes == mins, k::pill_fill()).clicked() {
+                let label = if mins == 0 {
+                    "Off".to_string()
+                } else {
+                    format!("{mins} min")
+                };
+                if k::chip_colored(
+                    ui,
+                    (mins > 0).then_some(Icon::Timer),
+                    &label,
+                    self.sleep_minutes == mins,
+                    k::pill_fill(),
+                )
+                .clicked()
+                {
                     self.sleep_minutes = mins;
                     self.sleep_finish_pending = false;
-                    self.sleep_until = (mins > 0).then(|| Instant::now() + Duration::from_secs(mins as u64 * 60));
+                    self.sleep_until =
+                        (mins > 0).then(|| Instant::now() + Duration::from_secs(mins as u64 * 60));
                 }
             }
         });
-        save |= k::switch(ui, &mut self.s.sleep_finish_current, "Finish current video before pausing").changed();
+        save |= k::switch(
+            ui,
+            &mut self.s.sleep_finish_current,
+            "Finish current video before pausing",
+        )
+        .changed();
         if self.sleep_finish_pending {
             ui.label(RichText::new("Will pause when the current video finishes").color(k::text()));
         } else if let Some(t) = self.sleep_until {
@@ -249,48 +376,77 @@ impl PlayerApp {
 
     fn audio_sheet(&mut self, ui: &mut Ui) {
         k::section(ui, "VOLUME & BOOST");
-        k::bento_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            let mut v = self.s.volume_pct as f64;
-            let vol_lbl = if v > 100.0 {
-                format!("{v:.0}% Boost")
-            } else {
-                format!("{v:.0}%")
-            };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Volume").size(13.5).color(k::text()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(&vol_lbl).size(12.5).monospace().family(k::semibold()).color(k::text()));
+        k::bento_frame()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                let mut v = self.s.volume_pct as f64;
+                let vol_lbl = if v > 100.0 {
+                    format!("{v:.0}% Boost")
+                } else {
+                    format!("{v:.0}%")
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Volume").size(13.5).color(k::text()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(&vol_lbl)
+                                .size(12.5)
+                                .monospace()
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                    });
                 });
+                let r = k::gravit_slider(
+                    ui,
+                    Id::new("insp-vol"),
+                    &mut v,
+                    0.0..=m::VOLUME_MAX_PERCENT as f64,
+                    1.0,
+                    ui.available_width(),
+                );
+                if r.changed() {
+                    self.set_volume(v as f32);
+                }
+                if committed(&r) {
+                    self.s.save();
+                }
+                let mut muted = self.muted;
+                if k::switch_colored(ui, &mut muted, "Mute audio", Some(Icon::Mute), k::text())
+                    .changed()
+                {
+                    self.toggle_mute();
+                }
             });
-            let r = k::gravit_slider(ui, Id::new("insp-vol"), &mut v, 0.0..=m::VOLUME_MAX_PERCENT as f64, 1.0, ui.available_width());
-            if r.changed() {
-                self.set_volume(v as f32);
-            }
-            if committed(&r) {
-                self.s.save();
-            }
-            let mut muted = self.muted;
-            if k::switch_colored(ui, &mut muted, "Mute audio", Some(Icon::Mute), k::text()).changed() {
-                self.toggle_mute();
-            }
-        });
 
         let tracks = self.info().map(|i| i.audio.clone()).unwrap_or_default();
         if tracks.len() > 1 {
             k::section(ui, "AUDIO TRACK");
-            k::bento_frame().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                for (i, t) in tracks.iter().enumerate() {
-                    if k::selectable_row(ui, &t.label(i), None, self.audio_track == i).clicked() && self.audio_track != i {
-                        self.audio_track = i;
-                        self.restart_audio();
+            k::bento_frame()
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    for (i, t) in tracks.iter().enumerate() {
+                        if k::selectable_row(ui, &t.label(i), None, self.audio_track == i).clicked()
+                            && self.audio_track != i
+                        {
+                            self.audio_track = i;
+                            self.restart_audio();
+                        }
                     }
-                }
-            });
+                });
         }
 
         k::section(ui, "5-BAND EQUALIZER");
         let mut restart = false;
-        if k::switch_colored(ui, &mut self.s.eq_enabled, "Equalizer enabled", Some(Icon::Eq), k::text()).changed() {
+        if k::switch_colored(
+            ui,
+            &mut self.s.eq_enabled,
+            "Equalizer enabled",
+            Some(Icon::Eq),
+            k::text(),
+        )
+        .changed()
+        {
             restart = true;
         }
         ui.add_space(4.0);
@@ -306,108 +462,192 @@ impl PlayerApp {
             }
         });
         ui.add_space(8.0);
-        k::bento_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            let cw = ui.available_width();
-            // Monochrome precision 5-band frequency response graph
-            let (curve_rect, _) = ui.allocate_exact_size(vec2(cw, 76.0), Sense::hover());
-            let cp = ui.painter();
-            cp.rect_filled(curve_rect, 10.0, k::bg());
-            cp.rect_stroke(curve_rect, 10.0, Stroke::new(0.8_f32, k::border_subtle()), StrokeKind::Inside);
-            cp.line_segment(
-                [pos2(curve_rect.left() + 8.0, curve_rect.center().y), pos2(curve_rect.right() - 8.0, curve_rect.center().y)],
-                Stroke::new(0.8_f32, k::border_subtle()),
-            );
-            let mut curve_pts = Vec::with_capacity(5);
-            let mut norms = [0.5_f32; 5];
-            for i in 0..5 {
-                let norm = ((self.s.eq_gains[i] + m::EQ_RANGE_DB) / (2.0 * m::EQ_RANGE_DB)).clamp(0.0, 1.0);
-                let smooth = k::spring_f32(ui.ctx(), Id::new(("eq-curve", i)), norm, 0.22, 1.0, self.s.reduce_motion);
-                norms[i] = smooth;
-                let x = curve_rect.left() + 26.0 + (curve_rect.width() - 52.0) * (i as f32 / 4.0);
-                let y = curve_rect.bottom() - 12.0 - (curve_rect.height() - 24.0) * smooth;
-                curve_pts.push(pos2(x, y));
-            }
-            let bar_count = 20;
-            let bar_step = (curve_rect.width() - 20.0) / (bar_count as f32);
-            for b in 0..bar_count {
-                let t = b as f32 / (bar_count - 1).max(1) as f32;
-                let bp = t * 4.0;
-                let lo = (bp.floor() as usize).min(4);
-                let hi = (lo + 1).min(4);
-                let frac = bp - lo as f32;
-                let g = norms[lo] * (1.0 - frac) + norms[hi] * frac;
-                let bh = (curve_rect.height() - 14.0) * (0.14 + g * 0.72);
-                let bx = curve_rect.left() + 10.0 + b as f32 * bar_step + bar_step * 0.25;
-                let br = Rect::from_min_size(pos2(bx, curve_rect.bottom() - 4.0 - bh), vec2((bar_step * 0.48).max(2.2), bh));
-                let bar_col = if self.s.eq_enabled { k::text().gamma_multiply(0.18) } else { k::text3().gamma_multiply(0.12) };
-                cp.rect_filled(br, 1.5, bar_col);
-            }
-            let col = if self.s.eq_enabled { k::text() } else { k::text3() };
-            cp.add(egui::Shape::line(curve_pts.clone(), Stroke::new(2.2_f32, col)));
-            for pt in curve_pts {
-                cp.circle_filled(pt, 5.5, col.gamma_multiply(0.20));
-                cp.circle_filled(pt, 4.0, col);
-                cp.circle_filled(pt, 1.8, k::bg());
-            }
-            ui.add_space(10.0);
-            let band_gap: f32 = 4.0;
-            let band_w = ((cw - band_gap * 4.0) / 5.0).floor();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = band_gap;
-                for (i, hz) in m::EQ_BANDS_HZ.iter().enumerate() {
-                    let b_col = if self.s.eq_enabled { k::text() } else { k::text3() };
-                    ui.vertical(|ui| {
-                        ui.set_width(band_w);
-                        ui.vertical_centered(|ui| {
-                            ui.label(RichText::new(format!("{:+.0} dB", self.s.eq_gains[i])).size(10.5).monospace().color(b_col));
-                            let r = k::gravit_eq_vertical_slider_colored(
-                                ui,
-                                Id::new(("eq-band-slider", i)),
-                                &mut self.s.eq_gains[i],
-                                -m::EQ_RANGE_DB..=m::EQ_RANGE_DB,
-                                0.5,
-                                92.0,
-                                b_col,
-                            );
-                            if r.changed() {
-                                self.s.eq_preset = "Custom".into();
-                            }
-                            if committed(&r) {
-                                self.s.eq_enabled = true;
-                                restart = true;
-                            }
-                            let label = if *hz >= 1000.0 { format!("{:.1}k", hz / 1000.0) } else { format!("{hz:.0} Hz") };
-                            ui.label(RichText::new(label).size(10.5).monospace().color(k::text3()));
+        k::bento_frame()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                let cw = ui.available_width();
+                // Monochrome precision 5-band frequency response graph
+                let (curve_rect, _) = ui.allocate_exact_size(vec2(cw, 76.0), Sense::hover());
+                let cp = ui.painter();
+                cp.rect_filled(curve_rect, 10.0, k::bg());
+                let mut curve_pts = Vec::with_capacity(5);
+                let mut norms = [0.5_f32; 5];
+                for (i, slot) in norms.iter_mut().enumerate() {
+                    let norm = ((self.s.eq_gains[i] + m::EQ_RANGE_DB) / (2.0 * m::EQ_RANGE_DB))
+                        .clamp(0.0, 1.0);
+                    let smooth = k::spring_f32(
+                        ui.ctx(),
+                        Id::new(("eq-curve", i)),
+                        norm,
+                        0.22,
+                        1.0,
+                        self.s.reduce_motion,
+                    );
+                    *slot = smooth;
+                    let x =
+                        curve_rect.left() + 26.0 + (curve_rect.width() - 52.0) * (i as f32 / 4.0);
+                    let y = curve_rect.bottom() - 12.0 - (curve_rect.height() - 24.0) * smooth;
+                    curve_pts.push(pos2(x, y));
+                }
+                let bar_count = 20;
+                let bar_step = (curve_rect.width() - 20.0) / (bar_count as f32);
+                for b in 0..bar_count {
+                    let t = b as f32 / (bar_count - 1).max(1) as f32;
+                    let bp = t * 4.0;
+                    let lo = (bp.floor() as usize).min(4);
+                    let hi = (lo + 1).min(4);
+                    let frac = bp - lo as f32;
+                    let g = norms[lo] * (1.0 - frac) + norms[hi] * frac;
+                    let bh = (curve_rect.height() - 14.0) * (0.14 + g * 0.72);
+                    let bx = curve_rect.left() + 10.0 + b as f32 * bar_step + bar_step * 0.25;
+                    let br = Rect::from_min_size(
+                        pos2(bx, curve_rect.bottom() - 4.0 - bh),
+                        vec2((bar_step * 0.48).max(2.2), bh),
+                    );
+                    let bar_col = if self.s.eq_enabled {
+                        k::text().gamma_multiply(0.18)
+                    } else {
+                        k::text3().gamma_multiply(0.12)
+                    };
+                    cp.rect_filled(br, 1.5, bar_col);
+                }
+                let col = if self.s.eq_enabled {
+                    k::text()
+                } else {
+                    k::text3()
+                };
+                cp.add(egui::Shape::line(
+                    curve_pts.clone(),
+                    Stroke::new(2.2_f32, col),
+                ));
+                for pt in curve_pts {
+                    cp.circle_filled(pt, 5.5, col.gamma_multiply(0.20));
+                    cp.circle_filled(pt, 4.0, col);
+                    cp.circle_filled(pt, 1.8, k::bg());
+                }
+                ui.add_space(10.0);
+                let band_gap: f32 = 4.0;
+                let band_w = ((cw - band_gap * 4.0) / 5.0).floor();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = band_gap;
+                    for (i, hz) in m::EQ_BANDS_HZ.iter().enumerate() {
+                        let b_col = if self.s.eq_enabled {
+                            k::text()
+                        } else {
+                            k::text3()
+                        };
+                        ui.vertical(|ui| {
+                            ui.set_width(band_w);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{:+.0} dB", self.s.eq_gains[i]))
+                                        .size(11.0)
+                                        .monospace()
+                                        .color(b_col),
+                                );
+                                let r = k::gravit_eq_vertical_slider_colored(
+                                    ui,
+                                    Id::new(("eq-band-slider", i)),
+                                    &mut self.s.eq_gains[i],
+                                    -m::EQ_RANGE_DB..=m::EQ_RANGE_DB,
+                                    0.5,
+                                    92.0,
+                                    b_col,
+                                );
+                                if r.changed() {
+                                    self.s.eq_preset = "Custom".into();
+                                }
+                                if committed(&r) {
+                                    self.s.eq_enabled = true;
+                                    restart = true;
+                                }
+                                let label = if *hz >= 1000.0 {
+                                    format!("{:.1}k", hz / 1000.0)
+                                } else {
+                                    format!("{hz:.0} Hz")
+                                };
+                                ui.label(
+                                    RichText::new(label)
+                                        .size(11.0)
+                                        .monospace()
+                                        .color(k::text3()),
+                                );
+                            });
                         });
-                    });
+                    }
+                });
+            });
+        k::section(ui, "ACOUSTIC PROCESSING");
+        k::bento_frame()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                let mut bass = (self.s.bass_boost * 100.0) as f64;
+                let bass_lbl = format!("{bass:.0}%");
+                let r = k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-bass"),
+                    "Bass boost",
+                    &bass_lbl,
+                    &mut bass,
+                    0.0..=100.0,
+                    1.0,
+                );
+                if r.changed() {
+                    self.s.bass_boost = (bass as f32) / 100.0;
+                }
+                if committed(&r) {
+                    restart = true;
+                }
+                if k::switch_colored(
+                    ui,
+                    &mut self.s.night_mode,
+                    "Night mode (compression)",
+                    Some(Icon::Moon),
+                    k::text(),
+                )
+                .changed()
+                {
+                    restart = true;
+                }
+                if k::switch_colored(
+                    ui,
+                    &mut self.s.dialogue_boost,
+                    "Dialogue presence boost",
+                    Some(Icon::Volume),
+                    k::text(),
+                )
+                .changed()
+                {
+                    restart = true;
+                }
+                if k::switch_colored(
+                    ui,
+                    &mut self.s.spatial_audio,
+                    "Spatial soundstage",
+                    Some(Icon::Headphones),
+                    k::text(),
+                )
+                .changed()
+                {
+                    restart = true;
+                }
+                if k::switch_colored(
+                    ui,
+                    &mut self.s.normalize_audio,
+                    "Loudness normalization",
+                    Some(Icon::Eq),
+                    k::text(),
+                )
+                .changed()
+                {
+                    restart = true;
                 }
             });
-        });
-        k::section(ui, "ACOUSTIC PROCESSING");
-        k::bento_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            let mut bass = (self.s.bass_boost * 100.0) as f64;
-            let bass_lbl = format!("{bass:.0}%");
-            let r = k::gravit_slider_row(ui, Id::new("insp-bass"), "Bass boost", &bass_lbl, &mut bass, 0.0..=100.0, 1.0);
-            if r.changed() {
-                self.s.bass_boost = (bass as f32) / 100.0;
-            }
-            if committed(&r) {
-                restart = true;
-            }
-            if k::switch_colored(ui, &mut self.s.night_mode, "Night mode (compression)", Some(Icon::Moon), k::text()).changed() {
-                restart = true;
-            }
-            if k::switch_colored(ui, &mut self.s.dialogue_boost, "Dialogue presence boost", Some(Icon::Volume), k::text()).changed() {
-                restart = true;
-            }
-            if k::switch_colored(ui, &mut self.s.spatial_audio, "Spatial soundstage", Some(Icon::Headphones), k::text()).changed() {
-                restart = true;
-            }
-            if k::switch_colored(ui, &mut self.s.normalize_audio, "Loudness normalization", Some(Icon::Eq), k::text()).changed() {
-                restart = true;
-            }
-        });
-        ui.label(RichText::new("Channel routing").size(12.5).color(k::text2()));
+        ui.label(
+            RichText::new("Channel routing")
+                .size(12.5)
+                .color(k::text2()),
+        );
         ui.horizontal(|ui| {
             let is_stereo = !self.s.mono_audio && !self.s.reverse_stereo;
             if k::chip(ui, "Stereo", is_stereo).clicked() {
@@ -420,13 +660,23 @@ impl PlayerApp {
                 self.s.reverse_stereo = false;
                 restart = true;
             }
-            if k::chip(ui, "Reverse L/R", !self.s.mono_audio && self.s.reverse_stereo).clicked() {
+            if k::chip(
+                ui,
+                "Reverse L/R",
+                !self.s.mono_audio && self.s.reverse_stereo,
+            )
+            .clicked()
+            {
                 self.s.mono_audio = false;
                 self.s.reverse_stereo = true;
                 restart = true;
             }
         });
-        ui.label(RichText::new("Reverb environment").size(12.5).color(k::text2()));
+        ui.label(
+            RichText::new("Reverb environment")
+                .size(12.5)
+                .color(k::text2()),
+        );
         ui.horizontal_wrapped(|ui| {
             for (idx, name) in m::REVERB_PRESETS.iter().enumerate() {
                 if k::chip(ui, name, self.s.reverb_preset as usize == idx).clicked() {
@@ -448,7 +698,11 @@ impl PlayerApp {
                 self.audio_delay -= 0.01;
                 restart = true;
             }
-            ui.label(RichText::new(format!("{:+.0} ms", self.audio_delay * 1000.0)).monospace().strong());
+            ui.label(
+                RichText::new(format!("{:+.0} ms", self.audio_delay * 1000.0))
+                    .monospace()
+                    .strong(),
+            );
             if k::chip(ui, "+10 ms", false).clicked() {
                 self.audio_delay += 0.01;
                 restart = true;
@@ -465,7 +719,10 @@ impl PlayerApp {
         k::section(ui, "EXTERNAL AUDIO TRACK");
         ui.horizontal_wrapped(|ui| {
             if k::chip(ui, "Load audio file…", false).clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Audio", media::AUDIO_EXTS).pick_file() {
+                if let Some(p) = rfd::FileDialog::new()
+                    .add_filter("Audio", media::AUDIO_EXTS)
+                    .pick_file()
+                {
                     self.external_audio = Some(p.to_string_lossy().to_string());
                     restart = true;
                 }
@@ -481,12 +738,22 @@ impl PlayerApp {
         }
         if self.is_demo() {
             ui.add_space(6.0);
-            ui.label(RichText::new("Reference Reel has no audio track; open a video to audition DSP.").size(11.5).color(k::text3()));
+            ui.label(
+                RichText::new("Reference Reel has no audio track; open a video to audition DSP.")
+                    .size(11.5)
+                    .color(k::text3()),
+            );
         }
     }
 
     fn subtitle_sheet(&mut self, ui: &mut Ui) {
-        k::switch_colored(ui, &mut self.subs_visible, "Show subtitles", Some(Icon::Subs), k::text());
+        k::switch_colored(
+            ui,
+            &mut self.subs_visible,
+            "Show subtitles",
+            Some(Icon::Subs),
+            k::text(),
+        );
         let name = if self.subs.is_empty() {
             "No subtitle file loaded".to_string()
         } else {
@@ -495,11 +762,16 @@ impl PlayerApp {
         ui.label(RichText::new(name).size(12.0).color(k::text2()));
         ui.horizontal_wrapped(|ui| {
             if k::chip_icon(ui, Icon::Folder, "Open subtitle…", false, k::text()).clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Subtitles", media::SUB_EXTS).pick_file() {
+                if let Some(p) = rfd::FileDialog::new()
+                    .add_filter("Subtitles", media::SUB_EXTS)
+                    .pick_file()
+                {
                     self.load_subtitle_file(&p);
                 }
             }
-            if !self.subs.is_empty() && k::chip_colored(ui, Some(Icon::Trash), "Clear", false, k::text()).clicked() {
+            if !self.subs.is_empty()
+                && k::chip_colored(ui, Some(Icon::Trash), "Clear", false, k::text()).clicked()
+            {
                 self.subs.clear();
                 self.sub_name.clear();
             }
@@ -536,7 +808,11 @@ impl PlayerApp {
             if k::chip(ui, "−0.1 s", false).on_hover_text("Z").clicked() {
                 self.nudge_sub_delay(-0.1);
             }
-            ui.label(RichText::new(format!("{:+.1} s", self.sub_delay)).monospace().strong());
+            ui.label(
+                RichText::new(format!("{:+.1} s", self.sub_delay))
+                    .monospace()
+                    .strong(),
+            );
             if k::chip(ui, "+0.1 s", false).on_hover_text("X").clicked() {
                 self.nudge_sub_delay(0.1);
             }
@@ -548,7 +824,11 @@ impl PlayerApp {
             if k::chip(ui, "−0.1%", false).clicked() {
                 self.sub_speed = (self.sub_speed - 0.001).clamp(0.5, 2.0);
             }
-            ui.label(RichText::new(format!("{:.1}%", self.sub_speed * 100.0)).monospace().strong());
+            ui.label(
+                RichText::new(format!("{:.1}%", self.sub_speed * 100.0))
+                    .monospace()
+                    .strong(),
+            );
             if k::chip(ui, "+0.1%", false).clicked() {
                 self.sub_speed = (self.sub_speed + 0.001).clamp(0.5, 2.0);
             }
@@ -560,45 +840,91 @@ impl PlayerApp {
             k::section(ui, "TRANSCRIPT WORKSPACE");
             let cur_pos = self.pos() * self.sub_speed - self.sub_delay;
             let mut jump_to: Option<f64> = None;
-            k::bento_frame().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("sub-transcript").max_height(150.0).show(ui, |ui| {
-                    for cue in self.subs.iter().take(120) {
-                        let active = cur_pos >= cue.start && cur_pos <= cue.end;
-                        let text_str = format!("{}  {}", k::fmt_time(cue.start), cue.text.replace('\n', " "));
-                        if k::selectable_row(ui, &text_str, None, active).clicked() {
-                            jump_to = Some(((cue.start + self.sub_delay) / self.sub_speed).max(0.0));
-                        }
-                    }
+            k::bento_frame()
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("sub-transcript")
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            for cue in self.subs.iter().take(120) {
+                                let active = cur_pos >= cue.start && cur_pos <= cue.end;
+                                let text_str = format!(
+                                    "{}  {}",
+                                    k::fmt_time(cue.start),
+                                    cue.text.replace('\n', " ")
+                                );
+                                if k::selectable_row(ui, &text_str, None, active).clicked() {
+                                    jump_to = Some(
+                                        ((cue.start + self.sub_delay) / self.sub_speed).max(0.0),
+                                    );
+                                }
+                            }
+                        });
                 });
-            });
             if let Some(t) = jump_to {
                 self.seek(t);
             }
         }
         k::section(ui, "TYPOGRAPHY & PLATE");
         let mut changed = false;
-        k::bento_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            let mut sc = self.s.sub_scale as f64;
-            let sc_lbl = format!("{:.0} sp", (m::SUB_BASE_SP as f64 * sc).round());
-            if k::gravit_slider_row(ui, Id::new("insp-sub-scale"), "Scale", &sc_lbl, &mut sc, m::SUB_SCALE_MIN as f64..=m::SUB_SCALE_MAX as f64, 0.05).changed() {
-                self.s.sub_scale = sc as f32;
-                changed = true;
-            }
-            let mut bot = self.s.sub_bottom as f64;
-            let bot_lbl = format!("{bot:.0} pt");
-            if k::gravit_slider_row(ui, Id::new("insp-sub-bot"), "Raise", &bot_lbl, &mut bot, -40.0..=300.0, 2.0).changed() {
-                self.s.sub_bottom = bot as f32;
-                changed = true;
-            }
-            let mut brd = self.s.sub_border as f64;
-            let brd_lbl = format!("{:.0}%", (brd / m::subtitle_border(100.0) as f64 * 100.0).clamp(0.0, 100.0));
-            if k::gravit_slider_row(ui, Id::new("insp-sub-brd"), "Text shadow", &brd_lbl, &mut brd, m::subtitle_border(0.0) as f64..=m::subtitle_border(100.0) as f64, 0.05).changed() {
-                self.s.sub_border = brd as f32;
-                changed = true;
-            }
-            changed |= k::switch(ui, &mut self.s.sub_background, "Background plate").changed();
-            changed |= k::switch(ui, &mut self.s.sub_fade_out, "Smooth fade-out").changed();
-        });
+        k::bento_frame()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                let mut sc = self.s.sub_scale as f64;
+                let sc_lbl = format!("{:.0} sp", (m::SUB_BASE_SP as f64 * sc).round());
+                if k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-sub-scale"),
+                    "Scale",
+                    &sc_lbl,
+                    &mut sc,
+                    m::SUB_SCALE_MIN as f64..=m::SUB_SCALE_MAX as f64,
+                    0.05,
+                )
+                .changed()
+                {
+                    self.s.sub_scale = sc as f32;
+                    changed = true;
+                }
+                let mut bot = self.s.sub_bottom as f64;
+                let bot_lbl = format!("{bot:.0} pt");
+                if k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-sub-bot"),
+                    "Raise",
+                    &bot_lbl,
+                    &mut bot,
+                    -40.0..=300.0,
+                    2.0,
+                )
+                .changed()
+                {
+                    self.s.sub_bottom = bot as f32;
+                    changed = true;
+                }
+                let mut brd = self.s.sub_border as f64;
+                let brd_lbl = format!(
+                    "{:.0}%",
+                    (brd / m::subtitle_border(100.0) as f64 * 100.0).clamp(0.0, 100.0)
+                );
+                if k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-sub-brd"),
+                    "Text shadow",
+                    &brd_lbl,
+                    &mut brd,
+                    m::subtitle_border(0.0) as f64..=m::subtitle_border(100.0) as f64,
+                    0.05,
+                )
+                .changed()
+                {
+                    self.s.sub_border = brd as f32;
+                    changed = true;
+                }
+                changed |= k::switch(ui, &mut self.s.sub_background, "Background plate").changed();
+                changed |= k::switch(ui, &mut self.s.sub_fade_out, "Smooth fade-out").changed();
+            });
         ui.horizontal(|ui| {
             ui.label("Ink");
             for (c, name) in [
@@ -608,10 +934,18 @@ impl PlayerApp {
                 ([29, 29, 31], "Charcoal"),
             ] {
                 let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                ui.painter().circle_filled(r.center(), 10.5, Color32::from_rgb(c[0], c[1], c[2]));
-                ui.painter().circle_stroke(r.center(), 10.5, Stroke::new(1.0_f32, k::border_subtle()));
+                if !k::is_dark() {
+                    ui.painter().circle_filled(
+                        r.center() + vec2(0.0, 0.8),
+                        10.6,
+                        Color32::from_black_alpha(26),
+                    );
+                }
+                ui.painter()
+                    .circle_filled(r.center(), 10.5, Color32::from_rgb(c[0], c[1], c[2]));
                 if self.s.sub_color == c {
-                    ui.painter().circle_stroke(r.center(), 13.0, Stroke::new(1.8_f32, k::accent()));
+                    ui.painter()
+                        .circle_stroke(r.center(), 13.0, Stroke::new(1.8_f32, k::accent()));
                 }
                 if resp.on_hover_text(name).clicked() {
                     self.s.sub_color = c;
@@ -632,7 +966,13 @@ impl PlayerApp {
             self.s.save();
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Alt + scroll resizes subtitles; drag vertically on subtitle text to reposition.").size(11.5).color(k::text3()));
+        ui.label(
+            RichText::new(
+                "Alt + scroll resizes subtitles; drag vertically on subtitle text to reposition.",
+            )
+            .size(11.5)
+            .color(k::text3()),
+        );
     }
 
     fn more_sheet(&mut self, ui: &mut Ui) {
@@ -653,7 +993,16 @@ impl PlayerApp {
                 Some(b) => format!("B: {}", k::fmt_time(b)),
                 None => "Set B".to_string(),
             };
-            if k::chip_fixed_icon(ui, Some(Icon::Repeat), &a_lbl, w3, self.ab.0.is_some(), k::pill_fill()).clicked() {
+            if k::chip_fixed_icon(
+                ui,
+                Some(Icon::Repeat),
+                &a_lbl,
+                w3,
+                self.ab.0.is_some(),
+                k::pill_fill(),
+            )
+            .clicked()
+            {
                 self.ab.0 = Some(self.pos());
                 if let (Some(a), Some(b)) = self.ab {
                     if b <= a {
@@ -661,7 +1010,16 @@ impl PlayerApp {
                     }
                 }
             }
-            if k::chip_fixed_icon(ui, Some(Icon::Repeat), &b_lbl, w3, self.ab.1.is_some(), k::pill_fill()).clicked() {
+            if k::chip_fixed_icon(
+                ui,
+                Some(Icon::Repeat),
+                &b_lbl,
+                w3,
+                self.ab.1.is_some(),
+                k::pill_fill(),
+            )
+            .clicked()
+            {
                 let p = self.pos();
                 if self.ab.0.is_none() {
                     self.ab.0 = Some(p);
@@ -674,33 +1032,70 @@ impl PlayerApp {
                     }
                 }
             }
-            if k::chip_fixed_icon(ui, Some(Icon::Close), "Clear", w3, false, k::pill_fill()).clicked() {
+            if k::chip_fixed_icon(ui, Some(Icon::Close), "Clear", w3, false, k::pill_fill())
+                .clicked()
+            {
                 self.ab = (None, None);
             }
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if k::chip_fixed_icon(ui, Some(Icon::Prev), "−1f", w4, false, k::pill_fill()).on_hover_text("Previous frame (,)").clicked() {
+            if k::chip_fixed_icon(ui, Some(Icon::Prev), "−1f", w4, false, k::pill_fill())
+                .on_hover_text("Previous frame (,)")
+                .clicked()
+            {
                 self.frame_step(ui.ctx(), false);
             }
-            if k::chip_fixed_icon(ui, Some(Icon::Next), "+1f", w4, false, k::pill_fill()).on_hover_text("Next frame (.)").clicked() {
+            if k::chip_fixed_icon(ui, Some(Icon::Next), "+1f", w4, false, k::pill_fill())
+                .on_hover_text("Next frame (.)")
+                .clicked()
+            {
                 self.frame_step(ui.ctx(), true);
             }
-            if k::chip_fixed_icon(ui, Some(Icon::Camera), "Snap", w4, false, k::pill_fill()).on_hover_text("Save frame (S)").clicked() {
+            if k::chip_fixed_icon(ui, Some(Icon::Camera), "Snap", w4, false, k::pill_fill())
+                .on_hover_text("Save frame (S)")
+                .clicked()
+            {
                 self.snapshot(ui.ctx());
             }
-            if k::chip_fixed_icon(ui, Some(Icon::Mini), if self.mini { "Normal" } else { "Mini" }, w4, self.mini, k::pill_fill()).clicked() {
+            if k::chip_fixed_icon(
+                ui,
+                Some(Icon::Mini),
+                if self.mini { "Normal" } else { "Mini" },
+                w4,
+                self.mini,
+                k::pill_fill(),
+            )
+            .clicked()
+            {
                 self.toggle_mini(ui.ctx());
             }
         });
 
         k::section(ui, "EYE COMFORT & APPEARANCE");
-        save |= k::switch_colored(ui, &mut self.s.night_filter_enabled, "Night eye-comfort filter", Some(Icon::Sun), k::text()).changed();
+        save |= k::switch_colored(
+            ui,
+            &mut self.s.night_filter_enabled,
+            "Night eye-comfort filter",
+            Some(Icon::Sun),
+            k::text(),
+        )
+        .changed();
         if self.s.night_filter_enabled {
             let mut strength_pct = (self.s.night_filter_strength * 100.0).round() as f64;
             let lbl = format!("{strength_pct:.0}%");
-            if k::gravit_slider_row(ui, Id::new("insp-night-warmth"), "Warmth", &lbl, &mut strength_pct, 5.0..=65.0, 1.0).changed() {
+            if k::gravit_slider_row(
+                ui,
+                Id::new("insp-night-warmth"),
+                "Warmth",
+                &lbl,
+                &mut strength_pct,
+                5.0..=65.0,
+                1.0,
+            )
+            .changed()
+            {
                 self.s.night_filter_strength = (strength_pct as f32 / 100.0).clamp(0.05, 0.65);
                 save = true;
             }
@@ -733,7 +1128,17 @@ impl PlayerApp {
         }
         let mut zm = self.zoom as f64;
         let zm_lbl = format!("{:.0}%", zm * 100.0);
-        if k::gravit_slider_row(ui, Id::new("insp-zoom"), "Zoom", &zm_lbl, &mut zm, m::ZOOM_MIN as f64..=m::ZOOM_MAX as f64, 0.05).changed() {
+        if k::gravit_slider_row(
+            ui,
+            Id::new("insp-zoom"),
+            "Zoom",
+            &zm_lbl,
+            &mut zm,
+            m::ZOOM_MIN as f64..=m::ZOOM_MAX as f64,
+            0.05,
+        )
+        .changed()
+        {
             self.zoom = m::clamp_zoom(zm as f32);
         }
         if (self.zoom - 1.0).abs() > 0.02 && k::chip(ui, "Reset Zoom (100%)", false).clicked() {
@@ -760,42 +1165,91 @@ impl PlayerApp {
         }
 
         k::section(ui, "PICTURE ENHANCEMENT");
-        k::bento_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-            let before_video = (self.s.sharpen, self.s.denoise, self.s.hq_scaling);
-            k::switch(ui, &mut self.s.hq_scaling, "High-quality Lanczos scaling");
-            k::switch(ui, &mut self.s.sharpen, "Sharpen detail");
-            k::switch(ui, &mut self.s.denoise, "Denoise grain");
-            if before_video != (self.s.sharpen, self.s.denoise, self.s.hq_scaling) {
-                commit = true;
-                save = true;
-            }
-            ui.add_space(4.0);
-            let mut br = self.tune.brightness as f64;
-            let br_r = k::gravit_slider_row(ui, Id::new("insp-br"), "Brightness", &format!("{:+.2}", br), &mut br, -0.4..=0.4, 0.02);
-            if br_r.changed() { self.tune.brightness = br as f32; }
-            commit |= committed(&br_r);
+        k::bento_frame()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                let before_video = (self.s.sharpen, self.s.denoise, self.s.hq_scaling);
+                k::switch(ui, &mut self.s.hq_scaling, "High-quality Lanczos scaling");
+                k::switch(ui, &mut self.s.sharpen, "Sharpen detail");
+                k::switch(ui, &mut self.s.denoise, "Denoise grain");
+                if before_video != (self.s.sharpen, self.s.denoise, self.s.hq_scaling) {
+                    commit = true;
+                    save = true;
+                }
+                ui.add_space(4.0);
+                let mut br = self.tune.brightness as f64;
+                let br_r = k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-br"),
+                    "Brightness",
+                    &format!("{:+.2}", br),
+                    &mut br,
+                    -0.4..=0.4,
+                    0.02,
+                );
+                if br_r.changed() {
+                    self.tune.brightness = br as f32;
+                }
+                commit |= committed(&br_r);
 
-            let mut ct = self.tune.contrast as f64;
-            let ct_r = k::gravit_slider_row(ui, Id::new("insp-ct"), "Contrast", &format!("{:.2}", ct), &mut ct, 0.5..=2.0, 0.05);
-            if ct_r.changed() { self.tune.contrast = ct as f32; }
-            commit |= committed(&ct_r);
+                let mut ct = self.tune.contrast as f64;
+                let ct_r = k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-ct"),
+                    "Contrast",
+                    &format!("{:.2}", ct),
+                    &mut ct,
+                    0.5..=2.0,
+                    0.05,
+                );
+                if ct_r.changed() {
+                    self.tune.contrast = ct as f32;
+                }
+                commit |= committed(&ct_r);
 
-            let mut st = self.tune.saturation as f64;
-            let st_r = k::gravit_slider_row(ui, Id::new("insp-st"), "Saturation", &format!("{:.2}", st), &mut st, 0.0..=3.0, 0.05);
-            if st_r.changed() { self.tune.saturation = st as f32; }
-            commit |= committed(&st_r);
+                let mut st = self.tune.saturation as f64;
+                let st_r = k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-st"),
+                    "Saturation",
+                    &format!("{:.2}", st),
+                    &mut st,
+                    0.0..=3.0,
+                    0.05,
+                );
+                if st_r.changed() {
+                    self.tune.saturation = st as f32;
+                }
+                commit |= committed(&st_r);
 
-            let mut gm = self.tune.gamma as f64;
-            let gm_r = k::gravit_slider_row(ui, Id::new("insp-gm"), "Gamma", &format!("{:.2}", gm), &mut gm, 0.5..=2.0, 0.05);
-            if gm_r.changed() { self.tune.gamma = gm as f32; }
-            commit |= committed(&gm_r);
+                let mut gm = self.tune.gamma as f64;
+                let gm_r = k::gravit_slider_row(
+                    ui,
+                    Id::new("insp-gm"),
+                    "Gamma",
+                    &format!("{:.2}", gm),
+                    &mut gm,
+                    0.5..=2.0,
+                    0.05,
+                );
+                if gm_r.changed() {
+                    self.tune.gamma = gm as f32;
+                }
+                commit |= committed(&gm_r);
 
-            ui.add_space(4.0);
-            if k::chip_fixed(ui, "Reset picture", (ui.available_width()).max(100.0), false).clicked() {
-                self.tune = VideoTune::default();
-                commit = true;
-            }
-        });
+                ui.add_space(4.0);
+                if k::chip_fixed(
+                    ui,
+                    "Reset picture",
+                    (ui.available_width()).max(100.0),
+                    false,
+                )
+                .clicked()
+                {
+                    self.tune = VideoTune::default();
+                    commit = true;
+                }
+            });
         if commit && !self.is_demo() {
             let p = self.pos();
             self.restart_at(p);
@@ -810,7 +1264,10 @@ impl PlayerApp {
         let Some(c) = &self.current else { return };
         let mut rows: Vec<(String, String)> = vec![
             ("Title".into(), c.title.clone()),
-            ("Edition".into(), format!("GX Player v{} · Windows", env!("CARGO_PKG_VERSION"))),
+            (
+                "Edition".into(),
+                format!("GX Player v{} · Windows", env!("CARGO_PKG_VERSION")),
+            ),
         ];
         if c.demo {
             rows.push(("Source".into(), "Built-in Reference Reel".into()));
@@ -832,7 +1289,10 @@ impl PlayerApp {
                     rows.push(("Video".into(), i.video_codec.clone()));
                 }
                 if i.bit_rate > 0 {
-                    rows.push(("Bit rate".into(), format!("{:.0} kb/s", i.bit_rate as f64 / 1000.0)));
+                    rows.push((
+                        "Bit rate".into(),
+                        format!("{:.0} kb/s", i.bit_rate as f64 / 1000.0),
+                    ));
                 }
                 for (n, a) in i.audio.iter().enumerate() {
                     rows.push((format!("Audio {}", n + 1), a.label(n)));
@@ -841,7 +1301,11 @@ impl PlayerApp {
                     rows.push((format!("Subtitle {}", n + 1), s.label(n)));
                 }
             }
-            let dec = if self.s.hw_decode { "Hardware (HW)" } else { "Software (SW)" };
+            let dec = if self.s.hw_decode {
+                "Hardware (HW)"
+            } else {
+                "Software (SW)"
+            };
             rows.push(("Decoder".into(), dec.into()));
             if let Some(f) = &self.shown {
                 rows.push(("Rendered".into(), format!("{} × {}", f.w, f.h)));
@@ -849,22 +1313,40 @@ impl PlayerApp {
         }
         k::section(ui, "MEDIA PROPERTIES");
         k::bento_frame().show(ui, |ui| {
-            egui::Grid::new("info-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                for (key, value) in rows {
-                    ui.label(RichText::new(key).size(12.5).color(k::text2()));
-                    ui.add(egui::Label::new(RichText::new(value).size(12.5).monospace().color(k::text())).wrap());
-                    ui.end_row();
-                }
-            });
+            egui::Grid::new("info-grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    for (key, value) in rows {
+                        ui.label(RichText::new(key).size(12.5).color(k::text2()));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(value).size(12.5).monospace().color(k::text()),
+                            )
+                            .wrap(),
+                        );
+                        ui.end_row();
+                    }
+                });
         });
 
         let cur_key = c.source.clone();
-        let chapters = c.info.as_ref().map(|i| i.chapters.clone()).unwrap_or_default();
+        let chapters = c
+            .info
+            .as_ref()
+            .map(|i| i.chapters.clone())
+            .unwrap_or_default();
         if !chapters.is_empty() {
             k::section(ui, "CHAPTERS");
             let mut jump: Option<f64> = None;
             for ch in &chapters {
-                if k::chip(ui, &format!("{}  {}", k::fmt_time(ch.start), ch.title), false).clicked() {
+                if k::chip(
+                    ui,
+                    &format!("{}  {}", k::fmt_time(ch.start), ch.title),
+                    false,
+                )
+                .clicked()
+                {
                     jump = Some(ch.start);
                 }
             }
@@ -873,7 +1355,15 @@ impl PlayerApp {
             }
         }
         k::section(ui, "BOOKMARKS");
-        if k::chip_icon(ui, Icon::Bookmark, &format!("Mark {}", k::fmt_time(self.pos())), true, k::pill_fill()).clicked() {
+        if k::chip_icon(
+            ui,
+            Icon::Bookmark,
+            &format!("Mark {}", k::fmt_time(self.pos())),
+            true,
+            k::pill_fill(),
+        )
+        .clicked()
+        {
             self.add_bookmark();
         }
         let bms = self.s.bookmarks.get(&cur_key).cloned().unwrap_or_default();
@@ -884,7 +1374,7 @@ impl PlayerApp {
                 if k::chip(ui, &bm.label, false).clicked() {
                     seek_bm = Some(bm.pos);
                 }
-                if k::chip(ui, "×", false).clicked() {
+                if k::icon_button(ui, Icon::Close, 24.0, false, "Remove bookmark").clicked() {
                     remove_idx = Some(idx);
                 }
             });

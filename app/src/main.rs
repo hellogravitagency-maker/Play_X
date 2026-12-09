@@ -135,7 +135,7 @@ fn main() -> eframe::Result<()> {
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
         viewport,
-        vsync: shoot_out.is_none(),
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
     #[cfg(target_os = "macos")]
