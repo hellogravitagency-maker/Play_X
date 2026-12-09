@@ -173,6 +173,7 @@ data class SealedFriendInvitePayload(
 )
 
 @Serializable
+@androidx.compose.runtime.Immutable
 data class StreamMetaPayload(
     val streamId: String,
     val fileSizeBytes: Long,

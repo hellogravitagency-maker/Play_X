@@ -782,13 +782,17 @@ class PlayerActivity : ComponentActivity() {
                         .build()
                 }
 
-                val activeCue by remember {
+                val activeCueState = remember {
                     derivedStateOf {
                         if (!subVisible || externalCues.isEmpty()) null
                         else SubtitleParser.findActiveCue(externalCues, currentPosState.longValue, subSyncOffsetMs, subSpeedFloat)
                     }
                 }
-                val activeCueText = activeCue?.text ?: if (subVisible) embeddedSubtitleText else null
+                val activeSubtitleState = remember {
+                    derivedStateOf {
+                        activeCueState.value?.text ?: if (subVisible) embeddedSubtitleText else null
+                    }
+                }
 
                 keySubToggleHandler = { subVisible = !subVisible }
                 keyCueJumpHandler = { delta ->
@@ -832,7 +836,8 @@ class PlayerActivity : ComponentActivity() {
                     settings = settings,
                     brightnessNormalized = brightnessNorm,
                     volumePercent = volumePercent,
-                    activeSubtitleText = activeCueText,
+                    activeSubtitleText = null,
+                    activeSubtitleState = activeSubtitleState,
                     abLoop = abLoop,
                     sleepTimerRemainingSec = sleepTimerRemainingSec,
                     screenOrientationMode = screenOrientationMode,
@@ -1241,8 +1246,8 @@ class PlayerActivity : ComponentActivity() {
                     zoomScale = zoomScale,
                     decoderMode = decoderMode,
                     abLoop = abLoop,
-                    currentPositionMs = if (sidePanelTab != null) currentPosState.longValue else 0L,
-                    durationMs = if (sidePanelTab != null) durationState.longValue else 0L,
+                    positionState = currentPosState,
+                    durationState = durationState,
                     sleepTimerRemainingSec = sleepTimerRemainingSec,
                     activeSleepMinutes = activeSleepMinutes,
                     videoRotationDeg = videoRotationDeg,
@@ -1352,7 +1357,7 @@ class PlayerActivity : ComponentActivity() {
                     syncOffsetMs = subSyncOffsetMs,
                     subtitleSpeed = subSpeedFloat,
                     subtitleCues = externalCues,
-                    activeCueIndex = activeCue?.index ?: -1,
+                    activeCueIndex = if (sidePanelTab == PlayerSideTab.SUBTITLES) (activeCueState.value?.index ?: -1) else -1,
                     embeddedSubTracks = embeddedSubTracks,
                     onSelectEmbeddedSubTrack = { opt ->
                         selectTrack(opt)

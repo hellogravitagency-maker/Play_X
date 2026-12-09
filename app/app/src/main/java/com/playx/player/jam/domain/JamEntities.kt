@@ -1,5 +1,7 @@
 package com.playx.player.jam.domain
 
+import androidx.compose.runtime.Immutable
+
 enum class JamConnectionKind {
     DIRECT,
     TURN,
@@ -20,6 +22,7 @@ enum class FriendSaveState {
     MUTUAL_SAVED
 }
 
+@Immutable
 data class JamParticipant(
     val id: String,
     val displayName: String,
@@ -35,6 +38,7 @@ data class JamParticipant(
     val canControl: Boolean = false
 )
 
+@Immutable
 data class PendingFriendInvite(
     val inviteId: String,
     val friendId: String,
@@ -70,6 +74,7 @@ interface JamTransportPort {
     fun broadcast(frame: JamFrame)
 }
 
+@Immutable
 data class JamChatMessage(
     val id: String,
     val senderId: String,
@@ -79,6 +84,7 @@ data class JamChatMessage(
     val isLocal: Boolean
 )
 
+@Immutable
 data class JamFloatingReaction(
     val id: Long,
     val senderName: String,
@@ -86,6 +92,7 @@ data class JamFloatingReaction(
     val createdAtMs: Long
 )
 
+@Immutable
 data class JamInviteCodeInfo(
     val nameplate: String = "",
     val formattedCode: String = "",
@@ -93,12 +100,14 @@ data class JamInviteCodeInfo(
     val remainingSec: Int = 600
 )
 
+@Immutable
 data class JamSessionSummary(
     val movieTitle: String = "",
     val endReason: String = "",
     val participants: List<JamParticipant> = emptyList()
 )
 
+@Immutable
 data class JamSessionState(
     val active: Boolean = false,
     val isHost: Boolean = false,

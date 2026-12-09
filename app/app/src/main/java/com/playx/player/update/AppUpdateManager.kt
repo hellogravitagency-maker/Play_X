@@ -32,7 +32,9 @@ import java.net.URL
 import java.net.UnknownHostException
 import java.util.Locale
 import javax.net.ssl.SSLException
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class UpdateInfo(
     val versionCode: Long = 0L,
     val versionName: String,
@@ -45,8 +47,11 @@ data class UpdateInfo(
     val sha256: String = ""
 )
 
+@Immutable
 sealed class UpdateDownloadResult {
+    @Immutable
     data class Success(val file: File) : UpdateDownloadResult()
+    @Immutable
     data class Failure(val message: String, val allowBrowserFallback: Boolean = true) : UpdateDownloadResult()
 }
 

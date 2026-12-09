@@ -1,8 +1,10 @@
 package com.playx.player.jam.friends
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(tableName = "friends")
 data class FriendEntity(
     @PrimaryKey val friendId: String,

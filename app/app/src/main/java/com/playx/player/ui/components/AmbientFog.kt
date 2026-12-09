@@ -72,6 +72,7 @@ private fun staticDither(x: Int, y: Int): Float {
     return (v - floor(v)) - 0.5f
 }
 
+@androidx.compose.runtime.Immutable
 data class AmbientFogSample(
     val zones: FloatArray, // length = AMBIENT_FOG_ZONES * 3 (sRGB 0..255)
     val core: FloatArray,  // length = 3 (sRGB 0..255)

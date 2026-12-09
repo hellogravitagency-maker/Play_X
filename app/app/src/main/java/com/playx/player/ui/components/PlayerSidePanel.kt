@@ -45,10 +45,10 @@ import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,8 +76,6 @@ import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
 import com.playx.player.player.GestureEngine
-import com.playx.player.ui.theme.GravitBorder
-import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitIsDark
@@ -112,8 +110,8 @@ fun PlayerSideSettingsPanel(
     zoomScale: Float = 1.0f,
     decoderMode: DecoderMode,
     abLoop: ABLoopState,
-    currentPositionMs: Long,
-    durationMs: Long,
+    positionState: State<Long>,
+    durationState: State<Long>,
     sleepTimerRemainingSec: Int?,
     activeSleepMinutes: Int?,
     videoRotationDeg: Int,
@@ -229,7 +227,6 @@ fun PlayerSideSettingsPanel(
             val currentTab = activeTab ?: PlayerSideTab.CONTROLS
             val panelShape = RoundedCornerShape(22.dp)
             val panelFill = if (isDark) Color(0xF5141417) else GravitGlassOpaque
-            val panelBorder = if (isDark) Color(0x14FFFFFF) else GravitBorderSubtle
 
             Column(
                 modifier = Modifier
@@ -237,7 +234,6 @@ fun PlayerSideSettingsPanel(
                     .heightIn(max = 520.dp)
                     .clip(panelShape)
                     .background(panelFill)
-                    .border(0.75.dp, panelBorder, panelShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -331,7 +327,7 @@ fun PlayerSideSettingsPanel(
                             Spacer(Modifier.width(2.5.dp))
                             Text(
                                 text = entry.label,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (selected) GravitPillText else GravitTextSecondary,
                                 maxLines = 1
@@ -663,11 +659,11 @@ fun PlayerSideSettingsPanel(
 
                             if (hasLoadedSubtitle) {
                                 SideLabel("Cue Navigation")
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    SideChip(label = "◀ Prev", selected = false, modifier = Modifier.weight(1f)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SideChip(label = "Prev Line", selected = false, modifier = Modifier.weight(1f)) {
                                         onJumpSubtitleCue(-1)
                                     }
-                                    SideChip(label = "Next ▶", selected = false, modifier = Modifier.weight(1f)) {
+                                    SideChip(label = "Next Line", selected = false, modifier = Modifier.weight(1f)) {
                                         onJumpSubtitleCue(1)
                                     }
                                 }
@@ -729,9 +725,9 @@ fun PlayerSideSettingsPanel(
                                             Text(
                                                 text = formatTimeMs(cue.startMs),
                                                 style = GravitMonoStyle,
-                                                fontSize = 10.sp,
+                                                fontSize = 11.sp,
                                                 color = if (isActive) GravitPillText else GravitTextMuted,
-                                                modifier = Modifier.width(42.dp)
+                                                modifier = Modifier.width(46.dp)
                                             )
                                             Text(
                                                 text = cue.text.replace("\n", " "),
@@ -789,10 +785,12 @@ fun PlayerSideSettingsPanel(
                                                 .size(22.dp)
                                                 .clip(CircleShape)
                                                 .background(Color(argb))
-                                                .border(
-                                                    width = if (selected) 2.2.dp else 0.9.dp,
-                                                    color = if (selected) GravitTextPrimary else GravitBorder,
-                                                    shape = CircleShape
+                                                .then(
+                                                    if (selected) {
+                                                        Modifier.border(2.2.dp, GravitTextPrimary, CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    }
                                                 )
                                                 .clickable {
                                                     onUpdateSettings { it.copy(subtitleStyle = it.subtitleStyle.copy(textColorArgb = argb)) }
@@ -844,13 +842,13 @@ fun PlayerSideSettingsPanel(
                                     label = abLoop.pointAMs?.let { "A ${formatTimeMs(it)}" } ?: "Set A",
                                     selected = abLoop.pointAMs != null,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { onSetPointA(currentPositionMs) }
+                                    onClick = { onSetPointA(positionState.value) }
                                 )
                                 SideChip(
                                     label = abLoop.pointBMs?.let { "B ${formatTimeMs(it)}" } ?: "Set B",
                                     selected = abLoop.pointBMs != null,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { onSetPointB(currentPositionMs) }
+                                    onClick = { onSetPointB(positionState.value) }
                                 )
                                 if (abLoop.pointAMs != null || abLoop.pointBMs != null) {
                                     SideChip(label = "Clear", selected = false, onClick = onClearABLoop)
@@ -940,11 +938,10 @@ fun PlayerSideSettingsPanel(
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GravitTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "$videoResolution · ${formatTimeMs(durationMs)} · ${decoderMode.label}",
-                                    style = GravitMonoStyle,
-                                    fontSize = 10.5.sp,
-                                    color = GravitTextSecondary
+                                SidePanelVideoDetailsText(
+                                    videoResolution = videoResolution,
+                                    durationState = durationState,
+                                    decoderLabel = decoderMode.label
                                 )
                                 Text(
                                     "${audioTracks.size} audio · ${embeddedSubTracks.size} embedded sub(s)",
@@ -962,7 +959,7 @@ fun PlayerSideSettingsPanel(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 SideLabel("Bookmarks (${bookmarks.size})")
-                                SideChip(label = "+ Mark ${formatTimeMs(currentPositionMs)}", selected = true, onClick = onAddBookmark)
+                                SidePanelBookmarkChip(positionState = positionState, onAddBookmark = onAddBookmark)
                             }
                             if (bookmarks.isEmpty()) {
                                 Text(
@@ -1026,9 +1023,9 @@ fun PlayerSideSettingsPanel(
                                             Text(
                                                 "${idx + 1}",
                                                 style = GravitMonoStyle,
-                                                fontSize = 10.5.sp,
+                                                fontSize = 11.sp,
                                                 color = GravitTextMuted,
-                                                modifier = Modifier.width(14.dp)
+                                                modifier = Modifier.width(16.dp)
                                             )
                                         }
                                         Spacer(Modifier.width(6.dp))
@@ -1064,7 +1061,7 @@ private fun SideLabel(text: String) {
 
 @Composable
 private fun SideDivider() {
-    HorizontalDivider(thickness = 0.5.dp, color = GravitBorderSubtle)
+    Spacer(Modifier.height(2.dp))
 }
 
 @Composable
@@ -1133,4 +1130,30 @@ private fun SideSlider(
             valueRange = range
         )
     }
+}
+
+@Composable
+private fun SidePanelVideoDetailsText(
+    videoResolution: String,
+    durationState: State<Long>,
+    decoderLabel: String
+) {
+    Text(
+        "$videoResolution · ${formatTimeMs(durationState.value)} · $decoderLabel",
+        style = GravitMonoStyle,
+        fontSize = 10.5.sp,
+        color = GravitTextSecondary
+    )
+}
+
+@Composable
+private fun SidePanelBookmarkChip(
+    positionState: State<Long>,
+    onAddBookmark: () -> Unit
+) {
+    SideChip(
+        label = "+ Mark ${formatTimeMs(positionState.value)}",
+        selected = true,
+        onClick = onAddBookmark
+    )
 }

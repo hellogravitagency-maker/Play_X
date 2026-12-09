@@ -32,6 +32,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -101,7 +102,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -222,6 +226,7 @@ fun PlayerScreen(
     brightnessNormalized: Float,
     volumePercent: Int,
     activeSubtitleText: String?,
+    activeSubtitleState: State<String?>? = null,
     abLoop: ABLoopState,
     sleepTimerRemainingSec: Int?,
     screenOrientationMode: ScreenOrientationMode = ScreenOrientationMode.AUTO,
@@ -295,6 +300,10 @@ fun PlayerScreen(
     onIgnoreJamFriend: (String) -> Unit = {},
     onForceJamResync: () -> Unit = {}
 ) {
+    val recompositionProbe = LocalPlayerRecompositionProbe.current
+    if (recompositionProbe != null) {
+        SideEffect { recompositionProbe.onPlayerScreenRoot() }
+    }
     val context = LocalContext.current
     val density = LocalDensity.current.density
     val xdpi = context.resources.displayMetrics.xdpi
@@ -1079,129 +1088,31 @@ fun PlayerScreen(
             label = "subtitleBottomOffset"
         )
 
-        AnimatedVisibility(
-            visible = !activeSubtitleText.isNullOrBlank(),
-            enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
-            exit = if (settings.subtitleStyle.fadeOut && !reduceMotion) fadeOut(GravitMotion.uiSpring()) else fadeOut(snap()),
-            modifier = Modifier.align(
-                when (settings.subtitleStyle.alignment) {
-                    SubtitleAlignment.LEFT -> Alignment.BottomStart
-                    SubtitleAlignment.CENTER -> Alignment.BottomCenter
-                    SubtitleAlignment.RIGHT -> Alignment.BottomEnd
+        val maxPadDp = (containerSize.height / density * 0.8f).coerceAtLeast(180f)
+        PlayerSubtitleOverlay(
+            subtitleText = activeSubtitleText,
+            subtitleState = activeSubtitleState,
+            settings = settings,
+            reduceMotion = reduceMotion,
+            effectiveBottomPadding = effectiveBottomPadding,
+            maxPadDp = maxPadDp,
+            density = density,
+            xdpi = xdpi,
+            touchSlopPx = touchSlopPx,
+            isLocked = isLocked,
+            isInPipMode = isInPipMode,
+            onJumpSubtitleCue = onJumpSubtitleCue,
+            onSubtitleTextSizeChange = onSubtitleTextSizeChange,
+            onSubtitleBottomPaddingChange = onSubtitleBottomPaddingChange,
+            onShowSubtitleSizeHud = { liveSizeSp ->
+                subtitleSizeHudSp = liveSizeSp
+                subtitleSizeHudJob?.cancel()
+                subtitleSizeHudJob = scope.launch {
+                    delay(900L)
+                    subtitleSizeHudSp = null
                 }
-            )
-        ) {
-            val subStyle = settings.subtitleStyle
-            val textAlign = when (subStyle.alignment) {
-                SubtitleAlignment.LEFT -> TextAlign.Start
-                SubtitleAlignment.CENTER -> TextAlign.Center
-                SubtitleAlignment.RIGHT -> TextAlign.End
             }
-            val subScrollEnabled = (settings.gestureFlags and GestureFlags.SUBTITLE_SCROLL) != 0
-            val subUpDownEnabled = (settings.gestureFlags and GestureFlags.SUBTITLE_UP_DOWN) != 0
-            val subZoomEnabled = (settings.gestureFlags and GestureFlags.SUBTITLE_ZOOM) != 0
-            var subPressed by remember { mutableStateOf(false) }
-            val maxPadDp = (containerSize.height / density * 0.8f).coerceAtLeast(180f)
-
-            Box(
-                modifier = Modifier
-                    .padding(start = 24.dp, end = 24.dp, bottom = effectiveBottomPadding)
-                    .then(
-                        if (!isLocked && !isInPipMode && (subScrollEnabled || subUpDownEnabled || subZoomEnabled)) {
-                            Modifier.pointerInput(subScrollEnabled, subUpDownEnabled, subZoomEnabled, subStyle.bottomPaddingDp, subStyle.textSizeSp, maxPadDp) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    if (subUpDownEnabled) subPressed = true
-                                    var dragX = 0f
-                                    var dragY = 0f
-                                    val startPad = subStyle.bottomPaddingDp
-                                    var liveSizeSp = subStyle.textSizeSp
-                                    var subMode = 0
-
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val pressed = event.changes.count { it.pressed }
-                                        if (pressed == 0) {
-                                            subPressed = false
-                                            if (subMode == 2 && subScrollEnabled) {
-                                                val step = GestureEngine.subtitleScrollStep(dragX, xdpi)
-                                                if (step != 0) onJumpSubtitleCue(step)
-                                            }
-                                            break
-                                        }
-                                        if (pressed >= 2 && subZoomEnabled) {
-                                            val zoom = event.calculateZoom()
-                                            if (abs(zoom - 1f) > 0.005f || subMode == 3) {
-                                                subMode = 3
-                                                liveSizeSp = GestureEngine.clampSubtitleTextSizeSp(liveSizeSp * zoom)
-                                                onSubtitleTextSizeChange(liveSizeSp)
-                                                subtitleSizeHudSp = liveSizeSp
-                                                subtitleSizeHudJob?.cancel()
-                                                subtitleSizeHudJob = scope.launch {
-                                                    delay(900L)
-                                                    subtitleSizeHudSp = null
-                                                }
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        } else if (pressed == 1 && subMode != 3) {
-                                            val c = event.changes.first()
-                                            val dx = c.position.x - c.previousPosition.x
-                                            val dy = c.position.y - c.previousPosition.y
-                                            dragX += dx
-                                            dragY += dy
-                                            if (subMode == 0) {
-                                                val dir = GestureEngine.classifyDirection(dragX, dragY, touchSlopPx * 0.6f)
-                                                when (dir) {
-                                                    SwipeDirection.UP, SwipeDirection.DOWN -> if (subUpDownEnabled) subMode = 1
-                                                    SwipeDirection.LEFT, SwipeDirection.RIGHT -> if (subScrollEnabled) subMode = 2
-                                                    SwipeDirection.NONE -> {}
-                                                }
-                                            }
-                                            if (subMode == 1) {
-                                                val nextPad = (startPad - (dragY / density)).coerceIn(0f, maxPadDp)
-                                                onSubtitleBottomPaddingChange(nextPad)
-                                                c.consume()
-                                            } else if (subMode == 2) {
-                                                c.consume()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else Modifier
-                    )
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        when {
-                            subPressed -> Color(0x45FFFFFF)
-                            subStyle.backgroundEnabled -> Color(0xA6000000)
-                            else -> Color.Transparent
-                        }
-                    )
-                    .padding(
-                        horizontal = if (subStyle.backgroundEnabled || subPressed) 12.dp else 4.dp,
-                        vertical = if (subStyle.backgroundEnabled || subPressed) 5.dp else 2.dp
-                    )
-            ) {
-                Text(
-                    text = activeSubtitleText.orEmpty(),
-                    textAlign = textAlign,
-                    style = TextStyle(
-                        color = applyEyeComfortTint(
-                            Color(subStyle.textColorArgb),
-                            settings.nightModeEnabled,
-                            settings.nightModeStrength
-                        ),
-                        fontSize = if (isInPipMode) 11.sp else (subStyle.textSizeSp * subStyle.scale.coerceIn(0.5f, 5.5f)).sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = if (isInPipMode) 14.sp else ((subStyle.textSizeSp * subStyle.scale.coerceIn(0.5f, 5.5f)) * 1.28f).sp,
-                        shadow = if (subStyle.borderEnabled) {
-                            Shadow(color = Color.Black.copy(alpha = 0.92f), offset = Offset(0f, 1.5f), blurRadius = 6f)
-                        } else null
-                    )
-                )
-            }
-        }
+        )
 
         // 5. GRAVIT Glass Gesture Feedback HUDs
         if (!isInPipMode) {
@@ -1910,6 +1821,9 @@ fun PlayerScreen(
                             Box(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                if (recompositionProbe != null) {
+                                    SideEffect { recompositionProbe.onHudTransportRow() }
+                                }
                                 // Left: Lock, Rotate, and Prev/Next on wide screens
                                 Row(
                                     modifier = Modifier.align(Alignment.CenterStart),
@@ -2091,73 +2005,18 @@ fun PlayerScreen(
         }
 
         // 7b. Up Next Card (final 10 seconds of video > 30s)
-        var upNextDismissed by remember(title) { mutableStateOf(false) }
-        val totalDurMs = durationState.value
-        val remMs = (totalDurMs - positionState.value).coerceAtLeast(0L)
-        val showUpNext = !isInPipMode &&
-            !isLocked &&
-            hasNext &&
-            !nextTitle.isNullOrBlank() &&
-            !upNextDismissed &&
-            totalDurMs > 30_000L &&
-            remMs in 1L..10_000L
-        AnimatedVisibility(
-            visible = showUpNext,
-            enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
-            exit = fadeOut(GravitMotion.adaptiveSpring(reduceMotion)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .displayCutoutPadding()
-                .padding(end = 14.dp, bottom = if (controlsVisible) 138.dp else 18.dp)
-        ) {
-            GravitGlassSurface(
-                shape = RoundedCornerShape(16.dp),
-                fillColor = CinemaGlass,
-                borderColor = CinemaBorder
-            ) {
-                Row(
-                    modifier = Modifier
-                        .widthIn(max = 280.dp)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "UP NEXT · ${(remMs / 1000L).coerceAtLeast(1L)}s",
-                            style = GravitMonoStyle,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = CinemaInkMuted
-                        )
-                        Text(
-                            text = nextTitle.orEmpty(),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = CinemaInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    GravitHudPill(
-                        text = "Play",
-                        tint = Color.Black,
-                        active = true,
-                        horizontalPadding = 10.dp,
-                        onClick = onNextVideo
-                    )
-                    GravitHudIconButton(
-                        icon = Icons.Default.Close,
-                        contentDescription = "Dismiss Up Next",
-                        onClick = { upNextDismissed = true },
-                        buttonSize = 26.dp,
-                        iconSize = 14.dp,
-                        containerColor = Color.Transparent
-                    )
-                }
-            }
-        }
+        PlayerUpNextOverlay(
+            title = title,
+            nextTitle = nextTitle,
+            hasNext = hasNext,
+            isInPipMode = isInPipMode,
+            isLocked = isLocked,
+            controlsVisible = controlsVisible,
+            reduceMotion = reduceMotion,
+            positionState = positionState,
+            durationState = durationState,
+            onNextVideo = onNextVideo
+        )
 
         // 8. GX Jam E2EE Chat (right-side glass drawer in landscape, bottom sheet in portrait)
         val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -2206,12 +2065,61 @@ private fun PlayerTimelineSection(
     onScrubEnd: () -> Unit,
     onToggleRemainingTime: () -> Unit
 ) {
-    val durationMs = durationState.value
-    val safeDuration = durationMs.coerceAtLeast(1L)
-    val shownPositionMs = if (isScrubbingBar) scrubBarTargetMs else positionState.value
+    val probe = LocalPlayerRecompositionProbe.current
+    if (probe != null) {
+        SideEffect { probe.onTimelineSection() }
+    }
 
-    AnimatedVisibility(
+    TimelineScrubPreviewBubble(
         visible = isScrubbingBar,
+        targetMs = scrubBarTargetMs,
+        reduceMotion = reduceMotion
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TimelineElapsedLabel(
+            positionState = positionState,
+            isScrubbingBar = isScrubbingBar,
+            scrubBarTargetMs = scrubBarTargetMs
+        )
+
+        TimelineScrubberSlot(
+            positionState = positionState,
+            durationState = durationState,
+            abLoop = abLoop,
+            bookmarks = bookmarks,
+            isScrubbing = isScrubbingBar,
+            scrubBarTargetMs = scrubBarTargetMs,
+            reduceMotion = reduceMotion,
+            onScrubStart = onScrubStart,
+            onScrubMove = onScrubMove,
+            onScrubEnd = onScrubEnd,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("player_scrubber")
+                .padding(horizontal = 10.dp)
+        )
+
+        TimelineRemainingLabel(
+            positionState = positionState,
+            durationState = durationState,
+            showRemainingTime = showRemainingTime,
+            onToggleRemainingTime = onToggleRemainingTime
+        )
+    }
+}
+
+@Composable
+private fun TimelineScrubPreviewBubble(
+    visible: Boolean,
+    targetMs: Long,
+    reduceMotion: Boolean
+) {
+    AnimatedVisibility(
+        visible = visible,
         enter = fadeIn(snap()),
         exit = fadeOut(GravitMotion.adaptiveSpring(reduceMotion))
     ) {
@@ -2227,7 +2135,7 @@ private fun PlayerTimelineSection(
                 borderColor = CinemaBorder
             ) {
                 Text(
-                    text = formatTimeMs(shownPositionMs),
+                    text = formatTimeMs(targetMs),
                     style = GravitMotion.TabularStyle,
                     color = CinemaInk,
                     fontSize = 13.5.sp,
@@ -2237,50 +2145,318 @@ private fun PlayerTimelineSection(
             }
         }
     }
+}
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+@Composable
+private fun TimelineElapsedLabel(
+    positionState: State<Long>,
+    isScrubbingBar: Boolean,
+    scrubBarTargetMs: Long
+) {
+    val probe = LocalPlayerRecompositionProbe.current
+    if (probe != null) {
+        SideEffect { probe.onElapsedTimeLabel() }
+    }
+    val shownPositionMs = if (isScrubbingBar) scrubBarTargetMs else positionState.value
+    Text(
+        formatTimeMs(shownPositionMs),
+        style = GravitMotion.TabularStyle,
+        color = CinemaInk,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium
+    )
+}
+
+@Composable
+private fun TimelineScrubberSlot(
+    positionState: State<Long>,
+    durationState: State<Long>,
+    abLoop: ABLoopState,
+    bookmarks: List<VideoBookmark>,
+    isScrubbing: Boolean,
+    scrubBarTargetMs: Long,
+    reduceMotion: Boolean,
+    onScrubStart: (Long) -> Unit,
+    onScrubMove: (Long) -> Unit,
+    onScrubEnd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val safeDuration = durationState.value.coerceAtLeast(1L)
+    val shownPositionMs = if (isScrubbing) scrubBarTargetMs else positionState.value
+    GravitCapsuleScrubber(
+        positionMs = shownPositionMs,
+        durationMs = safeDuration,
+        abLoop = abLoop,
+        bookmarks = bookmarks,
+        isScrubbing = isScrubbing,
+        reduceMotion = reduceMotion,
+        onScrubStart = onScrubStart,
+        onScrubMove = onScrubMove,
+        onScrubEnd = onScrubEnd,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun TimelineRemainingLabel(
+    positionState: State<Long>,
+    durationState: State<Long>,
+    showRemainingTime: Boolean,
+    onToggleRemainingTime: () -> Unit
+) {
+    val probe = LocalPlayerRecompositionProbe.current
+    if (probe != null) {
+        SideEffect { probe.onRemainingTimeLabel() }
+    }
+    val durationMs = durationState.value
+    val label = if (showRemainingTime) {
+        "-${formatTimeMs((durationMs - positionState.value).coerceAtLeast(0L))}"
+    } else {
+        formatTimeMs(durationMs)
+    }
+    Text(
+        text = label,
+        style = GravitMotion.TabularStyle,
+        color = CinemaInkMuted,
+        fontSize = 12.sp,
+        modifier = Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onToggleRemainingTime
+        )
+    )
+}
+
+@Composable
+private fun BoxScope.PlayerSubtitleOverlay(
+    subtitleText: String?,
+    subtitleState: State<String?>?,
+    settings: PlayerSettings,
+    reduceMotion: Boolean,
+    effectiveBottomPadding: androidx.compose.ui.unit.Dp,
+    maxPadDp: Float,
+    density: Float,
+    xdpi: Float,
+    touchSlopPx: Float,
+    isLocked: Boolean,
+    isInPipMode: Boolean,
+    onJumpSubtitleCue: (Int) -> Unit,
+    onSubtitleTextSizeChange: (Float) -> Unit,
+    onSubtitleBottomPaddingChange: (Float) -> Unit,
+    onShowSubtitleSizeHud: (Float) -> Unit
+) {
+    val probe = LocalPlayerRecompositionProbe.current
+    if (probe != null) {
+        SideEffect { probe.onSubtitleOverlay() }
+    }
+    val activeText = subtitleState?.value ?: subtitleText
+    AnimatedVisibility(
+        visible = !activeText.isNullOrBlank(),
+        enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
+        exit = if (settings.subtitleStyle.fadeOut && !reduceMotion) fadeOut(GravitMotion.uiSpring()) else fadeOut(snap()),
+        modifier = Modifier.align(
+            when (settings.subtitleStyle.alignment) {
+                SubtitleAlignment.LEFT -> Alignment.BottomStart
+                SubtitleAlignment.CENTER -> Alignment.BottomCenter
+                SubtitleAlignment.RIGHT -> Alignment.BottomEnd
+            }
+        )
     ) {
-        Text(
-            formatTimeMs(shownPositionMs),
-            style = GravitMotion.TabularStyle,
-            color = CinemaInk,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
-        )
+        val subStyle = settings.subtitleStyle
+        val textAlign = when (subStyle.alignment) {
+            SubtitleAlignment.LEFT -> TextAlign.Start
+            SubtitleAlignment.CENTER -> TextAlign.Center
+            SubtitleAlignment.RIGHT -> TextAlign.End
+        }
+        val subScrollEnabled = (settings.gestureFlags and GestureFlags.SUBTITLE_SCROLL) != 0
+        val subUpDownEnabled = (settings.gestureFlags and GestureFlags.SUBTITLE_UP_DOWN) != 0
+        val subZoomEnabled = (settings.gestureFlags and GestureFlags.SUBTITLE_ZOOM) != 0
+        var subPressed by remember { mutableStateOf(false) }
 
-        GravitCapsuleScrubber(
-            positionMs = shownPositionMs,
-            durationMs = safeDuration,
-            abLoop = abLoop,
-            bookmarks = bookmarks,
-            isScrubbing = isScrubbingBar,
-            reduceMotion = reduceMotion,
-            onScrubStart = onScrubStart,
-            onScrubMove = onScrubMove,
-            onScrubEnd = onScrubEnd,
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .testTag("player_scrubber")
-                .padding(horizontal = 10.dp)
-        )
+                .padding(start = 24.dp, end = 24.dp, bottom = effectiveBottomPadding)
+                .then(
+                    if (!isLocked && !isInPipMode && (subScrollEnabled || subUpDownEnabled || subZoomEnabled)) {
+                        Modifier.pointerInput(subScrollEnabled, subUpDownEnabled, subZoomEnabled, subStyle.bottomPaddingDp, subStyle.textSizeSp, maxPadDp) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                if (subUpDownEnabled) subPressed = true
+                                var dragX = 0f
+                                var dragY = 0f
+                                val startPad = subStyle.bottomPaddingDp
+                                var liveSizeSp = subStyle.textSizeSp
+                                var subMode = 0
 
-        Text(
-            text = if (showRemainingTime) {
-                "-${formatTimeMs((durationMs - shownPositionMs).coerceAtLeast(0L))}"
-            } else {
-                formatTimeMs(durationMs)
-            },
-            style = GravitMotion.TabularStyle,
-            color = CinemaInkMuted,
-            fontSize = 12.sp,
-            modifier = Modifier.clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onToggleRemainingTime
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.count { it.pressed }
+                                    if (pressed == 0) {
+                                        subPressed = false
+                                        if (subMode == 2 && subScrollEnabled) {
+                                            val step = GestureEngine.subtitleScrollStep(dragX, xdpi)
+                                            if (step != 0) onJumpSubtitleCue(step)
+                                        }
+                                        break
+                                    }
+                                    if (pressed >= 2 && subZoomEnabled) {
+                                        val zoom = event.calculateZoom()
+                                        if (abs(zoom - 1f) > 0.005f || subMode == 3) {
+                                            subMode = 3
+                                            liveSizeSp = GestureEngine.clampSubtitleTextSizeSp(liveSizeSp * zoom)
+                                            onSubtitleTextSizeChange(liveSizeSp)
+                                            onShowSubtitleSizeHud(liveSizeSp)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } else if (pressed == 1 && subMode != 3) {
+                                        val c = event.changes.first()
+                                        val dx = c.position.x - c.previousPosition.x
+                                        val dy = c.position.y - c.previousPosition.y
+                                        dragX += dx
+                                        dragY += dy
+                                        if (subMode == 0) {
+                                            val dir = GestureEngine.classifyDirection(dragX, dragY, touchSlopPx * 0.6f)
+                                            when (dir) {
+                                                SwipeDirection.UP, SwipeDirection.DOWN -> if (subUpDownEnabled) subMode = 1
+                                                SwipeDirection.LEFT, SwipeDirection.RIGHT -> if (subScrollEnabled) subMode = 2
+                                                SwipeDirection.NONE -> {}
+                                            }
+                                        }
+                                        if (subMode == 1) {
+                                            val nextPad = (startPad - (dragY / density)).coerceIn(0f, maxPadDp)
+                                            onSubtitleBottomPaddingChange(nextPad)
+                                            c.consume()
+                                        } else if (subMode == 2) {
+                                            c.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else Modifier
+                )
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    when {
+                        subPressed -> Color(0x45FFFFFF)
+                        subStyle.backgroundEnabled -> Color(0xA6000000)
+                        else -> Color.Transparent
+                    }
+                )
+                .padding(
+                    horizontal = if (subStyle.backgroundEnabled || subPressed) 12.dp else 4.dp,
+                    vertical = if (subStyle.backgroundEnabled || subPressed) 5.dp else 2.dp
+                )
+        ) {
+            Text(
+                text = activeText.orEmpty(),
+                textAlign = textAlign,
+                style = TextStyle(
+                    color = applyEyeComfortTint(
+                        Color(subStyle.textColorArgb),
+                        settings.nightModeEnabled,
+                        settings.nightModeStrength
+                    ),
+                    fontSize = if (isInPipMode) 11.sp else (subStyle.textSizeSp * subStyle.scale.coerceIn(0.5f, 5.5f)).sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = if (isInPipMode) 14.sp else ((subStyle.textSizeSp * subStyle.scale.coerceIn(0.5f, 5.5f)) * 1.28f).sp,
+                    shadow = if (subStyle.borderEnabled) {
+                        Shadow(color = Color.Black.copy(alpha = 0.92f), offset = Offset(0f, 1.5f), blurRadius = 6f)
+                    } else null
+                )
             )
-        )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerUpNextOverlay(
+    title: String,
+    nextTitle: String?,
+    hasNext: Boolean,
+    isInPipMode: Boolean,
+    isLocked: Boolean,
+    controlsVisible: Boolean,
+    reduceMotion: Boolean,
+    positionState: State<Long>,
+    durationState: State<Long>,
+    onNextVideo: () -> Unit
+) {
+    val probe = LocalPlayerRecompositionProbe.current
+    if (probe != null) {
+        SideEffect { probe.onUpNextOverlay() }
+    }
+    var upNextDismissed by remember(title) { mutableStateOf(false) }
+    val showUpNext by remember(isInPipMode, isLocked, hasNext, nextTitle, title) {
+        derivedStateOf {
+            val totalDurMs = durationState.value
+            val remMs = (totalDurMs - positionState.value).coerceAtLeast(0L)
+            !isInPipMode &&
+                !isLocked &&
+                hasNext &&
+                !nextTitle.isNullOrBlank() &&
+                !upNextDismissed &&
+                totalDurMs > 30_000L &&
+                remMs in 1L..10_000L
+        }
+    }
+    AnimatedVisibility(
+        visible = showUpNext,
+        enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
+        exit = fadeOut(GravitMotion.adaptiveSpring(reduceMotion)),
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .padding(end = 14.dp, bottom = if (controlsVisible) 138.dp else 18.dp)
+    ) {
+        val remSec = ((durationState.value - positionState.value).coerceAtLeast(0L) / 1000L).coerceAtLeast(1L)
+        GravitGlassSurface(
+            shape = RoundedCornerShape(16.dp),
+            fillColor = CinemaGlass,
+            borderColor = CinemaBorder
+        ) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "UP NEXT · ${remSec}s",
+                        style = GravitMonoStyle,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CinemaInkMuted
+                    )
+                    Text(
+                        text = nextTitle.orEmpty(),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CinemaInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                GravitHudPill(
+                    text = "Play",
+                    tint = Color.Black,
+                    active = true,
+                    horizontalPadding = 10.dp,
+                    onClick = onNextVideo
+                )
+                GravitHudIconButton(
+                    icon = Icons.Default.Close,
+                    contentDescription = "Dismiss Up Next",
+                    onClick = { upNextDismissed = true },
+                    buttonSize = 26.dp,
+                    iconSize = 14.dp,
+                    containerColor = Color.Transparent
+                )
+            }
+        }
     }
 }
 
@@ -2297,6 +2473,10 @@ private fun GravitCapsuleScrubber(
     onScrubEnd: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val probe = LocalPlayerRecompositionProbe.current
+    if (probe != null) {
+        SideEffect { probe.onScrubber() }
+    }
     val trackHeight by animateDpAsState(
         targetValue = if (isScrubbing) 8.dp else 4.dp,
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
@@ -2587,3 +2767,16 @@ internal fun applyEyeComfortTint(color: Color, enabled: Boolean, strength: Float
         alpha = color.alpha
     )
 }
+
+internal interface PlayerRecompositionProbe {
+    fun onPlayerScreenRoot() {}
+    fun onHudTransportRow() {}
+    fun onSubtitleOverlay() {}
+    fun onUpNextOverlay() {}
+    fun onTimelineSection() {}
+    fun onElapsedTimeLabel() {}
+    fun onScrubber() {}
+    fun onRemainingTimeLabel() {}
+}
+
+internal val LocalPlayerRecompositionProbe = staticCompositionLocalOf<PlayerRecompositionProbe?> { null }
