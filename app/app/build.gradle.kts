@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
@@ -39,12 +38,12 @@ val cargoBinDir: String? = file(resolvedCargoBin).parentFile?.takeIf { it.exists
 
 android {
     namespace = "com.playx.player"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.playx.player"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 9
         versionName = "1.0.8"
 
@@ -116,10 +115,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -133,7 +128,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            kotlin.srcDir(layout.buildDirectory.dir("generated/source/uniffi/main/kotlin"))
+            kotlin.directories.add(layout.buildDirectory.dir("generated/source/uniffi/main/kotlin").get().asFile.absolutePath)
         }
     }
 }
@@ -142,7 +137,7 @@ val uniffiOutDir = layout.buildDirectory.dir("generated/source/uniffi/main/kotli
 val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs")
 val gxCryptoCrateDir = rootProject.layout.projectDirectory.dir("crates/gx_crypto")
 
-val buildGxCryptoNative by tasks.registering(Exec::class) {
+val buildGxCryptoNative = tasks.register<Exec>("buildGxCryptoNative") {
     group = "rust"
     description = "Cross-compiles gx_crypto for Android ABIs using cargo-ndk"
     workingDir = rootProject.projectDir
@@ -173,7 +168,7 @@ val buildGxCryptoNative by tasks.registering(Exec::class) {
     )
 }
 
-val generateGxCryptoBindings by tasks.registering(Exec::class) {
+val generateGxCryptoBindings = tasks.register<Exec>("generateGxCryptoBindings") {
     group = "rust"
     description = "Generates UniFFI Kotlin bindings for gx_crypto"
     dependsOn(buildGxCryptoNative)
@@ -240,11 +235,11 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
 
     // GX Jam Phase 5: Room + KSP + SQLCipher + Firebase Messaging
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
     implementation("net.zetetic:sqlcipher-android:4.6.1")
-    implementation("androidx.sqlite:sqlite-ktx:2.4.0")
+    implementation("androidx.sqlite:sqlite-ktx:2.7.1")
     implementation(platform("com.google.firebase:firebase-bom:33.6.0"))
     implementation("com.google.firebase:firebase-messaging")
 
