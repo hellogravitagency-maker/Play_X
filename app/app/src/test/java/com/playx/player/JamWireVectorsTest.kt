@@ -12,6 +12,10 @@ import com.playx.player.jam.domain.JamCborCodec
 import com.playx.player.jam.domain.JamControlMode
 import com.playx.player.jam.domain.JamFrame
 import com.playx.player.jam.domain.JamFrameType
+import com.playx.player.jam.domain.JamQueueOpKind
+import com.playx.player.jam.domain.JamQueuePlaybackMode
+import com.playx.player.jam.domain.QueueOpPayload
+import com.playx.player.jam.domain.QueueStatePayload
 import com.playx.player.jam.domain.ReactPayload
 import com.playx.player.jam.domain.ReadyAckPayload
 import com.playx.player.jam.domain.ReadyCheckPayload
@@ -85,7 +89,9 @@ class JamWireVectorsTest {
             "25_udp_chunk_fragment.cbor",
             "26_ready_check.cbor",
             "27_ready_ack.cbor",
-            "28_react_timestamped.cbor"
+            "28_react_timestamped.cbor",
+            "29_queue_state.cbor",
+            "30_queue_op.cbor"
         )
 
         val mismatches = mutableListOf<String>()
@@ -304,6 +310,22 @@ class JamWireVectorsTest {
                 assertTrue(p.ready)
                 val re = JamCborCodec.encodePayload(p)
                 assertEquals(p, JamCborCodec.decodePayload<ReadyAckPayload>(re))
+                re
+            }
+            JamFrameType.QUEUE_STATE -> {
+                val p = JamCborCodec.decodePayload<QueueStatePayload>(frame.payload)
+                assertEquals(3L, p.queueSeq)
+                assertEquals("NextEpisode.mkv", p.items.single().title)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<QueueStatePayload>(re))
+                re
+            }
+            JamFrameType.QUEUE_OP -> {
+                val p = JamCborCodec.decodePayload<QueueOpPayload>(frame.payload)
+                assertEquals(JamQueueOpKind.UPVOTE, p.op)
+                assertEquals(JamQueuePlaybackMode.MODE_B, p.playbackMode)
+                val re = JamCborCodec.encodePayload(p)
+                assertEquals(p, JamCborCodec.decodePayload<QueueOpPayload>(re))
                 re
             }
         }

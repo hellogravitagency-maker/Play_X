@@ -9,9 +9,10 @@ use crate::error::JamError;
 use crate::protocol::{
     compare_fingerprints, decode_cbor, encode_cbor, frame_allowed_over_aead_relay,
     BufferingPayload, ChatPayload, ClockPingPayload, ClockPongPayload, FileFingerprintPayload,
-    FileMatchResult, HelloPayload, JamControlMode, JamFrame, JamFrameType, ParticipantSummary,
-    ReactPayload, ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload,
-    RoomStatePayload, SubtitleSharePayload, HOST_LEFT_WAITING_MSG, MAX_PARTICIPANTS,
+    FileMatchResult, HelloPayload, JamControlMode, JamFrame, JamFrameType, JamQueueOpKind,
+    JamQueuePlaybackMode, ParticipantSummary, QueueOpPayload, QueueStatePayload, ReactPayload,
+    ReadyAckPayload, ReadyCheckPayload, ReqRatePayload, ReqSeekPayload, RoomStatePayload,
+    SharedQueueItem, SubtitleSharePayload, HOST_LEFT_WAITING_MSG, MAX_PARTICIPANTS,
     MAX_SUBTITLE_SHARE_BYTES, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR,
     RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
 };
@@ -142,6 +143,9 @@ pub struct SessionSnapshot {
     pub ready_check: Option<ReadyCheckStatus>,
     pub countdown_sec: Option<i32>,
     pub pinned_reactions: Vec<PinnedReaction>,
+    pub queue: Vec<SharedQueueItem>,
+    pub local_can_add_queue: bool,
+    pub queue_allow_members: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -181,6 +185,9 @@ pub enum JamOutput {
     SubtitleReceived {
         file_name: String,
         content: String,
+    },
+    QueueItemStarted {
+        item: SharedQueueItem,
     },
     BecameHost {
         new_host_uid: String,
@@ -264,6 +271,10 @@ pub struct SansIoJamSession {
     seen_chats: HashSet<String>,
     seen_reactions: HashSet<i64>,
     pinned_reactions: Vec<PinnedReaction>,
+    queue_items: Vec<SharedQueueItem>,
+    queue_seq: i64,
+    queue_add_seq: i64,
+    queue_allow_members: bool,
     path_type: JamConnectionKind,
     corrections: VecDeque<CorrectionEntry>,
     bytes_in: u64,
@@ -373,6 +384,10 @@ impl SansIoJamSession {
             seen_chats: HashSet::new(),
             seen_reactions: HashSet::new(),
             pinned_reactions: Vec::new(),
+            queue_items: Vec::new(),
+            queue_seq: 0,
+            queue_add_seq: 0,
+            queue_allow_members: false,
             corrections: VecDeque::with_capacity(MAX_DIAGNOSTIC_CORRECTIONS),
             bytes_in: 0,
             bytes_out: 0,
@@ -1691,6 +1706,25 @@ impl SansIoJamSession {
                     self.begin_ready_check_countdown(now_ms, &mut out);
                 }
             }
+            JamFrameType::QUEUE_STATE if !self.cfg.is_host => {
+                let qs = decode_cbor::<QueueStatePayload>(&frame.payload)?;
+                if qs.queue_seq >= self.queue_seq {
+                    self.queue_seq = qs.queue_seq;
+                    self.queue_items = qs.items;
+                    self.queue_allow_members = qs.can_members_add;
+                    self.sort_queue_items();
+                }
+            }
+            JamFrameType::QUEUE_OP if self.cfg.is_host => {
+                let qop = decode_cbor::<QueueOpPayload>(&frame.payload)?;
+                let actor_name = self
+                    .participants
+                    .iter()
+                    .find(|p| p.id == peer_id)
+                    .map(|p| p.display_name.clone())
+                    .unwrap_or_else(|| peer_id.to_string());
+                self.apply_host_queue_op(peer_id, &actor_name, qop, now_ms, &mut out);
+            }
             JamFrameType::BYE => {
                 if !self.cfg.is_host && peer_id == self.cfg.host_uid {
                     return Ok(self.on_host_left(now_ms));
@@ -1790,9 +1824,392 @@ impl SansIoJamSession {
                 self.control_mode = JamControlMode::HOST_ONLY;
             }
             self.broadcast_current_host_state(true, now_ms, &mut out);
+            if let Ok(qpayload) = encode_cbor(&QueueStatePayload {
+                queue_seq: self.queue_seq,
+                items: self.queue_items.clone(),
+                can_members_add: self.queue_allow_members,
+            }) {
+                let qframe = self.next_frame(JamFrameType::QUEUE_STATE, qpayload, now_ms);
+                out.push(JamOutput::BroadcastFrame { frame: qframe });
+            }
         }
         out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
         (true, out)
+    }
+
+    pub fn can_peer_add_to_queue(&self, peer_id: &str) -> bool {
+        let p = self.participants.iter().find(|x| x.id == peer_id);
+        if p.is_some_and(|x| x.is_host) || (self.cfg.is_host && peer_id == self.cfg.local_uid) {
+            return true;
+        }
+        p.is_some_and(|x| x.can_control) || self.queue_allow_members
+    }
+
+    pub fn add_queue_item(
+        &mut self,
+        item_id: String,
+        title: String,
+        duration_ms: i64,
+        playback_mode: JamQueuePlaybackMode,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
+        let clean_title: String = title.trim().chars().take(120).collect();
+        if clean_title.is_empty() || !self.can_peer_add_to_queue(&self.cfg.local_uid) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if self.cfg.is_host {
+            let local_uid = self.cfg.local_uid.clone();
+            let local_name = self.cfg.display_name.clone();
+            self.apply_host_queue_op(
+                &local_uid,
+                &local_name,
+                QueueOpPayload {
+                    op: JamQueueOpKind::ADD,
+                    item_id,
+                    title: clean_title,
+                    duration_ms: duration_ms.max(0),
+                    playback_mode,
+                    can_members_add: self.queue_allow_members,
+                },
+                now_ms,
+                &mut out,
+            );
+        } else if let Ok(payload) = encode_cbor(&QueueOpPayload {
+            op: JamQueueOpKind::ADD,
+            item_id,
+            title: clean_title,
+            duration_ms: duration_ms.max(0),
+            playback_mode,
+            can_members_add: self.queue_allow_members,
+        }) {
+            let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
+            let host = self.cfg.host_uid.clone();
+            out.push(JamOutput::SendFrameToPeer {
+                peer_id: host,
+                frame,
+            });
+        }
+        out
+    }
+
+    pub fn upvote_queue_item(&mut self, item_id: &str, now_ms: i64) -> Vec<JamOutput> {
+        if item_id.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if self.cfg.is_host {
+            let local_uid = self.cfg.local_uid.clone();
+            let local_name = self.cfg.display_name.clone();
+            self.apply_host_queue_op(
+                &local_uid,
+                &local_name,
+                QueueOpPayload {
+                    op: JamQueueOpKind::UPVOTE,
+                    item_id: item_id.to_string(),
+                    title: String::new(),
+                    duration_ms: 0,
+                    playback_mode: JamQueuePlaybackMode::MODE_A,
+                    can_members_add: self.queue_allow_members,
+                },
+                now_ms,
+                &mut out,
+            );
+        } else if let Ok(payload) = encode_cbor(&QueueOpPayload {
+            op: JamQueueOpKind::UPVOTE,
+            item_id: item_id.to_string(),
+            title: String::new(),
+            duration_ms: 0,
+            playback_mode: JamQueuePlaybackMode::MODE_A,
+            can_members_add: self.queue_allow_members,
+        }) {
+            let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
+            let host = self.cfg.host_uid.clone();
+            out.push(JamOutput::SendFrameToPeer {
+                peer_id: host,
+                frame,
+            });
+        }
+        out
+    }
+
+    pub fn remove_queue_item(&mut self, item_id: &str, now_ms: i64) -> Vec<JamOutput> {
+        if item_id.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if self.cfg.is_host {
+            let local_uid = self.cfg.local_uid.clone();
+            let local_name = self.cfg.display_name.clone();
+            self.apply_host_queue_op(
+                &local_uid,
+                &local_name,
+                QueueOpPayload {
+                    op: JamQueueOpKind::REMOVE,
+                    item_id: item_id.to_string(),
+                    title: String::new(),
+                    duration_ms: 0,
+                    playback_mode: JamQueuePlaybackMode::MODE_A,
+                    can_members_add: self.queue_allow_members,
+                },
+                now_ms,
+                &mut out,
+            );
+        } else if let Ok(payload) = encode_cbor(&QueueOpPayload {
+            op: JamQueueOpKind::REMOVE,
+            item_id: item_id.to_string(),
+            title: String::new(),
+            duration_ms: 0,
+            playback_mode: JamQueuePlaybackMode::MODE_A,
+            can_members_add: self.queue_allow_members,
+        }) {
+            let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
+            let host = self.cfg.host_uid.clone();
+            out.push(JamOutput::SendFrameToPeer {
+                peer_id: host,
+                frame,
+            });
+        }
+        out
+    }
+
+    pub fn set_queue_item_mode(
+        &mut self,
+        item_id: &str,
+        mode: JamQueuePlaybackMode,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
+        if item_id.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if self.cfg.is_host {
+            let local_uid = self.cfg.local_uid.clone();
+            let local_name = self.cfg.display_name.clone();
+            self.apply_host_queue_op(
+                &local_uid,
+                &local_name,
+                QueueOpPayload {
+                    op: JamQueueOpKind::SET_MODE,
+                    item_id: item_id.to_string(),
+                    title: String::new(),
+                    duration_ms: 0,
+                    playback_mode: mode,
+                    can_members_add: self.queue_allow_members,
+                },
+                now_ms,
+                &mut out,
+            );
+        } else if self.can_peer_add_to_queue(&self.cfg.local_uid) {
+            if let Ok(payload) = encode_cbor(&QueueOpPayload {
+                op: JamQueueOpKind::SET_MODE,
+                item_id: item_id.to_string(),
+                title: String::new(),
+                duration_ms: 0,
+                playback_mode: mode,
+                can_members_add: self.queue_allow_members,
+            }) {
+                let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
+                let host = self.cfg.host_uid.clone();
+                out.push(JamOutput::SendFrameToPeer {
+                    peer_id: host,
+                    frame,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn set_queue_allow_members(&mut self, allowed: bool, now_ms: i64) -> Vec<JamOutput> {
+        if !self.cfg.is_host {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let local_uid = self.cfg.local_uid.clone();
+        let local_name = self.cfg.display_name.clone();
+        self.apply_host_queue_op(
+            &local_uid,
+            &local_name,
+            QueueOpPayload {
+                op: JamQueueOpKind::SET_PERMISSION,
+                item_id: String::new(),
+                title: String::new(),
+                duration_ms: 0,
+                playback_mode: JamQueuePlaybackMode::MODE_A,
+                can_members_add: allowed,
+            },
+            now_ms,
+            &mut out,
+        );
+        out
+    }
+
+    pub fn advance_queue(
+        &mut self,
+        mode_override: Option<JamQueuePlaybackMode>,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
+        if !self.cfg.is_host {
+            return Vec::new();
+        }
+        let Some(mut top) = (!self.queue_items.is_empty()).then(|| self.queue_items.remove(0))
+        else {
+            return Vec::new();
+        };
+        if let Some(m) = mode_override {
+            top.playback_mode = m;
+        }
+        let mut out = Vec::new();
+        self.queue_seq += 1;
+        self.broadcast_queue_state(now_ms, &mut out);
+        out.push(JamOutput::QueueItemStarted { item: top });
+        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        out
+    }
+
+    fn sort_queue_items(&mut self) {
+        self.queue_items.sort_by(|a, b| {
+            b.voter_ids
+                .len()
+                .cmp(&a.voter_ids.len())
+                .then_with(|| a.added_seq.cmp(&b.added_seq))
+        });
+    }
+
+    fn broadcast_queue_state(&mut self, now_ms: i64, out: &mut Vec<JamOutput>) {
+        if let Ok(payload) = encode_cbor(&QueueStatePayload {
+            queue_seq: self.queue_seq,
+            items: self.queue_items.clone(),
+            can_members_add: self.queue_allow_members,
+        }) {
+            let frame = self.next_frame(JamFrameType::QUEUE_STATE, payload, now_ms);
+            out.push(JamOutput::BroadcastFrame { frame });
+        }
+    }
+
+    fn apply_host_queue_op(
+        &mut self,
+        actor_id: &str,
+        actor_name: &str,
+        op: QueueOpPayload,
+        now_ms: i64,
+        out: &mut Vec<JamOutput>,
+    ) {
+        if !self.cfg.is_host {
+            return;
+        }
+        match op.op {
+            JamQueueOpKind::ADD => {
+                if !self.can_peer_add_to_queue(actor_id) {
+                    return;
+                }
+                let title: String = op.title.trim().chars().take(120).collect();
+                if title.is_empty() {
+                    return;
+                }
+                self.queue_add_seq += 1;
+                let seq = self.queue_add_seq;
+                let id = if op.item_id.trim().is_empty() {
+                    format!("q-{now_ms}-{seq}")
+                } else {
+                    op.item_id.clone()
+                };
+                if let Some(existing) = self.queue_items.iter_mut().find(|i| i.item_id == id) {
+                    if !existing.voter_ids.iter().any(|v| v == actor_id) {
+                        existing.voter_ids.push(actor_id.to_string());
+                    }
+                } else {
+                    if self.queue_items.len() >= 64 {
+                        self.queue_items.pop();
+                    }
+                    self.queue_items.push(SharedQueueItem {
+                        item_id: id,
+                        title,
+                        duration_ms: op.duration_ms.max(0),
+                        added_by_id: actor_id.to_string(),
+                        added_by_name: actor_name.to_string(),
+                        playback_mode: op.playback_mode,
+                        voter_ids: vec![actor_id.to_string()],
+                        added_seq: seq,
+                    });
+                }
+                self.sort_queue_items();
+                self.queue_seq += 1;
+                self.broadcast_queue_state(now_ms, out);
+                out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+            }
+            JamQueueOpKind::UPVOTE => {
+                if let Some(item) = self
+                    .queue_items
+                    .iter_mut()
+                    .find(|i| i.item_id == op.item_id)
+                {
+                    if !item.voter_ids.iter().any(|v| v == actor_id) {
+                        item.voter_ids.push(actor_id.to_string());
+                    }
+                    self.sort_queue_items();
+                    self.queue_seq += 1;
+                    self.broadcast_queue_state(now_ms, out);
+                    out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+                }
+            }
+            JamQueueOpKind::REMOVE => {
+                let before = self.queue_items.len();
+                let is_owner = self
+                    .queue_items
+                    .iter()
+                    .any(|i| i.item_id == op.item_id && i.added_by_id == actor_id);
+                if self.is_peer_host(actor_id) || is_owner {
+                    self.queue_items.retain(|i| i.item_id != op.item_id);
+                    if self.queue_items.len() != before {
+                        self.queue_seq += 1;
+                        self.broadcast_queue_state(now_ms, out);
+                        out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+                    }
+                }
+            }
+            JamQueueOpKind::SET_MODE => {
+                if !self.can_peer_add_to_queue(actor_id) {
+                    return;
+                }
+                if let Some(item) = self
+                    .queue_items
+                    .iter_mut()
+                    .find(|i| i.item_id == op.item_id)
+                {
+                    item.playback_mode = op.playback_mode;
+                    self.queue_seq += 1;
+                    self.broadcast_queue_state(now_ms, out);
+                    out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+                }
+            }
+            JamQueueOpKind::ADVANCE => {
+                if self.can_peer_control(actor_id) && !self.queue_items.is_empty() {
+                    let mut top = self.queue_items.remove(0);
+                    top.playback_mode = op.playback_mode;
+                    self.queue_seq += 1;
+                    self.broadcast_queue_state(now_ms, out);
+                    out.push(JamOutput::QueueItemStarted { item: top });
+                    out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+                }
+            }
+            JamQueueOpKind::SET_PERMISSION => {
+                if self.is_peer_host(actor_id) {
+                    self.queue_allow_members = op.can_members_add;
+                    self.queue_seq += 1;
+                    self.broadcast_queue_state(now_ms, out);
+                    out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+                }
+            }
+        }
+    }
+
+    fn is_peer_host(&self, peer_id: &str) -> bool {
+        (self.cfg.is_host && peer_id == self.cfg.local_uid)
+            || self
+                .participants
+                .iter()
+                .any(|p| p.id == peer_id && p.is_host)
     }
 
     pub fn remove_participant(&mut self, peer_id: &str, now_ms: i64) -> Vec<JamOutput> {
@@ -1947,6 +2364,9 @@ impl SansIoJamSession {
             ready_check: self.ready_check_status(now_ms),
             countdown_sec: self.current_countdown_sec(now_ms),
             pinned_reactions: self.pinned_reactions.clone(),
+            queue: self.queue_items.clone(),
+            local_can_add_queue: self.can_peer_add_to_queue(&self.cfg.local_uid),
+            queue_allow_members: self.queue_allow_members,
             diagnostics: JamDiagnostics {
                 path_type: self.path_type,
                 rtt_ms: if self.cfg.is_host {

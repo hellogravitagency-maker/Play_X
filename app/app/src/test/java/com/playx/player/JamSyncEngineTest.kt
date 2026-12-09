@@ -948,4 +948,71 @@ class JamSyncEngineTest {
         assertEquals("🔥", replayed.first().symbol)
         assertEquals(123_450L, replayed.first().positionMs)
     }
+
+    @Test
+    fun sharedQueueEnforcesAddPermissionAndStartsHighestVoted() {
+        val clock = FakeClock(90_000L)
+        val hostPlayback = FakePlayback(clock, posMs = 0L, playing = false)
+        val guestPlayback = FakePlayback(clock, posMs = 0L, playing = false)
+        val toGuest = ArrayDeque<JamFrame>()
+        val toHost = ArrayDeque<JamFrame>()
+        var hostSnap: SessionEngine.Snapshot? = null
+        var guestSnap: SessionEngine.Snapshot? = null
+        var started: com.playx.player.jam.domain.SharedQueueItem? = null
+
+        val host = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = clock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) { toGuest += frame }
+                override fun broadcast(frame: JamFrame) { toGuest += frame }
+            },
+            onQueueItemStarted = { started = it },
+            onStateSnapshot = { hostSnap = it }
+        )
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest",
+            hostUid = "host",
+            clock = clock,
+            playback = guestPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) { toHost += frame }
+                override fun broadcast(frame: JamFrame) { toHost += frame }
+            },
+            onStateSnapshot = { guestSnap = it }
+        )
+
+        host.onRemoteFrame("g1", guest.buildHelloFrame())
+        guest.onRemoteFrame("host", host.buildHelloFrame())
+        toGuest.clear()
+        toHost.clear()
+
+        // Guest without add permission cannot add
+        guest.addQueueItem("q-nope", "NoPerm.mkv", 10_000L, com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_A)
+        assertEquals(0, toHost.size)
+
+        // Host grants member add permission, adds q-1, then guest adds q-2 and upvotes it -> q-2 should rank above q-1
+        host.setQueueAllowMembers(true)
+        host.addQueueItem("q-1", "MovieA.mkv", 100_000L, com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_A)
+        host.addQueueItem("q-2", "MovieB.mkv", 200_000L, com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_B)
+        while (toGuest.isNotEmpty()) guest.onRemoteFrame("host", toGuest.removeFirst())
+        assertTrue(guestSnap?.localCanAddQueue == true)
+
+        guest.upvoteQueueItem("q-2")
+        while (toHost.isNotEmpty()) host.onRemoteFrame("g1", toHost.removeFirst())
+        while (toGuest.isNotEmpty()) guest.onRemoteFrame("host", toGuest.removeFirst())
+
+        assertEquals("q-2", guestSnap?.queue?.firstOrNull()?.itemId)
+        assertEquals(2, guestSnap?.queue?.firstOrNull()?.voterIds?.size)
+
+        host.startNextQueueItem(null)
+        assertEquals("q-2", started?.itemId)
+        assertEquals(com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_B, started?.playbackMode)
+        assertEquals(1, hostSnap?.queue?.size)
+    }
 }

@@ -33,6 +33,8 @@ enum class JamFrameType {
     REQ_CHANGE_VIDEO,
     READY_CHECK,
     READY_ACK,
+    QUEUE_STATE,
+    QUEUE_OP,
     BYE
 }
 
@@ -248,6 +250,52 @@ data class ReadyCheckPayload(
     val deadlineHostMs: Long = 0L,
     val readyPeerIds: List<String> = emptyList(),
     val countdownStartHostMs: Long? = null
+)
+
+@Serializable
+enum class JamQueuePlaybackMode {
+    MODE_A,
+    MODE_B
+}
+
+@Serializable
+@androidx.compose.runtime.Immutable
+data class SharedQueueItem(
+    val itemId: String,
+    val title: String,
+    val durationMs: Long = 0L,
+    val addedById: String = "",
+    val addedByName: String = "",
+    val playbackMode: JamQueuePlaybackMode = JamQueuePlaybackMode.MODE_A,
+    val voterIds: List<String> = emptyList(),
+    val addedSeq: Long = 0L
+)
+
+@Serializable
+data class QueueStatePayload(
+    val queueSeq: Long = 0L,
+    val items: List<SharedQueueItem> = emptyList(),
+    val canMembersAdd: Boolean = false
+)
+
+@Serializable
+enum class JamQueueOpKind {
+    ADD,
+    UPVOTE,
+    REMOVE,
+    ADVANCE,
+    SET_MODE,
+    SET_PERMISSION
+}
+
+@Serializable
+data class QueueOpPayload(
+    val op: JamQueueOpKind = JamQueueOpKind.ADD,
+    val itemId: String = "",
+    val title: String = "",
+    val durationMs: Long = 0L,
+    val playbackMode: JamQueuePlaybackMode = JamQueuePlaybackMode.MODE_A,
+    val canMembersAdd: Boolean = false
 )
 
 @Serializable

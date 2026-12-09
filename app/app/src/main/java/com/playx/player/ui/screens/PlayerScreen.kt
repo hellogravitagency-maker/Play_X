@@ -292,7 +292,8 @@ fun PlayerScreen(
     onForceJamResync: () -> Unit = {},
     onRespondJamReadyCheck: (Boolean) -> Unit = {},
     onForceJamReadyCheckStart: () -> Unit = {},
-    onReplayJamPinnedReaction: (Long) -> Unit = {}
+    onReplayJamPinnedReaction: (Long) -> Unit = {},
+    onOpenJamQueue: () -> Unit = onOpenJamSheet
 ) {
     val recompositionProbe = LocalPlayerRecompositionProbe.current
     if (recompositionProbe != null) {
@@ -1408,6 +1409,7 @@ fun PlayerScreen(
                 onForceResync = onForceJamResync,
                 onRespondReadyCheck = onRespondJamReadyCheck,
                 onForceReadyCheckStart = onForceJamReadyCheckStart,
+                onOpenQueue = onOpenJamQueue,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()

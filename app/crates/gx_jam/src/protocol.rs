@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use crate::error::JamError;
 
 pub const PROTOCOL_VERSION_MAJOR: u16 = 1;
-pub const PROTOCOL_VERSION_MINOR: u16 = 2;
+pub const PROTOCOL_VERSION_MINOR: u16 = 3;
 
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
@@ -92,6 +92,8 @@ pub enum JamFrameType {
     REQ_CHANGE_VIDEO,
     READY_CHECK,
     READY_ACK,
+    QUEUE_STATE,
+    QUEUE_OP,
     BYE,
 }
 
@@ -257,6 +259,72 @@ pub struct ReadyAckPayload {
     pub participant_id: String,
     #[serde(default)]
     pub ready: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, uniffi::Enum)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub enum JamQueuePlaybackMode {
+    #[default]
+    MODE_A,
+    MODE_B,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedQueueItem {
+    pub item_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub added_by_id: String,
+    #[serde(default)]
+    pub added_by_name: String,
+    #[serde(default)]
+    pub playback_mode: JamQueuePlaybackMode,
+    #[serde(default)]
+    pub voter_ids: Vec<String>,
+    #[serde(default)]
+    pub added_seq: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueStatePayload {
+    #[serde(default)]
+    pub queue_seq: i64,
+    #[serde(default)]
+    pub items: Vec<SharedQueueItem>,
+    #[serde(default)]
+    pub can_members_add: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, uniffi::Enum)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub enum JamQueueOpKind {
+    #[default]
+    ADD,
+    UPVOTE,
+    REMOVE,
+    ADVANCE,
+    SET_MODE,
+    SET_PERMISSION,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueOpPayload {
+    pub op: JamQueueOpKind,
+    #[serde(default)]
+    pub item_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub playback_mode: JamQueuePlaybackMode,
+    #[serde(default)]
+    pub can_members_add: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

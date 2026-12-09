@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use playx::jam::{
     decode_cbor, encode_cbor, ChatPayload, ClockPingPayload, ClockPongPayload, DirectOfferPayload,
     FileFingerprintPayload, FriendSavePayload, HelloPayload, JamControlMode, JamFrame,
-    JamFrameType, ParticipantSummary, ReactPayload, ReadyAckPayload, ReadyCheckPayload,
-    ReqRatePayload, ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload,
+    JamFrameType, JamQueueOpKind, JamQueuePlaybackMode, ParticipantSummary, QueueOpPayload,
+    QueueStatePayload, ReactPayload, ReadyAckPayload, ReadyCheckPayload, ReqRatePayload,
+    ReqSeekPayload, RoomStatePayload, SealedFriendInvitePayload, SharedQueueItem,
     StreamChunkDataPayload, StreamChunkReqPayload, StreamMetaPayload, StreamReadyPayload,
     SubtitleSharePayload, UdpChunkFragmentPayload, UdpOfferPayload,
 };
@@ -410,6 +411,46 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                 .unwrap(),
             ),
         },
+        VectorSpec {
+            file: "29_queue_state.cbor",
+            bytes: frame(
+                29,
+                JamFrameType::QUEUE_STATE,
+                1_700_000_002_900,
+                encode_cbor(&QueueStatePayload {
+                    queue_seq: 3,
+                    items: vec![SharedQueueItem {
+                        item_id: "q-1".into(),
+                        title: "NextEpisode.mkv".into(),
+                        duration_ms: 1_440_000,
+                        added_by_id: "host-01".into(),
+                        added_by_name: "Alice".into(),
+                        playback_mode: JamQueuePlaybackMode::MODE_A,
+                        voter_ids: vec!["host-01".into(), "guest-01".into()],
+                        added_seq: 1,
+                    }],
+                    can_members_add: true,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "30_queue_op.cbor",
+            bytes: frame(
+                30,
+                JamFrameType::QUEUE_OP,
+                1_700_000_003_000,
+                encode_cbor(&QueueOpPayload {
+                    op: JamQueueOpKind::UPVOTE,
+                    item_id: "q-1".into(),
+                    title: String::new(),
+                    duration_ms: 0,
+                    playback_mode: JamQueuePlaybackMode::MODE_B,
+                    can_members_add: false,
+                })
+                .unwrap(),
+            ),
+        },
     ]
 }
 
@@ -461,6 +502,10 @@ fn verify_and_reencode_payload(frame: &JamFrame) -> Result<Vec<u8>, gx_jam::erro
             encode_cbor(&decode_cbor::<ReadyCheckPayload>(&frame.payload)?)?
         }
         JamFrameType::READY_ACK => encode_cbor(&decode_cbor::<ReadyAckPayload>(&frame.payload)?)?,
+        JamFrameType::QUEUE_STATE => {
+            encode_cbor(&decode_cbor::<QueueStatePayload>(&frame.payload)?)?
+        }
+        JamFrameType::QUEUE_OP => encode_cbor(&decode_cbor::<QueueOpPayload>(&frame.payload)?)?,
     };
     assert_eq!(
         re_payload, frame.payload,

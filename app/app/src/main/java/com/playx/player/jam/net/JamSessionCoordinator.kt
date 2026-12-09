@@ -36,11 +36,13 @@ import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.JamInviteCodeInfo
 import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamPlaybackPort
+import com.playx.player.jam.domain.JamQueuePlaybackMode
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.domain.JamSessionSummary
 import com.playx.player.jam.domain.JamTransportPort
 import com.playx.player.jam.domain.PendingFriendInvite
 import com.playx.player.jam.domain.SealedFriendInvitePayload
+import com.playx.player.jam.domain.SharedQueueItem
 import com.playx.player.jam.domain.StreamChunkDataPayload
 import com.playx.player.jam.domain.StreamChunkReqPayload
 import com.playx.player.jam.domain.StreamMetaPayload
@@ -240,6 +242,7 @@ class JamSessionCoordinator(
     private val streamingGuestIds = ConcurrentHashMap.newKeySet<String>()
     private val readyStreamingGuestIds = ConcurrentHashMap.newKeySet<String>()
     private val proxiedStreamRequesters = ConcurrentHashMap<Long, ConcurrentHashMap.KeySetView<String, Boolean>>()
+    private val queueLocalUris = ConcurrentHashMap<String, Uri>()
     private val settingsRepo by lazy { SettingsRepository(appContext) }
     private var hostServingLocksActive = false
     private var guestReadySent = false
@@ -1055,7 +1058,12 @@ class JamSessionCoordinator(
         )
     }
 
-    fun changeVideo(videoUri: Uri, videoTitle: String, durationHintMs: Long = 0L) {
+    fun changeVideo(
+        videoUri: Uri,
+        videoTitle: String,
+        durationHintMs: Long = 0L,
+        streamToGuests: Boolean = true
+    ) {
         if (!_sessionState.value.active) return
         val engine = sessionEngine ?: return
         if (!engine.isLocalAuthorizedForVideoChange()) return
@@ -1070,7 +1078,11 @@ class JamSessionCoordinator(
                 )
                 val mime = appContext.contentResolver.getType(videoUri)?.ifBlank { "video/mp4" } ?: "video/mp4"
                 streamGeneration++
-                val streamId = "${computedFp.sha256Hex.take(12).ifBlank { "s-${computedFp.sizeBytes}" }}-g$streamGeneration"
+                val streamId = if (streamToGuests) {
+                    "${computedFp.sha256Hex.take(12).ifBlank { "s-${computedFp.sizeBytes}" }}-g$streamGeneration"
+                } else {
+                    ""
+                }
                 val meta = StreamMetaPayload(
                     streamId = streamId,
                     fileSizeBytes = computedFp.sizeBytes,
@@ -1086,7 +1098,7 @@ class JamSessionCoordinator(
                 selectedVideoUri = videoUri
                 selectedVideoTitle = videoTitle
                 localStreamMeta = meta
-                activeHostStreamEnabled = true
+                activeHostStreamEnabled = streamToGuests
                 activeHostStreamId = streamId
                 activeSourcePeerId = localUid
                 remoteHostStreamMeta = null
@@ -1145,6 +1157,40 @@ class JamSessionCoordinator(
 
     fun replayPinnedReaction(reactionId: Long) {
         sessionEngine?.replayPinnedReaction(reactionId)
+    }
+
+    fun addVideoToQueue(
+        uri: Uri? = null,
+        title: String,
+        durationMs: Long = 0L,
+        playbackMode: JamQueuePlaybackMode = JamQueuePlaybackMode.MODE_A
+    ) {
+        val itemId = "q-${localUid.take(6)}-${System.currentTimeMillis()}"
+        if (uri != null) {
+            queueLocalUris[itemId] = uri
+        }
+        sessionEngine?.addQueueItem(itemId, title, durationMs, playbackMode)
+    }
+
+    fun upvoteQueueItem(itemId: String) {
+        sessionEngine?.upvoteQueueItem(itemId)
+    }
+
+    fun removeQueueItem(itemId: String) {
+        queueLocalUris.remove(itemId)
+        sessionEngine?.removeQueueItem(itemId)
+    }
+
+    fun setQueueItemMode(itemId: String, mode: JamQueuePlaybackMode) {
+        sessionEngine?.setQueueItemMode(itemId, mode)
+    }
+
+    fun setQueueAllowMembers(allowed: Boolean) {
+        sessionEngine?.setQueueAllowMembers(allowed)
+    }
+
+    fun startNextQueueItem(modeOverride: JamQueuePlaybackMode? = null) {
+        sessionEngine?.startNextQueueItem(modeOverride)
     }
 
     fun requestSaveFriend(peerId: String) {
@@ -1643,6 +1689,15 @@ class JamSessionCoordinator(
             onVersionMismatch = { message ->
                 endSessionInternal(sendBye = false)
                 _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, message)
+            },
+            onQueueItemStarted = { item ->
+                val uri = queueLocalUris.remove(item.itemId)
+                val streamToGuests = item.playbackMode == JamQueuePlaybackMode.MODE_B
+                if (uri != null) {
+                    changeVideo(uri, item.title, item.durationMs, streamToGuests = streamToGuests)
+                } else if (isHostRole) {
+                    changeVirtualVideo(item.title, item.durationMs)
+                }
             }
         ) { snap ->
             val currentTitle = selectedVideoTitle.ifBlank { remoteHostStreamMeta?.titleHint.orEmpty() }
@@ -1672,7 +1727,12 @@ class JamSessionCoordinator(
                 diagnostics = snap.diagnostics,
                 readyCheck = snap.readyCheck,
                 countdownSec = snap.countdownSec,
-                pinnedReactions = snap.pinnedReactions
+                pinnedReactions = snap.pinnedReactions,
+                queue = snap.queue,
+                upNextItem = snap.queue.firstOrNull(),
+                localCanAddQueue = snap.localCanAddQueue,
+                queueAllowMembers = snap.queueAllowMembers,
+                localUid = localUid
             )
             onNotificationUpdate?.invoke(snap.participants.size.coerceAtLeast(1))
         }
@@ -2815,6 +2875,7 @@ class JamSessionCoordinator(
         guestStreamStore?.close()
         guestStreamStore = null
         cacheManager.releaseAndWipe()
+        queueLocalUris.clear()
         _chatMessages.value = emptyList()
         _floatingReactions.value = emptyList()
         _sessionState.value = JamSessionState()

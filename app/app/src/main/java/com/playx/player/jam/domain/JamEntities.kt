@@ -181,5 +181,10 @@ data class JamSessionState(
     val readyCheck: JamReadyCheckUi? = null,
     val countdownSec: Int? = null,
     val sharedSubtitleOffer: SubtitleSharePayload? = null,
-    val pinnedReactions: List<JamPinnedReaction> = emptyList()
+    val pinnedReactions: List<JamPinnedReaction> = emptyList(),
+    val queue: List<SharedQueueItem> = emptyList(),
+    val upNextItem: SharedQueueItem? = null,
+    val localCanAddQueue: Boolean = true,
+    val queueAllowMembers: Boolean = false,
+    val localUid: String = ""
 )

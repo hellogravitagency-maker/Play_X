@@ -5,6 +5,7 @@ import com.playx.player.jam.core.FfiSessionSnapshot
 import com.playx.player.jam.core.GxJamSession
 import com.playx.player.jam.core.JamConnectionKind as CoreConnectionKind
 import com.playx.player.jam.core.JamControlMode as CoreControlMode
+import com.playx.player.jam.core.JamQueuePlaybackMode as CoreQueuePlaybackMode
 import com.playx.player.jam.domain.ClockPongPayload
 import com.playx.player.jam.domain.FileFingerprintPayload
 import com.playx.player.jam.domain.FriendSaveState
@@ -20,8 +21,11 @@ import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamPinnedReaction
 import com.playx.player.jam.domain.JamPlaybackPort
+import com.playx.player.jam.domain.JamQueuePlaybackMode
 import com.playx.player.jam.domain.JamReadyCheckUi
 import com.playx.player.jam.domain.JamTransportPort
+import com.playx.player.jam.domain.RoomStatePayload
+import com.playx.player.jam.domain.SharedQueueItem
 import com.playx.player.jam.domain.SubtitleSharePayload
 import java.util.concurrent.ConcurrentHashMap
 
@@ -49,6 +53,7 @@ class SessionEngine(
     private val onBecameHost: (String) -> Unit = {},
     private val onWaitingForHost: (String) -> Unit = {},
     private val onVersionMismatch: (String) -> Unit = {},
+    private val onQueueItemStarted: (SharedQueueItem) -> Unit = {},
     private val onStateSnapshot: (Snapshot) -> Unit = {}
 ) {
     companion object {
@@ -79,7 +84,10 @@ class SessionEngine(
         val diagnostics: JamDiagnosticsUi? = null,
         val readyCheck: JamReadyCheckUi? = null,
         val countdownSec: Int? = null,
-        val pinnedReactions: List<JamPinnedReaction> = emptyList()
+        val pinnedReactions: List<JamPinnedReaction> = emptyList(),
+        val queue: List<SharedQueueItem> = emptyList(),
+        val localCanAddQueue: Boolean = true,
+        val queueAllowMembers: Boolean = false
     )
 
     private data class ParticipantExtra(
@@ -204,6 +212,22 @@ class SessionEngine(
                 positionMs = pin.positionMs
             )
         }
+        val mappedQueue = s.queue.map { q ->
+            SharedQueueItem(
+                itemId = q.itemId,
+                title = q.title,
+                durationMs = q.durationMs,
+                addedById = q.addedById,
+                addedByName = q.addedByName,
+                playbackMode = if (q.playbackMode == CoreQueuePlaybackMode.MODE_B) {
+                    JamQueuePlaybackMode.MODE_B
+                } else {
+                    JamQueuePlaybackMode.MODE_A
+                },
+                voterIds = q.voterIds,
+                addedSeq = q.addedSeq
+            )
+        }
         return Snapshot(
             roomPlaying = s.roomPlaying,
             roomRate = s.roomRate,
@@ -226,7 +250,10 @@ class SessionEngine(
             diagnostics = diag,
             readyCheck = rcUi,
             countdownSec = s.countdownSec,
-            pinnedReactions = pins
+            pinnedReactions = pins,
+            queue = mappedQueue,
+            localCanAddQueue = s.localCanAddQueue,
+            queueAllowMembers = s.queueAllowMembers
         )
     }
 
@@ -272,6 +299,25 @@ class SessionEngine(
                 }
                 is FfiJamAction.SubtitleReceived -> {
                     onSubtitleReceived(SubtitleSharePayload(action.fileName, action.content))
+                }
+                is FfiJamAction.QueueItemStarted -> {
+                    val q = action.item
+                    onQueueItemStarted(
+                        SharedQueueItem(
+                            itemId = q.itemId,
+                            title = q.title,
+                            durationMs = q.durationMs,
+                            addedById = q.addedById,
+                            addedByName = q.addedByName,
+                            playbackMode = if (q.playbackMode == CoreQueuePlaybackMode.MODE_B) {
+                                JamQueuePlaybackMode.MODE_B
+                            } else {
+                                JamQueuePlaybackMode.MODE_A
+                            },
+                            voterIds = q.voterIds,
+                            addedSeq = q.addedSeq
+                        )
+                    )
                 }
                 is FfiJamAction.BecameHost -> {
                     currentHostUid = action.newHostUid
@@ -330,6 +376,48 @@ class SessionEngine(
 
     fun replayPinnedReaction(reactionId: Long) {
         dispatchActions(rust.replayPinnedReaction(reactionId, clock.elapsedRealtimeMs()))
+    }
+
+    fun addQueueItem(
+        itemId: String,
+        title: String,
+        durationMs: Long = 0L,
+        playbackMode: JamQueuePlaybackMode = JamQueuePlaybackMode.MODE_A
+    ) {
+        val coreMode = if (playbackMode == JamQueuePlaybackMode.MODE_B) {
+            CoreQueuePlaybackMode.MODE_B
+        } else {
+            CoreQueuePlaybackMode.MODE_A
+        }
+        dispatchActions(rust.addQueueItem(itemId, title, durationMs, coreMode, clock.elapsedRealtimeMs()))
+    }
+
+    fun upvoteQueueItem(itemId: String) {
+        dispatchActions(rust.upvoteQueueItem(itemId, clock.elapsedRealtimeMs()))
+    }
+
+    fun removeQueueItem(itemId: String) {
+        dispatchActions(rust.removeQueueItem(itemId, clock.elapsedRealtimeMs()))
+    }
+
+    fun setQueueItemMode(itemId: String, mode: JamQueuePlaybackMode) {
+        val coreMode = if (mode == JamQueuePlaybackMode.MODE_B) {
+            CoreQueuePlaybackMode.MODE_B
+        } else {
+            CoreQueuePlaybackMode.MODE_A
+        }
+        dispatchActions(rust.setQueueItemMode(itemId, coreMode, clock.elapsedRealtimeMs()))
+    }
+
+    fun setQueueAllowMembers(allowed: Boolean) {
+        dispatchActions(rust.setQueueAllowMembers(allowed, clock.elapsedRealtimeMs()))
+    }
+
+    fun startNextQueueItem(modeOverride: JamQueuePlaybackMode? = null) {
+        val coreMode = modeOverride?.let {
+            if (it == JamQueuePlaybackMode.MODE_B) CoreQueuePlaybackMode.MODE_B else CoreQueuePlaybackMode.MODE_A
+        }
+        dispatchActions(rust.advanceQueue(coreMode, clock.elapsedRealtimeMs()))
     }
 
     fun setControlMode(mode: JamControlMode) {

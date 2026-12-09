@@ -33,6 +33,8 @@ Each `.cbor` fixture in this directory contains a canonical definite-length CBOR
 | `26_ready_check.cbor` | `JamFrameType::READY_CHECK` | `ReadyCheckPayload` | Host-initiated `"Ready?"` check, participant readiness list, and synced 3-2-1 countdown start timestamp |
 | `27_ready_ack.cbor` | `JamFrameType::READY_ACK` | `ReadyAckPayload` | Peer response marking readiness for the active `checkId` |
 | `28_react_timestamped.cbor` | `JamFrameType::REACT` | `ReactPayload` | Floating emoji reaction pinned to a specific video timestamp (`positionMs`) |
+| `29_queue_state.cbor` | `JamFrameType::QUEUE_STATE` | `QueueStatePayload` | Authoritative shared room queue (`items`, vote counts, Mode A/B choice, member add permission) |
+| `30_queue_op.cbor` | `JamFrameType::QUEUE_OP` | `QueueOpPayload` | Shared queue operation (add, upvote, remove, advance, mode select, permission update) |
 
 ## Cross-Platform Protocol Divergences Found (`JamProtocol.kt` vs `app/src/jam.rs`)
 

@@ -1227,3 +1227,118 @@ fn timestamped_reaction_pins_to_video_position_and_replays() {
         }
     )));
 }
+
+#[test]
+fn shared_queue_ranks_upvoted_item_first_and_starts_in_chosen_mode() {
+    use gx_jam::protocol::JamQueuePlaybackMode;
+
+    let mut net = FakeNetwork::new(0x5B71_6004, 15, 3, 0.0);
+    let t0 = 80_000i64;
+    let peers = ["host", "g1", "g2"];
+    let mut host = SansIoJamSession::new(make_cfg("host", "Host", "host", true, false), t0);
+    let mut g1 = SansIoJamSession::new(make_cfg("g1", "G1", "host", false, false), t0);
+    let mut g2 = SansIoJamSession::new(make_cfg("g2", "G2", "host", false, false), t0);
+    let mut host_pb = SimPlayback::new(0, true);
+    let mut g1_pb = SimPlayback::new(0, true);
+    let mut g2_pb = SimPlayback::new(0, true);
+
+    let h_hello = host.build_hello_frame(t0);
+    let g1_hello = g1.build_hello_frame(t0);
+    let g2_hello = g2.build_hello_frame(t0);
+    let _ = host.on_remote_frame("g1", g1_hello, false, 64, t0);
+    let _ = host.on_remote_frame("g2", g2_hello, false, 64, t0);
+    let _ = g1.on_remote_frame("host", h_hello.clone(), false, 64, t0);
+    let _ = g2.on_remote_frame("host", h_hello, false, 64, t0);
+
+    // g1 without permission cannot add items
+    assert!(g1
+        .add_queue_item(
+            "q-denied".into(),
+            "Denied.mkv".into(),
+            60_000,
+            JamQueuePlaybackMode::MODE_A,
+            t0 + 50,
+        )
+        .is_empty());
+
+    // Host adds two items; g1 & g2 upvote item #2 -> item #2 becomes Up next with 3 votes
+    let o1 = host.add_queue_item(
+        "q-1".into(),
+        "First.mkv".into(),
+        120_000,
+        JamQueuePlaybackMode::MODE_A,
+        t0 + 100,
+    );
+    host_pb.apply_outputs("host", &peers, o1, t0 + 100, &mut net);
+    let o2 = host.add_queue_item(
+        "q-2".into(),
+        "Second.mkv".into(),
+        180_000,
+        JamQueuePlaybackMode::MODE_B,
+        t0 + 110,
+    );
+    host_pb.apply_outputs("host", &peers, o2, t0 + 110, &mut net);
+
+    for t in (t0 + 120..=t0 + 250).step_by(20) {
+        for pkt in net.drain_ready(t) {
+            match pkt.to.as_str() {
+                "g1" => {
+                    let out = g1
+                        .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                        .unwrap();
+                    g1_pb.apply_outputs("g1", &peers, out, t, &mut net);
+                }
+                "g2" => {
+                    let out = g2
+                        .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                        .unwrap();
+                    g2_pb.apply_outputs("g2", &peers, out, t, &mut net);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let v1 = g1.upvote_queue_item("q-2", t0 + 260);
+    g1_pb.apply_outputs("g1", &peers, v1, t0 + 260, &mut net);
+    let v2 = g2.upvote_queue_item("q-2", t0 + 270);
+    g2_pb.apply_outputs("g2", &peers, v2, t0 + 270, &mut net);
+    for t in (t0 + 280..=t0 + 450).step_by(20) {
+        for pkt in net.drain_ready(t) {
+            match pkt.to.as_str() {
+                "host" => {
+                    let out = host
+                        .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                        .unwrap();
+                    host_pb.apply_outputs("host", &peers, out, t, &mut net);
+                }
+                "g1" => {
+                    let out = g1
+                        .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                        .unwrap();
+                    g1_pb.apply_outputs("g1", &peers, out, t, &mut net);
+                }
+                "g2" => {
+                    let out = g2
+                        .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t)
+                        .unwrap();
+                    g2_pb.apply_outputs("g2", &peers, out, t, &mut net);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let g1_q = g1.snapshot(t0 + 460).queue;
+    assert_eq!(g1_q.len(), 2);
+    assert_eq!(g1_q[0].item_id, "q-2");
+    assert_eq!(g1_q[0].voter_ids.len(), 3);
+
+    let start_out = host.advance_queue(None, t0 + 500);
+    assert!(start_out.iter().any(|o| matches!(
+        o,
+        JamOutput::QueueItemStarted { item }
+            if item.item_id == "q-2" && item.playback_mode == JamQueuePlaybackMode::MODE_B
+    )));
+    assert_eq!(host.snapshot(t0 + 500).queue.len(), 1);
+}

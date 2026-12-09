@@ -1286,6 +1286,29 @@ impl PlayerApp {
                     self.jam_shared_subtitle = Some((file_name.clone(), content));
                     self.toast(format!("Shared subtitle available: {file_name}"));
                 }
+                JamEvent::QueueItemStarted { item, local_path } => {
+                    if let Some(p) = local_path {
+                        self.open_path(&p);
+                        if item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B {
+                            let dur = (self.duration() * 1000.0) as i64;
+                            self.jam.send(JamCmd::ChangeVideo {
+                                path: p,
+                                duration_ms: dur,
+                                from_local_open: true,
+                            });
+                        } else {
+                            self.jam.send(JamCmd::ChangeVirtualVideo {
+                                title: item.title,
+                                duration_ms: item.duration_ms,
+                            });
+                        }
+                    } else if self.jam.snap.is_host {
+                        self.jam.send(JamCmd::ChangeVirtualVideo {
+                            title: item.title,
+                            duration_ms: item.duration_ms,
+                        });
+                    }
+                }
                 JamEvent::Toast(msg) => self.toast(msg),
                 _ => {}
             }

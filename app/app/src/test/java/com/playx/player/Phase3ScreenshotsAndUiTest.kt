@@ -844,6 +844,82 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals(0, seekCount)
     }
 
+    @Test
+    fun ui_jam_queue_tab_upvotes_and_starts_next_item() {
+        var upvotedId: String? = null
+        var startedMode: com.playx.player.jam.domain.JamQueuePlaybackMode? = null
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamModalSheet(
+                    title = "GX Jam Session",
+                    subtitle = "End-to-end encrypted playback",
+                    onDismiss = {}
+                ) {
+                    JamSecurityDetailsContent(
+                        state = sampleJamSession.copy(
+                            isHost = true,
+                            localUid = "p1",
+                            queue = listOf(
+                                com.playx.player.jam.domain.SharedQueueItem(
+                                    itemId = "q-top",
+                                    title = "Interstellar.mkv",
+                                    durationMs = 1_200_000L,
+                                    addedById = "p2",
+                                    addedByName = "Milo",
+                                    playbackMode = com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_B,
+                                    voterIds = listOf("p2")
+                                )
+                            )
+                        ),
+                        initialTab = 1,
+                        onToggleControlMode = {},
+                        onLeaveOrEnd = {},
+                        onUpvoteQueueItem = { upvotedId = it },
+                        onStartNextQueueItem = { startedMode = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_queue_tab").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_queue_upvote_q-top").performClick()
+        assertEquals("q-top", upvotedId)
+        composeRule.onNodeWithTag("jam_queue_play_next").performClick()
+        assertEquals(com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_B, startedMode)
+    }
+
+    @Test
+    fun ui_jam_up_next_hud_pill_opens_queue() {
+        var queueOpens = 0
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamPlayerOverlayHud(
+                    sessionState = sampleJamSession.copy(
+                        upNextItem = com.playx.player.jam.domain.SharedQueueItem(
+                            itemId = "q-1",
+                            title = "Arrival.mkv",
+                            playbackMode = com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_A,
+                            voterIds = listOf("p1")
+                        )
+                    ),
+                    unreadChatCount = 0,
+                    showHudChip = true,
+                    onOpenSecuritySheet = {},
+                    onOpenChat = {},
+                    onSendReaction = {},
+                    onSaveFriend = {},
+                    onIgnoreFriend = {},
+                    onForceResync = {},
+                    onOpenQueue = { queueOpens++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jam_up_next_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_up_next_hud").performClick()
+        assertEquals(1, queueOpens)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

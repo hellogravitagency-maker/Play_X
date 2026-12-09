@@ -104,8 +104,10 @@ import com.playx.player.jam.domain.JamControlMode
 import com.playx.player.jam.domain.JamDiagnosticsUi
 import com.playx.player.jam.domain.JamFileMatchResult
 import com.playx.player.jam.domain.JamParticipant
+import com.playx.player.jam.domain.JamQueuePlaybackMode
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.domain.JamSessionSummary
+import com.playx.player.jam.domain.SharedQueueItem
 import com.playx.player.jam.friends.FriendEntity
 import com.playx.player.jam.net.JamErrorKind
 import com.playx.player.jam.net.JamUiPhase
@@ -1084,14 +1086,60 @@ fun JamSecurityDetailsContent(
     onRespondReadyCheck: (Boolean) -> Unit = {},
     onForceReadyCheckStart: () -> Unit = {},
     onApplySharedSubtitle: ((com.playx.player.jam.domain.SubtitleSharePayload) -> Unit)? = null,
-    onDismissSharedSubtitle: () -> Unit = {}
+    onDismissSharedSubtitle: () -> Unit = {},
+    initialTab: Int = 0,
+    onAddQueueVideo: ((JamQueuePlaybackMode) -> Unit)? = null,
+    onUpvoteQueueItem: (String) -> Unit = {},
+    onRemoveQueueItem: (String) -> Unit = {},
+    onSetQueueItemMode: (String, JamQueuePlaybackMode) -> Unit = { _, _ -> },
+    onSetQueueAllowMembers: (Boolean) -> Unit = {},
+    onStartNextQueueItem: (JamQueuePlaybackMode?) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var nextQueueMode by remember { mutableStateOf(JamQueuePlaybackMode.MODE_A) }
     var showInviteCard by remember { mutableStateOf(false) }
     var roomTitleTaps by remember { mutableIntStateOf(0) }
     var showDiagnostics by remember { mutableStateOf(BuildConfig.DEBUG) }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+        ) {
+            GravitPillButton(
+                text = "Room",
+                primary = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                modifier = Modifier.weight(1f).testTag("jam_sheet_tab_room")
+            )
+            GravitPillButton(
+                text = if (state.queue.isEmpty()) "Queue" else "Queue (${state.queue.size})",
+                primary = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                modifier = Modifier.weight(1f).testTag("jam_sheet_tab_queue")
+            )
+        }
+
+        if (selectedTab == 1) {
+            JamRoomQueueTabContent(
+                state = state,
+                nextQueueMode = nextQueueMode,
+                onSelectNextQueueMode = { nextQueueMode = it },
+                onAddQueueVideo = onAddQueueVideo,
+                onUpvoteQueueItem = onUpvoteQueueItem,
+                onRemoveQueueItem = onRemoveQueueItem,
+                onSetQueueItemMode = onSetQueueItemMode,
+                onSetQueueAllowMembers = onSetQueueAllowMembers,
+                onStartNextQueueItem = onStartNextQueueItem
+            )
+            GravitPillButton(
+                text = if (state.isHost) "End Jam" else "Leave Jam",
+                onClick = onLeaveOrEnd,
+                modifier = Modifier.fillMaxWidth()
+            )
+            return@Column
+        }
         val banner = state.statusBanner
         if (!banner.isNullOrBlank()) {
             GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
@@ -1599,6 +1647,172 @@ fun JamSecurityDetailsContent(
             onClick = onLeaveOrEnd,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+private fun JamRoomQueueTabContent(
+    state: JamSessionState,
+    nextQueueMode: JamQueuePlaybackMode,
+    onSelectNextQueueMode: (JamQueuePlaybackMode) -> Unit,
+    onAddQueueVideo: ((JamQueuePlaybackMode) -> Unit)?,
+    onUpvoteQueueItem: (String) -> Unit,
+    onRemoveQueueItem: (String) -> Unit,
+    onSetQueueItemMode: (String, JamQueuePlaybackMode) -> Unit,
+    onSetQueueAllowMembers: (Boolean) -> Unit,
+    onStartNextQueueItem: (JamQueuePlaybackMode?) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("jam_queue_tab"),
+        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+    ) {
+        if (state.isHost) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(GxTokens.Spacing.s16),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Allow all members to add",
+                        style = GxType.Subhead,
+                        color = GravitTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GravitPillButton(
+                        text = if (state.queueAllowMembers) "Anyone" else "Allowed Only",
+                        primary = state.queueAllowMembers,
+                        onClick = { onSetQueueAllowMembers(!state.queueAllowMembers) },
+                        modifier = Modifier.testTag("jam_queue_permission_toggle")
+                    )
+                }
+            }
+        }
+
+        if (state.localCanAddQueue && onAddQueueVideo != null) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(GxTokens.Spacing.s16),
+                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                    ) {
+                        GravitPillButton(
+                            text = "Mode A (Local)",
+                            primary = nextQueueMode == JamQueuePlaybackMode.MODE_A,
+                            onClick = { onSelectNextQueueMode(JamQueuePlaybackMode.MODE_A) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        GravitPillButton(
+                            text = "Mode B (Stream)",
+                            primary = nextQueueMode == JamQueuePlaybackMode.MODE_B,
+                            onClick = { onSelectNextQueueMode(JamQueuePlaybackMode.MODE_B) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    GravitPillButton(
+                        text = "Add video to queue",
+                        primary = true,
+                        onClick = { onAddQueueVideo(nextQueueMode) },
+                        modifier = Modifier.fillMaxWidth().testTag("jam_queue_add_button")
+                    )
+                }
+            }
+        }
+
+        if (state.queue.isEmpty()) {
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = if (state.localCanAddQueue) {
+                        "Queue is empty. Add a video or let friends upvote what plays next."
+                    } else {
+                        "Queue is empty. You can upvote videos once added."
+                    },
+                    style = GxType.Footnote,
+                    color = GravitTextSecondaryAccessible,
+                    modifier = Modifier.padding(GxTokens.Spacing.s16)
+                )
+            }
+        } else {
+            state.queue.forEachIndexed { idx, item: SharedQueueItem ->
+                val hasVoted = state.localUid.isNotBlank() && item.voterIds.contains(state.localUid)
+                GravitBentoCard(
+                    fillColor = if (idx == 0) GravitElevated else gravitSheetCardFill(),
+                    modifier = Modifier.fillMaxWidth().testTag("jam_queue_item_${item.itemId}")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(GxTokens.Spacing.s16),
+                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (idx == 0) "Up next · ${item.title}" else item.title,
+                                    style = GxType.Headline,
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Added by ${item.addedByName.ifBlank { "Member" }} · ${if (item.playbackMode == JamQueuePlaybackMode.MODE_B) "Mode B" else "Mode A"}",
+                                    style = GxType.Footnote,
+                                    color = GravitTextSecondaryAccessible
+                                )
+                            }
+                            Spacer(Modifier.width(GxTokens.Spacing.s8))
+                            GravitPillButton(
+                                text = "▲ ${item.voterIds.size}",
+                                primary = hasVoted,
+                                onClick = { onUpvoteQueueItem(item.itemId) },
+                                modifier = Modifier.testTag("jam_queue_upvote_${item.itemId}")
+                            )
+                        }
+                        if (state.isHost || state.localCanAddQueue) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                            ) {
+                                GravitPillButton(
+                                    text = "Mode A",
+                                    primary = item.playbackMode == JamQueuePlaybackMode.MODE_A,
+                                    onClick = { onSetQueueItemMode(item.itemId, JamQueuePlaybackMode.MODE_A) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                GravitPillButton(
+                                    text = "Mode B",
+                                    primary = item.playbackMode == JamQueuePlaybackMode.MODE_B,
+                                    onClick = { onSetQueueItemMode(item.itemId, JamQueuePlaybackMode.MODE_B) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (state.isHost && idx == 0) {
+                                    GravitPillButton(
+                                        text = "Play",
+                                        primary = true,
+                                        onClick = { onStartNextQueueItem(item.playbackMode) },
+                                        modifier = Modifier.weight(1f).testTag("jam_queue_play_next")
+                                    )
+                                } else if (state.isHost || item.addedById == state.localUid) {
+                                    GravitPillButton(
+                                        text = "Remove",
+                                        primary = false,
+                                        onClick = { onRemoveQueueItem(item.itemId) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

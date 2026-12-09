@@ -626,6 +626,7 @@ impl PlayerApp {
             &[
                 (0_usize, Icon::Link, "Session"),
                 (1_usize, Icon::Sparkles, chat_lbl.as_str()),
+                (3_usize, Icon::Play, "Queue"),
                 (2_usize, Icon::Groups, "Friends"),
             ],
             32.0,
@@ -645,6 +646,7 @@ impl PlayerApp {
         match self.jam.active_tab {
             1 => self.jam_chat_tab_ui(ui),
             2 => self.jam_friends_tab_ui(ui),
+            3 => self.jam_queue_tab_ui(ui),
             _ => self.jam_session_tab_ui(ui),
         }
     }
@@ -1752,6 +1754,131 @@ impl PlayerApp {
                 self.jam.send(JamCmd::SendChat(text));
             }
         });
+    }
+
+    fn jam_queue_tab_ui(&mut self, ui: &mut Ui) {
+        let snap = self.jam.snap.clone();
+        if snap.is_host
+            && k::chip(
+                ui,
+                if snap.queue_allow_members {
+                    "Anyone can add ✓"
+                } else {
+                    "Allowed only add"
+                },
+                snap.queue_allow_members,
+            )
+            .clicked()
+        {
+            self.jam
+                .send(JamCmd::SetQueueAllowMembers(!snap.queue_allow_members));
+        }
+        ui.add_space(6.0);
+        if snap.local_can_add_queue
+            && k::pill_button(ui, Some(Icon::Folder), "Add video to queue", true).clicked()
+        {
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
+                .pick_file()
+            {
+                let title = p
+                    .file_stem()
+                    .or_else(|| p.file_name())
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Queued Video".into());
+                let item_id = format!(
+                    "q-{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                );
+                self.jam.send(JamCmd::AddQueueItem {
+                    item_id,
+                    path: Some(p),
+                    title,
+                    duration_ms: 0,
+                    playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
+                });
+            }
+        }
+        ui.add_space(8.0);
+        if snap.queue.is_empty() {
+            ui.label(
+                RichText::new("Queue is empty. Add videos and upvote what plays next.")
+                    .size(12.0)
+                    .color(k::text3()),
+            );
+            return;
+        }
+        for (idx, item) in snap.queue.iter().enumerate() {
+            let voted = !snap.local_uid.is_empty() && item.voter_ids.contains(&snap.local_uid);
+            k::bento_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        let prefix = if idx == 0 { "Up next · " } else { "" };
+                        ui.label(
+                            RichText::new(format!("{prefix}{}", item.title))
+                                .size(13.5)
+                                .color(k::text()),
+                        );
+                        let mode_lbl =
+                            if item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B {
+                                "Mode B"
+                            } else {
+                                "Mode A"
+                            };
+                        ui.label(
+                            RichText::new(format!("Added by {} · {mode_lbl}", item.added_by_name))
+                                .size(11.0)
+                                .color(k::text3()),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if k::chip(ui, &format!("▲ {}", item.voter_ids.len()), voted).clicked() {
+                            self.jam.send(JamCmd::UpvoteQueueItem(item.item_id.clone()));
+                        }
+                    });
+                });
+                if snap.is_host || snap.local_can_add_queue {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if k::chip(
+                            ui,
+                            "Mode A",
+                            item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_A,
+                        )
+                        .clicked()
+                        {
+                            self.jam.send(JamCmd::SetQueueItemMode {
+                                item_id: item.item_id.clone(),
+                                playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
+                            });
+                        }
+                        if k::chip(
+                            ui,
+                            "Mode B",
+                            item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B,
+                        )
+                        .clicked()
+                        {
+                            self.jam.send(JamCmd::SetQueueItemMode {
+                                item_id: item.item_id.clone(),
+                                playback_mode: crate::jam::JamQueuePlaybackMode::MODE_B,
+                            });
+                        }
+                        if snap.is_host
+                            && idx == 0
+                            && k::pill_button(ui, Some(Icon::Play), "Play", true).clicked()
+                        {
+                            self.jam
+                                .send(JamCmd::AdvanceQueue(Some(item.playback_mode)));
+                        }
+                    });
+                }
+            });
+            ui.add_space(6.0);
+        }
     }
 
     fn jam_friends_tab_ui(&mut self, ui: &mut Ui) {

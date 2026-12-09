@@ -129,6 +129,7 @@ fun JamPlayerOverlayHud(
     onForceResync: () -> Unit,
     onRespondReadyCheck: (Boolean) -> Unit = {},
     onForceReadyCheckStart: () -> Unit = {},
+    onOpenQueue: () -> Unit = onOpenSecuritySheet,
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
@@ -320,6 +321,30 @@ fun JamPlayerOverlayHud(
                         }
                     )
                 }
+            }
+        }
+
+        val upNext = sessionState.upNextItem
+        if (upNext != null && rc == null) {
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                    .background(hudFill)
+                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.chip))
+                    .clickable(onClick = onOpenQueue)
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
+                    .testTag("jam_up_next_hud"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+            ) {
+                Text(
+                    text = "Up next: ${upNext.title}",
+                    style = GxType.Caption,
+                    color = GxTokens.Colors.VideoHud.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 

@@ -5,10 +5,10 @@ use crate::drift::{DriftController, DriftCorrection};
 use crate::error::JamError;
 use crate::protocol::{
     decode_cbor, encode_cbor, frame_allowed_over_aead_relay, FileFingerprintPayload,
-    JamControlMode, JamFrame, JamFrameType, AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG,
-    MAX_AEAD_FRAME_BYTES, MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS,
-    PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG,
-    VERSION_MISMATCH_MESSAGE,
+    JamControlMode, JamFrame, JamFrameType, JamQueuePlaybackMode, SharedQueueItem,
+    AEAD_RELAY_STREAM_BLOCKED_MSG, HOST_LEFT_WAITING_MSG, MAX_AEAD_FRAME_BYTES,
+    MAX_CBOR_FRAME_BYTES, MAX_GUESTS, MAX_PARTICIPANTS, PROTOCOL_VERSION_MAJOR,
+    PROTOCOL_VERSION_MINOR, RECONNECTING_STATUS_MSG, VERSION_MISMATCH_MESSAGE,
 };
 use crate::session::{
     JamDiagnostics, JamOutput, JamSessionPhase, PinnedReaction, ReadyCheckStatus, SansIoJamSession,
@@ -113,6 +113,9 @@ pub struct FfiSessionSnapshot {
     pub ready_check: Option<ReadyCheckStatus>,
     pub countdown_sec: Option<i32>,
     pub pinned_reactions: Vec<PinnedReaction>,
+    pub queue: Vec<SharedQueueItem>,
+    pub local_can_add_queue: bool,
+    pub queue_allow_members: bool,
 }
 
 #[derive(Clone, Debug, uniffi::Enum)]
@@ -154,6 +157,9 @@ pub enum FfiJamAction {
     SubtitleReceived {
         file_name: String,
         content: String,
+    },
+    QueueItemStarted {
+        item: SharedQueueItem,
     },
     BecameHost {
         new_host_uid: String,
@@ -206,6 +212,9 @@ fn convert_snapshot(snap: SessionSnapshot) -> FfiSessionSnapshot {
         ready_check: snap.ready_check,
         countdown_sec: snap.countdown_sec,
         pinned_reactions: snap.pinned_reactions,
+        queue: snap.queue,
+        local_can_add_queue: snap.local_can_add_queue,
+        queue_allow_members: snap.queue_allow_members,
     }
 }
 
@@ -269,6 +278,7 @@ fn convert_outputs(items: Vec<JamOutput>) -> Vec<FfiJamAction> {
             JamOutput::SubtitleReceived { file_name, content } => {
                 Some(FfiJamAction::SubtitleReceived { file_name, content })
             }
+            JamOutput::QueueItemStarted { item } => Some(FfiJamAction::QueueItemStarted { item }),
             JamOutput::BecameHost { new_host_uid } => {
                 Some(FfiJamAction::BecameHost { new_host_uid })
             }
@@ -481,6 +491,52 @@ impl GxJamSession {
     pub fn replay_pinned_reaction(&self, reaction_id: i64, now_ms: i64) -> Vec<FfiJamAction> {
         let mut g = self.inner.lock().unwrap();
         convert_outputs(g.replay_pinned_reaction(reaction_id, now_ms))
+    }
+
+    pub fn add_queue_item(
+        &self,
+        item_id: String,
+        title: String,
+        duration_ms: i64,
+        playback_mode: JamQueuePlaybackMode,
+        now_ms: i64,
+    ) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.add_queue_item(item_id, title, duration_ms, playback_mode, now_ms))
+    }
+
+    pub fn upvote_queue_item(&self, item_id: String, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.upvote_queue_item(&item_id, now_ms))
+    }
+
+    pub fn remove_queue_item(&self, item_id: String, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.remove_queue_item(&item_id, now_ms))
+    }
+
+    pub fn set_queue_item_mode(
+        &self,
+        item_id: String,
+        playback_mode: JamQueuePlaybackMode,
+        now_ms: i64,
+    ) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.set_queue_item_mode(&item_id, playback_mode, now_ms))
+    }
+
+    pub fn set_queue_allow_members(&self, allowed: bool, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.set_queue_allow_members(allowed, now_ms))
+    }
+
+    pub fn advance_queue(
+        &self,
+        mode_override: Option<JamQueuePlaybackMode>,
+        now_ms: i64,
+    ) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.advance_queue(mode_override, now_ms))
     }
 
     pub fn record_bytes_out(&self, bytes: u64) {

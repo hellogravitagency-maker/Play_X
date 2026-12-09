@@ -243,6 +243,8 @@ class PlayerActivity : ComponentActivity() {
                 }
                 val controlPlayer: Player = activeSessionPlayer ?: player
                 var showJamSheet by remember { mutableStateOf(false) }
+                var jamSheetInitialTab by remember { mutableIntStateOf(0) }
+                var pendingQueueAddMode by remember { mutableStateOf(com.playx.player.jam.domain.JamQueuePlaybackMode.MODE_A) }
                 val settings by settingsRepository.settings.collectAsState()
                 val eqState by audioDsp.state.collectAsState()
 
@@ -338,6 +340,22 @@ class PlayerActivity : ComponentActivity() {
                         val title = rawName.substringAfterLast('/').substringAfterLast(':').ifBlank { "Local Video" }
                         jamCoordinator?.changeVideo(uri, title)
                         Toast.makeText(this, "Switching Jam video: $title", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                val jamQueueAddPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) {
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val rawName = uri.lastPathSegment ?: "Queued Video"
+                        val qTitle = rawName.substringAfterLast('/').substringAfterLast(':').ifBlank { "Queued Video" }
+                        jamCoordinator?.addVideoToQueue(
+                            uri = uri,
+                            title = qTitle,
+                            durationMs = 0L,
+                            playbackMode = pendingQueueAddMode
+                        )
+                        Toast.makeText(this, "Added to queue: $qTitle", Toast.LENGTH_SHORT).show()
                     }
                 }
 
@@ -1037,6 +1055,11 @@ class PlayerActivity : ComponentActivity() {
                     jamChatMessages = jamChatMessages,
                     jamFloatingReactions = jamFloatingReactions,
                     onOpenJamSheet = {
+                        jamSheetInitialTab = 0
+                        showJamSheet = true
+                    },
+                    onOpenJamQueue = {
+                        jamSheetInitialTab = 1
                         showJamSheet = true
                     },
                     onSendJamChat = { text -> jamCoordinator?.sendChatMessage(text) },
@@ -1246,7 +1269,17 @@ class PlayerActivity : ComponentActivity() {
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     },
-                                    onDismissSharedSubtitle = { jamCoordinator?.clearSharedSubtitleOffer() }
+                                    onDismissSharedSubtitle = { jamCoordinator?.clearSharedSubtitleOffer() },
+                                    initialTab = jamSheetInitialTab,
+                                    onAddQueueVideo = { mode ->
+                                        pendingQueueAddMode = mode
+                                        jamQueueAddPicker.launch(arrayOf("video/*"))
+                                    },
+                                    onUpvoteQueueItem = { itemId -> jamCoordinator?.upvoteQueueItem(itemId) },
+                                    onRemoveQueueItem = { itemId -> jamCoordinator?.removeQueueItem(itemId) },
+                                    onSetQueueItemMode = { itemId, mode -> jamCoordinator?.setQueueItemMode(itemId, mode) },
+                                    onSetQueueAllowMembers = { allowed -> jamCoordinator?.setQueueAllowMembers(allowed) },
+                                    onStartNextQueueItem = { mode -> jamCoordinator?.startNextQueueItem(mode) }
                                 )
                             }
                         }
