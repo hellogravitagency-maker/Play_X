@@ -5448,6 +5448,13 @@ impl PlayerApp {
                 }
             }
         }
+        for pin in &self.jam.snap.pinned_reactions {
+            p.circle_filled(
+                pos2(x_of(pin.position_ms as f64 / 1000.0), track.center().y),
+                3.6,
+                k::sys_blue(),
+            );
+        }
         let knob = pos2(x_of(shown), track.center().y);
         p.circle_filled(
             knob,
@@ -5470,7 +5477,28 @@ impl PlayerApp {
             }
         } else if resp.clicked() {
             if let Some(pp) = resp.interact_pointer_pos() {
-                self.seek(t_at(pp.x));
+                let replayed = self
+                    .jam
+                    .snap
+                    .pinned_reactions
+                    .iter()
+                    .filter_map(|pin| {
+                        let px = x_of(pin.position_ms as f64 / 1000.0);
+                        let dist = (px - pp.x).abs();
+                        if dist <= 12.0 {
+                            Some((pin.id, dist))
+                        } else {
+                            None
+                        }
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(id, _)| id);
+                if let Some(pin_id) = replayed {
+                    self.jam
+                        .send(crate::jam::JamCmd::ReplayPinnedReaction(pin_id));
+                } else {
+                    self.seek(t_at(pp.x));
+                }
             }
         }
         if active {

@@ -80,6 +80,15 @@ pub struct ParticipantState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PinnedReaction {
+    pub id: i64,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub symbol: String,
+    pub position_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReadyCheckStatus {
     pub check_id: String,
     pub active: bool,
@@ -132,6 +141,7 @@ pub struct SessionSnapshot {
     pub diagnostics: JamDiagnostics,
     pub ready_check: Option<ReadyCheckStatus>,
     pub countdown_sec: Option<i32>,
+    pub pinned_reactions: Vec<PinnedReaction>,
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +176,7 @@ pub enum JamOutput {
         sender_name: String,
         symbol: String,
         sent_at_ms: i64,
+        position_ms: Option<i64>,
     },
     SubtitleReceived {
         file_name: String,
@@ -252,6 +263,7 @@ pub struct SansIoJamSession {
     reaction_counter: i64,
     seen_chats: HashSet<String>,
     seen_reactions: HashSet<i64>,
+    pinned_reactions: Vec<PinnedReaction>,
     path_type: JamConnectionKind,
     corrections: VecDeque<CorrectionEntry>,
     bytes_in: u64,
@@ -360,6 +372,7 @@ impl SansIoJamSession {
             reaction_counter: 0,
             seen_chats: HashSet::new(),
             seen_reactions: HashSet::new(),
+            pinned_reactions: Vec::new(),
             corrections: VecDeque::with_capacity(MAX_DIAGNOSTIC_CORRECTIONS),
             bytes_in: 0,
             bytes_out: 0,
@@ -927,6 +940,16 @@ impl SansIoJamSession {
     }
 
     pub fn send_reaction(&mut self, symbol: &str, now_ms: i64) -> Vec<JamOutput> {
+        let pos_ms = Some(self.current_room_position_ms(now_ms).max(0));
+        self.send_reaction_at(symbol, pos_ms, now_ms)
+    }
+
+    pub fn send_reaction_at(
+        &mut self,
+        symbol: &str,
+        position_ms: Option<i64>,
+        now_ms: i64,
+    ) -> Vec<JamOutput> {
         let clean: String = symbol.trim().chars().take(8).collect();
         if clean.is_empty() {
             return Vec::new();
@@ -934,11 +957,22 @@ impl SansIoJamSession {
         self.reaction_counter += 1;
         let rid = (now_ms << 12) ^ self.reaction_counter;
         self.seen_reactions.insert(rid);
+        let clamped_pos = position_ms.map(|p| p.max(0));
+        if let Some(pos) = clamped_pos {
+            self.record_pinned_reaction(PinnedReaction {
+                id: rid,
+                sender_id: self.cfg.local_uid.clone(),
+                sender_name: self.cfg.display_name.clone(),
+                symbol: clean.clone(),
+                position_ms: pos,
+            });
+        }
         let payload = encode_cbor(&ReactPayload {
             reaction_id: rid,
             sender_id: self.cfg.local_uid.clone(),
             sender_name: self.cfg.display_name.clone(),
             symbol: clean.clone(),
+            position_ms: clamped_pos,
         })
         .unwrap_or_default();
         let frame = self.next_frame(JamFrameType::REACT, payload, now_ms);
@@ -948,6 +982,7 @@ impl SansIoJamSession {
             sender_name: self.cfg.display_name.clone(),
             symbol: clean,
             sent_at_ms: now_ms,
+            position_ms: clamped_pos,
         }];
         if self.cfg.is_host {
             out.push(JamOutput::BroadcastFrame { frame });
@@ -958,7 +993,66 @@ impl SansIoJamSession {
                 frame,
             });
         }
+        if clamped_pos.is_some() {
+            out.push(JamOutput::SnapshotUpdated(self.snapshot(now_ms)));
+        }
         out
+    }
+
+    pub fn replay_pinned_reaction(&mut self, reaction_id: i64, now_ms: i64) -> Vec<JamOutput> {
+        let Some(pin) = self
+            .pinned_reactions
+            .iter()
+            .find(|r| r.id == reaction_id)
+            .cloned()
+        else {
+            return Vec::new();
+        };
+        self.reaction_counter += 1;
+        let replay_id = -(((now_ms & 0x7FFF_FFFF) << 12) | (self.reaction_counter & 0xFFF));
+        vec![JamOutput::ReactionReceived {
+            id: replay_id,
+            sender_id: pin.sender_id,
+            sender_name: pin.sender_name,
+            symbol: pin.symbol,
+            sent_at_ms: now_ms,
+            position_ms: Some(pin.position_ms),
+        }]
+    }
+
+    fn record_pinned_reaction(&mut self, pin: PinnedReaction) {
+        if self.pinned_reactions.iter().any(|r| r.id == pin.id) {
+            return;
+        }
+        self.pinned_reactions.push(pin);
+        if self.pinned_reactions.len() > 64 {
+            let excess = self.pinned_reactions.len() - 64;
+            self.pinned_reactions.drain(..excess);
+        }
+    }
+
+    fn current_room_position_ms(&self, now_ms: i64) -> i64 {
+        let state = if self.cfg.is_host {
+            Some(&self.host_state)
+        } else {
+            self.last_known_host_state.as_ref()
+        };
+        if self.cfg.is_host {
+            if self.host_scheduled_play_at_ms.is_some() {
+                self.host_scheduled_play_pos_ms.max(0)
+            } else {
+                self.local_player_pos_ms.max(0)
+            }
+        } else if let Some(st) = state {
+            if self.clock_sync.is_synced {
+                DriftController::expected_position_ms(st, self.clock_sync.local_to_host_ms(now_ms))
+                    .max(0)
+            } else {
+                st.position_ms.max(0)
+            }
+        } else {
+            self.local_player_pos_ms.max(0)
+        }
     }
 
     /// Periodic tick (`~10–50 ms` cadence on platform side) driving scheduled starts, pings, drift, & heartbeats.
@@ -1493,6 +1587,16 @@ impl SansIoJamSession {
                         (sid, sname)
                     };
                     let sym: String = react.symbol.chars().take(8).collect();
+                    let clamped_pos = react.position_ms.map(|p| p.max(0));
+                    if let Some(pos) = clamped_pos {
+                        self.record_pinned_reaction(PinnedReaction {
+                            id: rid,
+                            sender_id: sender_id.clone(),
+                            sender_name: sender_name.clone(),
+                            symbol: sym.clone(),
+                            position_ms: pos,
+                        });
+                    }
                     if sender_id != self.cfg.local_uid {
                         out.push(JamOutput::ReactionReceived {
                             id: rid,
@@ -1500,6 +1604,7 @@ impl SansIoJamSession {
                             sender_name: sender_name.clone(),
                             symbol: sym.clone(),
                             sent_at_ms: now_ms,
+                            position_ms: clamped_pos,
                         });
                     }
                     if self.cfg.is_host {
@@ -1508,6 +1613,7 @@ impl SansIoJamSession {
                             sender_id,
                             sender_name,
                             symbol: sym,
+                            position_ms: clamped_pos,
                         })?;
                         let relay = self.next_frame(JamFrameType::REACT, relay_payload, now_ms);
                         self.relay_to_others(peer_id, &relay, &mut out);
@@ -1754,6 +1860,7 @@ impl SansIoJamSession {
         }
         self.local_player_playing = false;
         self.local_player_pos_ms = 0;
+        self.pinned_reactions.clear();
         self.room_state_seq += 1;
         self.host_state = RoomStatePayload {
             playing: false,
@@ -1839,6 +1946,7 @@ impl SansIoJamSession {
             participants: self.participants.clone(),
             ready_check: self.ready_check_status(now_ms),
             countdown_sec: self.current_countdown_sec(now_ms),
+            pinned_reactions: self.pinned_reactions.clone(),
             diagnostics: JamDiagnostics {
                 path_type: self.path_type,
                 rtt_ms: if self.cfg.is_host {

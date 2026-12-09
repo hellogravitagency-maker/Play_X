@@ -11,8 +11,8 @@ use crate::protocol::{
     VERSION_MISMATCH_MESSAGE,
 };
 use crate::session::{
-    JamDiagnostics, JamOutput, JamSessionPhase, ReadyCheckStatus, SansIoJamSession, SessionConfig,
-    SessionSnapshot,
+    JamDiagnostics, JamOutput, JamSessionPhase, PinnedReaction, ReadyCheckStatus, SansIoJamSession,
+    SessionConfig, SessionSnapshot,
 };
 use crate::transport::{JamConnectionKind, RelayFallbackTracker};
 
@@ -112,6 +112,7 @@ pub struct FfiSessionSnapshot {
     pub diagnostics: JamDiagnostics,
     pub ready_check: Option<ReadyCheckStatus>,
     pub countdown_sec: Option<i32>,
+    pub pinned_reactions: Vec<PinnedReaction>,
 }
 
 #[derive(Clone, Debug, uniffi::Enum)]
@@ -148,6 +149,7 @@ pub enum FfiJamAction {
         sender_name: String,
         symbol: String,
         sent_at_ms: i64,
+        position_ms: Option<i64>,
     },
     SubtitleReceived {
         file_name: String,
@@ -203,6 +205,7 @@ fn convert_snapshot(snap: SessionSnapshot) -> FfiSessionSnapshot {
         diagnostics: snap.diagnostics,
         ready_check: snap.ready_check,
         countdown_sec: snap.countdown_sec,
+        pinned_reactions: snap.pinned_reactions,
     }
 }
 
@@ -254,12 +257,14 @@ fn convert_outputs(items: Vec<JamOutput>) -> Vec<FfiJamAction> {
                 sender_name,
                 symbol,
                 sent_at_ms,
+                position_ms,
             } => Some(FfiJamAction::ReactionReceived {
                 id,
                 sender_id,
                 sender_name,
                 symbol,
                 sent_at_ms,
+                position_ms,
             }),
             JamOutput::SubtitleReceived { file_name, content } => {
                 Some(FfiJamAction::SubtitleReceived { file_name, content })
@@ -471,6 +476,11 @@ impl GxJamSession {
     pub fn send_reaction(&self, symbol: String, now_ms: i64) -> Vec<FfiJamAction> {
         let mut g = self.inner.lock().unwrap();
         convert_outputs(g.send_reaction(&symbol, now_ms))
+    }
+
+    pub fn replay_pinned_reaction(&self, reaction_id: i64, now_ms: i64) -> Vec<FfiJamAction> {
+        let mut g = self.inner.lock().unwrap();
+        convert_outputs(g.replay_pinned_reaction(reaction_id, now_ms))
     }
 
     pub fn record_bytes_out(&self, bytes: u64) {

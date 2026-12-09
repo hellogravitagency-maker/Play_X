@@ -90,7 +90,17 @@ data class JamFloatingReaction(
     val id: Long,
     val senderName: String,
     val symbol: String,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    val positionMs: Long? = null
+)
+
+@Immutable
+data class JamPinnedReaction(
+    val id: Long,
+    val senderId: String,
+    val senderName: String,
+    val symbol: String,
+    val positionMs: Long
 )
 
 @Immutable
@@ -170,5 +180,6 @@ data class JamSessionState(
     val diagnostics: JamDiagnosticsUi? = null,
     val readyCheck: JamReadyCheckUi? = null,
     val countdownSec: Int? = null,
-    val sharedSubtitleOffer: SubtitleSharePayload? = null
+    val sharedSubtitleOffer: SubtitleSharePayload? = null,
+    val pinnedReactions: List<JamPinnedReaction> = emptyList()
 )

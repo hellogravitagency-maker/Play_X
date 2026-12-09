@@ -15,6 +15,7 @@ import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamPlaybackPort
 import com.playx.player.jam.domain.JamTransportPort
+import com.playx.player.jam.domain.ReactPayload
 import com.playx.player.jam.domain.RoomStatePayload
 import com.playx.player.jam.sync.ClockSync
 import com.playx.player.jam.sync.DriftController
@@ -886,5 +887,65 @@ class JamSyncEngineTest {
         // Playback state remains unaffected unless user chooses to apply.
         assertTrue(guestPlayback.isPlaying)
         assertEquals(10_000L, guestPlayback.currentPositionMs)
+    }
+
+    @Test
+    fun timestampedReactionPinsToPositionAndReplays() {
+        val clock = FakeClock(40_000L)
+        val hostPlayback = FakePlayback(clock, posMs = 123_450L, playing = true)
+        val guestPlayback = FakePlayback(clock, posMs = 123_450L, playing = true)
+        val toGuest = ArrayDeque<JamFrame>()
+        val replayed = mutableListOf<com.playx.player.jam.domain.JamFloatingReaction>()
+        var guestSnap: SessionEngine.Snapshot? = null
+
+        val host = SessionEngine(
+            isHost = true,
+            localParticipantId = "host",
+            localDisplayName = "Host",
+            clock = clock,
+            playback = hostPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) { toGuest += frame }
+                override fun broadcast(frame: JamFrame) { toGuest += frame }
+            }
+        )
+        val guest = SessionEngine(
+            isHost = false,
+            localParticipantId = "g1",
+            localDisplayName = "Guest",
+            hostUid = "host",
+            clock = clock,
+            playback = guestPlayback,
+            transport = object : JamTransportPort {
+                override fun sendToPeer(peerId: String, frame: JamFrame) {}
+                override fun broadcast(frame: JamFrame) {}
+            },
+            onFloatingReaction = { replayed += it },
+            onStateSnapshot = { guestSnap = it }
+        )
+
+        host.onRemoteFrame("g1", guest.buildHelloFrame())
+        guest.onRemoteFrame("host", host.buildHelloFrame())
+        toGuest.clear()
+
+        host.sendReaction("🔥")
+        assertEquals(1, toGuest.size)
+        val sent = toGuest.removeFirst()
+        assertEquals(JamFrameType.REACT, sent.type)
+        val decoded = JamCborCodec.decodePayload<ReactPayload>(sent.payload)
+        assertEquals(123_450L, decoded.positionMs)
+
+        guest.onRemoteFrame("host", sent)
+        assertEquals(1, replayed.size)
+        assertEquals(123_450L, replayed.first().positionMs)
+        val pin = guestSnap?.pinnedReactions?.singleOrNull()
+        assertTrue("Expected pinned reaction in guest snapshot", pin != null)
+        assertEquals(123_450L, pin!!.positionMs)
+
+        replayed.clear()
+        guest.replayPinnedReaction(pin.id)
+        assertEquals(1, replayed.size)
+        assertEquals("🔥", replayed.first().symbol)
+        assertEquals(123_450L, replayed.first().positionMs)
     }
 }

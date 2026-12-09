@@ -515,7 +515,16 @@ pub struct JamFloatingReactionItem {
     pub id: i64,
     pub sender_name: String,
     pub symbol: String,
+    pub position_ms: Option<i64>,
     pub created_at: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JamPinnedReactionItem {
+    pub id: i64,
+    pub sender_name: String,
+    pub symbol: String,
+    pub position_ms: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -593,6 +602,7 @@ pub struct JamUiSnapshot {
     pub video_title: String,
     pub ready_check: Option<JamReadyCheckView>,
     pub countdown_sec: Option<i32>,
+    pub pinned_reactions: Vec<JamPinnedReactionItem>,
 }
 
 impl Default for JamUiSnapshot {
@@ -634,6 +644,7 @@ impl Default for JamUiSnapshot {
             video_title: String::new(),
             ready_check: None,
             countdown_sec: None,
+            pinned_reactions: Vec::new(),
         }
     }
 }
@@ -712,6 +723,7 @@ pub enum JamCmd {
     UpdateFollowerPos(i64),
     SendChat(String),
     SendReaction(String),
+    ReplayPinnedReaction(i64),
     SaveFriend(String),
     SyncFriends(Vec<DesktopFriend>),
     CheckPendingInvites,
@@ -1068,6 +1080,8 @@ struct WorkerState {
     virtual_video_title: String,
     seen_chats: HashSet<String>,
     seen_reactions: HashSet<i64>,
+    pinned_reactions: Vec<JamPinnedReactionItem>,
+    replay_counter: i64,
     streaming_guests: HashSet<String>,
     seen_invite_nonces: HashMap<String, i64>,
     start_epoch: Instant,
@@ -1606,6 +1620,8 @@ impl WorkerState {
         self.virtual_video_title.clear();
         self.seen_chats.clear();
         self.seen_reactions.clear();
+        self.pinned_reactions.clear();
+        self.replay_counter = 0;
     }
 
     fn current_video_title(&self) -> String {
@@ -1821,6 +1837,7 @@ impl WorkerState {
             video_title: self.current_video_title(),
             ready_check,
             countdown_sec,
+            pinned_reactions: self.pinned_reactions.clone(),
         }));
     }
 
@@ -2328,6 +2345,8 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         virtual_video_title: String::new(),
         seen_chats: HashSet::new(),
         seen_reactions: HashSet::new(),
+        pinned_reactions: Vec::new(),
+        replay_counter: 0,
         streaming_guests: HashSet::new(),
         seen_invite_nonces: HashMap::new(),
         start_epoch: Instant::now(),
@@ -2816,6 +2835,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             st.local_fp = None;
             st.local_stream_meta = None;
             st.active_stream_id.clear();
+            st.pinned_reactions.clear();
             st.host_stream_enabled = false;
             st.active_source_peer_id = st.local_uid.clone();
             st.virtual_video_title = title.clone();
@@ -3193,11 +3213,25 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 return;
             }
             let rid = st.now_ms() ^ ((st.out_seq + 1) << 20);
+            let pos_ms = st.live_room_pos_ms().max(0);
             st.seen_reactions.insert(rid);
+            if !st.pinned_reactions.iter().any(|r| r.id == rid) {
+                st.pinned_reactions.push(JamPinnedReactionItem {
+                    id: rid,
+                    sender_name: st.local_name.clone(),
+                    symbol: clean.clone(),
+                    position_ms: pos_ms,
+                });
+                if st.pinned_reactions.len() > 64 {
+                    let excess = st.pinned_reactions.len() - 64;
+                    st.pinned_reactions.drain(..excess);
+                }
+            }
             let _ = tx.send(JamEvent::Reaction(JamFloatingReactionItem {
                 id: rid,
                 sender_name: st.local_name.clone(),
                 symbol: clean.clone(),
+                position_ms: Some(pos_ms),
                 created_at: Instant::now(),
             }));
             if let Ok(p) = encode_cbor(&ReactPayload {
@@ -3205,6 +3239,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 sender_id: st.local_uid.clone(),
                 sender_name: st.local_name.clone(),
                 symbol: clean,
+                position_ms: Some(pos_ms),
             }) {
                 let f = st.make_frame(JamFrameType::REACT, p);
                 if st.is_host {
@@ -3213,6 +3248,26 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     let h = st.host_uid.clone();
                     st.send_encrypted_to(&h, &f);
                 }
+            }
+            st.emit_snapshot(tx);
+        }
+        JamCmd::ReplayPinnedReaction(reaction_id) => {
+            if let Some(pin) = st
+                .pinned_reactions
+                .iter()
+                .find(|r| r.id == reaction_id)
+                .cloned()
+            {
+                st.replay_counter += 1;
+                let replay_id =
+                    -(((st.now_ms().max(0) & 0x7FFF_FFFF) << 12) | (st.replay_counter & 0xFFF));
+                let _ = tx.send(JamEvent::Reaction(JamFloatingReactionItem {
+                    id: replay_id,
+                    sender_name: pin.sender_name,
+                    symbol: pin.symbol,
+                    position_ms: Some(pin.position_ms),
+                    created_at: Instant::now(),
+                }));
             }
         }
         JamCmd::SaveFriend(peer_id) => {
@@ -4240,6 +4295,7 @@ fn handle_decrypted_frame_with_origin(
                 st.host_stream_file = None;
                 st.local_stream_meta = None;
                 st.active_stream_id.clear();
+                st.pinned_reactions.clear();
                 st.streaming_guests.clear();
                 st.proxied_stream_waiters.clear();
                 st.active_source_peer_id = peer_id.to_string();
@@ -4347,10 +4403,27 @@ fn handle_decrypted_frame_with_origin(
                     react.reaction_id
                 };
                 if st.seen_reactions.insert(rid) {
+                    let sym: String = react.symbol.chars().take(4).collect();
+                    let pos_ms = react.position_ms.map(|p| p.max(0));
+                    if let Some(pos) = pos_ms {
+                        if !st.pinned_reactions.iter().any(|r| r.id == rid) {
+                            st.pinned_reactions.push(JamPinnedReactionItem {
+                                id: rid,
+                                sender_name: react.sender_name.clone(),
+                                symbol: sym.clone(),
+                                position_ms: pos,
+                            });
+                            if st.pinned_reactions.len() > 64 {
+                                let excess = st.pinned_reactions.len() - 64;
+                                st.pinned_reactions.drain(..excess);
+                            }
+                        }
+                    }
                     let _ = tx.send(JamEvent::Reaction(JamFloatingReactionItem {
                         id: rid,
                         sender_name: react.sender_name.clone(),
-                        symbol: react.symbol.chars().take(4).collect(),
+                        symbol: sym,
+                        position_ms: pos_ms,
                         created_at: Instant::now(),
                     }));
                     if st.is_host {
@@ -4364,6 +4437,9 @@ fn handle_decrypted_frame_with_origin(
                         for o in others {
                             st.send_encrypted_to(&o, &f);
                         }
+                    }
+                    if pos_ms.is_some() {
+                        st.emit_snapshot(tx);
                     }
                 }
             }
@@ -5169,6 +5245,8 @@ mod tests {
             virtual_video_title: String::new(),
             seen_chats: HashSet::new(),
             seen_reactions: HashSet::new(),
+            pinned_reactions: Vec::new(),
+            replay_counter: 0,
             streaming_guests: HashSet::new(),
             seen_invite_nonces: HashMap::new(),
             start_epoch: Instant::now(),
@@ -6443,5 +6521,56 @@ mod tests {
         assert!(host.ready_check.is_none());
         assert!(host.countdown_start_host_ms.is_some());
         assert!(host.scheduled_play_at.is_some());
+    }
+
+    #[test]
+    fn timestamped_reaction_pins_and_replays_at_position() {
+        let (tx, rx) = mpsc::channel();
+        let (gtx, _grx) = mpsc::channel();
+        let mut host = make_test_worker(true);
+        let mut guest = make_test_worker(false);
+        host.local_uid = "host-1".into();
+        guest.local_uid = "guest-1".into();
+        host.active = true;
+        guest.active = true;
+        host.host_pos_ms = 55_000;
+        host.host_playing = false;
+
+        handle_cmd(&mut host, JamCmd::SendReaction("🔥".into()), &tx);
+        assert_eq!(host.pinned_reactions.len(), 1);
+        let pin = host.pinned_reactions[0].clone();
+        assert_eq!(pin.position_ms, 55_000);
+        assert_eq!(pin.symbol, "🔥");
+
+        let react_frame = encode_cbor(&JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::REACT,
+            sent_at: 200,
+            payload: encode_cbor(&ReactPayload {
+                reaction_id: pin.id,
+                sender_id: "host-1".into(),
+                sender_name: "Desktop".into(),
+                symbol: "🔥".into(),
+                position_ms: Some(55_000),
+            })
+            .unwrap(),
+        })
+        .unwrap();
+        handle_decrypted_frame(&mut guest, "host-1", &react_frame, &gtx);
+        assert_eq!(guest.pinned_reactions.len(), 1);
+        assert_eq!(guest.pinned_reactions[0].position_ms, 55_000);
+
+        while rx.try_recv().is_ok() {}
+        handle_cmd(&mut host, JamCmd::ReplayPinnedReaction(pin.id), &tx);
+        let mut replayed = false;
+        while let Ok(ev) = rx.try_recv() {
+            if let JamEvent::Reaction(r) = ev {
+                assert_eq!(r.symbol, "🔥");
+                assert_eq!(r.position_ms, Some(55_000));
+                replayed = true;
+            }
+        }
+        assert!(replayed);
     }
 }

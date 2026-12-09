@@ -156,7 +156,8 @@ data class ReactPayload(
     val reactionId: Long = 0L,
     val senderId: String,
     val senderName: String,
-    val symbol: String
+    val symbol: String,
+    val positionMs: Long? = null
 )
 
 @Serializable

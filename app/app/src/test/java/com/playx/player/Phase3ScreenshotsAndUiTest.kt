@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -765,6 +766,82 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals(null, appliedName)
         composeRule.onNodeWithText("Use").performClick()
         assertEquals("japanese_custom.srt", appliedName)
+    }
+
+    @Test
+    fun ui_jam_timestamped_reaction_dot_replays_on_tap() {
+        var replayedId: Long? = null
+        var seekCount = 0
+        composeRule.setContent {
+            val pos = remember { mutableLongStateOf(100_000L) }
+            val dur = remember { mutableLongStateOf(1_000_000L) }
+            val fakePlayer = remember { createFakePlayer() }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                PlayerScreen(
+                    player = fakePlayer,
+                    title = "Blade Runner 2049",
+                    isPlaying = true,
+                    positionState = pos,
+                    durationState = dur,
+                    playbackSpeed = 1.0f,
+                    decoderMode = DecoderMode.HW,
+                    aspectMode = AspectMode.FIT,
+                    settings = PlayerSettings(themeMode = AppThemeMode.DARK, firstPlayGuideSeen = true),
+                    brightnessNormalized = 0.7f,
+                    volumePercent = 65,
+                    activeSubtitleText = null,
+                    abLoop = ABLoopState(),
+                    sleepTimerRemainingSec = null,
+                    videoRotationDeg = 0,
+                    mirrorHorizontal = false,
+                    backgroundPlayEnabled = false,
+                    isInPipMode = false,
+                    hasNext = true,
+                    hasPrev = false,
+                    jamAvailable = true,
+                    jamSessionState = sampleJamSession.copy(
+                        pinnedReactions = listOf(
+                            com.playx.player.jam.domain.JamPinnedReaction(
+                                id = 777L,
+                                senderId = "p2",
+                                senderName = "Milo",
+                                symbol = "🔥",
+                                positionMs = 500_000L
+                            )
+                        )
+                    ),
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = { seekCount++ },
+                    onSeekBy = {},
+                    onStepFrame = {},
+                    onChangeSpeed = {},
+                    onCycleDecoder = {},
+                    onCycleAspect = {},
+                    onBrightnessChange = {},
+                    onVolumePercentChange = {},
+                    onJumpSubtitleCue = {},
+                    onSubtitleBottomPaddingChange = {},
+                    onToggleRemainingTime = {},
+                    onEnterPip = {},
+                    onCaptureSnapshot = {},
+                    onToggleBackgroundPlay = {},
+                    onOpenAudioSheet = {},
+                    onOpenSubtitleSheet = {},
+                    onOpenToolsSheet = {},
+                    onPrevVideo = {},
+                    onNextVideo = {},
+                    onReplayJamPinnedReaction = { id -> replayedId = id }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_scrubber").performTouchInput {
+            click(center)
+        }
+        composeRule.waitForIdle()
+        assertEquals(777L, replayedId)
+        assertEquals(0, seekCount)
     }
 
     private fun renderLibraryHost(

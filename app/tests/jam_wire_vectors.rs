@@ -197,6 +197,7 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                     sender_id: "guest-01".into(),
                     sender_name: "Bob".into(),
                     symbol: "👏".into(),
+                    position_ms: None,
                 })
                 .unwrap(),
             ),
@@ -389,6 +390,22 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                     check_id: "rc-1".into(),
                     participant_id: "guest-01".into(),
                     ready: true,
+                })
+                .unwrap(),
+            ),
+        },
+        VectorSpec {
+            file: "28_react_timestamped.cbor",
+            bytes: frame(
+                28,
+                JamFrameType::REACT,
+                1_700_000_002_800,
+                encode_cbor(&ReactPayload {
+                    reaction_id: 88,
+                    sender_id: "guest-01".into(),
+                    sender_name: "Bob".into(),
+                    symbol: "🔥".into(),
+                    position_ms: Some(142_500),
                 })
                 .unwrap(),
             ),

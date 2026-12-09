@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use crate::error::JamError;
 
 pub const PROTOCOL_VERSION_MAJOR: u16 = 1;
-pub const PROTOCOL_VERSION_MINOR: u16 = 1;
+pub const PROTOCOL_VERSION_MINOR: u16 = 2;
 
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
@@ -277,6 +277,8 @@ pub struct ReactPayload {
     pub sender_id: String,
     pub sender_name: String,
     pub symbol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_ms: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

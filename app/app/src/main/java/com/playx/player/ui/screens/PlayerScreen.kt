@@ -135,6 +135,7 @@ import androidx.media3.ui.PlayerView
 import com.playx.player.R
 import com.playx.player.jam.domain.JamChatMessage
 import com.playx.player.jam.domain.JamFloatingReaction
+import com.playx.player.jam.domain.JamPinnedReaction
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.ui.JamChatPanelContent
 import com.playx.player.jam.ui.JamFloatingChatOverlay
@@ -290,7 +291,8 @@ fun PlayerScreen(
     onIgnoreJamFriend: (String) -> Unit = {},
     onForceJamResync: () -> Unit = {},
     onRespondJamReadyCheck: (Boolean) -> Unit = {},
-    onForceJamReadyCheckStart: () -> Unit = {}
+    onForceJamReadyCheckStart: () -> Unit = {},
+    onReplayJamPinnedReaction: (Long) -> Unit = {}
 ) {
     val recompositionProbe = LocalPlayerRecompositionProbe.current
     if (recompositionProbe != null) {
@@ -1553,6 +1555,7 @@ fun PlayerScreen(
                                 durationState = durationState,
                                 abLoop = abLoop,
                                 bookmarks = bookmarks,
+                                pinnedReactions = jamSessionState.pinnedReactions,
                                 isScrubbingBar = isScrubbingBar,
                                 scrubBarTargetMs = scrubBarTargetMs,
                                 showRemainingTime = settings.showRemainingTime,
@@ -1576,7 +1579,8 @@ fun PlayerScreen(
                                     scrubMoved = false
                                     isScrubbingBar = false
                                 },
-                                onToggleRemainingTime = onToggleRemainingTime
+                                onToggleRemainingTime = onToggleRemainingTime,
+                                onReplayPinnedReaction = onReplayJamPinnedReaction
                             )
 
                             Spacer(Modifier.height(GxTokens.Spacing.s8))
@@ -1741,6 +1745,7 @@ private fun PlayerTimelineSection(
     durationState: State<Long>,
     abLoop: ABLoopState,
     bookmarks: List<VideoBookmark>,
+    pinnedReactions: List<JamPinnedReaction>,
     isScrubbingBar: Boolean,
     scrubBarTargetMs: Long,
     showRemainingTime: Boolean,
@@ -1748,7 +1753,8 @@ private fun PlayerTimelineSection(
     onScrubStart: (Long) -> Unit,
     onScrubMove: (Long) -> Unit,
     onScrubEnd: () -> Unit,
-    onToggleRemainingTime: () -> Unit
+    onToggleRemainingTime: () -> Unit,
+    onReplayPinnedReaction: (Long) -> Unit
 ) {
     val probe = LocalPlayerRecompositionProbe.current
     if (probe != null) {
@@ -1777,12 +1783,14 @@ private fun PlayerTimelineSection(
             durationState = durationState,
             abLoop = abLoop,
             bookmarks = bookmarks,
+            pinnedReactions = pinnedReactions,
             isScrubbing = isScrubbingBar,
             scrubBarTargetMs = scrubBarTargetMs,
             reduceMotion = reduceMotion,
             onScrubStart = onScrubStart,
             onScrubMove = onScrubMove,
             onScrubEnd = onScrubEnd,
+            onReplayPinnedReaction = onReplayPinnedReaction,
             modifier = Modifier
                 .weight(1f)
                 .testTag("player_scrubber")
@@ -1893,12 +1901,14 @@ private fun TimelineScrubberSlot(
     durationState: State<Long>,
     abLoop: ABLoopState,
     bookmarks: List<VideoBookmark>,
+    pinnedReactions: List<JamPinnedReaction>,
     isScrubbing: Boolean,
     scrubBarTargetMs: Long,
     reduceMotion: Boolean,
     onScrubStart: (Long) -> Unit,
     onScrubMove: (Long) -> Unit,
     onScrubEnd: () -> Unit,
+    onReplayPinnedReaction: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safeDuration = durationState.value.coerceAtLeast(1L)
@@ -1908,11 +1918,13 @@ private fun TimelineScrubberSlot(
         durationMs = safeDuration,
         abLoop = abLoop,
         bookmarks = bookmarks,
+        pinnedReactions = pinnedReactions,
         isScrubbing = isScrubbing,
         reduceMotion = reduceMotion,
         onScrubStart = onScrubStart,
         onScrubMove = onScrubMove,
         onScrubEnd = onScrubEnd,
+        onReplayPinnedReaction = onReplayPinnedReaction,
         modifier = modifier
     )
 }
@@ -2185,11 +2197,13 @@ private fun GravitCapsuleScrubber(
     durationMs: Long,
     abLoop: ABLoopState,
     bookmarks: List<VideoBookmark>,
+    pinnedReactions: List<JamPinnedReaction>,
     isScrubbing: Boolean,
     reduceMotion: Boolean,
     onScrubStart: (Long) -> Unit,
     onScrubMove: (Long) -> Unit,
     onScrubEnd: () -> Unit,
+    onReplayPinnedReaction: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val probe = LocalPlayerRecompositionProbe.current
@@ -2212,9 +2226,26 @@ private fun GravitCapsuleScrubber(
     Box(
         modifier = modifier
             .height(GxTokens.Size.scrubberHitHeight)
-            .pointerInput(durationMs) {
+            .pointerInput(durationMs, pinnedReactions) {
+                val hitRadiusPx = GxTokens.Spacing.s16.toPx()
                 detectTapGestures { offset ->
-                    val ratio = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val nearestPin = if (pinnedReactions.isEmpty()) {
+                        null
+                    } else {
+                        pinnedReactions.minByOrNull { pin ->
+                            val px = (pin.positionMs.toFloat() / safeDur).coerceIn(0f, 1f) * w
+                            abs(px - offset.x)
+                        }
+                    }
+                    if (nearestPin != null) {
+                        val px = (nearestPin.positionMs.toFloat() / safeDur).coerceIn(0f, 1f) * w
+                        if (abs(px - offset.x) <= hitRadiusPx) {
+                            onReplayPinnedReaction(nearestPin.id)
+                            return@detectTapGestures
+                        }
+                    }
+                    val ratio = (offset.x / w).coerceIn(0f, 1f)
                     onScrubStart((ratio * durationMs).roundToInt().toLong())
                     onScrubEnd()
                 }
@@ -2287,6 +2318,15 @@ private fun GravitCapsuleScrubber(
             bookmarks.forEach { bm ->
                 val bx = (bm.positionMs / safeDur).coerceIn(0f, 1f) * size.width
                 drawCircle(CinemaInk.copy(alpha = 0.90f), radius = GxTokens.Spacing.s4.toPx(), center = Offset(bx, cy))
+            }
+
+            pinnedReactions.forEach { pin ->
+                val px = (pin.positionMs / safeDur).coerceIn(0f, 1f) * size.width
+                drawCircle(
+                    color = GxTokens.Colors.Dark.blue,
+                    radius = GxTokens.Spacing.s4.toPx(),
+                    center = Offset(px, cy)
+                )
             }
 
             drawCircle(

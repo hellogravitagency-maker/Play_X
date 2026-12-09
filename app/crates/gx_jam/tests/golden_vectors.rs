@@ -141,8 +141,8 @@ fn all_phase1_golden_vectors_roundtrip_byte_for_byte_through_gx_jam() {
 
     assert_eq!(
         entries.len(),
-        27,
-        "expected 27 golden vectors in {}",
+        28,
+        "expected 28 golden vectors in {}",
         dir.display()
     );
 

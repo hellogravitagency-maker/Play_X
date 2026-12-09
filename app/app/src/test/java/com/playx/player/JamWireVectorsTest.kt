@@ -84,7 +84,8 @@ class JamWireVectorsTest {
             "24_sealed_friend_invite.cbor",
             "25_udp_chunk_fragment.cbor",
             "26_ready_check.cbor",
-            "27_ready_ack.cbor"
+            "27_ready_ack.cbor",
+            "28_react_timestamped.cbor"
         )
 
         val mismatches = mutableListOf<String>()
@@ -116,7 +117,7 @@ class JamWireVectorsTest {
                 else -> {
                     val frame = JamCborCodec.decodeFrame(raw)
                     assertEquals(1, frame.v)
-                    val innerReencoded = verifyInnerPayload(frame)
+                    val innerReencoded = verifyInnerPayload(frame, fileName)
                     if (frame.payload.isNotEmpty()) {
                         recordByteDivergence("$fileName:payload", frame.payload, innerReencoded, mismatches)
                     }
@@ -148,7 +149,7 @@ class JamWireVectorsTest {
         assertTrue(ready.ready)
     }
 
-    private fun verifyInnerPayload(frame: JamFrame): ByteArray {
+    private fun verifyInnerPayload(frame: JamFrame, fileName: String = ""): ByteArray {
         return when (frame.type) {
             JamFrameType.HELLO -> {
                 val p = JamCborCodec.decodePayload<HelloPayload>(frame.payload)
@@ -220,7 +221,13 @@ class JamWireVectorsTest {
             }
             JamFrameType.REACT -> {
                 val p = JamCborCodec.decodePayload<ReactPayload>(frame.payload)
-                assertEquals(77L, p.reactionId)
+                if (fileName == "28_react_timestamped.cbor") {
+                    assertEquals(88L, p.reactionId)
+                    assertEquals(142_500L, p.positionMs)
+                } else {
+                    assertEquals(77L, p.reactionId)
+                    assertEquals(null, p.positionMs)
+                }
                 val re = JamCborCodec.encodePayload(p)
                 assertEquals(p, JamCborCodec.decodePayload<ReactPayload>(re))
                 re

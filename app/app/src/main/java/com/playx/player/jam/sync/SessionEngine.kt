@@ -18,6 +18,7 @@ import com.playx.player.jam.domain.JamFloatingReaction
 import com.playx.player.jam.domain.JamFrame
 import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.JamParticipant
+import com.playx.player.jam.domain.JamPinnedReaction
 import com.playx.player.jam.domain.JamPlaybackPort
 import com.playx.player.jam.domain.JamReadyCheckUi
 import com.playx.player.jam.domain.JamTransportPort
@@ -77,7 +78,8 @@ class SessionEngine(
         val statusBanner: String? = null,
         val diagnostics: JamDiagnosticsUi? = null,
         val readyCheck: JamReadyCheckUi? = null,
-        val countdownSec: Int? = null
+        val countdownSec: Int? = null,
+        val pinnedReactions: List<JamPinnedReaction> = emptyList()
     )
 
     private data class ParticipantExtra(
@@ -193,6 +195,15 @@ class SessionEngine(
                 canForceStart = rc.canForceStart
             )
         }
+        val pins = s.pinnedReactions.map { pin ->
+            JamPinnedReaction(
+                id = pin.id,
+                senderId = pin.senderId,
+                senderName = pin.senderName,
+                symbol = pin.symbol,
+                positionMs = pin.positionMs
+            )
+        }
         return Snapshot(
             roomPlaying = s.roomPlaying,
             roomRate = s.roomRate,
@@ -214,7 +225,8 @@ class SessionEngine(
             statusBanner = s.statusBanner,
             diagnostics = diag,
             readyCheck = rcUi,
-            countdownSec = s.countdownSec
+            countdownSec = s.countdownSec,
+            pinnedReactions = pins
         )
     }
 
@@ -253,7 +265,8 @@ class SessionEngine(
                             id = action.id,
                             senderName = action.senderName,
                             symbol = action.symbol,
-                            createdAtMs = action.sentAtMs
+                            createdAtMs = action.sentAtMs,
+                            positionMs = action.positionMs
                         )
                     )
                 }
@@ -311,7 +324,12 @@ class SessionEngine(
     }
 
     fun sendReaction(symbol: String) {
+        pushPlayerState()
         dispatchActions(rust.sendReaction(symbol, clock.elapsedRealtimeMs()))
+    }
+
+    fun replayPinnedReaction(reactionId: Long) {
+        dispatchActions(rust.replayPinnedReaction(reactionId, clock.elapsedRealtimeMs()))
     }
 
     fun setControlMode(mode: JamControlMode) {

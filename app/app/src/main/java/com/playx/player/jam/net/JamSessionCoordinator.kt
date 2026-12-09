@@ -1143,6 +1143,10 @@ class JamSessionCoordinator(
         sessionEngine?.sendReaction(symbol)
     }
 
+    fun replayPinnedReaction(reactionId: Long) {
+        sessionEngine?.replayPinnedReaction(reactionId)
+    }
+
     fun requestSaveFriend(peerId: String) {
         if (!JamCrypto.isAvailable) return
         val pub = friendRepository.getPublicIdentity()
@@ -1667,7 +1671,8 @@ class JamSessionCoordinator(
                 statusBanner = snap.statusBanner,
                 diagnostics = snap.diagnostics,
                 readyCheck = snap.readyCheck,
-                countdownSec = snap.countdownSec
+                countdownSec = snap.countdownSec,
+                pinnedReactions = snap.pinnedReactions
             )
             onNotificationUpdate?.invoke(snap.participants.size.coerceAtLeast(1))
         }

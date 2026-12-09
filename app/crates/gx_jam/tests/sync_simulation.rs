@@ -1178,3 +1178,52 @@ fn per_person_subtitles_only_playback_state_is_shared() {
     }
     assert_eq!(g1_pb.pos_ms, 42_000);
 }
+
+#[test]
+fn timestamped_reaction_pins_to_video_position_and_replays() {
+    let mut net = FakeNetwork::new(0x5B71_6003, 20, 4, 0.0);
+    let t0 = 70_000i64;
+    let peers = ["host", "g1"];
+    let mut host = SansIoJamSession::new(make_cfg("host", "Host", "host", true, false), t0);
+    let mut g1 = SansIoJamSession::new(make_cfg("g1", "Guest", "host", false, false), t0);
+
+    let h_hello = host.build_hello_frame(t0);
+    let g_hello = g1.build_hello_frame(t0);
+    let _ = host.on_remote_frame("g1", g_hello, false, 64, t0);
+    let _ = g1.on_remote_frame("host", h_hello, false, 64, t0);
+
+    host.update_local_player(84_250, true, 1.0, true);
+    let send_out = host.send_reaction("👏", t0 + 100);
+    let mut host_pb = SimPlayback::new(84_250, true);
+    host_pb.apply_outputs("host", &peers, send_out, t0 + 100, &mut net);
+
+    for pkt in net.drain_ready(t0 + 150) {
+        if pkt.to == "g1" {
+            let out = g1
+                .on_remote_frame(&pkt.from, pkt.frame, pkt.from_aead_relay, 64, t0 + 150)
+                .unwrap();
+            assert!(out.iter().any(|o| matches!(
+                o,
+                JamOutput::ReactionReceived {
+                    position_ms: Some(84_250),
+                    ..
+                }
+            )));
+        }
+    }
+
+    let g1_snap = g1.snapshot(t0 + 160);
+    assert_eq!(g1_snap.pinned_reactions.len(), 1);
+    let pin = &g1_snap.pinned_reactions[0];
+    assert_eq!(pin.position_ms, 84_250);
+    assert_eq!(pin.symbol, "👏");
+
+    let replay_out = g1.replay_pinned_reaction(pin.id, t0 + 2_500);
+    assert!(replay_out.iter().any(|o| matches!(
+        o,
+        JamOutput::ReactionReceived {
+            position_ms: Some(84_250),
+            ..
+        }
+    )));
+}

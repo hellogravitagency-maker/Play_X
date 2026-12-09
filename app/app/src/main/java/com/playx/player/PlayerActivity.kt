@@ -1045,7 +1045,8 @@ class PlayerActivity : ComponentActivity() {
                     onIgnoreJamFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) },
                     onForceJamResync = { jamCoordinator?.forceResync() },
                     onRespondJamReadyCheck = { ready -> jamCoordinator?.respondReadyCheck(ready) },
-                    onForceJamReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() }
+                    onForceJamReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() },
+                    onReplayJamPinnedReaction = { reactionId -> jamCoordinator?.replayPinnedReaction(reactionId) }
                 )
 
                 if (showJamSheet) {

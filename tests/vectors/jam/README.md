@@ -32,6 +32,7 @@ Each `.cbor` fixture in this directory contains a canonical definite-length CBOR
 | `25_udp_chunk_fragment.cbor` | *(standalone)* | `UdpChunkFragmentPayload` | UDP chunk fragment envelope reassembled into `STREAM_DATA` |
 | `26_ready_check.cbor` | `JamFrameType::READY_CHECK` | `ReadyCheckPayload` | Host-initiated `"Ready?"` check, participant readiness list, and synced 3-2-1 countdown start timestamp |
 | `27_ready_ack.cbor` | `JamFrameType::READY_ACK` | `ReadyAckPayload` | Peer response marking readiness for the active `checkId` |
+| `28_react_timestamped.cbor` | `JamFrameType::REACT` | `ReactPayload` | Floating emoji reaction pinned to a specific video timestamp (`positionMs`) |
 
 ## Cross-Platform Protocol Divergences Found (`JamProtocol.kt` vs `app/src/jam.rs`)
 
