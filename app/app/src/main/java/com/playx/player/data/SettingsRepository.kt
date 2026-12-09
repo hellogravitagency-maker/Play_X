@@ -74,12 +74,40 @@ class SettingsRepository(context: Context) {
             else -> savedUa
         }
 
+        val rawGestureFlags = prefs.getInt("gestures", GestureFlags.DEFAULT)
+        val migratedGestureFlags = if (!prefs.getBoolean("gesture_defaults_v2_migrated", false)) {
+            val resolved = if (rawGestureFlags == 13305) {
+                GestureFlags.DEFAULT
+            } else {
+                rawGestureFlags
+            }
+            prefs.edit()
+                .putInt("gestures", resolved)
+                .putBoolean("gesture_defaults_v2_migrated", true)
+                .apply()
+            resolved
+        } else {
+            rawGestureFlags
+        }
+
+        val rawAutoHideDelay = prefs.getInt("interface_auto_hide_delay", 3000)
+        val migratedAutoHideDelay = if (!prefs.getBoolean("hud_auto_hide_v2_migrated", false)) {
+            val resolved = if (rawAutoHideDelay == 2000) 3000 else rawAutoHideDelay
+            prefs.edit()
+                .putInt("interface_auto_hide_delay", resolved)
+                .putBoolean("hud_auto_hide_v2_migrated", true)
+                .apply()
+            resolved
+        } else {
+            rawAutoHideDelay
+        }
+
         return PlayerSettings(
-            gestureFlags = prefs.getInt("gestures", GestureFlags.DEFAULT),
+            gestureFlags = migratedGestureFlags,
             dragSeekSpeedSecPerCm = prefs.getFloat("drag_seek_speed", 10.0f),
             doubleTapSeekSeconds = prefs.getInt("navi_move_interval", 10),
             longPressFastSpeed = prefs.getFloat("player_fast_speed", 2.0f),
-            autoHideDelayMs = prefs.getInt("interface_auto_hide_delay", 2000),
+            autoHideDelayMs = migratedAutoHideDelay,
             resumeEnabled = prefs.getBoolean("resume_enabled", true),
             showRemainingTime = prefs.getBoolean("show_left_time", false),
             audioBoostEnabled = prefs.getBoolean("audio_boost_enabled", true),
@@ -111,9 +139,18 @@ class SettingsRepository(context: Context) {
             shortcutsEnabled = prefs.getBoolean("shortcuts_enabled", true),
             stereoMode = stereoMode,
             httpUserAgent = resolvedUa,
-            libraryViewMode = prefs.getString("library_view_mode", null)?.let { raw ->
-                LibraryViewMode.entries.firstOrNull { it.name == raw }
-            } ?: if (prefs.getBoolean("list_grid", false)) LibraryViewMode.GRID else LibraryViewMode.LIST,
+            libraryViewMode = when (val raw = prefs.getString("library_view_mode", null)) {
+                "DETAILS" -> {
+                    prefs.edit().putString("library_view_mode", LibraryViewMode.LIST.name).apply()
+                    LibraryViewMode.LIST
+                }
+                "FLEX" -> {
+                    prefs.edit().putString("library_view_mode", LibraryViewMode.GRID.name).apply()
+                    LibraryViewMode.GRID
+                }
+                null -> if (prefs.getBoolean("list_grid", false)) LibraryViewMode.GRID else LibraryViewMode.LIST
+                else -> LibraryViewMode.entries.firstOrNull { it.name == raw } ?: LibraryViewMode.LIST
+            },
             displayMode = LibraryDisplayMode.entries.firstOrNull {
                 it.name == prefs.getString("display_mode", LibraryDisplayMode.STANDARD.name)
             } ?: LibraryDisplayMode.STANDARD,
@@ -128,6 +165,8 @@ class SettingsRepository(context: Context) {
             favoriteUris = favorites,
             lastPlayedUri = prefs.getString("last_played_uri", null),
             reduceMotion = prefs.getBoolean("reduce_motion", false),
+            reduceTransparency = prefs.getBoolean("reduce_transparency", false),
+            firstPlayGuideSeen = prefs.getBoolean("first_play_guide_seen", false),
             ambientGlowEnabled = prefs.getBoolean("ambient_glow_enabled", true),
             autoRotateToVideo = prefs.getBoolean("auto_rotate_to_video", true),
             themeMode = AppThemeMode.entries.firstOrNull {
@@ -144,6 +183,8 @@ class SettingsRepository(context: Context) {
             jamHostStreamEnabled = prefs.getBoolean("jam_host_stream_enabled", true),
             jamAutoStreamOnWifi = prefs.getBoolean("jam_auto_stream_on_wifi", false),
             jamDefaultHostOnly = prefs.getBoolean("jam_default_host_only", false),
+            jamPauseOnBuffer = prefs.getBoolean("jam_pause_on_buffer", true),
+            jamTightSync = prefs.getBoolean("jam_tight_sync", false),
             jamShowReactions = prefs.getBoolean("jam_show_reactions", true),
             jamShowHudChip = prefs.getBoolean("jam_show_hud_chip", true),
             jamCopyrightNoticeAck = prefs.getBoolean("jam_copyright_notice_ack", false)
@@ -161,6 +202,8 @@ class SettingsRepository(context: Context) {
             putInt("navi_move_interval", updated.doubleTapSeekSeconds)
             putFloat("player_fast_speed", updated.longPressFastSpeed)
             putInt("interface_auto_hide_delay", updated.autoHideDelayMs)
+            putBoolean("hud_auto_hide_v2_migrated", true)
+            putBoolean("gesture_defaults_v2_migrated", true)
             putBoolean("resume_enabled", updated.resumeEnabled)
             putBoolean("show_left_time", updated.showRemainingTime)
             putBoolean("audio_boost_enabled", updated.audioBoostEnabled)
@@ -193,7 +236,7 @@ class SettingsRepository(context: Context) {
             putString("library_view_mode", updated.libraryViewMode.name)
             putString("display_mode", updated.displayMode.name)
             putStringSet("custom_folders", updated.customFolders)
-            putBoolean("list_grid", updated.libraryViewMode == LibraryViewMode.GRID || updated.libraryViewMode == LibraryViewMode.FLEX)
+            putBoolean("list_grid", updated.libraryViewMode == LibraryViewMode.GRID)
             putBoolean("show_hidden_files", updated.showHiddenFiles)
             putString("sort_order", updated.sortOrder.name)
             putBoolean("sort_reversed", updated.sortReversed)
@@ -202,6 +245,8 @@ class SettingsRepository(context: Context) {
             putStringSet("favorite_uris", updated.favoriteUris)
             putString("last_played_uri", updated.lastPlayedUri)
             putBoolean("reduce_motion", updated.reduceMotion)
+            putBoolean("reduce_transparency", updated.reduceTransparency)
+            putBoolean("first_play_guide_seen", updated.firstPlayGuideSeen)
             putBoolean("ambient_glow_enabled", updated.ambientGlowEnabled)
             putBoolean("auto_rotate_to_video", updated.autoRotateToVideo)
             putString("theme_mode", updated.themeMode.name)
@@ -214,6 +259,8 @@ class SettingsRepository(context: Context) {
             putBoolean("jam_host_stream_enabled", updated.jamHostStreamEnabled)
             putBoolean("jam_auto_stream_on_wifi", updated.jamAutoStreamOnWifi)
             putBoolean("jam_default_host_only", updated.jamDefaultHostOnly)
+            putBoolean("jam_pause_on_buffer", updated.jamPauseOnBuffer)
+            putBoolean("jam_tight_sync", updated.jamTightSync)
             putBoolean("jam_show_reactions", updated.jamShowReactions)
             putBoolean("jam_show_hud_chip", updated.jamShowHudChip)
             putBoolean("jam_copyright_notice_ack", updated.jamCopyrightNoticeAck)

@@ -383,15 +383,9 @@ fun LibraryScreen(
     val filteredVideoGridPairs = remember(filteredVideos, viewMode) {
         if (viewMode == LibraryViewMode.GRID) filteredVideos.chunked(2) else emptyList()
     }
-    val filteredVideoFlexGroups = remember(filteredVideos, viewMode) {
-        if (viewMode == LibraryViewMode.FLEX) filteredVideos.chunked(3) else emptyList()
-    }
     val explorerDirectVideos = explorerContents?.second
     val explorerGridPairs = remember(explorerDirectVideos, viewMode) {
         if (viewMode == LibraryViewMode.GRID && explorerDirectVideos != null) explorerDirectVideos.chunked(2) else emptyList()
-    }
-    val explorerFlexGroups = remember(explorerDirectVideos, viewMode) {
-        if (viewMode == LibraryViewMode.FLEX && explorerDirectVideos != null) explorerDirectVideos.chunked(3) else emptyList()
     }
 
     Box(
@@ -884,7 +878,6 @@ fun LibraryScreen(
                                         keyPrefix = "exp_search",
                                         videos = filteredVideos,
                                         gridPairs = filteredVideoGridPairs,
-                                        flexGroups = filteredVideoFlexGroups,
                                         viewMode = viewMode,
                                         displayMode = displayMode,
                                         favoriteUris = favoriteUris,
@@ -1009,7 +1002,6 @@ fun LibraryScreen(
                                     keyPrefix = "exp_vid",
                                     videos = directVideos,
                                     gridPairs = explorerGridPairs,
-                                    flexGroups = explorerFlexGroups,
                                     viewMode = viewMode,
                                     displayMode = displayMode,
                                     favoriteUris = favoriteUris,
@@ -1110,7 +1102,6 @@ fun LibraryScreen(
                             },
                             videos = filteredVideos,
                             gridPairs = filteredVideoGridPairs,
-                            flexGroups = filteredVideoFlexGroups,
                             viewMode = viewMode,
                             displayMode = displayMode,
                             favoriteUris = favoriteUris,
@@ -1482,15 +1473,11 @@ private fun ViewAndArrangeSheet(
                 Text("Layout", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GravitTextSecondary)
                 val layoutEntries = listOf(
                     LibraryViewMode.LIST to "List",
-                    LibraryViewMode.DETAILS to "Details",
-                    LibraryViewMode.GRID to "Grid",
-                    LibraryViewMode.FLEX to "Flex"
+                    LibraryViewMode.GRID to "Grid"
                 )
                 val layoutIcons = listOf(
                     Icons.Default.ViewAgenda,
-                    Icons.Default.TableRows,
-                    Icons.Default.GridView,
-                    Icons.Default.Dashboard
+                    Icons.Default.GridView
                 )
                 GravitSegmentedPill(
                     tabs = layoutEntries.map { it.second },
@@ -1855,7 +1842,6 @@ private fun LazyListScope.lazyVideoCollectionItems(
     keyPrefix: String,
     videos: List<VideoItem>,
     gridPairs: List<List<VideoItem>>,
-    flexGroups: List<List<VideoItem>>,
     viewMode: LibraryViewMode,
     displayMode: LibraryDisplayMode,
     favoriteUris: Set<String>,
@@ -1874,30 +1860,6 @@ private fun LazyListScope.lazyVideoCollectionItems(
             ) { idx, video ->
                 Column(modifier = Modifier.fillMaxWidth()) {
                     GravitVideoRow(
-                        video = video,
-                        isFavorite = video.uri.toString() in favoriteUris,
-                        displayMode = displayMode,
-                        onClick = { onPlayVideo(video) },
-                        onToggleFavorite = { onToggleFavorite(video) },
-                        onShare = { onShareVideo(video) },
-                        onShowInfo = { onShowVideoInfo(video) },
-                        onDelete = { onDeleteVideo(video) }
-                    )
-                    if (idx < videos.lastIndex) {
-                        Spacer(Modifier.height(4.dp))
-                    }
-                }
-            }
-        }
-
-        LibraryViewMode.DETAILS -> {
-            itemsIndexed(
-                items = videos,
-                key = { _, it -> "${keyPrefix}_d_${it.id}_${it.uri}" },
-                contentType = { _, _ -> "video_details" }
-            ) { idx, video ->
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    GravitVideoDetailsCard(
                         video = video,
                         isFavorite = video.uri.toString() in favoriteUris,
                         displayMode = displayMode,
@@ -1943,73 +1905,6 @@ private fun LazyListScope.lazyVideoCollectionItems(
                     }
                     if (pair.size == 1) {
                         Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-
-        LibraryViewMode.FLEX -> {
-            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) 12.dp else 14.dp
-            itemsIndexed(
-                items = flexGroups,
-                key = { _, group -> "${keyPrefix}_f_${group[0].id}_${group[0].uri}" },
-                contentType = { _, _ -> "video_flex_group" }
-            ) { groupIdx, group ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, bottom = spacing + 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(spacing)
-                ) {
-                    val hero = group[0]
-                    GravitVideoFlexHeroCard(
-                        video = hero,
-                        isFavorite = hero.uri.toString() in favoriteUris,
-                        displayMode = displayMode,
-                        onClick = { onPlayVideo(hero) },
-                        onToggleFavorite = { onToggleFavorite(hero) },
-                        onShare = { onShareVideo(hero) },
-                        onShowInfo = { onShowVideoInfo(hero) },
-                        onDelete = { onDeleteVideo(hero) }
-                    )
-                    if (group.size > 1) {
-                        val leftWeight = if (groupIdx % 2 == 0) 1.25f else 1f
-                        val rightWeight = if (groupIdx % 2 == 0) 1f else 1.25f
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(spacing)
-                        ) {
-                            Box(modifier = Modifier.weight(leftWeight)) {
-                                val first = group[1]
-                                GravitVideoGridCard(
-                                    video = first,
-                                    isFavorite = first.uri.toString() in favoriteUris,
-                                    displayMode = displayMode,
-                                    onClick = { onPlayVideo(first) },
-                                    onToggleFavorite = { onToggleFavorite(first) },
-                                    onShare = { onShareVideo(first) },
-                                    onShowInfo = { onShowVideoInfo(first) },
-                                    onDelete = { onDeleteVideo(first) }
-                                )
-                            }
-                            if (group.size > 2) {
-                                Box(modifier = Modifier.weight(rightWeight)) {
-                                    val second = group[2]
-                                    GravitVideoGridCard(
-                                        video = second,
-                                        isFavorite = second.uri.toString() in favoriteUris,
-                                        displayMode = displayMode,
-                                        onClick = { onPlayVideo(second) },
-                                        onToggleFavorite = { onToggleFavorite(second) },
-                                        onShare = { onShareVideo(second) },
-                                        onShowInfo = { onShowVideoInfo(second) },
-                                        onDelete = { onDeleteVideo(second) }
-                                    )
-                                }
-                            } else {
-                                Spacer(Modifier.weight(rightWeight))
-                            }
-                        }
                     }
                 }
             }

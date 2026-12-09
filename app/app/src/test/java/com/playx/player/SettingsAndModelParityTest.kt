@@ -31,6 +31,8 @@ class SettingsAndModelParityTest {
         assertTrue(s.httpUserAgent.startsWith("GXPlayer/"))
         assertEquals("Android", s.jamDisplayName)
         assertFalse(s.jamDefaultHostOnly)
+        assertTrue(s.jamPauseOnBuffer)
+        assertFalse(s.jamTightSync)
         assertTrue(s.jamShowReactions)
         assertTrue(s.jamShowHudChip)
         assertEquals("", s.profileBio)
@@ -59,5 +61,22 @@ class SettingsAndModelParityTest {
         assertEquals(0, withoutZoom and GestureFlags.ZOOM)
         val withZoomPan = withoutZoom xor GestureFlags.ZOOM_PAN
         assertNotEquals(0, withZoomPan and GestureFlags.ZOOM_PAN)
+        org.junit.Assert.assertEquals(0, initial and GestureFlags.PLAYBACK_SPEED)
+        org.junit.Assert.assertEquals(0, initial and GestureFlags.SUBTITLE_ZOOM)
+    }
+
+    @org.junit.Test
+    fun phase3SettingsModelDefaults() {
+        val defaults = PlayerSettings()
+        org.junit.Assert.assertEquals(3000, defaults.autoHideDelayMs)
+        org.junit.Assert.assertFalse(defaults.reduceTransparency)
+        org.junit.Assert.assertFalse(defaults.firstPlayGuideSeen)
+        org.junit.Assert.assertEquals(
+            listOf(
+                com.playx.player.model.LibraryViewMode.LIST,
+                com.playx.player.model.LibraryViewMode.GRID
+            ),
+            com.playx.player.model.LibraryViewMode.entries
+        )
     }
 }

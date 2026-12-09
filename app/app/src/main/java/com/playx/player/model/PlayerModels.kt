@@ -23,7 +23,7 @@ object GestureFlags {
     const val DOUBLE_TAP_FF_RW = 1 shl 12        // 4096
     const val LONG_PRESS_FAST_SPEED = 1 shl 13   // 8192
 
-    const val DEFAULT = 13305                    // 1|8|16|32|128|256|512|4096|8192
+    const val DEFAULT = 13049                    // 1|8|16|32|128|512|4096|8192 (PLAYBACK_SPEED & SUBTITLE_ZOOM off by default)
 }
 
 enum class LibraryCategory(val label: String) {
@@ -88,9 +88,7 @@ data class VideoBookmark(
 
 enum class LibraryViewMode(val label: String) {
     LIST("List"),
-    DETAILS("Details"),
-    GRID("Grid"),
-    FLEX("Flex")
+    GRID("Grid")
 }
 
 enum class LibraryDisplayMode(val label: String) {
@@ -244,7 +242,7 @@ data class PlayerSettings(
     val dragSeekSpeedSecPerCm: Float = 10.0f,
     val doubleTapSeekSeconds: Int = 10,
     val longPressFastSpeed: Float = 2.0f,
-    val autoHideDelayMs: Int = 2000,
+    val autoHideDelayMs: Int = 3000,
     val resumeEnabled: Boolean = true,
     val showRemainingTime: Boolean = false,
     val audioBoostEnabled: Boolean = true,
@@ -277,6 +275,7 @@ data class PlayerSettings(
     val favoriteUris: Set<String> = emptySet(),
     val lastPlayedUri: String? = null,
     val reduceMotion: Boolean = false,
+    val reduceTransparency: Boolean = false,
     val ambientGlowEnabled: Boolean = true,
     val autoRotateToVideo: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
@@ -289,9 +288,12 @@ data class PlayerSettings(
     val jamHostStreamEnabled: Boolean = true,
     val jamAutoStreamOnWifi: Boolean = false,
     val jamDefaultHostOnly: Boolean = false,
+    val jamPauseOnBuffer: Boolean = true,
+    val jamTightSync: Boolean = false,
     val jamShowReactions: Boolean = true,
     val jamShowHudChip: Boolean = true,
-    val jamCopyrightNoticeAck: Boolean = false
+    val jamCopyrightNoticeAck: Boolean = false,
+    val firstPlayGuideSeen: Boolean = false
 )
 
 @Immutable
