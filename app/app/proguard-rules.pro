@@ -6,11 +6,16 @@
     public static int d(...);
 }
 
-# UniFFI + JNA native bindings for gx_crypto
+# UniFFI + JNA native bindings for gx_crypto (R8 full mode safe)
 -keep class uniffi.** { *; }
 -keep class com.playx.player.jam.crypto.** { *; }
 -keep class com.sun.jna.** { *; }
+-keep class com.sun.jna.ptr.** { *; }
 -keep interface com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.Library { *; }
+-keepclasseswithmembers class * extends com.sun.jna.Structure {
+    *;
+}
 -keepclassmembers class * extends com.sun.jna.Structure {
     <fields>;
     <init>(...);
@@ -22,11 +27,15 @@
 -keepclassmembers class * implements com.sun.jna.Callback {
     *;
 }
+-keepclassmembers,allowoptimization enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 -dontwarn java.awt.**
 -dontwarn com.sun.jna.**
 
-# Kotlinx Serialization
--keepattributes *Annotation*, InnerClasses
+# Kotlinx Serialization (full mode + all Jam / signaling / WebRTC packets)
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -34,14 +43,25 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.playx.player.jam.domain.**$$serializer { *; }
--keepclassmembers class com.playx.player.jam.domain.** {
+-keep,includedescriptorclasses class com.playx.player.**$$serializer { *; }
+-keepclassmembers class com.playx.player.** {
     *** Companion;
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class ** {
+    static **$Companion Companion;
+}
+-keepclasseswithmembers class <1>$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
 }
 
 # Room & SQLCipher
 -keep class net.zetetic.** { *; }
--keep class * extends androidx.room.RoomDatabase
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class com.playx.player.jam.friends.FriendsDatabase_Impl { *; }
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
 
@@ -61,7 +81,7 @@
 # Media3
 -dontwarn androidx.media3.**
 
-# ML Kit / ZXing / Firebase
--dontwarn com.google.mlkit.**
+# ZXing / Firebase
+-dontwarn com.google.zxing.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
