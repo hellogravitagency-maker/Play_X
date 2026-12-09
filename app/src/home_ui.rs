@@ -27,15 +27,101 @@ enum VideoAction {
 
 impl PlayerApp {
     pub(crate) fn home_rail_ui(&mut self, ui: &mut Ui) {
+        let collapsed = ui.available_width() < 120.0;
         let drives = self.drive_summaries();
         let quick = self.quick_access_dirs();
         let total_n = self.items.len();
-        let folders_n = self.folder_count();
-        let fav_n = self
-            .items
-            .iter()
-            .filter(|it| self.s.favorites.contains(&it.key))
-            .count();
+
+        if collapsed {
+            let dark = k::is_dark();
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = crate::gx_tokens::spacing::S8;
+                let (badge_rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                k::paint_brand_badge(ui.painter(), badge_rect);
+                k::bento_divider(ui);
+                if rail_nav_row(
+                    ui,
+                    Icon::Home,
+                    "Home",
+                    "",
+                    self.s.home_view == HomeViewTab::Explorer,
+                    true,
+                    true,
+                )
+                .clicked()
+                {
+                    self.switch_home_view(HomeViewTab::Explorer);
+                }
+                if rail_nav_row(
+                    ui,
+                    Icon::VideoFile,
+                    "Library",
+                    "",
+                    matches!(self.s.home_view, HomeViewTab::AllVideos | HomeViewTab::Folders),
+                    true,
+                    true,
+                )
+                .clicked()
+                {
+                    self.switch_home_view(HomeViewTab::AllVideos);
+                }
+                if DesktopJamController::is_configured()
+                    && rail_nav_row(
+                        ui,
+                        Icon::Groups,
+                        "Together",
+                        "",
+                        self.s.home_view == HomeViewTab::WatchTogether,
+                        true,
+                        true,
+                    )
+                    .clicked()
+                {
+                    self.switch_home_view(HomeViewTab::WatchTogether);
+                }
+            });
+            let remaining = (ui.available_height() - 120.0).max(4.0);
+            ui.add_space(remaining);
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = crate::gx_tokens::spacing::S8;
+                k::bento_divider(ui);
+                if rail_nav_row(
+                    ui,
+                    Icon::Settings,
+                    "Settings",
+                    "",
+                    self.s.home_view == HomeViewTab::Settings,
+                    true,
+                    true,
+                )
+                .clicked()
+                {
+                    self.switch_home_view(HomeViewTab::Settings);
+                }
+                if k::icon_button(
+                    ui,
+                    if dark { Icon::Sun } else { Icon::Moon },
+                    32.0,
+                    false,
+                    if dark {
+                        "Switch to White Theme"
+                    } else {
+                        "Switch to Black Theme"
+                    },
+                )
+                .clicked()
+                {
+                    self.s.theme_mode = if dark {
+                        ThemeMode::White
+                    } else {
+                        ThemeMode::Dark
+                    };
+                    self.show_home_jam_sheet = false;
+                    self.s.save();
+                }
+            });
+            return;
+        }
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 9.0;
@@ -59,7 +145,7 @@ impl PlayerApp {
                             drives.len(),
                             if drives.len() == 1 { "" } else { "s" }
                         ))
-                        .size(10.5)
+                        .size(crate::gx_tokens::typography::CAPTION.size)
                         .color(k::text3()),
                     )
                     .truncate(),
@@ -70,7 +156,7 @@ impl PlayerApp {
                 if k::icon_button(
                     ui,
                     if dark { Icon::Sun } else { Icon::Moon },
-                    26.0,
+                    32.0,
                     false,
                     if dark {
                         "Switch to White Theme"
@@ -94,7 +180,7 @@ impl PlayerApp {
         k::bento_divider(ui);
         ui.add_space(2.0);
 
-        let footer_h = 90.0;
+        let footer_h = 128.0;
         let scroll_h = (ui.available_height() - footer_h).max(120.0);
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), scroll_h),
@@ -109,11 +195,12 @@ impl PlayerApp {
                         k::section(ui, "WORKSPACE");
                         if rail_nav_row(
                             ui,
-                            Icon::Compass,
-                            "Explore",
+                            Icon::Home,
+                            "Home",
                             "",
                             self.s.home_view == HomeViewTab::Explorer,
                             true,
+                            false,
                         )
                         .clicked()
                         {
@@ -121,39 +208,16 @@ impl PlayerApp {
                         }
                         if rail_nav_row(
                             ui,
-                            Icon::Folder,
-                            "Folders",
-                            &k::fmt_count(folders_n),
-                            self.s.home_view == HomeViewTab::Folders,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.switch_home_view(HomeViewTab::Folders);
-                        }
-                        if rail_nav_row(
-                            ui,
                             Icon::VideoFile,
-                            "Videos",
+                            "Library",
                             &k::fmt_count(total_n),
-                            self.s.home_view == HomeViewTab::AllVideos,
+                            matches!(self.s.home_view, HomeViewTab::AllVideos | HomeViewTab::Folders),
                             true,
+                            false,
                         )
                         .clicked()
                         {
                             self.switch_home_view(HomeViewTab::AllVideos);
-                        }
-                        if rail_nav_row(
-                            ui,
-                            Icon::Star,
-                            "Favorites",
-                            &k::fmt_count(fav_n),
-                            self.s.home_view == HomeViewTab::Favorites,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.switch_home_view(HomeViewTab::Favorites);
                         }
                         let jam_badge = if self.jam.snap.active {
                             if self.jam.snap.is_host {
@@ -168,26 +232,15 @@ impl PlayerApp {
                             && rail_nav_row(
                                 ui,
                                 Icon::Groups,
-                                "Watch Together",
+                                "Together",
                                 jam_badge,
                                 self.s.home_view == HomeViewTab::WatchTogether,
                                 true,
+                                false,
                             )
                             .clicked()
                         {
                             self.switch_home_view(HomeViewTab::WatchTogether);
-                        }
-                        if rail_nav_row(
-                            ui,
-                            Icon::Settings,
-                            "Settings",
-                            "",
-                            self.s.home_view == HomeViewTab::Settings,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.switch_home_view(HomeViewTab::Settings);
                         }
 
                         ui.add_space(4.0);
@@ -206,10 +259,11 @@ impl PlayerApp {
                         };
                         if rail_nav_row(
                             ui,
-                            Icon::Home,
+                            Icon::Drive,
                             pc_label,
                             &k::fmt_count(total_n),
                             at_pc,
+                            false,
                             false,
                         )
                         .clicked()
@@ -244,6 +298,7 @@ impl PlayerApp {
                                         &k::fmt_count(d.video_count),
                                         active,
                                         false,
+                                        false,
                                     )
                                     .clicked()
                                 })
@@ -277,6 +332,7 @@ impl PlayerApp {
                                             &k::fmt_count(count),
                                             active,
                                             false,
+                                            false,
                                         )
                                         .clicked()
                                     })
@@ -290,7 +346,20 @@ impl PlayerApp {
             },
         );
 
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        if rail_nav_row(
+            ui,
+            Icon::Settings,
+            "Settings",
+            "",
+            self.s.home_view == HomeViewTab::Settings,
+            true,
+            false,
+        )
+        .clicked()
+        {
+            self.switch_home_view(HomeViewTab::Settings);
+        }
         let has_upd = self.update_available.is_some();
         let upd_label = if has_upd {
             "Update Ready"
@@ -312,6 +381,7 @@ impl PlayerApp {
             upd_label,
             &upd_tag,
             has_upd || self.show_current_update,
+            false,
             false,
         )
         .clicked()
@@ -652,13 +722,12 @@ impl PlayerApp {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                let btn_w = (pop_w - 6.0 - 12.0) * 0.25;
-                                for mode in VideoViewMode::ALL {
+                                let modes = [VideoViewMode::List, VideoViewMode::Grid];
+                                let btn_w = (pop_w - 6.0 - 4.0) * 0.5;
+                                for mode in modes {
                                     let m_icon = match mode {
                                         VideoViewMode::List => Icon::List,
-                                        VideoViewMode::Details => Icon::Details,
-                                        VideoViewMode::Grid => Icon::Grid,
-                                        VideoViewMode::Flex => Icon::Flex,
+                                        VideoViewMode::Grid | VideoViewMode::Flex | VideoViewMode::Details => Icon::Grid,
                                     };
                                     if k::chip_fixed_icon(
                                         ui,
@@ -818,16 +887,13 @@ impl PlayerApp {
             return;
         }
         let mut tabs = vec![
-            (HomeViewTab::Folders, "Folders"),
-            (HomeViewTab::AllVideos, "Videos"),
-            (HomeViewTab::Explorer, "Explore"),
-            (HomeViewTab::Favorites, "Favorites"),
+            (HomeViewTab::Explorer, "Home"),
+            (HomeViewTab::AllVideos, "Library"),
         ];
         if DesktopJamController::is_configured() {
-            tabs.push((HomeViewTab::WatchTogether, "Jam"));
+            tabs.push((HomeViewTab::WatchTogether, "Together"));
         }
-        tabs.push((HomeViewTab::Settings, "Settings"));
-        let dock_w = (content_w - 24.0).clamp(280.0, 540.0);
+        let dock_w = (content_w - 24.0).clamp(240.0, 420.0);
         let dock_pos = pos2(avail.center().x, avail.bottom() - 14.0);
         egui::Area::new(egui::Id::new("home-floating-bottom-nav"))
             .order(egui::Order::Foreground)
@@ -837,7 +903,7 @@ impl PlayerApp {
                 egui::Frame::new()
                     .fill(k::glass())
                     .stroke(Stroke::NONE)
-                    .corner_radius(26.0)
+                    .corner_radius(crate::gx_tokens::radius::DOCK)
                     .inner_margin(egui::Margin::same(4))
                     .shadow(k::soft_shadow())
                     .show(ui, |ui| {
@@ -960,7 +1026,7 @@ impl PlayerApp {
                         Icon::Tune,
                         btn_sz,
                         self.show_sort_menu || self.drive_filter.is_some() || self.folder_filter.is_some(),
-                        "View & Arrange",
+                        "Filter",
                     );
                     tune_anchor = pos2(tune_resp.rect.right(), tune_resp.rect.bottom() + 6.0);
                     if tune_resp.clicked() {
@@ -1028,52 +1094,110 @@ impl PlayerApp {
                 self.new_folder_dialog_card(ui);
             }
 
-            // Row 2: Unified Context Header / Category Filter Pills
-            ui.add_space(10.0);
-            let show_category_row = self.s.home_view == HomeViewTab::AllVideos && self.folder_filter.is_none();
-            if show_category_row {
+            // Row 2: Unified Large Title + Segmented Control (Library) / Category Filter Pills
+            ui.add_space(crate::gx_tokens::spacing::S8);
+            let is_library_root = matches!(self.s.home_view, HomeViewTab::AllVideos | HomeViewTab::Folders)
+                && self.folder_filter.is_none();
+            if is_library_root {
                 let vid_w = if total_videos == 1 { "video" } else { "videos" };
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Videos").size(22.0).family(k::semibold()).color(k::text()));
-                        let sub = if self.home_category == LibraryCategory::All {
+                        ui.label(
+                            RichText::new("Library")
+                                .size(crate::gx_tokens::typography::LARGE_TITLE.size)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                        let sub = if self.s.home_view == HomeViewTab::Folders {
+                            let fld_w = if folders.len() == 1 { "folder" } else { "folders" };
+                            format!("{} {fld_w}  ·  {total_videos} {vid_w}", folders.len())
+                        } else if self.home_category == LibraryCategory::All {
                             format!("{total_videos} {vid_w} indexed")
                         } else {
                             format!("{}  ·  {total_videos} total", self.home_category.label())
                         };
-                        ui.label(RichText::new(sub).size(12.5).color(k::text2()));
+                        ui.label(
+                            RichText::new(sub)
+                                .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                .color(k::text2()),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if k::chip_icon(
+                            ui,
+                            Icon::Tune,
+                            "Filter",
+                            self.show_sort_menu || self.drive_filter.is_some(),
+                            k::text(),
+                        )
+                        .clicked()
+                        {
+                            self.show_sort_menu = !self.show_sort_menu;
+                            if self.show_sort_menu {
+                                just_opened_sort = true;
+                                self.show_actions_menu = false;
+                                self.show_home_jam_sheet = false;
+                            }
+                        }
                     });
                 });
-                ui.add_space(8.0);
-                let watching_n = self
-                    .items
-                    .iter()
-                    .filter(|it| self.s.resume.get(&it.key).copied().unwrap_or(0.0) > 1.0)
-                    .count();
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    for cat in LibraryCategory::ALL {
-                        let lbl = if cat == LibraryCategory::Watching && watching_n > 0 {
-                            format!("{} ({watching_n})", cat.label())
+                ui.add_space(crate::gx_tokens::spacing::S8);
+                let seg_w = content_w.min(340.0);
+                ui.allocate_ui(vec2(seg_w, 34.0), |ui| {
+                    let cur_seg = if self.s.home_view == HomeViewTab::Folders {
+                        0_usize
+                    } else {
+                        1_usize
+                    };
+                    if let Some(next_seg) = k::segmented_tabs_with_icons(
+                        ui,
+                        egui::Id::new("library-mode-seg"),
+                        cur_seg,
+                        &[
+                            (0_usize, Icon::Folder, "Folders"),
+                            (1_usize, Icon::VideoFile, "Videos"),
+                        ],
+                        32.0,
+                    ) {
+                        self.switch_home_view(if next_seg == 0 {
+                            HomeViewTab::Folders
                         } else {
-                            cat.label().to_string()
-                        };
-                        let c_icon = match cat {
-                            LibraryCategory::All => Icon::VideoFile,
-                            LibraryCategory::Watching => Icon::Play,
-                            LibraryCategory::Recent => Icon::Flame,
-                            LibraryCategory::Favorites => Icon::Star,
-                            LibraryCategory::Hd4k => Icon::Sparkles,
-                            LibraryCategory::Subtitled => Icon::Subs,
-                            LibraryCategory::LongForm => Icon::Clock,
-                        };
-                        if k::chip_icon(ui, c_icon, &lbl, self.home_category == cat, k::pill_fill()).clicked() {
-                            self.home_category = cat;
-                            self.flat_limit = 240;
-                            self.show_home_jam_sheet = false;
-                        }
+                            HomeViewTab::AllVideos
+                        });
                     }
                 });
+                if self.s.home_view == HomeViewTab::AllVideos {
+                    ui.add_space(crate::gx_tokens::spacing::S8);
+                    let watching_n = self
+                        .items
+                        .iter()
+                        .filter(|it| self.s.resume.get(&it.key).copied().unwrap_or(0.0) > 1.0)
+                        .count();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        for cat in LibraryCategory::ALL {
+                            let lbl = if cat == LibraryCategory::Watching && watching_n > 0 {
+                                format!("{} ({watching_n})", cat.label())
+                            } else {
+                                cat.label().to_string()
+                            };
+                            let c_icon = match cat {
+                                LibraryCategory::All => Icon::VideoFile,
+                                LibraryCategory::Watching => Icon::Play,
+                                LibraryCategory::Recent => Icon::Flame,
+                                LibraryCategory::Favorites => Icon::Star,
+                                LibraryCategory::Hd4k => Icon::Sparkles,
+                                LibraryCategory::Subtitled => Icon::Subs,
+                                LibraryCategory::LongForm => Icon::Clock,
+                            };
+                            if k::chip_icon(ui, c_icon, &lbl, self.home_category == cat, k::pill_fill()).clicked() {
+                                self.home_category = cat;
+                                self.flat_limit = 240;
+                                self.show_home_jam_sheet = false;
+                            }
+                        }
+                    });
+                }
             } else {
                 let (context_title, context_meta) = match self.s.home_view {
                     HomeViewTab::Explorer => {
@@ -1098,7 +1222,7 @@ impl PlayerApp {
                         } else {
                             let loc_w = if drives.len() == 1 { "location" } else { "locations" };
                             let vid_w = if total_videos == 1 { "video" } else { "videos" };
-                            ("Explore".to_string(), format!("{} {loc_w}  ·  {total_videos} {vid_w}", drives.len()))
+                            ("Home".to_string(), format!("{} {loc_w}  ·  {total_videos} {vid_w}", drives.len()))
                         }
                     }
                     HomeViewTab::Folders => {
@@ -1117,9 +1241,7 @@ impl PlayerApp {
                             let cnt = self.items.iter().filter(|it| &it.folder == f).count();
                             (fname, format!("{cnt} {}", if cnt == 1 { "video" } else { "videos" }))
                         } else {
-                            let fld_w = if folders.len() == 1 { "folder" } else { "folders" };
-                            let vid_w = if total_videos == 1 { "video" } else { "videos" };
-                            ("Folders".to_string(), format!("{} {fld_w}  ·  {total_videos} {vid_w}", folders.len()))
+                            ("Folders".to_string(), String::new())
                         }
                     }
                     HomeViewTab::Recent => ("Recent".to_string(), "Latest additions".to_string()),
@@ -1132,8 +1254,17 @@ impl PlayerApp {
                 if !context_title.is_empty() {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(context_title).size(22.0).family(k::semibold()).color(k::text()));
-                            ui.label(RichText::new(context_meta).size(12.5).color(k::text2()));
+                            ui.label(
+                                RichText::new(context_title)
+                                    .size(crate::gx_tokens::typography::LARGE_TITLE.size)
+                                    .family(k::semibold())
+                                    .color(k::text()),
+                            );
+                            ui.label(
+                                RichText::new(context_meta)
+                                    .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                    .color(k::text2()),
+                            );
                         });
                         if self.s.home_view == HomeViewTab::Explorer && self.explorer_dir.is_some() {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1166,10 +1297,10 @@ impl PlayerApp {
                 }
             }
 
-            if self.tools.is_none() {
+            if self.s.legacy_engine && self.tools.is_none() {
                 ui.add_space(8.0);
                 k::bento_frame().show(ui, |ui| {
-                    ui.label(RichText::new("FFmpeg video engine not detected — install FFmpeg (winget install Gyan.FFmpeg) to play local files. Reference Reel runs standalone.").color(k::text2()));
+                    ui.label(RichText::new("Legacy FFmpeg engine enabled, but ffmpeg was not found on system PATH.").color(k::text2()));
                 });
             }
 
@@ -1288,7 +1419,7 @@ impl PlayerApp {
                             ui.add_space(12.0);
                         }
                     }
-                    if self.search.is_empty() && at_videos_home {
+                    if self.search.is_empty() && (at_videos_home || at_explorer_home) {
                         let cw: Vec<usize> = (0..self.items.len())
                             .filter(|&i| self.s.resume.get(&self.items[i].key).copied().unwrap_or(0.0) > 1.0)
                             .take(8)
@@ -1477,6 +1608,54 @@ impl PlayerApp {
                                     ui.add_space(10.0);
                                 }
 
+                                if self.search.is_empty() {
+                                    let fav_idx: Vec<usize> = (0..self.items.len())
+                                        .filter(|&i| self.s.favorites.contains(&self.items[i].key))
+                                        .take(10)
+                                        .collect();
+                                    if !fav_idx.is_empty() {
+                                        k::section_row_colored(ui, "Favorites", &format!("{} starred", fav_idx.len()), None);
+                                        let fav_cols = phase3_grid_cols(content_w);
+                                        let card_w = ((content_w - 12.0 * (fav_cols - 1) as f32) / fav_cols as f32)
+                                            .clamp(182.0, crate::gx_tokens::size::CAROUSEL_CARD_WIDTH.max(240.0))
+                                            .floor();
+                                        egui::ScrollArea::horizontal()
+                                            .id_salt("mx-favorites-strip")
+                                            .max_height(142.0)
+                                            .auto_shrink([false, true])
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 12.0;
+                                                    for idx in fav_idx {
+                                                        let (key, name, resp) = {
+                                                            let it = &self.items[idx];
+                                                            let dur = it.info.as_ref().map_or(0.0, |i| i.duration);
+                                                            let meta = if dur > 0.0 {
+                                                                format!("{}  ·  {}", k::fmt_time(dur), k::fmt_size(it.size))
+                                                            } else {
+                                                                k::fmt_size(it.size)
+                                                            };
+                                                            let progress = self.s.resume.get(&it.key).map_or(0.0, |p| if dur > 0.0 { (p / dur) as f32 } else { 0.0 });
+                                                            let resp = ui
+                                                                .push_id(("fav", &it.key), |ui| {
+                                                                    continue_card(ui, card_w, &it.name, &meta, it.thumb.as_ref(), progress)
+                                                                })
+                                                                .inner;
+                                                            (it.key.clone(), it.name.clone(), resp)
+                                                        };
+                                                        if ui.is_rect_visible(resp.rect.expand(160.0)) {
+                                                            self.request_item_meta(idx);
+                                                        }
+                                                        if resp.clicked() {
+                                                            open = Some((key, name, false));
+                                                        }
+                                                    }
+                                                });
+                                            });
+                                        ui.add_space(10.0);
+                                    }
+                                }
+
                                 k::section(ui, &format!("STORAGE ({})", drives.len()));
                                 if drives.is_empty() {
                                     k::bento_frame().show(ui, |ui| {
@@ -1645,8 +1824,8 @@ impl PlayerApp {
                                 let slice: Vec<&FolderSummary> = visible_folders.into_iter().take(self.flat_limit).collect();
 
                                 if self.s.view_mode().is_card_layout() {
-                                    let gap = 12.0;
-                                    let cols = grid_cols(content_w, 220.0, gap, 4);
+                                    let gap = crate::gx_tokens::spacing::S12;
+                                    let cols = phase3_grid_cols(content_w);
                                     let card_w = ((content_w - gap * (cols - 1) as f32) / cols as f32).floor();
                                     for chunk in slice.chunks(cols) {
                                         ui.horizontal(|ui| {
@@ -1898,19 +2077,9 @@ impl PlayerApp {
                 let gap = if display_mode == VideoDisplayMode::Compact {
                     9.0
                 } else {
-                    12.0
+                    crate::gx_tokens::spacing::S12
                 };
-                let min_card = if display_mode == VideoDisplayMode::Compact {
-                    205.0
-                } else {
-                    235.0
-                };
-                let max_cols = if display_mode == VideoDisplayMode::Compact {
-                    5
-                } else {
-                    4
-                };
-                let cols = grid_cols(content_w, min_card, gap, max_cols);
+                let cols = phase3_grid_cols(content_w);
                 let card_w = ((content_w - gap * (cols - 1) as f32) / cols as f32).floor();
                 for chunk in indices.chunks(cols) {
                     ui.horizontal(|ui| {
@@ -2827,16 +2996,14 @@ impl PlayerApp {
             ui.add_space(10.0);
             ui.label(RichText::new("Library Layout").size(13.0).color(k::text2()));
             ui.add_space(6.0);
-            let lay_w = ((w - 24.0) * 0.25).floor();
+            let lay_w = ((w - 8.0) * 0.5).floor();
             let cur_vm = self.s.view_mode();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                for vm in VideoViewMode::ALL {
+                for vm in [VideoViewMode::List, VideoViewMode::Grid] {
                     let vm_ic = match vm {
                         VideoViewMode::List => Icon::List,
-                        VideoViewMode::Details => Icon::Details,
-                        VideoViewMode::Grid => Icon::Grid,
-                        VideoViewMode::Flex => Icon::Flex,
+                        VideoViewMode::Grid | VideoViewMode::Details | VideoViewMode::Flex => Icon::Grid,
                     };
                     if k::chip_fixed_icon(
                         ui,
@@ -2914,6 +3081,31 @@ impl PlayerApp {
                 k::text(),
             )
             .changed();
+            if k::switch_colored(
+                ui,
+                &mut self.s.reduce_transparency,
+                "Reduce Transparency",
+                Some(Icon::Eye),
+                k::text(),
+            )
+            .changed()
+            {
+                k::set_reduce_transparency(ui.ctx(), self.s.reduce_transparency);
+                save = true;
+            }
+            let mut use_legacy = self.s.legacy_engine;
+            if k::switch_colored(
+                ui,
+                &mut use_legacy,
+                "Use legacy FFmpeg engine",
+                Some(Icon::Tune),
+                k::text(),
+            )
+            .changed()
+            {
+                self.set_legacy_engine(ui.ctx(), use_legacy);
+                save = true;
+            }
             save |= k::switch_colored(
                 ui,
                 &mut self.s.night_filter_enabled,
@@ -3080,6 +3272,50 @@ impl PlayerApp {
             if ua_resp.lost_focus() {
                 if self.s.http_user_agent.trim().is_empty() {
                     self.s.http_user_agent = crate::settings::default_user_agent();
+                }
+                save = true;
+            }
+        });
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("OPTIONAL GESTURES")
+                .size(11.5)
+                .monospace()
+                .color(k::text3()),
+        );
+        ui.add_space(6.0);
+        k::bento_frame().show(ui, |ui| {
+            let mut speed_on = self.s.gestures & m::bits::SPEED_DRAG != 0;
+            if k::switch_colored(
+                ui,
+                &mut speed_on,
+                "Two-finger speed swipe",
+                Some(Icon::Speed),
+                k::text(),
+            )
+            .changed()
+            {
+                if speed_on {
+                    self.s.gestures |= m::bits::SPEED_DRAG;
+                } else {
+                    self.s.gestures &= !m::bits::SPEED_DRAG;
+                }
+                save = true;
+            }
+            let mut sub_pinch = self.s.gestures & m::bits::SUBTITLE_ZOOM != 0;
+            if k::switch_colored(
+                ui,
+                &mut sub_pinch,
+                "Subtitle pinch / resize",
+                Some(Icon::Subs),
+                k::text(),
+            )
+            .changed()
+            {
+                if sub_pinch {
+                    self.s.gestures |= m::bits::SUBTITLE_ZOOM;
+                } else {
+                    self.s.gestures &= !m::bits::SUBTITLE_ZOOM;
                 }
                 save = true;
             }
@@ -3490,7 +3726,7 @@ impl PlayerApp {
                     "Version",
                     format!("v{} (Windows x64)", update::CURRENT_VERSION),
                 ),
-                ("Media Engine", "FFmpeg + rodio Audio Engine".into()),
+                ("Media Engine", "libmpv 2.x + Hardware Decode (FFmpeg legacy optional)".into()),
                 (
                     "Audio DSP",
                     "5-Band EQ · Bass · Spatial · Reverb · 200% Gain".into(),
@@ -4678,7 +4914,7 @@ fn video_grid_card(
     k::paint_surface_card(
         p,
         rect,
-        14.0,
+        crate::gx_tokens::radius::CARD,
         bg,
         k::mix(
             k::border_subtle(),
@@ -4805,7 +5041,7 @@ fn continue_card(
     k::paint_surface_card(
         p,
         rect,
-        13.0,
+        crate::gx_tokens::radius::CARD,
         k::mix(k::card(), k::card_hi(), hover),
         k::mix(k::border_subtle(), k::border(), hover),
     );
@@ -4969,9 +5205,12 @@ fn rail_nav_row(
     count_badge: &str,
     active: bool,
     _primary_pill: bool,
+    collapsed: bool,
 ) -> egui::Response {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 33.0), Sense::click());
+    let row_h = if collapsed { 40.0 } else { 34.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
+    k::paint_focus_ring(ui, &resp, crate::gx_tokens::radius::CHIP);
     let hover = k::spring_bool(
         ui.ctx(),
         resp.id.with("hover"),
@@ -4997,7 +5236,19 @@ fn rail_nav_row(
     };
     let bg = k::mix(hover_bg, active_bg, sel);
     if bg.a() > 1 {
-        p.rect_filled(rect, 9.0, bg);
+        p.rect_filled(rect, crate::gx_tokens::radius::CHIP, bg);
+    }
+
+    if collapsed {
+        let ic_col = k::mix(k::mix(k::text2(), k::text(), hover), k::text(), sel);
+        k::paint_icon_themed(
+            p,
+            icon,
+            Rect::from_center_size(rect.center(), vec2(20.0, 20.0)),
+            ic_col,
+            dark,
+        );
+        return resp.on_hover_text(label);
     }
 
     // Short centered vertical indicator bar along the left edge when active.
@@ -5012,18 +5263,18 @@ fn rail_nav_row(
     k::paint_icon_themed(
         p,
         icon,
-        Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), vec2(13.5, 13.5)),
+        Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), vec2(15.0, 15.0)),
         ic_col,
         dark,
     );
     let tx_col = k::mix(k::mix(k::text2(), k::text(), hover), k::text(), sel);
     let font = if active {
-        FontId::new(12.5, k::semibold())
+        FontId::new(13.0, k::semibold())
     } else {
-        FontId::proportional(12.5)
+        FontId::proportional(13.0)
     };
     p.text(
-        pos2(rect.left() + 35.0, rect.center().y),
+        pos2(rect.left() + 36.0, rect.center().y),
         Align2::LEFT_CENTER,
         k::ellipsize(label, 18),
         font,
@@ -5218,6 +5469,16 @@ fn fmt_modified_age(modified: std::time::SystemTime) -> String {
         format!("{}d ago", secs / 86_400)
     } else {
         format!("{}mo ago", secs / (86_400 * 30))
+    }
+}
+
+fn phase3_grid_cols(content_w: f32) -> usize {
+    if content_w < crate::gx_tokens::size::TABLET_BREAKPOINT {
+        2
+    } else if content_w < crate::gx_tokens::size::DESKTOP_BREAKPOINT {
+        3
+    } else {
+        4
     }
 }
 
@@ -5501,7 +5762,7 @@ fn video_flex_card(
     k::paint_surface_card(
         p,
         rect,
-        14.0,
+        crate::gx_tokens::radius::CARD,
         bg,
         k::mix(
             k::border_subtle(),
@@ -5819,20 +6080,20 @@ mod tests {
         let _ = run_frame_timed(&ctx, &mut app, 1.0, vec![]);
         let out = run_frame_timed(&ctx, &mut app, 1.1, vec![]);
 
-        let watch_together_pos = find_text_center(&out.shapes, "Watch Together")
-            .expect("Watch Together row should be rendered in left side nav");
-        let folders_pos = find_text_center(&out.shapes, "Folders")
-            .expect("Folders row should be rendered in left side nav");
-        let explore_pos = find_text_center(&out.shapes, "Explore")
-            .expect("Explore row should be rendered in left side nav");
+        let watch_together_pos = find_text_center(&out.shapes, "Together")
+            .expect("Together row should be rendered in left side nav");
+        let library_pos = find_text_center(&out.shapes, "Library")
+            .expect("Library row should be rendered in left side nav");
+        let explore_pos = find_text_center(&out.shapes, "Home")
+            .expect("Home row should be rendered in left side nav");
 
-        // 1. Clicking Watch Together in side nav opens the dedicated Watch Together page.
+        // 1. Clicking Together in side nav opens the dedicated Watch Together page.
         app.show_home_jam_sheet = true;
         click_at(&ctx, &mut app, watch_together_pos);
         assert_eq!(
             app.s.home_view,
             crate::settings::HomeViewTab::WatchTogether,
-            "Side nav Watch Together should open the dedicated Watch Together page"
+            "Side nav Together should open the dedicated Watch Together page"
         );
         assert!(
             !app.show_home_jam_sheet,
@@ -5847,13 +6108,13 @@ mod tests {
             "Top-bar Watch Together button should open popup"
         );
 
-        // Clicking another tab (Folders) closes the popup and switches tab.
-        click_at(&ctx, &mut app, folders_pos);
+        // Clicking another tab (Library) closes the popup and switches tab.
+        click_at(&ctx, &mut app, library_pos);
         assert!(
             !app.show_home_jam_sheet,
-            "Clicking Folders tab should close Watch Together popup"
+            "Clicking Library tab should close Watch Together popup"
         );
-        assert_eq!(app.s.home_view, crate::settings::HomeViewTab::Folders);
+        assert_eq!(app.s.home_view, crate::settings::HomeViewTab::AllVideos);
 
         // 3. Reopen popup and double-click top-bar button -> closes cleanly.
         click_at(&ctx, &mut app, top_jam_pos);
@@ -5990,8 +6251,8 @@ mod tests {
         assert_eq!(app.s.home_view, HomeViewTab::Explorer);
         assert_eq!(app.explorer_dir, Some(folder.clone()));
 
-        // 3. Go to Watch Together (if configured) or Settings, then click Drive & This PC -> returns to Explore.
-        if let Some(wt_pos) = find_text_center(&out.shapes, "Watch Together") {
+        // 3. Go to Together (if configured) or Settings, then click Drive & This PC -> returns to Home.
+        if let Some(wt_pos) = find_text_center(&out.shapes, "Together") {
             click_at(&ctx, &mut app, wt_pos);
             assert_eq!(app.s.home_view, HomeViewTab::WatchTogether);
             click_at(&ctx, &mut app, drive_pos);

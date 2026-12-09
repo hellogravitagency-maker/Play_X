@@ -13,140 +13,233 @@ const BRAND_LOGO_DARK_PNG: &[u8] = include_bytes!("../assets/playx_icon.png");
 const BRAND_LOGO_LIGHT_PNG: &[u8] = include_bytes!("../assets/playx_icon_white.png");
 const BRAND_MARK_PNG: &[u8] = include_bytes!("../assets/gx_mark.png");
 
-static DARK_THEME: AtomicBool = AtomicBool::new(true);
+use crate::gx_tokens::{self as tok, colors, elevation, radius, spacing, typography};
 
-pub const PITCH: Color32 = Color32::from_rgb(0, 0, 0);
-pub const CINEMA_GLASS: Color32 = Color32::from_rgba_premultiplied(16, 16, 19, 232);
+static DARK_THEME: AtomicBool = AtomicBool::new(true);
+static REDUCE_TRANSPARENCY: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+fn tok_c(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+#[inline]
+const fn const_tok_c(c: [u8; 4]) -> Color32 {
+    if c[3] == 255 {
+        Color32::from_rgb(c[0], c[1], c[2])
+    } else {
+        // Exact integer premultiplication for compile-time const palette tokens.
+        let a = c[3] as u32;
+        Color32::from_rgba_premultiplied(
+            ((c[0] as u32 * a + 127) / 255) as u8,
+            ((c[1] as u32 * a + 127) / 255) as u8,
+            ((c[2] as u32 * a + 127) / 255) as u8,
+            c[3],
+        )
+    }
+}
+
+pub const PITCH: Color32 = const_tok_c(colors::dark::BACKGROUND);
+pub const CINEMA_GLASS: Color32 = const_tok_c(colors::video_hud::GLASS);
 #[allow(dead_code)]
-pub const CINEMA_CHIP: Color32 = Color32::from_rgba_premultiplied(36, 36, 40, 224);
-pub const CINEMA_INK: Color32 = Color32::from_rgb(245, 245, 247);
-pub const CINEMA_INK2: Color32 = Color32::from_rgb(174, 174, 178);
+pub const CINEMA_CHIP: Color32 = const_tok_c(colors::dark::ELEVATED_SURFACE);
+pub const CINEMA_INK: Color32 = const_tok_c(colors::video_hud::TEXT);
+pub const CINEMA_INK2: Color32 = const_tok_c(colors::dark::SECONDARY_LABEL);
 
 pub fn is_dark() -> bool {
     DARK_THEME.load(Ordering::Relaxed)
 }
 
-// ---------- Apple White & Black Monochrome Palette ----------
+pub fn set_reduce_transparency(ctx: &egui::Context, reduce: bool) {
+    REDUCE_TRANSPARENCY.store(reduce, Ordering::Relaxed);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("gx-reduce-transparency"), reduce));
+}
+
+pub fn reduce_transparency_enabled() -> bool {
+    REDUCE_TRANSPARENCY.load(Ordering::Relaxed)
+}
+
+pub fn cinema_glass_color() -> Color32 {
+    if reduce_transparency_enabled() {
+        tok_c(colors::dark::SURFACE)
+    } else {
+        tok_c(colors::video_hud::GLASS)
+    }
+}
+
+pub fn cinema_glass_stroke() -> Stroke {
+    if reduce_transparency_enabled() {
+        Stroke::NONE
+    } else {
+        Stroke::new(tok::size::BORDER_PX, tok_c(colors::video_hud::BORDER))
+    }
+}
+
+// ---------- Phase 0 Design System Token Accessors ----------
 
 pub fn bg() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(0, 0, 0)
+        tok_c(colors::dark::BACKGROUND)
     } else {
-        Color32::from_rgb(244, 244, 248)
+        tok_c(colors::light::BACKGROUND)
     }
 }
 
 pub fn sidebar() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(11, 11, 13)
+        tok_c(colors::dark::SURFACE)
     } else {
-        Color32::from_rgb(238, 238, 243)
+        tok_c(colors::light::SURFACE)
     }
 }
 
 pub fn cinema_sidebar() -> Color32 {
-    Color32::from_rgb(11, 11, 13)
+    tok_c(colors::dark::SURFACE)
 }
 
 pub fn card() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(20, 20, 23)
+        tok_c(colors::dark::SURFACE)
     } else {
-        Color32::from_rgb(255, 255, 255)
+        tok_c(colors::light::SURFACE)
     }
 }
 
 pub fn card_hi() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(30, 30, 35)
+        tok_c(colors::dark::ELEVATED_SURFACE)
     } else {
-        Color32::from_rgb(239, 239, 244)
+        tok_c(colors::light::FILL_SUBTLE)
     }
 }
 
 pub fn card_max() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(44, 44, 49)
+        tok_c(colors::dark::ELEVATED_SURFACE)
     } else {
-        Color32::from_rgb(255, 255, 255)
+        tok_c(colors::light::ELEVATED_SURFACE)
     }
 }
 
 pub fn border_subtle() -> Color32 {
-    Color32::TRANSPARENT
+    if is_dark() {
+        tok_c(colors::dark::SEPARATOR)
+    } else {
+        tok_c(colors::light::SEPARATOR)
+    }
 }
 
 pub fn border() -> Color32 {
-    Color32::TRANSPARENT
+    border_subtle()
 }
 
 pub fn text() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(245, 245, 247)
+        tok_c(colors::dark::LABEL)
     } else {
-        Color32::from_rgb(17, 17, 20)
+        tok_c(colors::light::LABEL)
     }
 }
 
 pub fn text2() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(174, 174, 178)
+        tok_c(colors::dark::SECONDARY_LABEL)
     } else {
-        Color32::from_rgb(82, 82, 90)
+        tok_c(colors::light::SECONDARY_LABEL)
     }
 }
 
 pub fn text3() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(142, 142, 147)
+        tok_c(colors::dark::TERTIARY_LABEL)
     } else {
-        Color32::from_rgb(107, 107, 115)
+        tok_c(colors::light::TERTIARY_LABEL)
     }
 }
 
-// ---------- Monochrome Ink & Control Accessors ----------
-
 pub fn pill_fill() -> Color32 {
-    if is_dark() {
-        Color32::from_rgb(255, 255, 255)
-    } else {
-        Color32::from_rgb(0, 0, 0)
-    }
+    text()
 }
 
 pub fn pill_text() -> Color32 {
-    if is_dark() {
-        Color32::from_rgb(0, 0, 0)
-    } else {
-        Color32::from_rgb(255, 255, 255)
-    }
+    bg()
 }
 
 pub fn accent() -> Color32 {
     pill_fill()
 }
 
+pub fn sys_blue() -> Color32 {
+    if is_dark() {
+        tok_c(colors::dark::BLUE)
+    } else {
+        tok_c(colors::light::BLUE)
+    }
+}
+
+pub fn sys_green() -> Color32 {
+    if is_dark() {
+        tok_c(colors::dark::GREEN)
+    } else {
+        tok_c(colors::light::GREEN)
+    }
+}
+
+pub fn sys_orange() -> Color32 {
+    if is_dark() {
+        tok_c(colors::dark::ORANGE)
+    } else {
+        tok_c(colors::light::ORANGE)
+    }
+}
+
+pub fn sys_red() -> Color32 {
+    if is_dark() {
+        tok_c(colors::dark::RED)
+    } else {
+        tok_c(colors::light::RED)
+    }
+}
+
 pub fn track_neutral() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(46, 46, 50)
+        tok_c(colors::dark::FILL_TRACK)
     } else {
-        Color32::from_rgb(220, 220, 226)
+        tok_c(colors::light::FILL_TRACK)
     }
 }
 
 pub fn glass() -> Color32 {
-    if is_dark() {
-        Color32::from_rgba_unmultiplied(20, 20, 23, 242)
+    if reduce_transparency_enabled() {
+        if is_dark() {
+            tok_c(colors::dark::SURFACE)
+        } else {
+            tok_c(colors::light::DOCK_SOLID_FALLBACK)
+        }
+    } else if is_dark() {
+        tok_c(colors::dark::DOCK_GLASS)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 244)
+        tok_c(colors::light::DOCK_GLASS)
     }
 }
 
 pub fn sheet() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(18, 18, 21)
+        tok_c(colors::dark::ELEVATED_SURFACE)
     } else {
-        Color32::from_rgb(255, 255, 255)
+        tok_c(colors::light::SURFACE)
+    }
+}
+
+/// Paints the accessible `2 px` keyboard focus ring when focused via Tab/keyboard navigation.
+pub fn paint_focus_ring(ui: &Ui, resp: &Response, corner_radius: f32) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            resp.rect.expand(2.0),
+            corner_radius,
+            Stroke::new(2.0, accent()),
+            egui::StrokeKind::Outside,
+        );
     }
 }
 
@@ -208,39 +301,16 @@ pub fn install_fonts(ctx: &egui::Context) {
 }
 
 pub fn soft_shadow() -> egui::Shadow {
-    if is_dark() {
-        egui::Shadow {
-            offset: [0, 12],
-            blur: 32,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, 180),
-        }
-    } else {
-        egui::Shadow {
-            offset: [0, 10],
-            blur: 28,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, 22),
-        }
+    egui::Shadow {
+        offset: [0, elevation::FLOATING_OFFSET_Y as i8],
+        blur: elevation::FLOATING_BLUR as u8,
+        spread: 0,
+        color: Color32::from_black_alpha((255.0 * elevation::FLOATING_SHADOW_ALPHA).round() as u8),
     }
 }
 
 pub fn card_shadow() -> egui::Shadow {
-    if is_dark() {
-        egui::Shadow {
-            offset: [0, 2],
-            blur: 10,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, 48),
-        }
-    } else {
-        egui::Shadow {
-            offset: [0, 2],
-            blur: 8,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, 8),
-        }
-    }
+    egui::Shadow::NONE
 }
 
 pub fn setup_style(ctx: &egui::Context) {
@@ -268,7 +338,7 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     v.extreme_bg_color = sidebar();
     v.override_text_color = Some(text());
     v.selection.bg_fill = accent().gamma_multiply(0.28);
-    v.selection.stroke = Stroke::NONE;
+    v.selection.stroke = Stroke::new(2.0, accent());
     v.slider_trailing_fill = true;
 
     v.widgets.noninteractive.bg_fill = card();
@@ -303,18 +373,18 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        w.corner_radius = 10.into();
+        w.corner_radius = (radius::CARD as u8).into();
     }
-    v.window_corner_radius = 16.into();
+    v.window_corner_radius = (radius::SHEET as u8).into();
     v.window_stroke = Stroke::NONE;
     v.window_shadow = soft_shadow();
     v.popup_shadow = soft_shadow();
     v.handle_shape = egui::style::HandleShape::Circle;
-    style.animation_time = 0.2;
-    style.spacing.item_spacing = vec2(8.0, 8.0);
-    style.spacing.button_padding = vec2(12.0, 6.0);
+    style.animation_time = (tok::motion::FADE_DURATION_MS as f32) / 1000.0;
+    style.spacing.item_spacing = vec2(spacing::S8, spacing::S8);
+    style.spacing.button_padding = vec2(spacing::S12, spacing::S8);
     style.spacing.slider_width = 210.0;
-    style.spacing.interact_size.y = 28.0;
+    style.spacing.interact_size.y = tok::size::TOUCH_TARGET_DESKTOP;
     style.spacing.scroll = egui::style::ScrollStyle {
         floating: true,
         bar_width: 3.0,
@@ -335,20 +405,23 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.text_styles = [
         (
             TextStyle::Heading,
-            FontId::new(22.0, FontFamily::Proportional),
+            FontId::new(typography::TITLE.size, semibold()),
         ),
-        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+        (
+            TextStyle::Body,
+            FontId::new(typography::BODY.size, FontFamily::Proportional),
+        ),
         (
             TextStyle::Button,
-            FontId::new(13.5, FontFamily::Proportional),
+            FontId::new(typography::SUBHEAD.size, FontFamily::Proportional),
         ),
         (
             TextStyle::Small,
-            FontId::new(12.0, FontFamily::Proportional),
+            FontId::new(typography::FOOTNOTE.size, FontFamily::Proportional),
         ),
         (
             TextStyle::Monospace,
-            FontId::new(12.5, FontFamily::Monospace),
+            FontId::new(typography::CAPTION.size, FontFamily::Monospace),
         ),
     ]
     .into();
@@ -621,24 +694,19 @@ pub fn paint_badge_pill(
 
 pub fn cinema_glass_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(CINEMA_GLASS)
-        .stroke(Stroke::NONE)
-        .corner_radius(22.0)
-        .inner_margin(Margin::symmetric(14, 8))
-        .shadow(egui::Shadow {
-            offset: [0, 12],
-            blur: 32,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, 180),
-        })
+        .fill(cinema_glass_color())
+        .stroke(cinema_glass_stroke())
+        .corner_radius(radius::SHEET)
+        .inner_margin(Margin::symmetric(spacing::S16 as i8, spacing::S8 as i8))
+        .shadow(soft_shadow())
 }
 
 pub fn sheet_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(sheet())
         .stroke(Stroke::NONE)
-        .corner_radius(16.0)
-        .inner_margin(Margin::same(16))
+        .corner_radius(radius::SHEET)
+        .inner_margin(Margin::same(spacing::S16 as i8))
         .shadow(soft_shadow())
 }
 
@@ -646,8 +714,8 @@ pub fn bento_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(card())
         .stroke(Stroke::NONE)
-        .corner_radius(14.0)
-        .inner_margin(Margin::same(16))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::same(spacing::S16 as i8))
         .shadow(card_shadow())
 }
 
@@ -655,8 +723,8 @@ pub fn popover_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(sheet())
         .stroke(Stroke::NONE)
-        .corner_radius(16.0)
-        .inner_margin(Margin::same(14))
+        .corner_radius(radius::SHEET)
+        .inner_margin(Margin::same(spacing::S12 as i8))
         .shadow(soft_shadow())
 }
 
@@ -1940,6 +2008,7 @@ pub fn icon_button_live(
         let glyph_dark = if on > 0.5 { !dark } else { dark };
         paint_icon_themed(p, icon, r, color, glyph_dark);
     }
+    paint_focus_ring(ui, &resp, rad);
     resp.on_hover_text(tip)
 }
 
@@ -1979,6 +2048,7 @@ pub fn cinema_back_button(ui: &mut Ui, size: f32, tip: &str) -> Response {
         Rect::from_center_size(rect.center() + vec2(nudge, 0.0), vec2(icon_sz, icon_sz)),
         CINEMA_INK,
     );
+    paint_focus_ring(ui, &resp, radius);
     resp.on_hover_text(tip)
 }
 
@@ -2004,7 +2074,7 @@ pub fn cinema_icon_button(ui: &mut Ui, icon: Icon, size: f32, active: bool, tip:
     let pulse = click_pulse(ui, resp.id, 0.32);
     let p = ui.painter();
     let idle_bg = Color32::from_rgba_unmultiplied(20, 20, 24, (64.0 + 78.0 * hover) as u8);
-    let bg_col = mix(idle_bg, Color32::from_rgb(245, 245, 247), on);
+    let bg_col = mix(idle_bg, CINEMA_INK, on);
     let rad = size * 0.5 * (0.94 + 0.06 * hover.max(on)) * (1.0 - 0.06 * press);
     p.circle_filled(rect.center(), rad, bg_col);
     let scale = (1.0 - 0.11 * press + (pulse * PI).sin() * 0.08) * (1.0 + 0.04 * hover);
@@ -2012,8 +2082,9 @@ pub fn cinema_icon_button(ui: &mut Ui, icon: Icon, size: f32, active: bool, tip:
         rect.center(),
         vec2(size * 0.46 * scale, size * 0.46 * scale),
     );
-    let color = mix(CINEMA_INK, Color32::from_rgb(11, 12, 16), on);
+    let color = mix(CINEMA_INK, PITCH, on);
     paint_icon_themed(p, icon, r, color, on < 0.5);
+    paint_focus_ring(ui, &resp, rad);
     resp.on_hover_text(tip)
 }
 
@@ -2049,13 +2120,14 @@ pub fn cinema_play_button(ui: &mut Ui, playing: bool, size: f32, tip: &str) -> R
     p.circle_filled(
         rect.center(),
         rad,
-        mix(Color32::from_rgb(240, 241, 245), Color32::WHITE, hover),
+        mix(CINEMA_INK, Color32::WHITE, hover),
     );
     let r = Rect::from_center_size(
         rect.center(),
         vec2(size * 0.39 * scale, size * 0.39 * scale),
     );
-    paint_play_pause(p, r, Color32::from_rgb(11, 12, 16), morph);
+    paint_play_pause(p, r, PITCH, morph);
+    paint_focus_ring(ui, &resp, rad);
     resp.on_hover_text(tip)
 }
 
@@ -2182,6 +2254,8 @@ pub fn chip_colored(
         galley,
         fg_col,
     );
+    let rad = r.height() / 2.0;
+    paint_focus_ring(ui, &resp, rad);
     resp
 }
 
@@ -2250,6 +2324,7 @@ pub fn chip_fixed_icon(
         galley,
         color,
     );
+    paint_focus_ring(ui, &resp, r.height() / 2.0);
     resp
 }
 
@@ -2431,6 +2506,7 @@ pub fn pill_button_colored(
         galley,
         fg,
     );
+    paint_focus_ring(ui, &resp, r.height() * 0.5);
     resp
 }
 

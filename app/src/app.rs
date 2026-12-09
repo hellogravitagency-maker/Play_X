@@ -167,6 +167,7 @@ impl Aspect {
             Aspect::Original => "100%",
         }
     }
+    #[allow(dead_code)]
     pub(crate) fn next(self) -> Self {
         let i = Self::ALL.iter().position(|a| *a == self).unwrap_or(0);
         Self::ALL[(i + 1) % Self::ALL.len()]
@@ -1348,6 +1349,7 @@ impl PlayerApp {
             .collect()
     }
 
+    #[allow(dead_code)]
     pub(crate) fn folder_count(&self) -> usize {
         let mut set: HashSet<&Path> = HashSet::new();
         for it in &self.items {
@@ -3332,6 +3334,16 @@ impl PlayerApp {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
+        let open_shortcut = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::O));
+        if open_shortcut {
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("Media", &["mp4", "mkv", "mov", "webm", "avi", "m4v", "ts", "flv"])
+                .pick_file()
+            {
+                self.open_path(&p);
+            }
+            return;
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -3382,15 +3394,27 @@ impl PlayerApp {
                 })
                 .collect()
         });
-        let step = self.s.seek_step;
+        let step = 5.0_f64;
         for (key, mods) in keys {
-            if self.locked && key != Key::L {
+            if self.locked && !(mods.ctrl && key == Key::L) {
                 continue;
             }
             match key {
                 Key::Space | Key::K => self.toggle_play(),
                 Key::ArrowLeft => self.seek_by(if mods.shift { -60.0 } else { -step }),
                 Key::ArrowRight => self.seek_by(if mods.shift { 60.0 } else { step }),
+                Key::J if !mods.ctrl => self.seek_by(-10.0),
+                Key::L if !mods.ctrl => self.seek_by(10.0),
+                Key::L if mods.ctrl => {
+                    self.locked = !self.locked;
+                    self.wake();
+                    let t = if self.locked {
+                        "Controls locked — press Ctrl+L to unlock"
+                    } else {
+                        "Controls unlocked"
+                    };
+                    self.toast(t.into());
+                }
                 Key::ArrowUp => self.set_volume(self.s.volume_pct + m::VOLUME_STEP_PERCENT),
                 Key::ArrowDown => self.set_volume(self.s.volume_pct - m::VOLUME_STEP_PERCENT),
                 Key::OpenBracket | Key::Minus => self.set_speed(self.speed - m::SPEED_STEP, true),
@@ -3417,18 +3441,9 @@ impl PlayerApp {
                     }
                 }
                 Key::M => self.toggle_mute(),
-                Key::L => {
-                    self.locked = !self.locked;
-                    self.wake();
-                    let t = if self.locked {
-                        "Controls locked — press L to unlock"
-                    } else {
-                        "Controls unlocked"
-                    };
-                    self.toast(t.into());
-                }
                 Key::C => {
                     self.subs_visible = !self.subs_visible;
+                    self.apply_live_subtitle_config();
                     let t = if self.subs_visible {
                         "Subtitles on"
                     } else {
@@ -3449,11 +3464,6 @@ impl PlayerApp {
                 Key::B => self.s.show_library = !self.s.show_library,
                 Key::I => self.toggle_sheet(Sheet::More),
                 Key::E => self.toggle_sheet(Sheet::Audio),
-                Key::J if DesktopJamController::is_configured() => {
-                    self.show_speed_picker = false;
-                    self.show_player_jam_popup = !self.show_player_jam_popup;
-                    self.wake();
-                }
                 Key::H => {
                     self.s.hw_decode = !self.s.hw_decode;
                     let p = self.pos();
@@ -4989,159 +4999,57 @@ impl PlayerApp {
             if k::cinema_back_button(ui, 36.0, "Back to Library (Esc)").clicked() {
                 self.go_home(ui.ctx());
             }
-            if k::cinema_icon_button(
-                ui,
-                Icon::Sidebar,
-                36.0,
-                self.s.show_library,
-                "Show or hide sidebar (B)",
-            )
-            .clicked()
-            {
-                self.s.show_library = !self.s.show_library;
-                if self.fullscreen && self.s.show_library {
-                    self.toggle_fullscreen(ui.ctx());
-                }
-            }
-            let show_mini = width >= 420.0 || self.mini;
-            let show_eye = width >= 360.0;
-            let right_icons = if DesktopJamController::is_configured() {
-                4.0
+            let right_icons = if self.jam.snap.active && DesktopJamController::is_configured() {
+                2.0
             } else {
-                3.0
-            } + if show_mini { 1.0 } else { 0.0 }
-                + if show_eye { 1.0 } else { 0.0 };
+                1.0
+            };
             let title_w = (ui.available_width() - right_icons * 40.0 - 16.0).max(60.0);
             let title = self
                 .current
                 .as_ref()
                 .map_or(String::new(), |c| c.title.clone());
-            let mut meta_parts: Vec<String> = Vec::new();
-            if let Some(res) = self.info().and_then(|i| i.resolution_label()) {
-                meta_parts.push(res);
-            }
-            if (self.speed - 1.0).abs() > 0.01 {
-                meta_parts.push(format!("{:.2}×", self.speed));
-            }
-            if self.muted {
-                meta_parts.push("Muted".into());
-            }
-            if let Some(t) = self.sleep_until {
-                let left = t.saturating_duration_since(Instant::now()).as_secs();
-                meta_parts.push(format!("Sleep {}:{:02}", left / 60, left % 60));
-            }
-
             ui.allocate_ui_with_layout(vec2(title_w, 42.0), Layout::top_down(Align::LEFT), |ui| {
+                ui.add_space(9.0);
                 ui.add(
                     egui::Label::new(
                         RichText::new(title)
-                            .size(15.5)
+                            .size(crate::gx_tokens::typography::HEADLINE.size)
                             .family(k::semibold())
                             .color(k::CINEMA_INK),
                     )
                     .truncate(),
                 );
-                if !meta_parts.is_empty() {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(meta_parts.join(" · "))
-                                .size(11.5)
-                                .color(k::CINEMA_INK2),
-                        )
-                        .truncate(),
-                    );
-                }
             });
 
             let capsule_slot = ui.painter().add(egui::Shape::Noop);
             let mut capsule_rect: Option<Rect> = None;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let set_r = k::cinema_icon_button(
+                let more_r = k::cinema_icon_button(
                     ui,
                     Icon::Settings,
                     34.0,
-                    self.sheet == Some(Sheet::Play) || self.sheet == Some(Sheet::More),
-                    "Player settings & options",
+                    self.sheet.is_some(),
+                    "More options & Inspector (...)",
                 );
-                capsule_rect = Some(set_r.rect);
-                if set_r.clicked() {
+                capsule_rect = Some(more_r.rect);
+                if more_r.clicked() {
                     self.show_speed_picker = false;
                     self.toggle_sheet(Sheet::Play);
                 }
-                if DesktopJamController::is_configured() {
+                if self.jam.snap.active && DesktopJamController::is_configured() {
                     let jam_resp = k::cinema_icon_button(
                         ui,
                         Icon::Groups,
                         34.0,
-                        self.show_player_jam_popup
-                            || self.sheet == Some(Sheet::Jam)
-                            || self.jam.snap.active,
-                        "Watch Together (GX Jam)",
+                        self.show_player_jam_popup || self.sheet == Some(Sheet::Jam),
+                        "Watch Together room",
                     );
                     capsule_rect = capsule_rect.map(|r| r.union(jam_resp.rect));
-                    if jam_resp.double_clicked() {
-                        self.show_speed_picker = false;
-                        self.show_player_jam_popup = false;
-                    } else if jam_resp.clicked() {
+                    if jam_resp.clicked() {
                         self.show_speed_picker = false;
                         self.show_player_jam_popup = !self.show_player_jam_popup;
-                    }
-                }
-                let eq_r = k::cinema_icon_button(
-                    ui,
-                    Icon::Eq,
-                    34.0,
-                    self.sheet == Some(Sheet::Audio),
-                    "Audio & Equalizer (E)",
-                );
-                capsule_rect = capsule_rect.map(|r| r.union(eq_r.rect));
-                if eq_r.clicked() {
-                    self.show_speed_picker = false;
-                    self.toggle_sheet(Sheet::Audio);
-                }
-                let sub_r = k::cinema_icon_button(
-                    ui,
-                    Icon::Subs,
-                    34.0,
-                    self.sheet == Some(Sheet::Subtitles),
-                    "Subtitles (C)",
-                );
-                capsule_rect = capsule_rect.map(|r| r.union(sub_r.rect));
-                if sub_r.clicked() {
-                    self.show_speed_picker = false;
-                    self.toggle_sheet(Sheet::Subtitles);
-                }
-                if show_eye {
-                    let eye_r = k::cinema_icon_button(
-                        ui,
-                        Icon::Sun,
-                        34.0,
-                        self.s.night_filter_enabled,
-                        "Toggle eye-comfort filter",
-                    );
-                    capsule_rect = capsule_rect.map(|r| r.union(eye_r.rect));
-                    if eye_r.clicked() {
-                        self.s.night_filter_enabled = !self.s.night_filter_enabled;
-                        self.s.save();
-                        self.toast(if self.s.night_filter_enabled {
-                            "Eye comfort filter ON".into()
-                        } else {
-                            "Eye comfort filter OFF".into()
-                        });
-                    }
-                }
-                if show_mini {
-                    let mini_r = k::cinema_icon_button(
-                        ui,
-                        Icon::Mini,
-                        34.0,
-                        self.mini,
-                        "Mini player, always on top",
-                    );
-                    capsule_rect = capsule_rect.map(|r| r.union(mini_r.rect));
-                    if mini_r.clicked() {
-                        self.toggle_mini(ui.ctx());
                     }
                 }
             });
@@ -5150,11 +5058,7 @@ impl PlayerApp {
                 let r = pill.height() * 0.5;
                 ui.painter().set(
                     capsule_slot,
-                    egui::Shape::rect_filled(
-                        pill,
-                        r,
-                        Color32::from_rgba_unmultiplied(18, 18, 22, 208),
-                    ),
+                    egui::Shape::rect_filled(pill, r, k::cinema_glass_color()),
                 );
             }
         });
@@ -5285,82 +5189,60 @@ impl PlayerApp {
 
                     ui.add_space(6.0);
                     let compact = w < 580.0;
-                    let step = self.s.seek_step;
-                    let (row_rect, _) = ui.allocate_exact_size(vec2(inner_w, 42.0), Sense::hover());
+                    let play_sz = if compact {
+                        crate::gx_tokens::size::PLAYER_PLAY_PAUSE_BUTTON.min(52.0)
+                    } else {
+                        crate::gx_tokens::size::PLAYER_PLAY_PAUSE_BUTTON
+                    };
+                    let row_h = play_sz;
+                    let (row_rect, _) = ui.allocate_exact_size(vec2(inner_w, row_h), Sense::hover());
 
-                    // Left cluster: playlist nav + utilities
+                    // Left cluster: lock controls (matches Android Phase 3 HUD)
                     let left_rect =
-                        Rect::from_min_size(row_rect.min, vec2((inner_w * 0.34).max(80.0), 42.0));
+                        Rect::from_min_size(row_rect.min, vec2((inner_w * 0.25).max(52.0), row_h));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
                         ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if k::cinema_icon_button(
-                                ui,
-                                Icon::Prev,
-                                32.0,
-                                false,
-                                "Previous video (P)",
-                            )
-                            .clicked()
-                            {
-                                self.play_neighbour(-1);
-                            }
-                            if k::cinema_icon_button(ui, Icon::Next, 32.0, false, "Next video (N)")
-                                .clicked()
-                            {
-                                self.play_neighbour(1);
-                            }
+                            ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
                             if k::cinema_icon_button(
                                 ui,
                                 Icon::Lock,
-                                32.0,
+                                crate::gx_tokens::size::HUD_SECONDARY_BUTTON.min(38.0),
                                 false,
-                                "Lock controls (L)",
+                                "Lock controls",
                             )
                             .clicked()
                             {
                                 self.locked = true;
                                 self.show_speed_picker = false;
                                 self.sheet = None;
-                                self.toast("Controls locked — click the lock or press L".into());
-                            }
-                            if !compact
-                                && k::cinema_icon_button(
-                                    ui,
-                                    Icon::Camera,
-                                    32.0,
-                                    false,
-                                    "Save snapshot (S)",
-                                )
-                                .clicked()
-                            {
-                                self.snapshot(ui.ctx());
+                                self.toast("Controls locked — click the lock or press Ctrl+L".into());
                             }
                         });
                     });
 
-                    // Center transport cluster: Seek Back · Primary Play/Pause Orb · Seek Forward
-                    let center_w = if compact { 46.0 } else { 126.0 };
+                    // Center transport cluster: -10 s · 64 px Play/Pause · +10 s
+                    let center_w = if compact { 148.0 } else { 184.0 };
                     let center_rect =
-                        Rect::from_center_size(row_rect.center(), vec2(center_w, 42.0));
+                        Rect::from_center_size(row_rect.center(), vec2(center_w, row_h));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
                         ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            if !compact
-                                && k::cinema_icon_button(
-                                    ui,
-                                    Icon::Rewind,
-                                    34.0,
-                                    false,
-                                    &format!("Backward {step:.0}s (←)"),
-                                )
-                                .clicked()
+                            ui.spacing_mut().item_spacing.x =
+                                if compact { crate::gx_tokens::spacing::S8 } else { crate::gx_tokens::spacing::S16 };
+                            let skip_sz = if compact { 34.0 } else { 40.0 };
+                            if k::cinema_icon_button(
+                                ui,
+                                Icon::Rewind,
+                                skip_sz,
+                                false,
+                                "Back 10 s (J)",
+                            )
+                            .clicked()
                             {
-                                self.seek_by(-step);
+                                self.seek_by(-10.0);
                             }
                             if self.ended {
                                 let (rp_rect, rp_resp) =
-                                    ui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
+                                    ui.allocate_exact_size(vec2(play_sz, play_sz), Sense::click());
                                 let scale = if rp_resp.is_pointer_button_down_on() {
                                     0.91
                                 } else {
@@ -5368,15 +5250,16 @@ impl PlayerApp {
                                 };
                                 ui.painter().circle_filled(
                                     rp_rect.center(),
-                                    21.0 * scale,
+                                    (play_sz * 0.5) * scale,
                                     k::CINEMA_INK,
                                 );
                                 k::paint_icon(
                                     ui.painter(),
                                     Icon::Replay,
-                                    Rect::from_center_size(rp_rect.center(), vec2(17.0, 17.0)),
+                                    Rect::from_center_size(rp_rect.center(), vec2(22.0, 22.0)),
                                     Color32::BLACK,
                                 );
+                                k::paint_focus_ring(ui, &rp_resp, play_sz * 0.5);
                                 if rp_resp.on_hover_text("Replay (Space)").clicked() {
                                     if self.jam.snap.active {
                                         if self.jam.snap.can_control_playback {
@@ -5396,96 +5279,48 @@ impl PlayerApp {
                             } else if k::cinema_play_button(
                                 ui,
                                 self.playing,
-                                42.0,
+                                play_sz,
                                 "Play / pause (Space)",
                             )
                             .clicked()
                             {
                                 self.toggle_play();
                             }
-                            if !compact
-                                && k::cinema_icon_button(
-                                    ui,
-                                    Icon::Forward,
-                                    34.0,
-                                    false,
-                                    &format!("Forward {step:.0}s (→)"),
-                                )
-                                .clicked()
+                            if k::cinema_icon_button(
+                                ui,
+                                Icon::Forward,
+                                skip_sz,
+                                false,
+                                "Forward 10 s (L)",
+                            )
+                            .clicked()
                             {
-                                self.seek_by(step);
+                                self.seek_by(10.0);
                             }
                         });
                     });
 
-                    // Right cluster: speed, volume, aspect, fullscreen
+                    // Right cluster: desktop fullscreen toggle (other controls live in "..." sheet)
                     let right_rect = Rect::from_min_max(
                         pos2(
-                            row_rect.right() - (inner_w * 0.36).max(96.0),
+                            row_rect.right() - (inner_w * 0.25).max(52.0),
                             row_rect.top(),
                         ),
                         row_rect.max,
                     );
                     ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
                             if k::cinema_icon_button(
                                 ui,
                                 Icon::Fullscreen,
-                                34.0,
+                                crate::gx_tokens::size::HUD_SECONDARY_BUTTON.min(38.0),
                                 self.fullscreen,
                                 "Full screen (F)",
                             )
                             .clicked()
                             {
                                 self.toggle_fullscreen(ui.ctx());
-                            }
-                            if k::cinema_chip(ui, self.aspect.label(), self.aspect != Aspect::Fit)
-                                .on_hover_text("Aspect ratio")
-                                .clicked()
-                            {
-                                self.aspect = self.aspect.next();
-                                self.zoom = 1.0;
-                                self.pan = Vec2::ZERO;
-                            }
-                            if !compact {
-                                let vol = if self.muted {
-                                    "Muted".to_string()
-                                } else {
-                                    format!("{:.0}%", self.s.volume_pct)
-                                };
-                                let boosted = self.s.volume_pct > 100.0 && !self.muted;
-                                if k::cinema_chip(ui, &vol, self.muted || boosted)
-                                    .on_hover_text("Click to mute (M); scroll on video to adjust")
-                                    .clicked()
-                                {
-                                    self.toggle_mute();
-                                }
-                            }
-                            let speed_text = if self.fast_hold {
-                                format!("{:.1}×", self.s.fast_speed)
-                            } else {
-                                format!("{:.2}×", self.speed)
-                            };
-                            let speed_on = self.show_speed_picker
-                                || (self.speed - 1.0).abs() > 0.01
-                                || self.fast_hold;
-                            let spd_resp = k::cinema_chip(ui, &speed_text, speed_on)
-                                .on_hover_text("Click for speed picker; right-click to reset 1.0×");
-                            if spd_resp.clicked() {
-                                self.show_speed_picker = !self.show_speed_picker;
-                                self.wake();
-                            } else if spd_resp.secondary_clicked() {
-                                self.set_speed(1.0, true);
-                                self.show_speed_picker = false;
-                            }
-                            if (self.zoom - 1.0).abs() > 0.02
-                                && k::cinema_chip(ui, &format!("{:.0}%", self.zoom * 100.0), true)
-                                    .on_hover_text("Reset zoom")
-                                    .clicked()
-                            {
-                                self.zoom = 1.0;
-                                self.pan = Vec2::ZERO;
                             }
                         });
                     });
@@ -5916,6 +5751,7 @@ impl eframe::App for PlayerApp {
         crate::win_frame::set_dark_mode(effective_dark);
         crate::win_frame::set_backdrop(!self.s.reduce_transparency);
         k::set_reduce_motion(&ctx, self.s.reduce_motion);
+        k::set_reduce_transparency(&ctx, self.s.reduce_transparency);
         if !self.in_player && self.fullscreen {
             self.fullscreen = false;
             self.fullscreen_changed_at = Some(Instant::now());
@@ -6015,27 +5851,26 @@ impl eframe::App for PlayerApp {
                 &ctx.layer_painter(egui::LayerId::background()),
                 ctx.content_rect(),
             );
-            let wide = ctx
+            let win_w = ctx
                 .input(|i| i.viewport().inner_rect)
-                .map_or(1360.0, |r| r.width())
-                >= 920.0;
-            if wide {
-                egui::Panel::left("home-rail")
-                    .exact_size(248.0)
-                    .resizable(false)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(k::sidebar())
-                            .stroke(Stroke::NONE)
-                            .inner_margin(Margin {
-                                left: 16,
-                                right: 14,
-                                top: 20,
-                                bottom: 20,
-                            }),
-                    )
-                    .show(ui, |ui| self.home_rail_ui(ui));
-            }
+                .map_or_else(|| ctx.content_rect().width(), |r| r.width());
+            let wide = win_w >= crate::gx_tokens::size::SIDEBAR_COLLAPSE_WIDTH;
+            let rail_w = if wide { 248.0 } else { 68.0 };
+            egui::Panel::left("home-rail")
+                .exact_size(rail_w)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(k::sidebar())
+                        .stroke(Stroke::NONE)
+                        .inner_margin(Margin {
+                            left: if wide { 16 } else { 8 },
+                            right: if wide { 14 } else { 8 },
+                            top: 20,
+                            bottom: 20,
+                        }),
+                )
+                .show(ui, |ui| self.home_rail_ui(ui));
             let cr = self.window_title_bar(ui);
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(k::bg()))
