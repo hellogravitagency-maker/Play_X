@@ -1411,6 +1411,15 @@ fun PlayerScreen(
                     )
             )
 
+            val floatingBottomOffset by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (controlsVisible && !isLocked && playbackErrorMessage == null) {
+                    GxTokens.Spacing.s48 * 3 + GxTokens.Spacing.s24
+                } else {
+                    GxTokens.Spacing.s32
+                },
+                animationSpec = if (reduceMotion) snap() else GravitMotion.uiSpring(),
+                label = "jamFloatingBottomOffset"
+            )
             if (settings.jamShowReactions) {
                 JamFloatingReactionsOverlay(
                     reactions = jamFloatingReactions,
@@ -1418,7 +1427,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
-                        .padding(end = GxTokens.Spacing.s20, bottom = GxTokens.Spacing.s92 + GxTokens.Spacing.s20)
+                        .padding(end = GxTokens.Spacing.s20, bottom = floatingBottomOffset)
                 )
             }
 
@@ -1430,7 +1439,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .navigationBarsPadding()
-                        .padding(start = GxTokens.Spacing.s16, bottom = GxTokens.Spacing.s92 + GxTokens.Spacing.s20)
+                        .padding(start = GxTokens.Spacing.s16, bottom = floatingBottomOffset)
                 )
             }
         }
@@ -1492,7 +1501,15 @@ fun PlayerScreen(
                         color = CinemaInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(
+                                end = if (jamSessionState.active && settings.jamShowHudChip) {
+                                    GxTokens.Spacing.s48 * 4 + GxTokens.Spacing.s16
+                                } else {
+                                    GxTokens.Spacing.s16
+                                }
+                            )
                     )
                 }
 

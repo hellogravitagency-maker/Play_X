@@ -1,0 +1,766 @@
+package com.playx.player
+
+import android.net.Uri
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.playx.player.jam.domain.JamChatMessage
+import com.playx.player.jam.domain.JamConnectionKind
+import com.playx.player.jam.domain.JamParticipant
+import com.playx.player.jam.domain.JamSessionState
+import com.playx.player.jam.friends.FriendEntity
+import com.playx.player.jam.ui.JamJoinSheetContent
+import com.playx.player.jam.ui.JamModalSheet
+import com.playx.player.model.ABLoopState
+import com.playx.player.model.AppThemeMode
+import com.playx.player.model.AspectMode
+import com.playx.player.model.DecoderMode
+import com.playx.player.model.EqualizerState
+import com.playx.player.model.GestureFlags
+import com.playx.player.model.LibraryDisplayMode
+import com.playx.player.model.LibraryViewMode
+import com.playx.player.model.PlayerSettings
+import com.playx.player.model.ReverbPreset
+import com.playx.player.model.SortOrder
+import com.playx.player.model.StereoMode
+import com.playx.player.model.StorageVolumeSummary
+import com.playx.player.model.VideoFolder
+import com.playx.player.model.VideoItem
+import com.playx.player.ui.components.PlayerSideSettingsPanel
+import com.playx.player.ui.components.PlayerSideTab
+import com.playx.player.ui.screens.LibraryScreen
+import com.playx.player.ui.screens.PlayerScreen
+import com.playx.player.ui.screens.SettingsScreen
+import com.playx.player.ui.theme.PlayXTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.lang.reflect.Proxy
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h915dp-xxhdpi")
+class Phase3ScreenshotsAndUiTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val sampleVideos = listOf(
+        VideoItem(
+            id = 1L,
+            title = "Blade Runner 2049",
+            displayName = "Blade Runner 2049.mkv",
+            uri = Uri.parse("file:///storage/emulated/0/Movies/BladeRunner2049.mkv"),
+            folderName = "Movies",
+            folderPath = "/storage/emulated/0/Movies",
+            durationMs = 9_840_000L,
+            sizeBytes = 6_400_000_000L,
+            width = 3840,
+            height = 2160,
+            dateModifiedSec = 1_760_000_200L,
+            mimeType = "video/x-matroska",
+            resumePositionMs = 2_450_000L
+        ),
+        VideoItem(
+            id = 2L,
+            title = "Dune: Part Two",
+            displayName = "Dune Part Two.mp4",
+            uri = Uri.parse("file:///storage/emulated/0/Movies/DunePartTwo.mp4"),
+            folderName = "Movies",
+            folderPath = "/storage/emulated/0/Movies",
+            durationMs = 9_960_000L,
+            sizeBytes = 5_100_000_000L,
+            width = 1920,
+            height = 1080,
+            dateModifiedSec = 1_760_000_150L,
+            mimeType = "video/mp4",
+            resumePositionMs = 1_120_000L
+        ),
+        VideoItem(
+            id = 3L,
+            title = "Cosmos: Episode 1",
+            displayName = "Cosmos EP1.mkv",
+            uri = Uri.parse("file:///storage/emulated/0/Docs/CosmosEP1.mkv"),
+            folderName = "Documentaries",
+            folderPath = "/storage/emulated/0/Docs",
+            durationMs = 2_640_000L,
+            sizeBytes = 1_800_000_000L,
+            width = 1920,
+            height = 1080,
+            dateModifiedSec = 1_760_000_100L,
+            mimeType = "video/x-matroska",
+            resumePositionMs = 0L
+        )
+    )
+
+    private val sampleFolders = listOf(
+        VideoFolder(
+            name = "Movies",
+            path = "/storage/emulated/0/Movies",
+            videos = sampleVideos.take(2)
+        ),
+        VideoFolder(
+            name = "Documentaries",
+            path = "/storage/emulated/0/Docs",
+            videos = sampleVideos.drop(2)
+        )
+    )
+
+    private val sampleFriends = listOf(
+        FriendEntity(
+            friendId = "friend-aria",
+            displayName = "Aria",
+            edPubHex = "aa".repeat(32),
+            xPubHex = "bb".repeat(32),
+            mailboxId = "mbox-aria",
+            addedAt = 1_760_000_000L,
+            verified = true,
+            blocked = false
+        ),
+        FriendEntity(
+            friendId = "friend-milo",
+            displayName = "Milo",
+            edPubHex = "cc".repeat(32),
+            xPubHex = "dd".repeat(32),
+            mailboxId = "mbox-milo",
+            addedAt = 1_759_900_000L,
+            verified = false,
+            blocked = false
+        )
+    )
+
+    private val sampleJamSession = JamSessionState(
+        active = true,
+        isHost = true,
+        clockSynced = true,
+        connectionKind = JamConnectionKind.DIRECT,
+        participants = listOf(
+            JamParticipant(id = "host", displayName = "Aria", avatarColor = 0, isHost = true, driftMs = 8L),
+            JamParticipant(id = "p2", displayName = "Milo", avatarColor = 0, isHost = false, driftMs = 140L),
+            JamParticipant(id = "p3", displayName = "Nora", avatarColor = 0, isHost = false, isBuffering = true)
+        )
+    )
+
+    // --- Roborazzi Screenshots ---
+
+    @Test
+    fun capture_gallery_light() {
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                GxDesignGalleryScreen()
+            }
+        }
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_gallery_light"))
+    }
+
+    @Test
+    fun capture_gallery_dark() {
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                GxDesignGalleryScreen()
+            }
+        }
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_gallery_dark"))
+    }
+
+    @Test
+    fun capture_gallery_font200() {
+        composeRule.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2.0f)) {
+                PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                    GxDesignGalleryScreen()
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_gallery_font200"))
+    }
+
+    @Test
+    fun capture_gallery_rtl() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                    GxDesignGalleryScreen()
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_gallery_rtl"))
+    }
+
+    @Test
+    fun capture_home() {
+        renderLibraryHost(initialViewMode = LibraryViewMode.LIST)
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_home"))
+    }
+
+    @Test
+    fun capture_library_list() {
+        renderLibraryHost(initialOpenVideosTab = true, initialViewMode = LibraryViewMode.LIST)
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_library_list"))
+    }
+
+    @Test
+    fun capture_library_grid() {
+        renderLibraryHost(initialOpenVideosTab = true, initialViewMode = LibraryViewMode.GRID)
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_library_grid"))
+    }
+
+    @Test
+    fun capture_together() {
+        renderLibraryHost()
+        composeRule.onNodeWithTag("tab_together").performClick()
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_together"))
+    }
+
+    @Test
+    fun capture_settings() {
+        composeRule.setContent {
+            var settings by remember { mutableStateOf(PlayerSettings(themeMode = AppThemeMode.WHITE)) }
+            PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                SettingsScreen(
+                    settings = settings,
+                    volumes = listOf(StorageVolumeSummary("/storage/emulated/0", "Internal", 2, 3, 13_300_000_000L, true)),
+                    totalVideos = 3,
+                    onBack = {},
+                    onRefreshLibrary = {},
+                    onClearRecentStreams = {},
+                    onToggleGestureFlag = { flag ->
+                        settings = settings.copy(gestureFlags = settings.gestureFlags xor flag)
+                    },
+                    onUpdateSettings = { reducer -> settings = reducer(settings) },
+                    jamFriendId = "GX-94A2-7K1P"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_settings"))
+    }
+
+    @Test
+    fun capture_join() {
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamModalSheet(
+                    title = "Join watch party",
+                    subtitle = "Enter the 12-character code from your host",
+                    onDismiss = {}
+                ) {
+                    JamJoinSheetContent(
+                        initialCode = "GX42AB89",
+                        initialDisplayName = "Aria",
+                        onJoin = { _, _, _ -> },
+                        onCancel = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_join"))
+    }
+
+    @Test
+    fun capture_player_hud() {
+        val now = System.currentTimeMillis()
+        composeRule.setContent {
+            val pos = remember { mutableLongStateOf(245_000L) }
+            val dur = remember { mutableLongStateOf(1_800_000L) }
+            val fakePlayer = remember { createFakePlayer() }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                PlayerScreen(
+                    player = fakePlayer,
+                    title = "Blade Runner 2049",
+                    isPlaying = true,
+                    positionState = pos,
+                    durationState = dur,
+                    playbackSpeed = 1.0f,
+                    decoderMode = DecoderMode.HW,
+                    aspectMode = AspectMode.FIT,
+                    settings = PlayerSettings(themeMode = AppThemeMode.DARK, firstPlayGuideSeen = true),
+                    brightnessNormalized = 0.7f,
+                    volumePercent = 65,
+                    activeSubtitleText = null,
+                    abLoop = ABLoopState(),
+                    sleepTimerRemainingSec = null,
+                    videoRotationDeg = 0,
+                    mirrorHorizontal = false,
+                    backgroundPlayEnabled = false,
+                    isInPipMode = false,
+                    hasNext = true,
+                    hasPrev = false,
+                    nextTitle = "Dune: Part Two",
+                    jamAvailable = true,
+                    jamSessionState = sampleJamSession,
+                    jamChatMessages = listOf(
+                        JamChatMessage("c1", "p2", "Milo", "This soundtrack hits hard", now - 200L, false)
+                    ),
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSeekBy = {},
+                    onStepFrame = {},
+                    onChangeSpeed = {},
+                    onCycleDecoder = {},
+                    onCycleAspect = {},
+                    onBrightnessChange = {},
+                    onVolumePercentChange = {},
+                    onJumpSubtitleCue = {},
+                    onSubtitleBottomPaddingChange = {},
+                    onToggleRemainingTime = {},
+                    onEnterPip = {},
+                    onCaptureSnapshot = {},
+                    onToggleBackgroundPlay = {},
+                    onOpenAudioSheet = {},
+                    onOpenSubtitleSheet = {},
+                    onOpenToolsSheet = {},
+                    onPrevVideo = {},
+                    onNextVideo = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_player_hud"))
+    }
+
+    // --- Behavior & Accessibility UI Tests ---
+
+    @Test
+    fun tabSwitching_andPullToSearch_andFilterSheet_work() {
+        renderLibraryHost()
+
+        // Home is initial destination
+        composeRule.onNodeWithText("Continue watching").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("library_search_field").apply {
+            assertEquals(0, fetchSemanticsNodes().size)
+        }
+
+        // Pull down reveals iOS-style search field and filters items
+        composeRule.onNodeWithTag("library_list").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_search_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_search_field").performTextInput("Dune")
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("library_video_item").apply {
+            assertTrue(fetchSemanticsNodes().isNotEmpty())
+        }
+
+        // Switch to Library tab and open Filter sheet
+        composeRule.onNodeWithTag("tab_library").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_segmented_control").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_filter_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_filter_sheet").assertIsDisplayed()
+
+        // Switch to Together tab
+        composeRule.onNodeWithTag("tab_together").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("together_start_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("together_join_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("together_scan_qr_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun playerHudAutoHide_andMoreSidePanel_andFirstPlayGuide_work() {
+        var dismissedGuide = false
+        composeRule.setContent {
+            val pos = remember { mutableLongStateOf(10_000L) }
+            val dur = remember { mutableLongStateOf(600_000L) }
+            var guideSeen by remember { mutableStateOf(false) }
+            var sidePanelTab by remember { mutableStateOf<PlayerSideTab?>(null) }
+            val fakePlayer = remember { createFakePlayer() }
+            val settings = remember(guideSeen) {
+                PlayerSettings(
+                    themeMode = AppThemeMode.DARK,
+                    autoHideDelayMs = 3000,
+                    firstPlayGuideSeen = guideSeen,
+                    reduceMotion = true
+                )
+            }
+            PlayXTheme(themeMode = AppThemeMode.DARK, reduceMotionOverride = true) {
+                androidx.compose.foundation.layout.Box(modifier = Modifier) {
+                    PlayerScreen(
+                        player = fakePlayer,
+                        title = "Sample Reel",
+                        isPlaying = true,
+                        positionState = pos,
+                        durationState = dur,
+                        playbackSpeed = 1.0f,
+                        decoderMode = DecoderMode.HW,
+                        aspectMode = AspectMode.FIT,
+                        settings = settings,
+                        brightnessNormalized = 0.5f,
+                        volumePercent = 50,
+                        activeSubtitleText = null,
+                        abLoop = ABLoopState(),
+                        sleepTimerRemainingSec = null,
+                        videoRotationDeg = 0,
+                        mirrorHorizontal = false,
+                        backgroundPlayEnabled = false,
+                        isInPipMode = false,
+                        hasNext = false,
+                        hasPrev = false,
+                        onDismissFirstPlayGuide = {
+                            dismissedGuide = true
+                            guideSeen = true
+                        },
+                        onBack = {},
+                        onTogglePlayPause = {},
+                        onSeekTo = {},
+                        onSeekBy = {},
+                        onStepFrame = {},
+                        onChangeSpeed = {},
+                        onCycleDecoder = {},
+                        onCycleAspect = {},
+                        onBrightnessChange = {},
+                        onVolumePercentChange = {},
+                        onJumpSubtitleCue = {},
+                        onSubtitleBottomPaddingChange = {},
+                        onToggleRemainingTime = {},
+                        onEnterPip = {},
+                        onCaptureSnapshot = {},
+                        onToggleBackgroundPlay = {},
+                        onOpenAudioSheet = { sidePanelTab = PlayerSideTab.AUDIO },
+                        onOpenSubtitleSheet = { sidePanelTab = PlayerSideTab.SUBTITLES },
+                        onOpenToolsSheet = {
+                            sidePanelTab = if (sidePanelTab == null) PlayerSideTab.PLAYBACK else null
+                        },
+                        onPrevVideo = {},
+                        onNextVideo = {}
+                    )
+                    PlayerSideSettingsPanel(
+                        activeTab = sidePanelTab,
+                        onSelectTab = { sidePanelTab = it },
+                        onDismiss = { sidePanelTab = null },
+                        settings = settings,
+                        decoderMode = DecoderMode.HW,
+                        abLoop = ABLoopState(),
+                        positionState = pos,
+                        durationState = dur,
+                        sleepTimerRemainingSec = null,
+                        activeSleepMinutes = null,
+                        videoRotationDeg = 0,
+                        mirrorHorizontal = false,
+                        flipVertical = false,
+                        videoTrackOff = false,
+                        backgroundPlayEnabled = false,
+                        onSelectDecoder = {},
+                        onSetPointA = {},
+                        onSetPointB = {},
+                        onClearABLoop = {},
+                        onSetSleepTimerMin = {},
+                        onRotateVideo = {},
+                        onToggleMirror = {},
+                        onToggleFlipVertical = {},
+                        onToggleVideoTrackOff = {},
+                        onToggleBackgroundPlay = {},
+                        onToggleGestureFlag = {},
+                        onUpdateSettings = {},
+                        eqState = EqualizerState(),
+                        presets = emptyList(),
+                        audioTracks = emptyList(),
+                        stereoMode = StereoMode.STEREO,
+                        muted = false,
+                        externalAudioName = null,
+                        onSelectAudioTrack = {},
+                        onPickExternalAudio = {},
+                        onToggleMute = {},
+                        onSelectStereoMode = {},
+                        onToggleEq = {},
+                        onSelectPreset = {},
+                        onBandLevelChange = { _, _ -> },
+                        onBassBoostChange = {},
+                        onReverbChange = {},
+                        onSoftwareBoostChange = {},
+                        hasLoadedSubtitle = false,
+                        syncOffsetMs = 0L,
+                        subtitleSpeed = 1.0f,
+                        subtitleCues = emptyList(),
+                        activeCueIndex = -1,
+                        embeddedSubTracks = emptyList(),
+                        onSelectEmbeddedSubTrack = {},
+                        onSeekToMs = {},
+                        onSubtitleSpeedChange = {},
+                        onPickSubtitleFile = {},
+                        onToggleSubtitleVisible = {},
+                        onSyncOffsetChange = {},
+                        title = "Sample Reel",
+                        videoResolution = "1080p",
+                        playlistTitles = listOf("Sample Reel"),
+                        currentIndex = 0,
+                        bookmarks = emptyList(),
+                        onSelectPlaylistIndex = {},
+                        onAddBookmark = {},
+                        onSeekToBookmark = {},
+                        onDeleteBookmark = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // First-play guide visible & dismissible by tap
+        composeRule.onNodeWithTag("first_play_guide").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(dismissedGuide)
+
+        // Minimal HUD visible, open "..." side panel and check 4 tabs + collapsed Advanced
+        composeRule.onNodeWithTag("player_play_pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("player_more_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_side_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("side_tab_playback").assertIsDisplayed()
+        composeRule.onNodeWithTag("side_tab_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("side_tab_subtitles").assertIsDisplayed()
+        composeRule.onNodeWithTag("side_tab_queue").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("playback_advanced_content", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("side_panel_advanced_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("playback_advanced_content", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+
+        // Close side panel, pause autoAdvance, and verify 3 s HUD auto-hide
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag("player_play_pause").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(3500)
+        assertEquals(0, composeRule.onAllNodesWithTag("player_play_pause").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun settingsPlaybackGestures_defaultOffAndToggleable() {
+        var latestFlags = -1
+        composeRule.setContent {
+            var settings by remember { mutableStateOf(PlayerSettings(themeMode = AppThemeMode.WHITE)) }
+            latestFlags = settings.gestureFlags
+            PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                SettingsScreen(
+                    settings = settings,
+                    volumes = emptyList(),
+                    totalVideos = 3,
+                    onBack = {},
+                    onRefreshLibrary = {},
+                    onClearRecentStreams = {},
+                    onToggleGestureFlag = { flag ->
+                        settings = settings.copy(gestureFlags = settings.gestureFlags xor flag)
+                        latestFlags = settings.gestureFlags
+                    },
+                    onUpdateSettings = { reducer ->
+                        settings = reducer(settings)
+                        latestFlags = settings.gestureFlags
+                    }
+                )
+            }
+        }
+        assertEquals(0, latestFlags and GestureFlags.PLAYBACK_SPEED)
+        assertEquals(0, latestFlags and GestureFlags.SUBTITLE_ZOOM)
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_playback_gestures_row"))
+        composeRule.onNodeWithTag("settings_playback_gestures_row").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gesture_two_finger_speed_toggle").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("gesture_subtitle_pinch_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue((latestFlags and GestureFlags.PLAYBACK_SPEED) != 0)
+        assertTrue((latestFlags and GestureFlags.SUBTITLE_ZOOM) != 0)
+    }
+
+    @Test
+    fun joinCode12Boxes_supportsPasteAndSubmit() {
+        var joinedCode = ""
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                JamJoinSheetContent(
+                    initialCode = "",
+                    initialDisplayName = "Aria",
+                    onJoin = { code, _, _ -> joinedCode = code },
+                    onCancel = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("join_code_groups").assertIsDisplayed()
+        (0..11).forEach { i ->
+            composeRule.onNodeWithTag("join_code_box_$i").assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("join_code_box_0").performTextInput("GX42AB89CD10")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("join_submit_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("GX42AB89CD10", joinedCode)
+    }
+
+    @Test
+    fun accessibilityChecklist_passesMinimumTouchTargetsAndDescriptions_and200PercentFont() {
+        // 1. Check 200% font scale on Home & Settings (no exceptions, interactive controls remain visible)
+        composeRule.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2.0f)) {
+                PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                    SettingsScreen(
+                        settings = PlayerSettings(themeMode = AppThemeMode.WHITE),
+                        volumes = emptyList(),
+                        totalVideos = 3,
+                        onBack = {},
+                        onRefreshLibrary = {},
+                        onClearRecentStreams = {},
+                        onToggleGestureFlag = {},
+                        onUpdateSettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("settings_list").assertIsDisplayed()
+        assertTouchTargetsAndButtonLabels(composeRule)
+    }
+
+    private fun renderLibraryHost(
+        initialOpenVideosTab: Boolean = false,
+        initialViewMode: LibraryViewMode = LibraryViewMode.LIST
+    ) {
+        composeRule.setContent {
+            var viewMode by remember { mutableStateOf(initialViewMode) }
+            PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                LibraryScreen(
+                    videos = sampleVideos,
+                    folders = sampleFolders,
+                    volumes = emptyList(),
+                    hasStoragePermission = true,
+                    initialOpenVideosTab = initialOpenVideosTab,
+                    sortOrder = SortOrder.DATE,
+                    isLoading = false,
+                    viewMode = viewMode,
+                    displayMode = LibraryDisplayMode.STANDARD,
+                    favoriteUris = setOf(sampleVideos.first().uri.toString()),
+                    lastPlayedUri = sampleVideos.first().uri.toString(),
+                    jamAvailable = true,
+                    jamFriends = sampleFriends,
+                    onRequestPermission = {},
+                    onRefresh = {},
+                    onChangeSort = {},
+                    onChangeViewMode = { viewMode = it },
+                    onPlayVideo = {},
+                    onOpenSystemFile = {},
+                    onOpenStreamUrl = {},
+                    onOpenTunerSettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertTouchTargetsAndButtonLabels(rule: ComposeContentTestRule) {
+        val density = rule.density.density
+        val minPx = 47f * density // allow 1dp subpixel rounding inside Compose metrics
+        val nodes = rule.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = false)
+            .fetchSemanticsNodes()
+        val interactive = nodes.filter { node ->
+            SemanticsActions.OnClick in node.config &&
+                SemanticsProperties.Role in node.config &&
+                node.config[SemanticsProperties.Role] == Role.Button
+        }
+        assertTrue("Expected interactive buttons in semantics tree", interactive.isNotEmpty())
+        interactive.forEach { btn ->
+            val bounds = btn.boundsInRoot
+            val hasLabel = btn.hasAccessibleLabel()
+            assertTrue("Button at $bounds must have contentDescription or text", hasLabel)
+            if (bounds.width > 0f && bounds.height > 0f) {
+                assertTrue(
+                    "Button touch target too small: ${bounds.width}x${bounds.height}px (min ${minPx}px)",
+                    bounds.width >= minPx && bounds.height >= minPx
+                )
+            }
+        }
+    }
+
+    private fun SemanticsNode.hasAccessibleLabel(): Boolean {
+        val desc = config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }
+        if (desc.any { it.isNotBlank() }) return true
+        val txt = config.getOrElse(SemanticsProperties.Text) { emptyList() }
+        if (txt.any { it.text.isNotBlank() }) return true
+        return children.any { it.hasAccessibleLabel() }
+    }
+
+    private fun snapshotPath(name: String) = "src/test/snapshots/images/$name.png"
+
+    private fun createFakePlayer(): Player {
+        return Proxy.newProxyInstance(
+            Player::class.java.classLoader,
+            arrayOf(Player::class.java)
+        ) { _, method, _ ->
+            when (method.name) {
+                "getApplicationLooper" -> Looper.getMainLooper()
+                "getCurrentPosition", "getDuration", "getBufferedPosition", "getContentPosition" -> 125_000L
+                "getPlaybackState" -> Player.STATE_READY
+                "isPlaying", "getPlayWhenReady", "isCurrentMediaItemSeekable" -> true
+                "isLoading" -> false
+                "getPlaybackParameters" -> PlaybackParameters.DEFAULT
+                "getVideoSize" -> VideoSize(1920, 1080)
+                "getCurrentTracks" -> Tracks.EMPTY
+                "getMediaMetadata" -> MediaMetadata.EMPTY
+                "getAudioAttributes" -> AudioAttributes.DEFAULT
+                "getCurrentCues" -> CueGroup.EMPTY_TIME_ZERO
+                "getVolume" -> 1.0f
+                "isCommandAvailable" -> true
+                "getAvailableCommands" -> Player.Commands.EMPTY
+                "toString" -> "FakePlayer"
+                "hashCode" -> 0
+                "equals" -> false
+                else -> when (method.returnType) {
+                    Boolean::class.javaPrimitiveType -> false
+                    Int::class.javaPrimitiveType -> 0
+                    Long::class.javaPrimitiveType -> 0L
+                    Float::class.javaPrimitiveType -> 0f
+                    Double::class.javaPrimitiveType -> 0.0
+                    else -> null
+                }
+            }
+        } as Player
+    }
+}
