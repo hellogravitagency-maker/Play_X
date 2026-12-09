@@ -1,0 +1,31 @@
+[package]
+name = "gx_jam"
+version = "0.1.0"
+edition = "2021"
+description = "Shared sans-IO GX Jam protocol, sync, chunk streaming, transport framing, and WebRTC engine"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "gx_jam"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+gx_crypto = { path = "../gx_crypto" }
+uniffi = "0.28"
+ciborium = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+thiserror = "2.0"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }

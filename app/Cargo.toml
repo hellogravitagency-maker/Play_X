@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/gx_crypto"]
+members = [".", "crates/gx_crypto", "crates/gx_jam"]
 resolver = "2"
 
 [package]

@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "com.playx.player.jam.core"
+cdylib_name = "gx_jam"
+android_cleaner = true
