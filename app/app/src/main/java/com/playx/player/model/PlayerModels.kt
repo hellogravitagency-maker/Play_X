@@ -380,6 +380,7 @@ data class PlayerSettings(
     val jamShowHudChip: Boolean = true,
     val jamCopyrightNoticeAck: Boolean = false,
     val jamPresenceEnabled: Boolean = false,
+    val continueOnOtherDeviceEnabled: Boolean = false,
     val firstPlayGuideSeen: Boolean = false
 )
 

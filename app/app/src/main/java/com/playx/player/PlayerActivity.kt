@@ -536,6 +536,22 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(currentUri, settings.resumeEnabled, settings.continueOnOtherDeviceEnabled) {
+                    if (settings.resumeEnabled && settings.continueOnOtherDeviceEnabled && !jamSessionState.active) {
+                        val localPos = settingsRepository.getResumePosition(currentUri.toString())
+                        val merged = com.playx.player.data.ResumeSyncStore.resolveMergedResumeMs(
+                            context = this@PlayerActivity,
+                            uri = currentUri,
+                            localPosMs = localPos,
+                            durationHintMs = durationState.longValue
+                        )
+                        if (merged > 1000L && merged != localPos && player.currentPosition < 3000L) {
+                            player.seekTo(merged)
+                            currentPosState.longValue = merged
+                        }
+                    }
+                }
+
                 LaunchedEffect(player, muted, jamSessionState.active, jamSessionState.videoDuckFactor) {
                     player.volume = when {
                         muted -> 0f
@@ -602,6 +618,17 @@ class PlayerActivity : ComponentActivity() {
                                 val dur = player.duration.coerceAtLeast(0L)
                                 if (dur > 0L) {
                                     settingsRepository.saveResumePosition(currentUri.toString(), pos, dur, currentTitle)
+                                    if (settings.continueOnOtherDeviceEnabled) {
+                                        val syncUri = currentUri
+                                        lifecycleScope.launch {
+                                            com.playx.player.data.ResumeSyncStore.publishForUri(
+                                                context = this@PlayerActivity,
+                                                uri = syncUri,
+                                                positionMs = pos,
+                                                durationMs = dur
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1645,6 +1672,13 @@ class PlayerActivity : ComponentActivity() {
             if (uri != null && dur > 0L && settingsRepository.settings.value.resumeEnabled) {
                 val resolvedTitle = p.currentMediaItem?.mediaMetadata?.title?.toString()
                 settingsRepository.saveResumePosition(uri, pos, dur, resolvedTitle)
+                if (settingsRepository.settings.value.continueOnOtherDeviceEnabled) {
+                    val syncUri = Uri.parse(uri)
+                    val ctx = applicationContext
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        com.playx.player.data.ResumeSyncStore.publishForUri(ctx, syncUri, pos, dur)
+                    }
+                }
             }
             if (!backgroundPlayEnabled && !jamActive) {
                 p.pause()

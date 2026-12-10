@@ -312,6 +312,31 @@ fun GxDesignGalleryScreen(
                 }
             }
 
+            // Continue on another device card (Phase 7)
+            item {
+                GalleryCard(title = "Continue on another device", surfaceColor = surfaceColor) {
+                    var syncEnabled by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Continue on another device", style = GxType.Body, color = GravitTextPrimary)
+                            Text(
+                                "End-to-end encrypted by file fingerprint",
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible
+                            )
+                        }
+                        GravitMonochromeSwitch(
+                            checked = syncEnabled,
+                            onCheckedChange = { syncEnabled = it }
+                        )
+                    }
+                }
+            }
+
             // Home-screen widget preview (Phase 7)
             item {
                 GalleryCard(title = "Home-screen widget", surfaceColor = surfaceColor) {

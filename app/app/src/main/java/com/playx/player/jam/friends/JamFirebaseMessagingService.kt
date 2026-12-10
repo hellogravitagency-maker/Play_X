@@ -208,11 +208,16 @@ class JamFirebaseMessagingService : FirebaseMessagingService() {
 
             val inviterEdHex = opened.inviterEdPub.toHexString()
             val friend = repo.getFriendByEdPub(inviterEdHex)
-            if (friend == null || friend.blocked) {
+            val isSelf = inviterEdHex.equals(repo.getPublicIdentity().edPubHex, ignoreCase = true)
+            if ((friend == null && !isSelf) || friend?.blocked == true) {
                 return null
             }
 
             val now = System.currentTimeMillis()
+            if (com.playx.player.data.ResumeSyncStore.tryHandleIncomingPayload(context, opened.payload, inviterEdHex, now)) {
+                return null
+            }
+            if (friend == null) return null
             val maybeFrame = runCatching { JamCborCodec.decodeFrame(opened.payload) }.getOrNull()
             if (maybeFrame?.type == JamFrameType.SCHEDULED_INVITE) {
                 val sched = runCatching {

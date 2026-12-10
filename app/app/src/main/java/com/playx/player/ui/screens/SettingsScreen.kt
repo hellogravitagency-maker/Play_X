@@ -505,6 +505,14 @@ fun SettingsScreen(
                                     )
                                     SettingsInsetDivider()
                                     SettingsToggleRow(
+                                        title = "Continue on another device",
+                                        description = "Sync resume positions via encrypted mailbox by file fingerprint",
+                                        checked = settings.continueOnOtherDeviceEnabled,
+                                        testTag = "settings_continue_other_device_toggle",
+                                        onCheckedChange = { c -> onUpdateSettings { it.copy(continueOnOtherDeviceEnabled = c) } }
+                                    )
+                                    SettingsInsetDivider()
+                                    SettingsToggleRow(
                                         title = "Show time remaining",
                                         description = "Display remaining duration on the player bar",
                                         checked = settings.showRemainingTime,

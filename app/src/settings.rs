@@ -253,6 +253,13 @@ pub struct Bookmark {
     pub label: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SyncedResumeEntry {
+    pub pos: f64,
+    pub dur: f64,
+    pub ts_ms: i64,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
@@ -353,6 +360,10 @@ pub struct Settings {
     pub jam_show_hud_chip: bool,
     #[serde(default)]
     pub jam_presence_enabled: bool,
+    #[serde(default)]
+    pub continue_other_device: bool,
+    #[serde(default)]
+    pub resume_by_fp: HashMap<String, SyncedResumeEntry>,
 }
 
 pub fn default_jam_display_name() -> String {
@@ -447,6 +458,8 @@ impl Default for Settings {
             jam_show_reactions: true,
             jam_show_hud_chip: true,
             jam_presence_enabled: false,
+            continue_other_device: false,
+            resume_by_fp: HashMap::new(),
         }
     }
 }
@@ -584,6 +597,8 @@ mod tests {
         assert!(s.jam_show_hud_chip);
         assert!(!s.jam_default_host_only);
         assert!(!s.jam_presence_enabled);
+        assert!(!s.continue_other_device);
+        assert!(s.resume_by_fp.is_empty());
         assert!(s.sub_preferred_lang.is_empty());
     }
 }

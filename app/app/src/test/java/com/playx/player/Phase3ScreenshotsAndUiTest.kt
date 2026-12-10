@@ -1354,6 +1354,36 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals("file:///b.mkv", resumedUri)
     }
 
+    @Test
+    fun ui_settings_continue_on_another_device_defaults_off_and_toggles() {
+        var latestContinueSync: Boolean? = null
+        composeRule.setContent {
+            var settings by remember { mutableStateOf(PlayerSettings(themeMode = AppThemeMode.DARK)) }
+            latestContinueSync = settings.continueOnOtherDeviceEnabled
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                SettingsScreen(
+                    settings = settings,
+                    volumes = emptyList(),
+                    totalVideos = 3,
+                    onBack = {},
+                    onUpdateSettings = { transform -> settings = transform(settings) },
+                    onToggleGestureFlag = {},
+                    onRefreshLibrary = {},
+                    onClearRecentStreams = {},
+                    onAddCustomFolder = {},
+                    onRemoveCustomFolder = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(false, latestContinueSync)
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_continue_other_device_toggle"))
+        composeRule.onNodeWithTag("settings_continue_other_device_toggle").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, latestContinueSync)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

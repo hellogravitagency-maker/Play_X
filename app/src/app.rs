@@ -1329,6 +1329,30 @@ impl PlayerApp {
                         });
                     }
                 }
+                JamEvent::SyncedResumeReceived {
+                    fp,
+                    pos_ms,
+                    dur_ms,
+                    ts_ms,
+                } => {
+                    let existing_newer = self
+                        .s
+                        .resume_by_fp
+                        .get(&fp)
+                        .is_some_and(|e| e.ts_ms > ts_ms);
+                    if !existing_newer {
+                        let pos = (pos_ms.max(0) as f64) / 1000.0;
+                        let dur = (dur_ms.max(0) as f64) / 1000.0;
+                        if dur > 0.0 && pos >= dur - 5.0 {
+                            self.s.resume_by_fp.remove(&fp);
+                        } else if pos > 5.0 {
+                            self.s
+                                .resume_by_fp
+                                .insert(fp, crate::settings::SyncedResumeEntry { pos, dur, ts_ms });
+                        }
+                        self.s.save();
+                    }
+                }
                 JamEvent::Toast(msg) => self.toast(msg),
                 _ => {}
             }
@@ -1922,11 +1946,27 @@ impl PlayerApp {
                 }
             }
         }
-        let resume = if self.s.resume_enabled && !demo && !is_jam_loopback && !jam_active {
+        let mut resume = if self.s.resume_enabled && !demo && !is_jam_loopback && !jam_active {
             self.s.resume.get(&source).copied().unwrap_or(0.0)
         } else {
             0.0
         };
+        if self.s.resume_enabled
+            && self.s.continue_other_device
+            && !demo
+            && !is_http
+            && resume <= 1.0
+            && Path::new(&source).is_file()
+            && !self.s.resume_by_fp.is_empty()
+        {
+            if let Ok(fp) = crate::jam::compute_file_fingerprint(Path::new(&source), 0) {
+                if let Some(synced) = self.s.resume_by_fp.get(&fp.sha256_hex) {
+                    if synced.pos > 1.0 {
+                        resume = synced.pos;
+                    }
+                }
+            }
+        }
         let dur_ms = if demo {
             (demo::DURATION * 1000.0).round() as i64
         } else {
@@ -3118,7 +3158,14 @@ impl PlayerApp {
         let key = c.source.clone();
         let (pos, dur) = (self.pos(), self.duration());
         if pos > 5.0 && dur > 30.0 && pos < dur - 5.0 {
-            self.s.resume.insert(key, pos);
+            self.s.resume.insert(key.clone(), pos);
+            if self.s.continue_other_device && self.s.resume_enabled && Path::new(&key).is_file() {
+                self.jam.send(JamCmd::PublishResumeSync {
+                    path: PathBuf::from(&key),
+                    pos_ms: (pos * 1000.0).round() as i64,
+                    dur_ms: (dur * 1000.0).round() as i64,
+                });
+            }
         } else {
             self.s.resume.remove(&key);
         }

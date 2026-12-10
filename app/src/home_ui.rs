@@ -3286,6 +3286,17 @@ impl PlayerApp {
             });
             ui.add_space(6.0);
             save |= k::switch(ui, &mut self.s.resume_enabled, "Resume Playback Position").changed();
+            save |= k::switch(
+                ui,
+                &mut self.s.continue_other_device,
+                "Continue on Another Device (E2EE)",
+            )
+            .changed();
+            ui.label(
+                RichText::new("Syncs resume positions across paired devices through the E2EE mailbox, keyed only by file fingerprint.")
+                    .size(11.5)
+                    .color(k::text2()),
+            );
             save |= k::switch(ui, &mut self.s.shuffle, "Shuffle Playlist").changed();
             save |= k::switch(ui, &mut self.s.show_remaining_time, "Show Remaining Time").changed();
             save |= k::switch(

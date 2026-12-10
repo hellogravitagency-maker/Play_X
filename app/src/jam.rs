@@ -215,6 +215,117 @@ pub fn build_sealed_presence_heartbeats(
     out
 }
 
+pub const RESUME_SYNC_KIND_V1: &str = "resume_sync_v1";
+const RESUME_SYNC_MAX_SKEW_MS: i64 = 5 * 60_000;
+const RESUME_SYNC_MAX_AGE_MS: i64 = 30 * 24 * 3_600_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeSyncEnvelope {
+    pub gx_kind: String,
+    pub fp: String,
+    pub size: u64,
+    pub pos_ms: i64,
+    pub dur_ms: i64,
+    pub ts_ms: i64,
+    pub sender_ed: String,
+    pub nonce: String,
+}
+
+pub fn build_sealed_resume_sync_packets(
+    identity: &StoredIdentity,
+    friends: &[DesktopFriend],
+    fp_hex: &str,
+    file_size_bytes: u64,
+    pos_ms: i64,
+    dur_ms: i64,
+    now_ms: i64,
+) -> Vec<(String, Vec<u8>)> {
+    let Ok(kp) = identity.to_keypair() else {
+        return Vec::new();
+    };
+    let clean_fp = fp_hex.trim().to_ascii_lowercase();
+    if clean_fp.len() != 64 {
+        return Vec::new();
+    }
+    let mut targets: HashMap<String, String> = HashMap::new();
+    for f in friends.iter().filter(|f| !f.blocked) {
+        targets.insert(f.mailbox_id.clone(), f.x_pub_hex.clone());
+    }
+    targets.insert(identity.mailbox_id(), identity.x_pub_hex.clone());
+
+    let mut out = Vec::new();
+    for (mailbox_id, x_hex) in targets {
+        let Ok(receiver_x) = hex_decode(&x_hex) else {
+            continue;
+        };
+        let env = ResumeSyncEnvelope {
+            gx_kind: RESUME_SYNC_KIND_V1.into(),
+            fp: clean_fp.clone(),
+            size: file_size_bytes,
+            pos_ms: pos_ms.max(0),
+            dur_ms: dur_ms.max(0),
+            ts_ms: now_ms,
+            sender_ed: identity.ed_pub_hex.to_ascii_lowercase(),
+            nonce: generate_nonce_hex(),
+        };
+        let Ok(json_bytes) = serde_json::to_vec(&env) else {
+            continue;
+        };
+        if let Ok(sealed) = seal_invite(kp.ed_priv.clone(), receiver_x, json_bytes) {
+            out.push((mailbox_id, sealed));
+        }
+    }
+    out
+}
+
+pub fn try_parse_and_verify_resume_sync_envelope(
+    payload: &[u8],
+    authenticated_sender_ed_hex: &str,
+    seen_nonces: &mut HashMap<String, i64>,
+    now_ms: i64,
+) -> Option<ResumeSyncEnvelope> {
+    if !payload.starts_with(b"{") {
+        return None;
+    }
+    let env: ResumeSyncEnvelope = serde_json::from_slice(payload).ok()?;
+    if env.gx_kind != RESUME_SYNC_KIND_V1 {
+        return None;
+    }
+    let auth_ed = authenticated_sender_ed_hex.trim().to_ascii_lowercase();
+    if env.sender_ed.trim().to_ascii_lowercase() != auth_ed || auth_ed.is_empty() {
+        return None;
+    }
+    let fp = env.fp.trim().to_ascii_lowercase();
+    if fp.len() != 64 || !fp.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    if env.ts_ms <= 0
+        || env.ts_ms > now_ms + RESUME_SYNC_MAX_SKEW_MS
+        || now_ms - env.ts_ms > RESUME_SYNC_MAX_AGE_MS
+    {
+        return None;
+    }
+    let nonce = env.nonce.trim().to_ascii_lowercase();
+    if nonce.len() < 16 {
+        return None;
+    }
+    let nonce_key = format!("rs:{auth_ed}:{nonce}");
+    if seen_nonces.contains_key(&nonce_key) {
+        return None;
+    }
+    seen_nonces.insert(nonce_key, now_ms);
+    Some(ResumeSyncEnvelope {
+        gx_kind: env.gx_kind,
+        fp,
+        size: env.size,
+        pos_ms: env.pos_ms.max(0),
+        dur_ms: env.dur_ms.max(0),
+        ts_ms: env.ts_ms,
+        sender_ed: auth_ed,
+        nonce,
+    })
+}
+
 pub fn supabase_url() -> String {
     std::env::var("SUPABASE_URL")
         .ok()
@@ -1000,6 +1111,11 @@ pub enum JamCmd {
         scheduled_start_epoch_ms: i64,
     },
     SetPresenceEnabled(bool),
+    PublishResumeSync {
+        path: PathBuf,
+        pos_ms: i64,
+        dur_ms: i64,
+    },
     SaveFriend(String),
     SyncFriends(Vec<DesktopFriend>),
     CheckPendingInvites,
@@ -1032,6 +1148,12 @@ pub enum JamEvent {
         friend_id: String,
         online: bool,
         seen_at_ms: i64,
+    },
+    SyncedResumeReceived {
+        fp: String,
+        pos_ms: i64,
+        dur_ms: i64,
+        ts_ms: i64,
     },
     Toast(String),
 }
@@ -4308,6 +4430,38 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
         JamCmd::CheckPendingInvites => {
             poll_pending_invites(st, tx);
         }
+        JamCmd::PublishResumeSync {
+            path,
+            pos_ms,
+            dur_ms,
+        } => {
+            if let Ok(fp) = compute_file_fingerprint(&path, dur_ms) {
+                if st.ensure_signed_in().is_ok() {
+                    let now_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    let friends: Vec<DesktopFriend> = st.known_friends.values().cloned().collect();
+                    for (mailbox_id, sealed) in build_sealed_resume_sync_packets(
+                        &st.identity,
+                        &friends,
+                        &fp.sha256_hex,
+                        fp.size_bytes.max(0) as u64,
+                        pos_ms,
+                        fp.duration_ms,
+                        now_ms,
+                    ) {
+                        let _ = st.invoke_fn_raw(
+                            "send-invite",
+                            serde_json::json!({
+                                "toMailbox": mailbox_id,
+                                "ciphertext": B64.encode(sealed)
+                            }),
+                        );
+                    }
+                }
+            }
+        }
         JamCmd::KickPeer(peer_id) => {
             if st.is_host && peer_id != st.local_uid {
                 let bye = st.make_frame(JamFrameType::BYE, Vec::new());
@@ -4385,13 +4539,31 @@ fn poll_pending_invites(st: &mut WorkerState, tx: &Sender<JamEvent>) {
         .map(|b| format!("{b:02x}"))
         .collect();
     let known = st.known_friends.get(&auth_ed_hex);
-    if known.is_some_and(|f| f.blocked) {
+    let is_self = auth_ed_hex == st.identity.ed_pub_hex.trim().to_ascii_lowercase();
+    if (!is_self && known.is_none()) || known.is_some_and(|f| f.blocked) {
         return;
     }
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
+    if let Some(env) = try_parse_and_verify_resume_sync_envelope(
+        &opened.payload,
+        &auth_ed_hex,
+        &mut st.seen_invite_nonces,
+        now_ms,
+    ) {
+        let _ = tx.send(JamEvent::SyncedResumeReceived {
+            fp: env.fp,
+            pos_ms: env.pos_ms,
+            dur_ms: env.dur_ms,
+            ts_ms: env.ts_ms,
+        });
+        return;
+    }
+    if known.is_none() {
+        return;
+    }
     if let Ok(frame) = decode_cbor::<JamFrame>(&opened.payload) {
         if frame.frame_type == JamFrameType::SCHEDULED_INVITE {
             if let Ok(sched) = decode_cbor::<ScheduledPartyPayload>(&frame.payload) {
@@ -8116,5 +8288,72 @@ mod tests {
         handle_cmd(&mut guest, JamCmd::SetVoiceOpenMic(false), &tx);
         assert!(!guest.voice_open_mic);
         assert!(!guest.local_voice_speaking);
+    }
+
+    #[test]
+    fn cross_device_resume_sync_is_e2ee_opaque_and_keyed_by_fingerprint() {
+        let sender_kp = generate_identity();
+        let receiver_kp = generate_identity();
+        let sender_id = StoredIdentity {
+            ed_priv_hex: hex_encode(&sender_kp.ed_priv),
+            ed_pub_hex: hex_encode(&sender_kp.ed_pub),
+            x_priv_hex: hex_encode(&sender_kp.x_priv),
+            x_pub_hex: hex_encode(&sender_kp.x_pub),
+        };
+        let receiver_friend = DesktopFriend {
+            friend_id: compute_friend_id(receiver_kp.ed_pub.clone()).unwrap(),
+            display_name: "My Phone".into(),
+            ed_pub_hex: hex_encode(&receiver_kp.ed_pub),
+            x_pub_hex: hex_encode(&receiver_kp.x_pub),
+            mailbox_id: compute_mailbox_id(receiver_kp.ed_pub.clone()).unwrap(),
+            verified: true,
+            blocked: false,
+            added_at_ms: 1_000,
+        };
+        let fp = "b".repeat(64);
+        let now_ms = 1_760_000_000_000i64;
+        let packets = build_sealed_resume_sync_packets(
+            &sender_id,
+            std::slice::from_ref(&receiver_friend),
+            &fp,
+            98_765_432,
+            125_000,
+            2_400_000,
+            now_ms,
+        );
+        assert_eq!(packets.len(), 2); // friend + own mailbox
+        let (_, sealed_to_phone) = packets
+            .iter()
+            .find(|(mb, _)| *mb == receiver_friend.mailbox_id)
+            .expect("packet targeted to paired device mailbox");
+        let ciphertext_lossy = String::from_utf8_lossy(sealed_to_phone);
+        assert!(!ciphertext_lossy.contains(&fp));
+        assert!(!ciphertext_lossy.contains("125000"));
+        assert!(!ciphertext_lossy.contains(RESUME_SYNC_KIND_V1));
+
+        let opened = open_invite(receiver_kp.x_priv, sealed_to_phone.clone()).unwrap();
+        let auth_ed: String = opened
+            .inviter_ed_pub
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut nonces = HashMap::new();
+        let parsed = try_parse_and_verify_resume_sync_envelope(
+            &opened.payload,
+            &auth_ed,
+            &mut nonces,
+            now_ms + 500,
+        )
+        .expect("valid resume sync envelope");
+        assert_eq!(parsed.fp, fp);
+        assert_eq!(parsed.pos_ms, 125_000);
+        // Replay blocked
+        assert!(try_parse_and_verify_resume_sync_envelope(
+            &opened.payload,
+            &auth_ed,
+            &mut nonces,
+            now_ms + 600,
+        )
+        .is_none());
     }
 }
