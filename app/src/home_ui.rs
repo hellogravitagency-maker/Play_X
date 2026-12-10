@@ -6,7 +6,8 @@ use crate::jam::DesktopJamController;
 use crate::mechanics as m;
 use crate::media;
 use crate::settings::{
-    HomeViewTab, LibraryCategory, LoopMode, SortMode, ThemeMode, VideoDisplayMode, VideoViewMode,
+    HomeViewTab, LibraryCategory, LoopMode, SmartPlaylist, SortMode, ThemeMode, VideoDisplayMode,
+    VideoViewMode,
 };
 use crate::ui_kit::{self as k, Icon};
 use crate::update;
@@ -1119,6 +1120,8 @@ impl PlayerApp {
                         let sub = if self.s.home_view == HomeViewTab::Folders {
                             let fld_w = if folders.len() == 1 { "folder" } else { "folders" };
                             format!("{} {fld_w}  ·  {total_videos} {vid_w}", folders.len())
+                        } else if let Some(sp) = self.smart_playlist {
+                            format!("{}  ·  {total_videos} {vid_w}", sp.label())
                         } else if self.home_category == LibraryCategory::All {
                             format!("{total_videos} {vid_w} indexed")
                         } else {
@@ -1198,8 +1201,24 @@ impl PlayerApp {
                                 LibraryCategory::Subtitled => Icon::Subs,
                                 LibraryCategory::LongForm => Icon::Clock,
                             };
-                            if k::chip_icon(ui, c_icon, &lbl, self.home_category == cat, k::pill_fill()).clicked() {
+                            if k::chip_icon(ui, c_icon, &lbl, self.smart_playlist.is_none() && self.home_category == cat, k::pill_fill()).clicked() {
+                                self.smart_playlist = None;
                                 self.home_category = cat;
+                                self.flat_limit = 240;
+                                self.show_home_jam_sheet = false;
+                            }
+                        }
+                    });
+                    ui.add_space(crate::gx_tokens::spacing::S4);
+                    let now_sys = std::time::SystemTime::now();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        for sp in SmartPlaylist::ALL {
+                            let n = self.smart_playlist_indices(sp, now_sys).len();
+                            let active = self.smart_playlist == Some(sp);
+                            if k::chip(ui, &format!("{} ({n})", sp.label()), active).clicked() {
+                                self.smart_playlist = if active { None } else { Some(sp) };
+                                self.home_category = LibraryCategory::All;
                                 self.flat_limit = 240;
                                 self.show_home_jam_sheet = false;
                             }
@@ -1494,6 +1513,24 @@ impl PlayerApp {
                             }
                             ui.add_space(10.0);
                         }
+                    }
+
+                    if self.search.is_empty() && at_explorer_home && !self.items.is_empty() {
+                        let now_sys = std::time::SystemTime::now();
+                        k::section_row_colored(ui, "Smart Playlists", "4 auto lists", None);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            for sp in SmartPlaylist::ALL {
+                                let count = self.smart_playlist_indices(sp, now_sys).len();
+                                let label = format!("{} · {} ({count})", sp.label(), sp.subtitle());
+                                if k::chip(ui, &label, self.smart_playlist == Some(sp)).clicked() {
+                                    self.smart_playlist = Some(sp);
+                                    self.home_category = LibraryCategory::All;
+                                    self.switch_home_view(HomeViewTab::AllVideos);
+                                }
+                            }
+                        });
+                        ui.add_space(10.0);
                     }
 
                     match self.s.home_view {
@@ -1903,35 +1940,48 @@ impl PlayerApp {
 
                         HomeViewTab::AllVideos => {
                             let mut list = self.visible_items();
-                            match self.home_category {
-                                LibraryCategory::All => {}
-                                LibraryCategory::Watching => {
-                                    list.retain(|&i| self.s.resume.get(&self.items[i].key).copied().unwrap_or(0.0) > 1.0);
-                                }
-                                LibraryCategory::Recent => {
+                            let now_sys = std::time::SystemTime::now();
+                            if let Some(sp) = self.smart_playlist {
+                                list.retain(|&i| self.item_matches_smart_playlist(&self.items[i], sp, now_sys));
+                                if sp == SmartPlaylist::AddedThisWeek {
                                     list.sort_by(|&a, &b| {
                                         self.items[b]
                                             .modified
                                             .cmp(&self.items[a].modified)
                                             .then_with(|| media::natural_cmp(&self.items[a].key, &self.items[b].key))
                                     });
-                                    list.truncate(24);
                                 }
-                                LibraryCategory::Favorites => {
-                                    list.retain(|&i| self.s.favorites.contains(&self.items[i].key));
-                                }
-                                LibraryCategory::Hd4k => {
-                                    list.retain(|&i| {
-                                        self.items[i].info.as_ref().is_some_and(|inf| inf.height >= 720 || inf.width >= 1280)
-                                    });
-                                }
-                                LibraryCategory::Subtitled => {
-                                    list.retain(|&i| {
-                                        self.items[i].has_subs || self.items[i].info.as_ref().is_some_and(|inf| !inf.subtitles.is_empty())
-                                    });
-                                }
-                                LibraryCategory::LongForm => {
-                                    list.retain(|&i| self.items[i].info.as_ref().is_some_and(|inf| inf.duration >= 600.0));
+                            } else {
+                                match self.home_category {
+                                    LibraryCategory::All => {}
+                                    LibraryCategory::Watching => {
+                                        list.retain(|&i| self.s.resume.get(&self.items[i].key).copied().unwrap_or(0.0) > 1.0);
+                                    }
+                                    LibraryCategory::Recent => {
+                                        list.sort_by(|&a, &b| {
+                                            self.items[b]
+                                                .modified
+                                                .cmp(&self.items[a].modified)
+                                                .then_with(|| media::natural_cmp(&self.items[a].key, &self.items[b].key))
+                                        });
+                                        list.truncate(24);
+                                    }
+                                    LibraryCategory::Favorites => {
+                                        list.retain(|&i| self.s.favorites.contains(&self.items[i].key));
+                                    }
+                                    LibraryCategory::Hd4k => {
+                                        list.retain(|&i| {
+                                            self.items[i].info.as_ref().is_some_and(|inf| inf.height >= 720 || inf.width >= 1280)
+                                        });
+                                    }
+                                    LibraryCategory::Subtitled => {
+                                        list.retain(|&i| {
+                                            self.items[i].has_subs || self.items[i].info.as_ref().is_some_and(|inf| !inf.subtitles.is_empty())
+                                        });
+                                    }
+                                    LibraryCategory::LongForm => {
+                                        list.retain(|&i| self.items[i].info.as_ref().is_some_and(|inf| inf.duration >= 600.0));
+                                    }
                                 }
                             }
                             let total_l = list.len();
@@ -1945,7 +1995,9 @@ impl PlayerApp {
                                 k::empty_state_card(ui, empty_icon, empty_title, empty_sub);
                             } else {
                                 let total_bytes: u64 = list.iter().map(|&i| self.items[i].size).sum();
-                                let sec_title = if self.home_category == LibraryCategory::All {
+                                let sec_title = if let Some(sp) = self.smart_playlist {
+                                    sp.label().to_uppercase()
+                                } else if self.home_category == LibraryCategory::All {
                                     "ALL VIDEOS".to_string()
                                 } else {
                                     self.home_category.label().to_uppercase()

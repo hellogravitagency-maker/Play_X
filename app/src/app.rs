@@ -14,7 +14,7 @@ use crate::player::{
     SubtitleRenderConfig, VideoTransformConfig,
 };
 use crate::settings::{
-    Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SortMode, ThemeMode,
+    Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SmartPlaylist, SortMode, ThemeMode,
 };
 use crate::shoot::ShootController;
 use crate::subtitles::{self, Cue};
@@ -323,6 +323,7 @@ pub struct PlayerApp {
     pub(crate) explorer_dir: Option<PathBuf>,
     pub(crate) drive_filter: Option<PathBuf>,
     pub(crate) home_category: LibraryCategory,
+    pub(crate) smart_playlist: Option<SmartPlaylist>,
     pub(crate) settings_page: SettingsPage,
     pub(crate) show_sort_menu: bool,
     pub(crate) show_actions_menu: bool,
@@ -533,6 +534,7 @@ impl PlayerApp {
             explorer_dir: None,
             drive_filter: None,
             home_category: LibraryCategory::All,
+            smart_playlist: None,
             settings_page: SettingsPage::Overview,
             show_sort_menu: false,
             show_actions_menu: false,
@@ -782,6 +784,7 @@ impl PlayerApp {
             explorer_dir: None,
             drive_filter: None,
             home_category: LibraryCategory::All,
+            smart_playlist: None,
             settings_page: SettingsPage::Overview,
             show_sort_menu: false,
             show_actions_menu: false,
@@ -1363,6 +1366,47 @@ impl PlayerApp {
                 };
             ctx.request_repaint_after(Duration::from_millis(repaint_ms));
         }
+    }
+
+    pub(crate) fn item_matches_smart_playlist(
+        &self,
+        item: &MediaItem,
+        sp: SmartPlaylist,
+        now: SystemTime,
+    ) -> bool {
+        match sp {
+            SmartPlaylist::Unfinished => {
+                let resume = self.s.resume.get(&item.key).copied().unwrap_or(0.0);
+                let dur = item.info.as_ref().map_or(0.0, |i| i.duration);
+                resume > 1.0 && (dur <= 0.0 || resume < dur * 0.95)
+            }
+            SmartPlaylist::AddedThisWeek => now
+                .duration_since(item.modified)
+                .is_ok_and(|d| d.as_secs() <= 7 * 86_400),
+            SmartPlaylist::Short => {
+                let dur = item.info.as_ref().map_or(0.0, |i| i.duration);
+                dur > 0.0 && dur < 600.0
+            }
+            SmartPlaylist::LongForm => {
+                let dur = item.info.as_ref().map_or(0.0, |i| i.duration);
+                dur > 3600.0
+            }
+        }
+    }
+
+    pub(crate) fn smart_playlist_indices(&self, sp: SmartPlaylist, now: SystemTime) -> Vec<usize> {
+        let mut out: Vec<usize> = (0..self.items.len())
+            .filter(|&i| self.item_matches_smart_playlist(&self.items[i], sp, now))
+            .collect();
+        if sp == SmartPlaylist::AddedThisWeek {
+            out.sort_by(|&a, &b| {
+                self.items[b]
+                    .modified
+                    .cmp(&self.items[a].modified)
+                    .then_with(|| media::natural_cmp(&self.items[a].key, &self.items[b].key))
+            });
+        }
+        out
     }
 
     pub(crate) fn visible_items(&self) -> Vec<usize> {
@@ -6808,5 +6852,55 @@ mod tests {
         });
         assert!(!out.shapes.is_empty());
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn smart_playlists_filter_unfinished_week_short_and_long_form() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        let now = SystemTime::now();
+        let two_days_ago = now - Duration::from_secs(2 * 86_400);
+        let month_ago = now - Duration::from_secs(30 * 86_400);
+
+        let make_item = |key: &str, dur: f64, modified: SystemTime| MediaItem {
+            path: PathBuf::from(key),
+            key: key.into(),
+            name: key.into(),
+            folder: PathBuf::from("C:\\Videos"),
+            size: 1024,
+            modified,
+            has_subs: false,
+            info: Some(media::MediaInfo {
+                duration: dur,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+                video_codec: "h264".into(),
+                container: "mp4".into(),
+                bit_rate: 2_000_000,
+                audio: vec![],
+                subtitles: vec![],
+                chapters: vec![],
+            }),
+            thumb: None,
+            requested: true,
+        };
+        app.items = vec![
+            make_item("short_new.mp4", 300.0, two_days_ago),
+            make_item("unfinished_mid.mp4", 1800.0, month_ago),
+            make_item("long_epic.mkv", 4200.0, month_ago),
+            make_item("finished_movie.mkv", 2400.0, month_ago),
+        ];
+        app.s.resume.insert("unfinished_mid.mp4".into(), 600.0);
+        app.s.resume.insert("finished_movie.mkv".into(), 2350.0);
+
+        let unf = app.smart_playlist_indices(SmartPlaylist::Unfinished, now);
+        assert_eq!(unf, vec![1]);
+        let week = app.smart_playlist_indices(SmartPlaylist::AddedThisWeek, now);
+        assert_eq!(week, vec![0]);
+        let short = app.smart_playlist_indices(SmartPlaylist::Short, now);
+        assert_eq!(short, vec![0]);
+        let long = app.smart_playlist_indices(SmartPlaylist::LongForm, now);
+        assert_eq!(long, vec![2]);
     }
 }

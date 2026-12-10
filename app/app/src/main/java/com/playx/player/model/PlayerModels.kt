@@ -36,6 +36,46 @@ enum class LibraryCategory(val label: String) {
     LONG_FORM("10m+")
 }
 
+enum class SmartPlaylist(val label: String, val description: String) {
+    UNFINISHED("Unfinished", "In progress"),
+    ADDED_THIS_WEEK("Added this week", "Last 7 days"),
+    SHORT("Short", "Under 10 min"),
+    LONG_FORM("Long-form", "Over 60 min")
+}
+
+private const val ONE_WEEK_SEC = 7L * 24L * 3600L
+private const val SHORT_MAX_MS = 10L * 60_000L
+private const val LONG_FORM_MIN_MS = 60L * 60_000L
+
+fun matchesSmartPlaylist(
+    video: VideoItem,
+    playlist: SmartPlaylist,
+    nowSec: Long = System.currentTimeMillis() / 1000L
+): Boolean = when (playlist) {
+    SmartPlaylist.UNFINISHED ->
+        video.resumePositionMs > 1_000L &&
+            (video.durationMs <= 0L || video.resumePositionMs * 100L < video.durationMs * 95L)
+    SmartPlaylist.ADDED_THIS_WEEK ->
+        video.dateModifiedSec > 0L && (nowSec - video.dateModifiedSec) <= ONE_WEEK_SEC
+    SmartPlaylist.SHORT ->
+        video.durationMs in 1L until SHORT_MAX_MS
+    SmartPlaylist.LONG_FORM ->
+        video.durationMs > LONG_FORM_MIN_MS
+}
+
+fun filterSmartPlaylist(
+    videos: List<VideoItem>,
+    playlist: SmartPlaylist,
+    nowSec: Long = System.currentTimeMillis() / 1000L
+): List<VideoItem> {
+    val filtered = videos.filter { matchesSmartPlaylist(it, playlist, nowSec) }
+    return if (playlist == SmartPlaylist.ADDED_THIS_WEEK) {
+        filtered.sortedByDescending { it.dateModifiedSec }
+    } else {
+        filtered
+    }
+}
+
 enum class AppThemeMode(val label: String) {
     SYSTEM("System"),
     WHITE("White"),

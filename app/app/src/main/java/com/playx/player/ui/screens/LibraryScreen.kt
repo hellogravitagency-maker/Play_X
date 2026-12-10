@@ -146,10 +146,12 @@ import com.playx.player.model.LibraryCategory
 import com.playx.player.model.LibraryDisplayMode
 import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.ProfileAvatarStyle
+import com.playx.player.model.SmartPlaylist
 import com.playx.player.model.SortOrder
 import com.playx.player.model.StorageVolumeSummary
 import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
+import com.playx.player.model.filterSmartPlaylist
 import com.playx.player.ui.components.AppleSheetDragHandle
 import com.playx.player.ui.components.AppleVideoThumbnail
 import com.playx.player.ui.components.GravitBentoCard
@@ -280,6 +282,7 @@ fun LibraryScreen(
         mutableStateOf(if (initialOpenVideosTab) LibrarySubTab.VIDEOS else LibrarySubTab.FOLDERS)
     }
     var selectedCategory by remember { mutableStateOf(LibraryCategory.ALL) }
+    var selectedSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
     var selectedVolumeRoot by remember { mutableStateOf<String?>(null) }
     var selectedFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -315,7 +318,7 @@ fun LibraryScreen(
     BackHandler(
         enabled = showSearch ||
             (selectedRootTab == LibraryRootTab.LIBRARY && selectedFolder != null) ||
-            (selectedRootTab == LibraryRootTab.LIBRARY && selectedCategory != LibraryCategory.ALL) ||
+            (selectedRootTab == LibraryRootTab.LIBRARY && (selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null)) ||
             selectedRootTab != LibraryRootTab.HOME
     ) {
         when {
@@ -324,8 +327,9 @@ fun LibraryScreen(
                 searchQuery = ""
             }
             selectedRootTab == LibraryRootTab.LIBRARY && selectedFolder != null -> selectedFolder = null
-            selectedRootTab == LibraryRootTab.LIBRARY && selectedCategory != LibraryCategory.ALL -> {
+            selectedRootTab == LibraryRootTab.LIBRARY && (selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null) -> {
                 selectedCategory = LibraryCategory.ALL
+                selectedSmartPlaylist = null
             }
             selectedRootTab != LibraryRootTab.HOME -> {
                 selectedRootTab = LibraryRootTab.HOME
@@ -334,15 +338,20 @@ fun LibraryScreen(
         }
     }
 
-    val categoryFilteredVideos = remember(videos, selectedCategory, favoriteUris) {
-        when (selectedCategory) {
-            LibraryCategory.ALL -> videos
-            LibraryCategory.WATCHING -> videos.filter { it.resumePositionMs > 1000L }
-            LibraryCategory.RECENT -> videos.sortedByDescending { it.dateModifiedSec }.take(24)
-            LibraryCategory.FAVORITES -> videos.filter { it.uri.toString() in favoriteUris }
-            LibraryCategory.UHD_HD -> videos.filter { it.height >= 720 || it.width >= 1280 }
-            LibraryCategory.SUBTITLED -> videos.filter { it.subtitleUri != null }
-            LibraryCategory.LONG_FORM -> videos.filter { it.durationMs >= 10 * 60_000L }
+    val categoryFilteredVideos = remember(videos, selectedCategory, selectedSmartPlaylist, favoriteUris) {
+        val sp = selectedSmartPlaylist
+        if (sp != null) {
+            filterSmartPlaylist(videos, sp)
+        } else {
+            when (selectedCategory) {
+                LibraryCategory.ALL -> videos
+                LibraryCategory.WATCHING -> videos.filter { it.resumePositionMs > 1000L }
+                LibraryCategory.RECENT -> videos.sortedByDescending { it.dateModifiedSec }.take(24)
+                LibraryCategory.FAVORITES -> videos.filter { it.uri.toString() in favoriteUris }
+                LibraryCategory.UHD_HD -> videos.filter { it.height >= 720 || it.width >= 1280 }
+                LibraryCategory.SUBTITLED -> videos.filter { it.subtitleUri != null }
+                LibraryCategory.LONG_FORM -> videos.filter { it.durationMs >= 10 * 60_000L }
+            }
         }
     }
 
@@ -692,6 +701,14 @@ fun LibraryScreen(
                                     searchQuery = ""
                                 },
                                 onAddFolder = { showNewFolderDialog = true },
+                                onOpenSmartPlaylist = { sp ->
+                                    selectedSmartPlaylist = sp
+                                    selectedCategory = LibraryCategory.ALL
+                                    selectedSubTab = LibrarySubTab.VIDEOS
+                                    selectedFolder = null
+                                    selectedRootTab = LibraryRootTab.LIBRARY
+                                    scope.launch { listState.scrollToItem(0) }
+                                },
                                 onPlayVideo = onPlayVideo,
                                 onToggleFavorite = onToggleFavorite,
                                 onShareVideo = onShareVideo,
@@ -705,6 +722,7 @@ fun LibraryScreen(
                                 selectedSubTab = selectedSubTab,
                                 selectedFolder = selectedFolder,
                                 selectedCategory = selectedCategory,
+                                selectedSmartPlaylist = selectedSmartPlaylist,
                                 selectedVolumeRoot = selectedVolumeRoot,
                                 viewMode = viewMode,
                                 displayMode = displayMode,
@@ -724,6 +742,7 @@ fun LibraryScreen(
                                 onOpenFilterSheet = { showFilterSheet = true },
                                 onClearCategoryAndSearch = {
                                     selectedCategory = LibraryCategory.ALL
+                                    selectedSmartPlaylist = null
                                     selectedVolumeRoot = null
                                     searchQuery = ""
                                     showSearch = false
@@ -787,6 +806,7 @@ fun LibraryScreen(
     if (showFilterSheet) {
         LibraryFilterSheet(
             selectedCategory = selectedCategory,
+            selectedSmartPlaylist = selectedSmartPlaylist,
             continueWatchingCount = continueWatching.size,
             viewMode = viewMode,
             displayMode = displayMode,
@@ -795,7 +815,14 @@ fun LibraryScreen(
             foldersFirst = foldersFirst,
             volumes = volumes,
             selectedVolumeRoot = selectedVolumeRoot,
-            onSelectCategory = { cat -> selectedCategory = cat },
+            onSelectCategory = { cat ->
+                selectedSmartPlaylist = null
+                selectedCategory = cat
+            },
+            onSelectSmartPlaylist = { sp ->
+                selectedCategory = LibraryCategory.ALL
+                selectedSmartPlaylist = sp
+            },
             onChangeViewMode = onChangeViewMode,
             onChangeDisplayMode = onChangeDisplayMode,
             onChangeSort = onChangeSort,
@@ -1085,6 +1112,7 @@ private fun LazyListScope.homeTabItems(
     onRetryLibrary: () -> Unit,
     onClearSearch: () -> Unit,
     onAddFolder: () -> Unit,
+    onOpenSmartPlaylist: (SmartPlaylist) -> Unit = {},
     onPlayVideo: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onShareVideo: (VideoItem) -> Unit,
@@ -1255,6 +1283,65 @@ private fun LazyListScope.homeTabItems(
         }
     }
 
+    if (videos.isNotEmpty()) {
+        item(key = "smart_playlists_shelf") {
+            Spacer(Modifier.height(GxTokens.Spacing.s8))
+            SectionTitleRow("Smart playlists", "${SmartPlaylist.entries.size}", screenMargin)
+            Spacer(Modifier.height(GxTokens.Spacing.s12))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = screenMargin),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+            ) {
+                items(SmartPlaylist.entries, key = { "sp_${it.name}" }) { sp ->
+                    val count = filterSmartPlaylist(videos, sp).size
+                    GravitBentoCard(
+                        cornerRadius = GxTokens.Radius.card,
+                        modifier = Modifier
+                            .width(GxTokens.Size.carouselCardWidth)
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .gravitPressScale(pressedScale = 0.97f, enableHaptic = true) {
+                                onOpenSmartPlaylist(sp)
+                            }
+                            .testTag("smart_playlist_${sp.name.lowercase()}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(GxTokens.Spacing.s12),
+                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = sp.label,
+                                    style = GxType.Headline,
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "$count",
+                                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                                    color = GravitTextSecondaryAccessible
+                                )
+                            }
+                            Text(
+                                text = sp.description,
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(GxTokens.Spacing.s24))
+        }
+    }
+
     if (recentlyAdded.isNotEmpty()) {
         item(key = "recently_added_hdr") {
             SectionTitleRow("Recently added", "${recentlyAdded.size}", screenMargin)
@@ -1310,6 +1397,7 @@ private fun LazyListScope.libraryTabItems(
     selectedSubTab: LibrarySubTab,
     selectedFolder: VideoFolder?,
     selectedCategory: LibraryCategory,
+    selectedSmartPlaylist: SmartPlaylist? = null,
     selectedVolumeRoot: String?,
     viewMode: LibraryViewMode,
     displayMode: LibraryDisplayMode,
@@ -1352,7 +1440,7 @@ private fun LazyListScope.libraryTabItems(
                         .weight(1f)
                         .testTag("library_segmented_control")
                 )
-                val filterActive = selectedCategory != LibraryCategory.ALL || selectedVolumeRoot != null
+                val filterActive = selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null || selectedVolumeRoot != null
                 Row(
                     modifier = Modifier
                         .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
@@ -1371,7 +1459,7 @@ private fun LazyListScope.libraryTabItems(
                         modifier = Modifier.size(GxTokens.Size.iconMedium)
                     )
                     Text(
-                        text = if (filterActive) selectedCategory.label else "Filter",
+                        text = selectedSmartPlaylist?.label ?: if (filterActive) selectedCategory.label else "Filter",
                         style = GxType.Footnote.copy(fontWeight = FontWeight.Medium),
                         color = if (filterActive) GravitPillText else GravitTextPrimary,
                         maxLines = 1
@@ -1897,6 +1985,7 @@ private fun GravitStateMessageCard(
 @Composable
 private fun LibraryFilterSheet(
     selectedCategory: LibraryCategory,
+    selectedSmartPlaylist: SmartPlaylist? = null,
     continueWatchingCount: Int,
     viewMode: LibraryViewMode,
     displayMode: LibraryDisplayMode,
@@ -1906,6 +1995,7 @@ private fun LibraryFilterSheet(
     volumes: List<StorageVolumeSummary>,
     selectedVolumeRoot: String?,
     onSelectCategory: (LibraryCategory) -> Unit,
+    onSelectSmartPlaylist: (SmartPlaylist?) -> Unit = {},
     onChangeViewMode: (LibraryViewMode) -> Unit,
     onChangeDisplayMode: (LibraryDisplayMode) -> Unit,
     onChangeSort: (SortOrder) -> Unit,
@@ -1953,6 +2043,29 @@ private fun LibraryFilterSheet(
                         tint = GravitTextSecondaryAccessible,
                         modifier = Modifier.size(GxTokens.Size.iconStandard)
                     )
+                }
+            }
+
+            // Smart playlists section
+            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                Text(
+                    "Smart playlists",
+                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitTextSecondaryAccessible
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    SmartPlaylist.entries.forEach { sp ->
+                        SheetFilterPill(
+                            label = sp.label,
+                            selected = selectedSmartPlaylist == sp,
+                            onClick = {
+                                onSelectSmartPlaylist(if (selectedSmartPlaylist == sp) null else sp)
+                            }
+                        )
+                    }
                 }
             }
 

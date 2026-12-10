@@ -55,6 +55,7 @@ import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.ui.JamPlayerOverlayHud
 import com.playx.player.model.AppThemeMode
+import com.playx.player.model.SmartPlaylist
 import com.playx.player.model.VideoChapter
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitGlassSurface
@@ -306,6 +307,24 @@ fun GxDesignGalleryScreen(
                                         .background(if (GravitIsDark) GxTokens.Colors.Dark.blue else GxTokens.Colors.Light.blue)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Smart playlists (Phase 7)
+            item {
+                GalleryCard(title = "Smart playlists", surfaceColor = surfaceColor) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                    ) {
+                        SmartPlaylist.entries.forEachIndexed { idx, sp ->
+                            GravitPillButton(
+                                text = "${sp.label} · ${sp.description}",
+                                primary = idx == 0,
+                                onClick = {}
+                            )
                         }
                     }
                 }

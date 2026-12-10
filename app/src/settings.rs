@@ -192,6 +192,41 @@ impl LibraryCategory {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SmartPlaylist {
+    Unfinished,
+    AddedThisWeek,
+    Short,
+    LongForm,
+}
+
+impl SmartPlaylist {
+    pub const ALL: [SmartPlaylist; 4] = [
+        SmartPlaylist::Unfinished,
+        SmartPlaylist::AddedThisWeek,
+        SmartPlaylist::Short,
+        SmartPlaylist::LongForm,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SmartPlaylist::Unfinished => "Unfinished",
+            SmartPlaylist::AddedThisWeek => "Added this week",
+            SmartPlaylist::Short => "Short",
+            SmartPlaylist::LongForm => "Long-form",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            SmartPlaylist::Unfinished => "In progress",
+            SmartPlaylist::AddedThisWeek => "Last 7 days",
+            SmartPlaylist::Short => "Under 10 min",
+            SmartPlaylist::LongForm => "Over 60 min",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ThemeMode {
     System,

@@ -1317,6 +1317,18 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("skip_intro_pill").assertDoesNotExist()
     }
 
+    @Test
+    fun ui_smart_playlists_home_and_library_filter_work() {
+        renderLibraryHost(initialOpenVideosTab = false)
+        composeRule.onNodeWithTag("library_list")
+            .performScrollToNode(hasTestTag("smart_playlist_unfinished"))
+        composeRule.onNodeWithTag("smart_playlist_unfinished").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Unfinished", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Blade Runner 2049", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cosmos: Episode 1", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST
