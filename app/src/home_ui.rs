@@ -22,6 +22,7 @@ enum VideoAction {
     Play,
     PlayStart,
     ToggleFav,
+    MoveToPrivate,
     CopyPath,
     Reveal,
 }
@@ -623,6 +624,20 @@ impl PlayerApp {
                                 self.show_actions_menu = false;
                                 self.show_home_jam_sheet = true;
                             }
+                        }
+                        k::bento_divider(ui);
+                        if k::settings_nav_row_colored(
+                            ui,
+                            Icon::Lock,
+                            k::text(),
+                            "Private folder",
+                            "Hidden media secured with Windows Hello",
+                        )
+                        .clicked()
+                        {
+                            self.show_actions_menu = false;
+                            self.switch_home_view(HomeViewTab::PrivateVault);
+                            self.request_unlock_private_vault(ui.ctx());
                         }
                         k::bento_divider(ui);
                         let theme_icon = if dark { Icon::Sun } else { Icon::Moon };
@@ -1305,6 +1320,14 @@ impl PlayerApp {
                                 "servers"
                             }
                         ),
+                    ),
+                    HomeViewTab::PrivateVault => (
+                        "Private folder".to_string(),
+                        if self.private_vault_unlocked {
+                            format!("{} hidden videos", self.private_vault_entries.len())
+                        } else {
+                            "Locked with Windows Hello".to_string()
+                        },
                     ),
                     _ => (String::new(), String::new()),
                 };
@@ -2091,6 +2114,10 @@ impl PlayerApp {
                             self.render_network_shares_view(ui);
                         }
 
+                        HomeViewTab::PrivateVault => {
+                            self.render_private_vault_view(ui);
+                        }
+
                         HomeViewTab::WatchTogether | HomeViewTab::Settings => {}
                     }
                 });
@@ -2119,6 +2146,9 @@ impl PlayerApp {
                         let added = self.s.toggle_favorite(&key);
                         self.toast(if added { "Added to Favorites".into() } else { "Removed from Favorites".into() });
                     }
+                    VideoAction::MoveToPrivate => {
+                        self.move_video_to_private_vault(&key, ui.ctx());
+                    }
                     VideoAction::CopyPath => {
                         if self.showcase {
                             self.toast("Link copied".into());
@@ -2146,6 +2176,128 @@ impl PlayerApp {
                 }
             }
         });
+    }
+
+    fn render_private_vault_view(&mut self, ui: &mut Ui) {
+        if !self.private_vault_unlocked {
+            k::bento_frame().show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(crate::gx_tokens::spacing::S12);
+                    let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                    k::paint_icon(ui.painter(), Icon::Lock, r, k::text());
+                    ui.add_space(crate::gx_tokens::spacing::S8);
+                    ui.label(
+                        RichText::new("Private folder is locked")
+                            .size(crate::gx_tokens::typography::TITLE.size)
+                            .family(k::semibold())
+                            .color(k::text()),
+                    );
+                    ui.label(
+                        RichText::new("Verify with Windows Hello to view hidden videos and encrypted thumbnails.")
+                            .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                            .color(k::text2()),
+                    );
+                    if let Some(err) = &self.private_vault_error {
+                        ui.add_space(crate::gx_tokens::spacing::S6);
+                        ui.label(
+                            RichText::new(err)
+                                .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                .color(k::sys_red()),
+                        );
+                    }
+                    ui.add_space(crate::gx_tokens::spacing::S12);
+                    let lbl = if self.private_vault_checking {
+                        "Waiting for Windows Hello…"
+                    } else {
+                        "Unlock with Windows Hello"
+                    };
+                    if k::chip(ui, lbl, true).clicked() {
+                        self.request_unlock_private_vault(ui.ctx());
+                    }
+                    ui.add_space(crate::gx_tokens::spacing::S12);
+                });
+            });
+            return;
+        }
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+            if k::chip_fixed_icon(ui, Some(Icon::Lock), "Lock", 110.0, false, k::text()).clicked() {
+                self.lock_private_vault();
+            }
+            if k::chip_fixed_icon(ui, Some(Icon::Refresh), "Refresh", 116.0, false, k::text())
+                .clicked()
+            {
+                self.refresh_private_vault_index(ui.ctx());
+            }
+        });
+        ui.add_space(crate::gx_tokens::spacing::S12);
+
+        let vault_dir = crate::private_vault::default_vault_dir();
+        let entries = self.private_vault_entries.clone();
+        if entries.is_empty() {
+            k::empty_state_card(
+                ui,
+                Icon::Lock,
+                "No hidden videos",
+                "Right-click any local video in your Library and choose Move to Private folder.",
+            );
+            return;
+        }
+
+        for entry in entries {
+            k::bento_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(tex) = self.private_vault_thumbs.get(&entry.id) {
+                        ui.image((tex.id(), vec2(88.0, 50.0)));
+                    } else {
+                        let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                        k::paint_icon(ui.painter(), Icon::VideoFile, r, k::text2());
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&entry.title)
+                                .size(crate::gx_tokens::typography::HEADLINE.size)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  ·  {}",
+                                k::fmt_size(entry.size_bytes),
+                                k::fmt_time(entry.duration_s)
+                            ))
+                            .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                            .color(k::text2()),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if k::chip(ui, "Delete", false).clicked() {
+                            let _ = crate::private_vault::delete_entry_from_vault(
+                                &vault_dir, &entry.id,
+                            );
+                            self.refresh_private_vault_index(ui.ctx());
+                        }
+                        if k::chip(ui, "Restore", false).clicked()
+                            && crate::private_vault::restore_entry_from_vault(&vault_dir, &entry.id)
+                                .is_ok()
+                        {
+                            self.refresh_private_vault_index(ui.ctx());
+                            self.rescan();
+                            self.toast("Restored to library".into());
+                        }
+                        if k::chip(ui, "Play", true).clicked() {
+                            let path = crate::private_vault::media_path(&vault_dir, &entry);
+                            self.open_media(
+                                path.to_string_lossy().to_string(),
+                                entry.title.clone(),
+                            );
+                        }
+                    });
+                });
+            });
+            ui.add_space(crate::gx_tokens::spacing::S8);
+        }
     }
 
     fn render_network_shares_view(&mut self, ui: &mut Ui) {
@@ -4164,6 +4316,32 @@ impl PlayerApp {
             }
         });
 
+        k::bento_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Private folder")
+                            .size(13.5)
+                            .family(k::semibold())
+                            .color(k::text()),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Hidden videos stored privately with encrypted thumbnails behind Windows Hello",
+                        )
+                        .size(11.5)
+                        .color(k::text3()),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if k::chip(ui, "Open Private folder", true).clicked() {
+                        self.switch_home_view(HomeViewTab::PrivateVault);
+                        self.request_unlock_private_vault(ui.ctx());
+                    }
+                });
+            });
+        });
+
         ui.add_space(12.0);
         let drives = self.drive_summaries();
         ui.label(
@@ -5710,6 +5888,7 @@ fn home_pill_bar(
             HomeViewTab::Recent => Icon::Clock,
             HomeViewTab::WatchTogether => Icon::Groups,
             HomeViewTab::NetworkShares => Icon::Link,
+            HomeViewTab::PrivateVault => Icon::Lock,
             HomeViewTab::Settings => Icon::Settings,
         };
         let icon_s = 13.5 + 1.5 * sel;
@@ -5983,6 +6162,10 @@ fn attach_video_context_menu(
             .clicked()
         {
             *action_to_run = Some((key.to_string(), VideoAction::ToggleFav));
+            ui.close();
+        }
+        if key != crate::demo::SOURCE && ui.button("Move to Private folder").clicked() {
+            *action_to_run = Some((key.to_string(), VideoAction::MoveToPrivate));
             ui.close();
         }
         if ui.button("Show in Explorer").clicked() {
@@ -6948,6 +7131,55 @@ mod tests {
             );
         }
         assert!(find_text_center(&out.shapes, "Add network server").is_some());
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn private_vault_view_gates_behind_unlock_and_displays_entries_when_unlocked() {
+        let ctx = egui::Context::default();
+        super::k::setup_style(&ctx);
+        super::k::apply_theme(&ctx, true);
+        let mut app = crate::app::PlayerApp::new_for_test(&ctx);
+        app.set_home_tab_for_test(super::HomeViewTab::PrivateVault);
+        let mut out = egui::FullOutput::default();
+        for i in 0..2 {
+            out.textures_delta.clear();
+            out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 820.0))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ui| app.ui_headless(ui),
+            );
+        }
+        assert!(find_text_center(&out.shapes, "Private folder is locked").is_some());
+
+        app.private_vault_unlocked = true;
+        app.private_vault_entries
+            .push(crate::private_vault::PrivateVaultEntry {
+                id: "pv_ui_test".into(),
+                title: "Confidential Clip".into(),
+                file_name: "clip.mp4".into(),
+                size_bytes: 2_097_152,
+                duration_s: 35.0,
+                width: 1920,
+                height: 1080,
+                added_at_ms: 1,
+                original_parent: String::new(),
+            });
+        for i in 2..4 {
+            out.textures_delta.clear();
+            out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 820.0))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ui| app.ui_headless(ui),
+            );
+        }
+        assert!(find_text_center(&out.shapes, "Confidential Clip").is_some());
         out.textures_delta.clear();
     }
 }

@@ -21,6 +21,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -46,8 +47,11 @@ import androidx.lifecycle.lifecycleScope
 import com.playx.player.data.DemoVideoGenerator
 import com.playx.player.data.MediaRepository
 import com.playx.player.data.PlaylistHolder
+import com.playx.player.data.PrivateFolderVault
+import com.playx.player.data.PrivateVaultEntry
 import com.playx.player.data.SettingsRepository
 import com.playx.player.data.StorageOptimizer
+import com.playx.player.ui.components.PrivateFolderSheet
 import com.playx.player.network.NetworkCredentialStore
 import com.playx.player.network.NetworkDiscoveryClient
 import com.playx.player.network.NetworkServerRepository
@@ -113,7 +117,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var mediaRepository: MediaRepository
@@ -272,6 +276,23 @@ class MainActivity : ComponentActivity() {
                 var showSettingsScreen by remember { mutableStateOf(false) }
                 var networkServers by remember {
                     mutableStateOf(NetworkServerRepository.listServers(applicationContext))
+                }
+                var privateVaultEntries by remember {
+                    mutableStateOf(PrivateFolderVault.listEntries(applicationContext))
+                }
+                var privateVaultUnlocked by remember { mutableStateOf(false) }
+                var privateVaultAuthError by remember { mutableStateOf<String?>(null) }
+                var showSettingsPrivateVaultSheet by remember { mutableStateOf(false) }
+
+                fun triggerPrivateVaultAuth() {
+                    privateVaultAuthError = null
+                    PrivateFolderVault.authenticateBiometric(this@MainActivity) { ok, err ->
+                        privateVaultUnlocked = ok
+                        privateVaultAuthError = err
+                        if (ok) {
+                            privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
+                        }
+                    }
                 }
                 var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
                 var showHostPickerSheet by remember { mutableStateOf(false) }
@@ -710,6 +731,10 @@ class MainActivity : ComponentActivity() {
                             onUpdateSettings = { settingsRepository.updateSettings(it) },
                             availableUpdate = availableLiveUpdate,
                             onUpdateFound = { availableLiveUpdate = it },
+                            onOpenPrivateFolder = {
+                                showSettingsPrivateVaultSheet = true
+                                triggerPrivateVaultAuth()
+                            },
                             jamFriendId = myJamFriendId
                         )
                     } else {
@@ -901,6 +926,55 @@ class MainActivity : ComponentActivity() {
                             },
                             onPlayNetworkStream = { title, streamUrl ->
                                 startActivity(PlayerActivity.createIntent(this@MainActivity, Uri.parse(streamUrl), title))
+                            },
+                            onMoveToPrivateFolder = { item ->
+                                lifecycleScope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        PrivateFolderVault.moveUriIntoVault(
+                                            context = applicationContext,
+                                            uri = item.uri,
+                                            title = item.title,
+                                            durationMs = item.durationMs
+                                        )
+                                    }
+                                    res.onSuccess { moveRes ->
+                                        privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
+                                        if (!moveRes.sourceDeletedDirectly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && item.uri.scheme == "content") {
+                                            runCatching {
+                                                val pi = MediaStore.createDeleteRequest(contentResolver, listOf(item.uri))
+                                                deleteRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                                            }
+                                        }
+                                        Toast.makeText(this@MainActivity, "Moved to Private folder", Toast.LENGTH_SHORT).show()
+                                        refreshLibrary()
+                                    }.onFailure { err ->
+                                        Toast.makeText(this@MainActivity, err.localizedMessage ?: "Failed to move file", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            privateVaultEntries = privateVaultEntries,
+                            privateVaultUnlocked = privateVaultUnlocked,
+                            privateVaultAuthError = privateVaultAuthError,
+                            onUnlockPrivateVault = { triggerPrivateVaultAuth() },
+                            onLockPrivateVault = {
+                                privateVaultUnlocked = false
+                                privateVaultAuthError = null
+                            },
+                            onLoadPrivateThumbnail = { entryId ->
+                                PrivateFolderVault.loadDecryptedThumbnail(applicationContext, entryId)
+                            },
+                            onPlayPrivateEntry = { entry ->
+                                val file = PrivateFolderVault.mediaFileFor(PrivateFolderVault.vaultRoot(applicationContext), entry)
+                                startActivity(PlayerActivity.createIntent(this@MainActivity, Uri.fromFile(file), entry.title))
+                            },
+                            onRestorePrivateEntry = { entryId ->
+                                PrivateFolderVault.restoreEntryToFolder(applicationContext, entryId)
+                                privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
+                                refreshLibrary()
+                            },
+                            onDeletePrivateEntry = { entryId ->
+                                PrivateFolderVault.deleteEntry(applicationContext, entryId)
+                                privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
                             },
                             jamAvailable = jamAvailable,
                             jamActive = jamSession?.active == true,
@@ -1455,6 +1529,50 @@ class MainActivity : ComponentActivity() {
                         mimeType = item.mimeType,
                         sizeBytes = item.sizeBytes,
                         onDismiss = { inspectedVideo = null }
+                    )
+                }
+
+                if (showSettingsPrivateVaultSheet) {
+                    PrivateFolderSheet(
+                        unlocked = privateVaultUnlocked,
+                        authError = privateVaultAuthError,
+                        entries = privateVaultEntries,
+                        onAuthenticate = { triggerPrivateVaultAuth() },
+                        onLock = {
+                            privateVaultUnlocked = false
+                            privateVaultAuthError = null
+                        },
+                        onLoadThumbnailBytes = { entryId ->
+                            PrivateFolderVault.loadDecryptedThumbnail(applicationContext, entryId)
+                        },
+                        onPlayEntry = { entry ->
+                            showSettingsPrivateVaultSheet = false
+                            val file = PrivateFolderVault.mediaFileFor(
+                                PrivateFolderVault.vaultRoot(applicationContext),
+                                entry
+                            )
+                            startActivity(
+                                PlayerActivity.createIntent(
+                                    this@MainActivity,
+                                    Uri.fromFile(file),
+                                    entry.title
+                                )
+                            )
+                        },
+                        onRestoreEntry = { entryId ->
+                            PrivateFolderVault.restoreEntryToFolder(applicationContext, entryId)
+                            privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
+                            refreshLibrary()
+                        },
+                        onDeleteEntry = { entryId ->
+                            PrivateFolderVault.deleteEntry(applicationContext, entryId)
+                            privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
+                        },
+                        onDismiss = {
+                            privateVaultUnlocked = false
+                            privateVaultAuthError = null
+                            showSettingsPrivateVaultSheet = false
+                        }
                     )
                 }
 

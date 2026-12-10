@@ -154,6 +154,7 @@ pub enum HomeViewTab {
     Recent,
     WatchTogether,
     NetworkShares,
+    PrivateVault,
     Settings,
 }
 

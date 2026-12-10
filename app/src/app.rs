@@ -444,6 +444,13 @@ pub struct PlayerApp {
     pub(crate) active_http_headers: Vec<String>,
     pub(crate) pending_http_headers: Option<Vec<String>>,
     pub(crate) net_shares: NetSharesUiState,
+    // Private Folder Vault (Windows Hello + DPAPI encrypted thumbnails)
+    pub(crate) private_vault_unlocked: bool,
+    pub(crate) private_vault_checking: bool,
+    pub(crate) private_vault_entries: Vec<crate::private_vault::PrivateVaultEntry>,
+    pub(crate) private_vault_thumbs: std::collections::HashMap<String, TextureHandle>,
+    pub(crate) private_vault_error: Option<String>,
+    pub(crate) private_vault_auth_rx: Option<Receiver<Result<(), String>>>,
 }
 
 #[derive(Default)]
@@ -683,6 +690,12 @@ impl PlayerApp {
             active_http_headers: Vec::new(),
             pending_http_headers: None,
             net_shares: NetSharesUiState::default(),
+            private_vault_unlocked: false,
+            private_vault_checking: false,
+            private_vault_entries: Vec::new(),
+            private_vault_thumbs: std::collections::HashMap::new(),
+            private_vault_error: None,
+            private_vault_auth_rx: None,
         }
     }
 
@@ -936,6 +949,12 @@ impl PlayerApp {
             active_http_headers: Vec::new(),
             pending_http_headers: None,
             net_shares: NetSharesUiState::default(),
+            private_vault_unlocked: false,
+            private_vault_checking: false,
+            private_vault_entries: Vec::new(),
+            private_vault_thumbs: std::collections::HashMap::new(),
+            private_vault_error: None,
+            private_vault_auth_rx: None,
         };
         app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
@@ -1162,6 +1181,123 @@ impl PlayerApp {
         self.poll_jam(ctx);
         self.poll_updates(ctx);
         self.poll_net_shares();
+        self.poll_private_vault(ctx);
+    }
+
+    pub(crate) fn lock_private_vault(&mut self) {
+        self.private_vault_unlocked = false;
+        self.private_vault_entries.clear();
+        self.private_vault_thumbs.clear();
+        self.private_vault_error = None;
+    }
+
+    pub(crate) fn refresh_private_vault_index(&mut self, ctx: &egui::Context) {
+        let vault_dir = crate::private_vault::default_vault_dir();
+        let entries = crate::private_vault::load_index(&vault_dir);
+        self.private_vault_thumbs.clear();
+        for entry in &entries {
+            if let Some(png) = crate::private_vault::load_decrypted_thumbnail(&vault_dir, &entry.id)
+            {
+                if let Ok(dyn_img) = ::image::load_from_memory(&png) {
+                    let rgba = dyn_img.to_rgba8();
+                    let sz = [rgba.width() as usize, rgba.height() as usize];
+                    let color_img = ColorImage::from_rgba_unmultiplied(sz, rgba.as_raw());
+                    let tex = ctx.load_texture(
+                        format!("pv_thumb_{}", entry.id),
+                        color_img,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.private_vault_thumbs.insert(entry.id.clone(), tex);
+                }
+            }
+        }
+        self.private_vault_entries = entries;
+    }
+
+    pub(crate) fn request_unlock_private_vault(&mut self, ctx: &egui::Context) {
+        if self.private_vault_unlocked || self.private_vault_checking {
+            return;
+        }
+        self.private_vault_checking = true;
+        self.private_vault_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.private_vault_auth_rx = Some(rx);
+        let ctx_c = ctx.clone();
+        std::thread::spawn(move || {
+            let res = crate::private_vault::verify_windows_hello("Unlock GX Player Private folder");
+            let _ = tx.send(res);
+            ctx_c.request_repaint();
+        });
+    }
+
+    fn poll_private_vault(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.private_vault_auth_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.private_vault_checking = false;
+                self.private_vault_auth_rx = None;
+                match res {
+                    Ok(()) => {
+                        self.private_vault_unlocked = true;
+                        self.refresh_private_vault_index(ctx);
+                    }
+                    Err(e) => {
+                        self.private_vault_error = Some(e);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn move_video_to_private_vault(&mut self, key: &str, ctx: &egui::Context) {
+        let path = PathBuf::from(key);
+        if !path.is_file() {
+            self.toast("Only local video files can be moved into Private folder".into());
+            return;
+        }
+        let meta = self.items.iter().find(|it| it.key == key);
+        let duration_s = meta
+            .and_then(|i| i.info.as_ref())
+            .map_or(0.0, |m| m.duration);
+        let dims = meta
+            .and_then(|i| i.info.as_ref())
+            .map_or((0, 0), |m| (m.width, m.height));
+        let thumb_png =
+            mpv::thumbnail_with_mpv(key, (duration_s * 0.1).clamp(0.5, 15.0)).and_then(|cimg| {
+                let mut bytes = Vec::new();
+                let mut cur = std::io::Cursor::new(&mut bytes);
+                let img = ::image::RgbaImage::from_raw(
+                    cimg.size[0] as u32,
+                    cimg.size[1] as u32,
+                    cimg.as_raw().to_vec(),
+                )?;
+                ::image::DynamicImage::ImageRgba8(img)
+                    .write_to(&mut cur, ::image::ImageFormat::Png)
+                    .ok()?;
+                Some(bytes)
+            });
+        let vault_dir = crate::private_vault::default_vault_dir();
+        match crate::private_vault::move_file_into_vault(
+            &vault_dir,
+            &path,
+            thumb_png.as_deref(),
+            duration_s,
+            dims,
+        ) {
+            Ok(_) => {
+                self.items.retain(|it| it.key != key);
+                self.s.favorites.remove(key);
+                self.s.resume.remove(key);
+                self.s.recent_files.retain(|p| !p.eq_ignore_ascii_case(key));
+                self.s.save();
+                if self.private_vault_unlocked {
+                    self.refresh_private_vault_index(ctx);
+                }
+                self.toast("Moved to Private folder".into());
+            }
+            Err(e) => {
+                self.toast(e);
+            }
+        }
     }
 
     pub(crate) fn start_net_discovery(&mut self, ctx: &egui::Context) {
@@ -4327,6 +4463,9 @@ impl PlayerApp {
     }
 
     pub(crate) fn switch_home_view(&mut self, view: HomeViewTab) {
+        if self.s.home_view == HomeViewTab::PrivateVault && view != HomeViewTab::PrivateVault {
+            self.lock_private_vault();
+        }
         self.s.home_view = view;
         if view == HomeViewTab::Settings {
             self.settings_page = SettingsPage::Overview;

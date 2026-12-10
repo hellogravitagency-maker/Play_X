@@ -327,6 +327,7 @@ tasks.withType<Test>().configureEach {
 dependencies {
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

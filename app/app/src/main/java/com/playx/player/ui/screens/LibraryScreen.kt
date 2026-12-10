@@ -152,6 +152,9 @@ import com.playx.player.model.StorageVolumeSummary
 import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
 import com.playx.player.model.filterSmartPlaylist
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import com.playx.player.data.PrivateVaultEntry
 import com.playx.player.network.DiscoveredServer
 import com.playx.player.network.NetworkEntry
 import com.playx.player.network.NetworkServerConfig
@@ -159,6 +162,7 @@ import com.playx.player.ui.components.AddNetworkServerSheet
 import com.playx.player.ui.components.AppleSheetDragHandle
 import com.playx.player.ui.components.NetworkShareBrowserSheet
 import com.playx.player.ui.components.NetworkSharesSectionCard
+import com.playx.player.ui.components.PrivateFolderSheet
 import com.playx.player.ui.components.AppleVideoThumbnail
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitIconTile
@@ -274,6 +278,16 @@ fun LibraryScreen(
     onSaveNetworkServer: (NetworkServerConfig, String) -> Unit = { _, _ -> },
     onDeleteNetworkServer: (String) -> Unit = {},
     onPlayNetworkStream: (title: String, streamUrl: String) -> Unit = { _, url -> onOpenStreamUrl(url) },
+    onMoveToPrivateFolder: (VideoItem) -> Unit = {},
+    privateVaultEntries: List<PrivateVaultEntry>? = null,
+    privateVaultUnlocked: Boolean = false,
+    privateVaultAuthError: String? = null,
+    onUnlockPrivateVault: () -> Unit = {},
+    onLockPrivateVault: () -> Unit = {},
+    onLoadPrivateThumbnail: (String) -> ByteArray? = { null },
+    onPlayPrivateEntry: (PrivateVaultEntry) -> Unit = {},
+    onRestorePrivateEntry: (String) -> Unit = {},
+    onDeletePrivateEntry: (String) -> Unit = {},
     onOpenJamFriends: () -> Unit = {}
 ) {
     // Keep unused legacy signature parameter referenced cleanly without breaking callers.
@@ -300,6 +314,9 @@ fun LibraryScreen(
     var browsingNetworkServer by remember { mutableStateOf<NetworkServerConfig?>(null) }
     var localNetworkServers by remember { mutableStateOf<List<NetworkServerConfig>>(emptyList()) }
     val effectiveNetworkServers = networkServers ?: localNetworkServers
+    var showPrivateFolderSheet by remember { mutableStateOf(false) }
+    var localPrivateUnlocked by remember { mutableStateOf(false) }
+    var localPrivateEntries by remember { mutableStateOf<List<PrivateVaultEntry>>(emptyList()) }
     var selectedFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
@@ -738,6 +755,7 @@ fun LibraryScreen(
                                     }
                                     onDeleteNetworkServer(id)
                                 },
+                                onMoveToPrivateFolder = onMoveToPrivateFolder,
                                 onDeleteVideo = onDeleteVideo
                             )
                         }
@@ -788,7 +806,8 @@ fun LibraryScreen(
                                     }
                                     onDeleteNetworkServer(id)
                                 },
-                                onDeleteVideo = onDeleteVideo
+                                onDeleteVideo = onDeleteVideo,
+                                onMoveToPrivateFolder = onMoveToPrivateFolder
                             )
                         }
 
@@ -867,11 +886,47 @@ fun LibraryScreen(
                 showFilterSheet = false
                 showNewFolderDialog = true
             },
+            onOpenPrivateFolder = {
+                showFilterSheet = false
+                showPrivateFolderSheet = true
+                if (privateVaultEntries != null) {
+                    onUnlockPrivateVault()
+                }
+            },
             onRefresh = {
                 onRefresh()
                 showFilterSheet = false
             },
             onDismiss = { showFilterSheet = false }
+        )
+    }
+
+    if (showPrivateFolderSheet) {
+        val usingExternal = privateVaultEntries != null
+        PrivateFolderSheet(
+            unlocked = if (usingExternal) privateVaultUnlocked else localPrivateUnlocked,
+            authError = privateVaultAuthError,
+            entries = privateVaultEntries ?: localPrivateEntries,
+            onAuthenticate = {
+                if (usingExternal) onUnlockPrivateVault() else localPrivateUnlocked = true
+            },
+            onLock = {
+                if (usingExternal) onLockPrivateVault() else localPrivateUnlocked = false
+            },
+            onLoadThumbnailBytes = onLoadPrivateThumbnail,
+            onPlayEntry = onPlayPrivateEntry,
+            onRestoreEntry = { id ->
+                if (usingExternal) onRestorePrivateEntry(id)
+                else localPrivateEntries = localPrivateEntries.filterNot { it.id == id }
+            },
+            onDeleteEntry = { id ->
+                if (usingExternal) onDeletePrivateEntry(id)
+                else localPrivateEntries = localPrivateEntries.filterNot { it.id == id }
+            },
+            onDismiss = {
+                if (usingExternal) onLockPrivateVault() else localPrivateUnlocked = false
+                showPrivateFolderSheet = false
+            }
         )
     }
 
@@ -1181,6 +1236,7 @@ private fun LazyListScope.homeTabItems(
     onOpenAddNetworkServer: () -> Unit = {},
     onBrowseNetworkServerCard: (NetworkServerConfig) -> Unit = {},
     onDeleteNetworkServer: (String) -> Unit = {},
+    onMoveToPrivateFolder: (VideoItem) -> Unit = {},
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     if (availableUpdateVersion != null && searchQuery.isBlank()) {
@@ -1302,6 +1358,7 @@ private fun LazyListScope.homeTabItems(
                     onToggleFavorite = { onToggleFavorite(video) },
                     onShare = { onShareVideo(video) },
                     onShowInfo = { onShowVideoInfo(video) },
+                    onMoveToPrivate = { onMoveToPrivateFolder(video) },
                     onDelete = { onDeleteVideo(video) }
                 )
                 if (idx < homeSearchVideos.lastIndex) {
@@ -1425,6 +1482,7 @@ private fun LazyListScope.homeTabItems(
                 onToggleFavorite = { onToggleFavorite(video) },
                 onShare = { onShareVideo(video) },
                 onShowInfo = { onShowVideoInfo(video) },
+                onMoveToPrivate = { onMoveToPrivateFolder(video) },
                 onDelete = { onDeleteVideo(video) }
             )
             if (idx < recentlyAdded.lastIndex) {
@@ -1488,6 +1546,7 @@ private fun LazyListScope.libraryTabItems(
     onOpenAddNetworkServer: () -> Unit = {},
     onBrowseNetworkServerCard: (NetworkServerConfig) -> Unit = {},
     onDeleteNetworkServer: (String) -> Unit = {},
+    onMoveToPrivateFolder: (VideoItem) -> Unit = {},
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     if (selectedFolder == null) {
@@ -1640,6 +1699,7 @@ private fun LazyListScope.libraryTabItems(
         onToggleFavorite = onToggleFavorite,
         onShareVideo = onShareVideo,
         onShowVideoInfo = onShowVideoInfo,
+        onMoveToPrivateFolder = onMoveToPrivateFolder,
         onDeleteVideo = onDeleteVideo
     )
 }
@@ -1917,6 +1977,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
     onOpenAddNetworkServer: () -> Unit = {},
     onBrowseNetworkServerCard: (NetworkServerConfig) -> Unit = {},
     onDeleteNetworkServer: (String) -> Unit = {},
+    onMoveToPrivateFolder: (VideoItem) -> Unit = {},
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     when (viewMode) {
@@ -1935,6 +1996,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
                     onToggleFavorite = { onToggleFavorite(video) },
                     onShare = { onShareVideo(video) },
                     onShowInfo = { onShowVideoInfo(video) },
+                    onMoveToPrivate = { onMoveToPrivateFolder(video) },
                     onDelete = { onDeleteVideo(video) }
                 )
                 if (idx < videos.lastIndex) {
@@ -1975,6 +2037,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
                                 onToggleFavorite = { onToggleFavorite(video) },
                                 onShare = { onShareVideo(video) },
                                 onShowInfo = { onShowVideoInfo(video) },
+                                onMoveToPrivate = { onMoveToPrivateFolder(video) },
                                 onDelete = { onDeleteVideo(video) }
                             )
                         }
@@ -2085,6 +2148,7 @@ private fun LibraryFilterSheet(
     onToggleFoldersFirst: () -> Unit,
     onSelectVolumeRoot: (String?) -> Unit,
     onNewFolder: () -> Unit,
+    onOpenPrivateFolder: () -> Unit = {},
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -2326,6 +2390,16 @@ private fun LibraryFilterSheet(
                     modifier = Modifier.weight(1f)
                 )
             }
+            GravitPillButton(
+                text = "Private folder",
+                icon = Icons.Default.Lock,
+                primary = false,
+                onClick = onOpenPrivateFolder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("private_folder_entry")
+            )
+
             Spacer(Modifier.height(GxTokens.Spacing.s12))
         }
     }
@@ -2735,6 +2809,7 @@ private fun GravitVideoRow(
     onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
     onShowInfo: () -> Unit,
+    onMoveToPrivate: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -2883,6 +2958,7 @@ private fun GravitVideoRow(
                     onToggleFavorite = onToggleFavorite,
                     onShowInfo = onShowInfo,
                     onShare = onShare,
+                    onMoveToPrivate = onMoveToPrivate,
                     onDelete = onDelete
                 )
             }
@@ -2899,6 +2975,7 @@ private fun GravitVideoGridCard(
     onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
     onShowInfo: () -> Unit,
+    onMoveToPrivate: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -3036,6 +3113,7 @@ private fun GravitVideoGridCard(
                     onToggleFavorite = onToggleFavorite,
                     onShowInfo = onShowInfo,
                     onShare = onShare,
+                    onMoveToPrivate = onMoveToPrivate,
                     onDelete = onDelete
                 )
             }
@@ -3053,6 +3131,7 @@ private fun GravitVideoDropdownMenu(
     onToggleFavorite: () -> Unit,
     onShowInfo: () -> Unit,
     onShare: () -> Unit,
+    onMoveToPrivate: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     DropdownMenu(
@@ -3089,6 +3168,11 @@ private fun GravitVideoDropdownMenu(
             onClick = { onDismiss(); onShare() }
         )
         if (!isBuiltInSample) {
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Size.iconMedium)) },
+                text = { Text("Move to Private folder", style = GxType.Subhead, color = GravitTextPrimary) },
+                onClick = { onDismiss(); onMoveToPrivate() }
+            )
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = GravitTextSecondaryAccessible, modifier = Modifier.size(GxTokens.Size.iconMedium)) },
                 text = { Text("Delete", style = GxType.Subhead, color = GravitTextPrimary) },

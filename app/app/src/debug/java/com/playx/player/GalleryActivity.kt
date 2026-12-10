@@ -337,6 +337,18 @@ fun GxDesignGalleryScreen(
                 }
             }
 
+            // Private folder preview (Phase 7)
+            item {
+                GalleryCard(title = "Private folder", surfaceColor = surfaceColor) {
+                    var pvLocked by remember { mutableStateOf(true) }
+                    com.playx.player.ui.components.PrivateFolderPreviewCard(
+                        locked = pvLocked,
+                        itemCount = 3,
+                        onUnlockOrLockClick = { pvLocked = !pvLocked }
+                    )
+                }
+            }
+
             // Network shares card (Phase 7)
             item {
                 GalleryCard(title = "Network shares", surfaceColor = surfaceColor) {

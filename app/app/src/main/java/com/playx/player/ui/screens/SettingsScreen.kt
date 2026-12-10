@@ -155,6 +155,7 @@ fun SettingsScreen(
     onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
     availableUpdate: UpdateInfo? = null,
     onUpdateFound: (UpdateInfo?) -> Unit = {},
+    onOpenPrivateFolder: (() -> Unit)? = null,
     jamFriendId: String = ""
 ) {
     val context = LocalContext.current
@@ -353,6 +354,16 @@ fun SettingsScreen(
                                             }
                                         }
                                     )
+                                    if (onOpenPrivateFolder != null) {
+                                        SettingsInsetDivider()
+                                        SettingsActionRow(
+                                            title = "Private folder",
+                                            description = "Hidden media behind biometrics with encrypted thumbnails",
+                                            trailingLabel = "Open",
+                                            modifier = Modifier.testTag("settings_private_folder_row"),
+                                            onClick = onOpenPrivateFolder
+                                        )
+                                    }
                                 }
                             }
 
@@ -1388,10 +1399,11 @@ private fun SettingsActionRow(
     description: String? = null,
     trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     trailingLabel: String? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .clickable(onClick = onClick)

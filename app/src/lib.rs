@@ -11,6 +11,7 @@ pub mod mechanics;
 pub mod media;
 pub mod network_shares;
 pub mod player;
+pub mod private_vault;
 pub mod settings;
 pub mod shoot;
 pub mod subtitles;

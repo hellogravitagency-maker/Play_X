@@ -1402,6 +1402,21 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithText("Office NAS · SMB (v2/v3)", substring = true).assertIsDisplayed()
     }
 
+    @Test
+    fun ui_private_folder_gates_behind_unlock_and_unlocks() {
+        renderLibraryHost(initialOpenVideosTab = false)
+        composeRule.onNodeWithTag("tab_library").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_filter_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_folder_entry").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_folder_locked_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_private_folder_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lock_private_folder_button").assertIsDisplayed()
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST
