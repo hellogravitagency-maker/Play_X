@@ -51,6 +51,7 @@ import com.playx.player.data.PrivateFolderVault
 import com.playx.player.data.PrivateVaultEntry
 import com.playx.player.data.SettingsRepository
 import com.playx.player.data.StorageOptimizer
+import com.playx.player.subtitles.TranscriptSearchIndex
 import com.playx.player.ui.components.PrivateFolderSheet
 import com.playx.player.network.NetworkCredentialStore
 import com.playx.player.network.NetworkDiscoveryClient
@@ -441,6 +442,10 @@ class MainActivity : FragmentActivity() {
                             val supplemented = mediaRepository.loadLibrarySupplement(fast, order, showHidden, reversed)
                             if (supplemented != null && supplemented != videos) {
                                 videos = supplemented
+                            }
+                            val currentVideosSnapshot = videos
+                            launch(Dispatchers.IO) {
+                                TranscriptSearchIndex.rebuildForVideos(applicationContext, currentVideosSnapshot)
                             }
                         } catch (ce: kotlinx.coroutines.CancellationException) {
                             throw ce
@@ -975,6 +980,19 @@ class MainActivity : FragmentActivity() {
                             onDeletePrivateEntry = { entryId ->
                                 PrivateFolderVault.deleteEntry(applicationContext, entryId)
                                 privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
+                            },
+                            onSearchTranscripts = { q ->
+                                TranscriptSearchIndex.searchIndex(applicationContext, q)
+                            },
+                            onOpenTranscriptHit = { hit ->
+                                startActivity(
+                                    PlayerActivity.createIntent(
+                                        context = this@MainActivity,
+                                        uri = Uri.parse(hit.videoUri),
+                                        title = hit.videoTitle,
+                                        startPositionMs = hit.timestampMs
+                                    )
+                                )
                             },
                             jamAvailable = jamAvailable,
                             jamActive = jamSession?.active == true,

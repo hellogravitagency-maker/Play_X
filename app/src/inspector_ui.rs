@@ -1040,6 +1040,29 @@ impl PlayerApp {
                 self.subtitle_scroll(true);
             }
         });
+        if !self.subs.is_empty() {
+            k::section(ui, "TRANSCRIPT SEARCH");
+            k::text_input_box(
+                ui,
+                &mut self.transcript_query,
+                "Search dialogue line…",
+                ui.available_width(),
+            );
+            let hits =
+                crate::transcript_index::search_loaded_cues(&self.subs, &self.transcript_query, 14);
+            for (t_s, snippet) in hits {
+                ui.horizontal(|ui| {
+                    if k::chip(ui, &k::fmt_time(t_s), true).clicked() {
+                        self.seek(t_s);
+                    }
+                    ui.label(
+                        RichText::new(snippet)
+                            .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                            .color(k::text()),
+                    );
+                });
+            }
+        }
         k::section(ui, "SYNC & SPEED");
         ui.horizontal(|ui| {
             if k::chip(ui, "−0.1 s", false).on_hover_text("Z").clicked() {

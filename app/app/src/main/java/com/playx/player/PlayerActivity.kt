@@ -91,6 +91,7 @@ import com.playx.player.player.ChapterParser
 import com.playx.player.player.GestureEngine
 import com.playx.player.player.PlaybackService
 import com.playx.player.subtitles.SubtitleParser
+import com.playx.player.subtitles.TranscriptSearchIndex
 import com.playx.player.ui.components.PlayerSideSettingsPanel
 import com.playx.player.ui.components.PlayerSideTab
 import com.playx.player.ui.components.formatTimeMs
@@ -173,6 +174,7 @@ class PlayerActivity : ComponentActivity() {
             ?: "Video"
         val initialSubUri = intent.getStringExtra(EXTRA_SUB_URI)?.let { Uri.parse(it) }
         val startIndexArg = intent.getIntExtra(EXTRA_START_INDEX, 0)
+        val initialStartPosMs = intent.getLongExtra(EXTRA_START_POSITION_MS, -1L)
         val playlistPayload = PlaylistHolder.getOrFallback(
             intentUris = intent.getStringArrayListExtra(EXTRA_PLAYLIST_URIS),
             intentTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES),
@@ -197,6 +199,7 @@ class PlayerActivity : ComponentActivity() {
             var currentUri by remember { mutableStateOf(Uri.parse(playlistUris.getOrElse(currentIndex) { initialUri.toString() })) }
             var currentTitle by remember { mutableStateOf(playlistTitles.getOrElse(currentIndex) { initialTitle }) }
             val latestNewIntent = incomingIntentState
+            var pendingStartPosMs by remember { mutableStateOf(initialStartPosMs) }
             LaunchedEffect(latestNewIntent) {
                 val ni = latestNewIntent ?: return@LaunchedEffect
                 val nUri = ni.data ?: ni.getStringExtra(EXTRA_URI)?.let { Uri.parse(it) } ?: return@LaunchedEffect
@@ -204,6 +207,7 @@ class PlayerActivity : ComponentActivity() {
                     ?: nUri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
                     ?: "Video"
                 val nStartIdx = ni.getIntExtra(EXTRA_START_INDEX, 0)
+                pendingStartPosMs = ni.getLongExtra(EXTRA_START_POSITION_MS, -1L)
                 val nPayload = PlaylistHolder.getOrFallback(
                     intentUris = ni.getStringArrayListExtra(EXTRA_PLAYLIST_URIS),
                     intentTitles = ni.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES),
@@ -492,7 +496,14 @@ class PlayerActivity : ComponentActivity() {
                     videoNaturalHeight = 0
                     videoUnappliedRotationDeg = 0
                     isEnded = false
-                    val resumeMs = if (settings.resumeEnabled) settingsRepository.getResumePosition(currentUri.toString()) else 0L
+                    val explicitStartMs = if (pendingStartPosMs >= 0L) pendingStartPosMs.also { pendingStartPosMs = -1L } else -1L
+                    val resumeMs = if (explicitStartMs >= 0L) {
+                        explicitStartMs
+                    } else if (settings.resumeEnabled) {
+                        settingsRepository.getResumePosition(currentUri.toString())
+                    } else {
+                        0L
+                    }
                     val mediaItem = MediaItem.Builder()
                         .setUri(currentUri)
                         .setMediaMetadata(
@@ -523,7 +534,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     player.prepare()
                     if (!jamSessionState.active) {
-                        if (resumeMs > 1000L) {
+                        if (explicitStartMs >= 0L || resumeMs > 1000L) {
                             player.seekTo(resumeMs)
                         }
                         player.playWhenReady = true
@@ -580,6 +591,20 @@ class PlayerActivity : ComponentActivity() {
                         }
                     } else {
                         externalCues = emptyList()
+                    }
+                }
+
+                LaunchedEffect(externalCues, currentUri) {
+                    if (externalCues.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            TranscriptSearchIndex.upsertVideoCues(
+                                context = applicationContext,
+                                videoUri = currentUri.toString(),
+                                videoTitle = currentTitle,
+                                subtitleName = "active.srt",
+                                cues = externalCues
+                            )
+                        }
                     }
                 }
 
@@ -1765,6 +1790,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYLIST_URIS = "extra_playlist_uris"
         const val EXTRA_PLAYLIST_TITLES = "extra_playlist_titles"
         const val EXTRA_START_INDEX = "extra_start_index"
+        const val EXTRA_START_POSITION_MS = "extra_start_position_ms"
 
         fun createIntent(
             context: Context,
@@ -1773,7 +1799,8 @@ class PlayerActivity : ComponentActivity() {
             subtitleUri: Uri? = null,
             playlistUris: ArrayList<String>? = null,
             playlistTitles: ArrayList<String>? = null,
-            startIndex: Int = 0
+            startIndex: Int = 0,
+            startPositionMs: Long = -1L
         ): Intent {
             return Intent(context, PlayerActivity::class.java).apply {
                 putExtra(EXTRA_URI, uri.toString())
@@ -1782,6 +1809,7 @@ class PlayerActivity : ComponentActivity() {
                 playlistUris?.let { putStringArrayListExtra(EXTRA_PLAYLIST_URIS, it) }
                 playlistTitles?.let { putStringArrayListExtra(EXTRA_PLAYLIST_TITLES, it) }
                 putExtra(EXTRA_START_INDEX, startIndex)
+                if (startPositionMs >= 0L) putExtra(EXTRA_START_POSITION_MS, startPositionMs)
             }
         }
     }

@@ -337,6 +337,36 @@ fun GxDesignGalleryScreen(
                 }
             }
 
+            // Transcript search preview (Phase 7)
+            item {
+                GalleryCard(title = "Transcript search", surfaceColor = surfaceColor) {
+                    var txQuery by remember { mutableStateOf("quantum") }
+                    Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                        com.playx.player.ui.components.GravitTextField(
+                            value = txQuery,
+                            onValueChange = { txQuery = it },
+                            placeholder = "Search spoken dialogue..."
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            com.playx.player.ui.components.GravitBadgePill(
+                                text = "01:23",
+                                backgroundColor = GravitTextPrimary,
+                                contentColor = surfaceColor
+                            )
+                            Text(
+                                text = "Quantum mechanics changed everything.",
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible
+                            )
+                        }
+                    }
+                }
+            }
+
             // Private folder preview (Phase 7)
             item {
                 GalleryCard(title = "Private folder", surfaceColor = surfaceColor) {

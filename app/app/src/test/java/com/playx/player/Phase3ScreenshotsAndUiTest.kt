@@ -1417,6 +1417,92 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("lock_private_folder_button").assertIsDisplayed()
     }
 
+    @Test
+    fun ui_transcript_search_filters_cues_and_seeks_to_timestamp() {
+        var soughtToMs = -1L
+        val cues = listOf(
+            com.playx.player.model.SubtitleCue(0, 12_000L, 15_000L, "Opening narration."),
+            com.playx.player.model.SubtitleCue(1, 83_500L, 86_000L, "Quantum mechanics changed everything.")
+        )
+        composeRule.setContent {
+            val pos = remember { mutableLongStateOf(0L) }
+            val dur = remember { mutableLongStateOf(120_000L) }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                com.playx.player.ui.components.PlayerSideSettingsPanel(
+                    activeTab = PlayerSideTab.SUBTITLES,
+                    onSelectTab = {},
+                    onDismiss = {},
+                    settings = PlayerSettings(),
+                    decoderMode = DecoderMode.AUTO,
+                    abLoop = ABLoopState(),
+                    positionState = pos,
+                    durationState = dur,
+                    sleepTimerRemainingSec = null,
+                    activeSleepMinutes = null,
+                    videoRotationDeg = 0,
+                    mirrorHorizontal = false,
+                    flipVertical = false,
+                    videoTrackOff = false,
+                    backgroundPlayEnabled = false,
+                    onSelectDecoder = {},
+                    onSetPointA = {},
+                    onSetPointB = {},
+                    onClearABLoop = {},
+                    onSetSleepTimerMin = {},
+                    onRotateVideo = {},
+                    onToggleMirror = {},
+                    onToggleFlipVertical = {},
+                    onToggleVideoTrackOff = {},
+                    onToggleBackgroundPlay = {},
+                    onToggleGestureFlag = {},
+                    onUpdateSettings = {},
+                    eqState = EqualizerState(),
+                    presets = emptyList(),
+                    audioTracks = emptyList(),
+                    stereoMode = StereoMode.STEREO,
+                    muted = false,
+                    externalAudioName = null,
+                    onSelectAudioTrack = {},
+                    onPickExternalAudio = {},
+                    onToggleMute = {},
+                    onSelectStereoMode = {},
+                    onToggleEq = {},
+                    onSelectPreset = {},
+                    onBandLevelChange = { _, _ -> },
+                    onBassBoostChange = {},
+                    onReverbChange = {},
+                    onSoftwareBoostChange = {},
+                    hasLoadedSubtitle = true,
+                    syncOffsetMs = 0L,
+                    subtitleSpeed = 1.0f,
+                    subtitleCues = cues,
+                    activeCueIndex = 0,
+                    embeddedSubTracks = emptyList(),
+                    onSelectEmbeddedSubTrack = {},
+                    onSeekToMs = { soughtToMs = it },
+                    onSubtitleSpeedChange = {},
+                    onPickSubtitleFile = {},
+                    onToggleSubtitleVisible = {},
+                    onSyncOffsetChange = {},
+                    title = "Sample Reel",
+                    videoResolution = "1080p",
+                    playlistTitles = listOf("Sample Reel"),
+                    currentIndex = 0,
+                    bookmarks = emptyList(),
+                    onSelectPlaylistIndex = {},
+                    onAddBookmark = {},
+                    onSeekToBookmark = {},
+                    onDeleteBookmark = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transcript_search_input").performScrollTo().performTextInput("quantum")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transcript_result_0").performClick()
+        assertEquals(83_500L, soughtToMs)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

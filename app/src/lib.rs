@@ -15,6 +15,7 @@ pub mod private_vault;
 pub mod settings;
 pub mod shoot;
 pub mod subtitles;
+pub mod transcript_index;
 pub mod ui_kit;
 pub mod update;
 pub mod win_assoc;

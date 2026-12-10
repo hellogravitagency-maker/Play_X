@@ -155,6 +155,7 @@ import com.playx.player.model.filterSmartPlaylist
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import com.playx.player.data.PrivateVaultEntry
+import com.playx.player.subtitles.TranscriptHit
 import com.playx.player.network.DiscoveredServer
 import com.playx.player.network.NetworkEntry
 import com.playx.player.network.NetworkServerConfig
@@ -288,6 +289,8 @@ fun LibraryScreen(
     onPlayPrivateEntry: (PrivateVaultEntry) -> Unit = {},
     onRestorePrivateEntry: (String) -> Unit = {},
     onDeletePrivateEntry: (String) -> Unit = {},
+    onSearchTranscripts: (String) -> List<TranscriptHit> = { emptyList() },
+    onOpenTranscriptHit: (TranscriptHit) -> Unit = {},
     onOpenJamFriends: () -> Unit = {}
 ) {
     // Keep unused legacy signature parameter referenced cleanly without breaking callers.
@@ -427,6 +430,9 @@ fun LibraryScreen(
             it.title.contains(searchQuery, ignoreCase = true) ||
                 it.folderName.contains(searchQuery, ignoreCase = true)
         }
+    }
+    val transcriptHits = remember(searchQuery, videos) {
+        if (searchQuery.isBlank()) emptyList() else onSearchTranscripts(searchQuery)
     }
 
     val continueWatching = remember(videos, lastPlayedUri) {
@@ -719,6 +725,7 @@ fun LibraryScreen(
                                 recentlyAdded = recentlyAdded,
                                 favoriteVideos = favoriteVideos,
                                 homeSearchVideos = homeSearchVideos,
+                                transcriptHits = transcriptHits,
                                 searchQuery = searchQuery,
                                 isLoading = isLoading,
                                 showSkeleton = showSkeleton,
@@ -756,6 +763,7 @@ fun LibraryScreen(
                                     onDeleteNetworkServer(id)
                                 },
                                 onMoveToPrivateFolder = onMoveToPrivateFolder,
+                                onOpenTranscriptHit = onOpenTranscriptHit,
                                 onDeleteVideo = onDeleteVideo
                             )
                         }
@@ -1215,6 +1223,7 @@ private fun LazyListScope.homeTabItems(
     recentlyAdded: List<VideoItem>,
     favoriteVideos: List<VideoItem>,
     homeSearchVideos: List<VideoItem>,
+    transcriptHits: List<TranscriptHit> = emptyList(),
     searchQuery: String,
     isLoading: Boolean,
     showSkeleton: Boolean,
@@ -1237,6 +1246,7 @@ private fun LazyListScope.homeTabItems(
     onBrowseNetworkServerCard: (NetworkServerConfig) -> Unit = {},
     onDeleteNetworkServer: (String) -> Unit = {},
     onMoveToPrivateFolder: (VideoItem) -> Unit = {},
+    onOpenTranscriptHit: (TranscriptHit) -> Unit = {},
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     if (availableUpdateVersion != null && searchQuery.isBlank()) {
@@ -1329,7 +1339,7 @@ private fun LazyListScope.homeTabItems(
     }
 
     if (searchQuery.isNotBlank()) {
-        if (homeSearchVideos.isEmpty()) {
+        if (homeSearchVideos.isEmpty() && transcriptHits.isEmpty()) {
             item(key = "home_empty_search") {
                 GravitStateMessageCard(
                     icon = Icons.Outlined.Search,
@@ -1340,33 +1350,86 @@ private fun LazyListScope.homeTabItems(
                 )
             }
         } else {
-            item(key = "home_search_hdr") {
-                SectionTitleRow("Results", "${homeSearchVideos.size}", screenMargin)
-                Spacer(Modifier.height(GxTokens.Spacing.s8))
-            }
-            itemsIndexed(
-                items = homeSearchVideos,
-                key = { _, it -> "home_s_${it.id}_${it.uri}" },
-                contentType = { _, _ -> "video_row" }
-            ) { idx, video ->
-                GravitVideoRow(
-                    video = video,
-                    isFavorite = video.uri.toString() in favoriteUris,
-                    displayMode = displayMode,
-                    screenMargin = screenMargin,
-                    onClick = { onPlayVideo(video) },
-                    onToggleFavorite = { onToggleFavorite(video) },
-                    onShare = { onShareVideo(video) },
-                    onShowInfo = { onShowVideoInfo(video) },
-                    onMoveToPrivate = { onMoveToPrivateFolder(video) },
-                    onDelete = { onDeleteVideo(video) }
-                )
-                if (idx < homeSearchVideos.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = screenMargin),
-                        thickness = GxTokens.Spacing.hairline,
-                        color = GravitBorderSubtle
+            if (homeSearchVideos.isNotEmpty()) {
+                item(key = "home_search_hdr") {
+                    SectionTitleRow("Results", "${homeSearchVideos.size}", screenMargin)
+                    Spacer(Modifier.height(GxTokens.Spacing.s8))
+                }
+                itemsIndexed(
+                    items = homeSearchVideos,
+                    key = { _, it -> "home_s_${it.id}_${it.uri}" },
+                    contentType = { _, _ -> "video_row" }
+                ) { idx, video ->
+                    GravitVideoRow(
+                        video = video,
+                        isFavorite = video.uri.toString() in favoriteUris,
+                        displayMode = displayMode,
+                        screenMargin = screenMargin,
+                        onClick = { onPlayVideo(video) },
+                        onToggleFavorite = { onToggleFavorite(video) },
+                        onShare = { onShareVideo(video) },
+                        onShowInfo = { onShowVideoInfo(video) },
+                        onMoveToPrivate = { onMoveToPrivateFolder(video) },
+                        onDelete = { onDeleteVideo(video) }
                     )
+                    if (idx < homeSearchVideos.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = screenMargin),
+                            thickness = GxTokens.Spacing.hairline,
+                            color = GravitBorderSubtle
+                        )
+                    }
+                }
+            }
+            if (transcriptHits.isNotEmpty()) {
+                item(key = "home_transcript_hits_hdr") {
+                    Spacer(Modifier.height(GxTokens.Spacing.s12))
+                    SectionTitleRow("Transcript matches", "${transcriptHits.size}", screenMargin)
+                    Spacer(Modifier.height(GxTokens.Spacing.s8))
+                }
+                itemsIndexed(
+                    items = transcriptHits,
+                    key = { idx, hit -> "tx_${idx}_${hit.videoUri}_${hit.timestampMs}" }
+                ) { idx, hit ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .clickable { onOpenTranscriptHit(hit) }
+                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s8)
+                            .then(if (idx == 0) Modifier.testTag("library_transcript_matches") else Modifier),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                                .background(GravitPillFill)
+                                .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4)
+                        ) {
+                            Text(
+                                text = formatTimeMs(hit.timestampMs),
+                                style = GxType.Caption,
+                                color = GravitPillText
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = hit.videoTitle,
+                                style = GxType.Subhead.copy(fontWeight = FontWeight.Medium),
+                                color = GravitTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = hit.text,
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -1875,6 +1875,7 @@ impl PlayerApp {
                                         let view_mode = self.s.view_mode();
                                         self.render_video_indices(ui, &list, view_mode, content_w, &cur, &mut open, &mut action_to_run);
                                     }
+                                    self.render_transcript_search_hits(ui);
                                 }
                             }
                         }
@@ -2066,6 +2067,9 @@ impl PlayerApp {
                                     }
                                 }
                             }
+                            if !self.search.is_empty() {
+                                self.render_transcript_search_hits(ui);
+                            }
                         }
 
                         HomeViewTab::Recent => {
@@ -2176,6 +2180,39 @@ impl PlayerApp {
                 }
             }
         });
+    }
+
+    fn render_transcript_search_hits(&mut self, ui: &mut Ui) {
+        let hits = self.transcript_index.search(&self.search, 12);
+        if hits.is_empty() {
+            return;
+        }
+        ui.add_space(crate::gx_tokens::spacing::S12);
+        k::section(ui, &format!("TRANSCRIPT MATCHES ({})", hits.len()));
+        for hit in hits {
+            k::bento_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if k::chip(ui, &k::fmt_time(hit.timestamp_s), true).clicked() {
+                        self.pending_open_seek_s = Some(hit.timestamp_s);
+                        self.open_media(hit.video_path.clone(), hit.video_title.clone());
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&hit.video_title)
+                                .size(crate::gx_tokens::typography::SUBHEAD.size)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                        ui.label(
+                            RichText::new(&hit.snippet)
+                                .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                .color(k::text2()),
+                        );
+                    });
+                });
+            });
+            ui.add_space(crate::gx_tokens::spacing::S6);
+        }
     }
 
     fn render_private_vault_view(&mut self, ui: &mut Ui) {
@@ -7180,6 +7217,43 @@ mod tests {
             );
         }
         assert!(find_text_center(&out.shapes, "Confidential Clip").is_some());
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn transcript_search_renders_matches_and_jumps_to_timestamp() {
+        let ctx = egui::Context::default();
+        super::k::setup_style(&ctx);
+        super::k::apply_theme(&ctx, true);
+        let mut app = crate::app::PlayerApp::new_for_test(&ctx);
+        app.set_home_tab_for_test(super::HomeViewTab::AllVideos);
+        app.search = "quantum".into();
+        app.transcript_index
+            .records
+            .push(crate::transcript_index::TranscriptVideoRecord {
+                video_path: "sample.mkv".into(),
+                video_title: "Arrival Clip".into(),
+                subtitle_path: "sample.srt".into(),
+                cues: vec![crate::transcript_index::TranscriptCueRecord {
+                    start_s: 83.5,
+                    end_s: 86.0,
+                    text: "Quantum mechanics changed everything.".into(),
+                }],
+            });
+        let mut out = egui::FullOutput::default();
+        for i in 0..2 {
+            out.textures_delta.clear();
+            out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 820.0))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ui| app.ui_headless(ui),
+            );
+        }
+        assert!(find_text_center(&out.shapes, "Arrival Clip").is_some());
+        assert!(find_text_center(&out.shapes, "01:23").is_some());
         out.textures_delta.clear();
     }
 }

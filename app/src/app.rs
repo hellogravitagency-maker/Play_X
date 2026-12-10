@@ -451,6 +451,11 @@ pub struct PlayerApp {
     pub(crate) private_vault_thumbs: std::collections::HashMap<String, TextureHandle>,
     pub(crate) private_vault_error: Option<String>,
     pub(crate) private_vault_auth_rx: Option<Receiver<Result<(), String>>>,
+    // Transcript Search Index (sidecar + AI subtitles -> exact timestamp)
+    pub(crate) transcript_index: crate::transcript_index::TranscriptIndex,
+    pub(crate) transcript_query: String,
+    pub(crate) pending_open_seek_s: Option<f64>,
+    pub(crate) transcript_rx: Option<Receiver<crate::transcript_index::TranscriptIndex>>,
 }
 
 #[derive(Default)]
@@ -696,6 +701,10 @@ impl PlayerApp {
             private_vault_thumbs: std::collections::HashMap::new(),
             private_vault_error: None,
             private_vault_auth_rx: None,
+            transcript_index: crate::transcript_index::TranscriptIndex::default(),
+            transcript_query: String::new(),
+            pending_open_seek_s: None,
+            transcript_rx: None,
         }
     }
 
@@ -955,6 +964,12 @@ impl PlayerApp {
             private_vault_thumbs: std::collections::HashMap::new(),
             private_vault_error: None,
             private_vault_auth_rx: None,
+            transcript_index: crate::transcript_index::TranscriptIndex::load(
+                &crate::transcript_index::default_index_file(),
+            ),
+            transcript_query: String::new(),
+            pending_open_seek_s: None,
+            transcript_rx: None,
         };
         app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
@@ -1137,6 +1152,7 @@ impl PlayerApp {
             self.items.retain(|it| self.scan_seen.contains(&it.key));
             self.scan_rx = None;
             self.sort_items();
+            self.rebuild_transcript_index(ctx);
             ctx.request_repaint();
         } else if got_batch {
             self.sort_items();
@@ -1244,6 +1260,40 @@ impl PlayerApp {
                         self.private_vault_error = Some(e);
                     }
                 }
+            }
+        }
+        self.poll_transcript_index();
+    }
+
+    pub(crate) fn rebuild_transcript_index(&mut self, ctx: &egui::Context) {
+        let videos: Vec<(PathBuf, String)> = self
+            .items
+            .iter()
+            .filter(|i| i.path.is_file())
+            .map(|i| (i.path.clone(), i.name.clone()))
+            .collect();
+        if videos.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.transcript_rx = Some(rx);
+        let ctx_c = ctx.clone();
+        std::thread::spawn(move || {
+            let idx = crate::transcript_index::TranscriptIndex::rebuild_from_videos(
+                &videos,
+                &crate::transcript_index::ai_subtitles_dir(),
+            );
+            idx.save(&crate::transcript_index::default_index_file());
+            let _ = tx.send(idx);
+            ctx_c.request_repaint();
+        });
+    }
+
+    fn poll_transcript_index(&mut self) {
+        if let Some(rx) = &self.transcript_rx {
+            if let Ok(idx) = rx.try_recv() {
+                self.transcript_index = idx;
+                self.transcript_rx = None;
             }
         }
     }
@@ -2194,12 +2244,16 @@ impl PlayerApp {
                 }
             }
         }
-        let mut resume = if self.s.resume_enabled && !demo && !is_jam_loopback && !jam_active {
+        let override_seek = self.pending_open_seek_s.take();
+        let mut resume = if let Some(exact_s) = override_seek {
+            exact_s.max(0.0)
+        } else if self.s.resume_enabled && !demo && !is_jam_loopback && !jam_active {
             self.s.resume.get(&source).copied().unwrap_or(0.0)
         } else {
             0.0
         };
-        if self.s.resume_enabled
+        if override_seek.is_none()
+            && self.s.resume_enabled
             && self.s.continue_other_device
             && !demo
             && !is_http
@@ -2325,6 +2379,12 @@ impl PlayerApp {
                 let _ = mpv.load_external_subtitle(&path_str);
             }
             self.subs = subtitles::load(p).unwrap_or_default();
+            if let Some(cur) = &self.current {
+                self.transcript_index
+                    .upsert_subtitle_file(Path::new(&cur.source), &cur.title, p);
+                self.transcript_index
+                    .save(&crate::transcript_index::default_index_file());
+            }
             self.sub_name = p
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())

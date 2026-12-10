@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -889,9 +890,25 @@ fun PlayerSideSettingsPanel(
 
                             if (subtitleCues.isNotEmpty()) {
                                 SideDivider()
+                                var transcriptQuery by remember { mutableStateOf("") }
                                 SideLabel("Transcript (${subtitleCues.size} cues)")
-                                val startWindow = if (activeCueIndex >= 0) (activeCueIndex - 4).coerceAtLeast(0) else 0
-                                val visibleCues = subtitleCues.drop(startWindow).take(30)
+                                GravitTextField(
+                                    value = transcriptQuery,
+                                    onValueChange = { transcriptQuery = it },
+                                    placeholder = "Search dialogue...",
+                                    leadingIcon = Icons.Default.Search,
+                                    fillColor = GravitTitanium,
+                                    modifier = Modifier.testTag("transcript_search_input")
+                                )
+                                val visibleCues = remember(subtitleCues, activeCueIndex, transcriptQuery) {
+                                    val q = transcriptQuery.trim().lowercase()
+                                    if (q.isNotEmpty()) {
+                                        subtitleCues.filter { it.text.lowercase().contains(q) }.take(30)
+                                    } else {
+                                        val startWindow = if (activeCueIndex >= 0) (activeCueIndex - 4).coerceAtLeast(0) else 0
+                                        subtitleCues.drop(startWindow).take(30)
+                                    }
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -902,7 +919,15 @@ fun PlayerSideSettingsPanel(
                                         .padding(GxTokens.Spacing.s6),
                                     verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
                                 ) {
-                                    visibleCues.forEach { cue ->
+                                    if (visibleCues.isEmpty()) {
+                                        Text(
+                                            text = "No matching subtitle lines.",
+                                            style = GxType.Footnote,
+                                            color = GravitTextSecondaryAccessible,
+                                            modifier = Modifier.padding(GxTokens.Spacing.s8)
+                                        )
+                                    }
+                                    visibleCues.forEachIndexed { idx, cue ->
                                         val isActive = cue.index == activeCueIndex
                                         Row(
                                             modifier = Modifier
@@ -910,6 +935,7 @@ fun PlayerSideSettingsPanel(
                                                 .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                                                 .clip(RoundedCornerShape(GxTokens.Radius.chip))
                                                 .background(if (isActive) GravitPillFill else Color.Transparent)
+                                                .testTag("transcript_result_$idx")
                                                 .clickable { onSeekToMs(cue.startMs) }
                                                 .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s6),
                                             verticalAlignment = Alignment.CenterVertically
