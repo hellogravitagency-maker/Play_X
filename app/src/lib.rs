@@ -19,6 +19,7 @@ pub mod subtitles;
 pub mod transcript_index;
 pub mod ui_kit;
 pub mod update;
+pub mod whisper_subtitles;
 pub mod win_assoc;
 pub mod win_frame;
 pub mod win_smtc;

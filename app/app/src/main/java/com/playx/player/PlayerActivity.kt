@@ -91,8 +91,10 @@ import com.playx.player.player.ChapterParser
 import com.playx.player.player.GestureEngine
 import com.playx.player.player.HdrController
 import com.playx.player.player.PlaybackService
+import com.playx.player.subtitles.AiSubtitleState
 import com.playx.player.subtitles.SubtitleParser
 import com.playx.player.subtitles.TranscriptSearchIndex
+import com.playx.player.subtitles.WhisperSubtitleGenerator
 import com.playx.player.ui.components.PlayerSideSettingsPanel
 import com.playx.player.ui.components.PlayerSideTab
 import com.playx.player.ui.components.formatTimeMs
@@ -284,6 +286,10 @@ class PlayerActivity : ComponentActivity() {
                 var subSyncOffsetMs by remember { mutableLongStateOf(0L) }
                 var subSpeedFloat by remember { mutableFloatStateOf(1.0f) }
                 var subVisible by remember { mutableStateOf(true) }
+                var aiSubtitleState by remember { mutableStateOf(AiSubtitleState()) }
+                val aiCancelRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+                val aiScope = androidx.compose.runtime.rememberCoroutineScope()
+                var aiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
                 var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
                 var embeddedSubTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
@@ -1584,6 +1590,41 @@ class PlayerActivity : ComponentActivity() {
                     currentIndex = currentIndex,
                     bookmarks = bookmarks,
                     chapters = chapters,
+                    aiSubtitleState = aiSubtitleState,
+                    onStartAiSubtitles = {
+                        if (!aiSubtitleState.isRunning) {
+                            aiCancelRef.set(false)
+                            aiJob?.cancel()
+                            val activeUri = currentUri
+                            val activeTitle = currentTitle
+                            val modelChoice = settings.whisperModel
+                            val translateChoice = settings.whisperTranslateToEnglish
+                            aiJob = aiScope.launch {
+                                val res = WhisperSubtitleGenerator.generate(
+                                    context = this@PlayerActivity,
+                                    videoUri = activeUri,
+                                    videoTitle = activeTitle,
+                                    model = modelChoice,
+                                    translateToEnglish = translateChoice,
+                                    isCancelled = { aiCancelRef.get() },
+                                    onState = { st -> aiSubtitleState = st }
+                                )
+                                res.onSuccess { (_, cues) ->
+                                    externalCues = cues
+                                    subVisible = true
+                                }
+                            }
+                        }
+                    },
+                    onCancelAiSubtitles = {
+                        aiCancelRef.set(true)
+                        aiJob?.cancel()
+                        aiSubtitleState = aiSubtitleState.copy(
+                            stage = com.playx.player.subtitles.AiSubtitleStage.CANCELLED,
+                            progress = 0f,
+                            statusText = "Cancelled"
+                        )
+                    },
                     onSelectPlaylistIndex = { idx ->
                         if (idx in currentPlaylistUris.indices) {
                             if (jamSessionState.active && !jamSessionState.canChangeVideo) {

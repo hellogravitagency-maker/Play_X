@@ -104,6 +104,19 @@ enum class HdrMode(val label: String) {
     TONE_MAP_SDR("Tone-map SDR")
 }
 
+enum class WhisperModelOption(
+    val id: String,
+    val label: String,
+    val sizeLabel: String,
+    val sizeBytes: Long,
+    val filename: String
+) {
+    TINY("tiny", "Tiny", "75 MB", 77_704_715L, "ggml-tiny.bin"),
+    BASE("base", "Base", "142 MB", 147_951_465L, "ggml-base.bin");
+
+    val pickerLabel: String get() = "$label ($sizeLabel)"
+}
+
 enum class AspectMode(val label: String) {
     FIT("Fit"),
     FILL("Crop"),
@@ -388,6 +401,8 @@ data class PlayerSettings(
     val jamPresenceEnabled: Boolean = false,
     val continueOnOtherDeviceEnabled: Boolean = false,
     val hdrMode: HdrMode = HdrMode.AUTO,
+    val whisperModel: WhisperModelOption = WhisperModelOption.TINY,
+    val whisperTranslateToEnglish: Boolean = false,
     val firstPlayGuideSeen: Boolean = false
 )
 

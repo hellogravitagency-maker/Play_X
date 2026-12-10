@@ -10,6 +10,7 @@ use crate::ui_kit::{self as k, Icon};
 use eframe::egui::{
     self, pos2, vec2, Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -975,6 +976,88 @@ impl PlayerApp {
             {
                 self.subs.clear();
                 self.sub_name.clear();
+            }
+        });
+        k::section(ui, "OFFLINE AI SUBTITLES (WHISPER.CPP)");
+        k::bento_frame().show(ui, |ui| {
+            let mut ai_save = false;
+            ui.horizontal_wrapped(|ui| {
+                for m in crate::whisper_subtitles::WhisperModelSize::ALL {
+                    let lbl = m.picker_label();
+                    if k::chip(ui, &lbl, self.s.whisper_model == m).clicked() {
+                        self.s.whisper_model = m;
+                        ai_save = true;
+                    }
+                }
+            });
+            let cached = crate::whisper_subtitles::is_model_downloaded(self.s.whisper_model);
+            let model_note = if cached {
+                format!(
+                    "{} ({}) ready offline",
+                    self.s.whisper_model.label(),
+                    self.s.whisper_model.size_label()
+                )
+            } else {
+                format!(
+                    "First use downloads {} ({})",
+                    self.s.whisper_model.label(),
+                    self.s.whisper_model.size_label()
+                )
+            };
+            ui.label(RichText::new(model_note).size(11.5).color(k::text2()));
+            ai_save |= k::switch(
+                ui,
+                &mut self.s.whisper_translate_english,
+                "Translate to English",
+            )
+            .changed();
+            if ai_save {
+                self.s.save();
+            }
+            let snap = self.ai_sub_worker.snapshot();
+            if self.ai_sub_worker.is_running() {
+                ui.add_space(4.0);
+                ui.add(egui::ProgressBar::new(snap.progress).show_percentage());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&snap.status).size(11.5).color(k::text2()));
+                    if k::chip_colored(ui, None, "Cancel", false, k::sys_red()).clicked() {
+                        self.ai_sub_worker.cancel();
+                    }
+                });
+            } else {
+                let can_run = self
+                    .current
+                    .as_ref()
+                    .is_some_and(|c| !c.demo && Path::new(&c.source).is_file());
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_enabled_ui(can_run, |ui| {
+                        let btn_label = if cached {
+                            "Generate AI subtitles".to_string()
+                        } else {
+                            format!(
+                                "Download ({}) & Generate",
+                                self.s.whisper_model.size_label()
+                            )
+                        };
+                        if k::chip(ui, &btn_label, false).clicked() {
+                            if let Some(c) = &self.current {
+                                self.ai_sub_worker.start(
+                                    c.source.clone(),
+                                    self.s.whisper_model,
+                                    self.s.whisper_translate_english,
+                                    ui.ctx().clone(),
+                                );
+                            }
+                        }
+                    });
+                });
+                if !snap.status.is_empty() {
+                    let msg_col = match snap.stage {
+                        crate::whisper_subtitles::AiSubtitleStage::Error(_) => k::sys_red(),
+                        _ => k::text2(),
+                    };
+                    ui.label(RichText::new(&snap.status).size(11.5).color(msg_col));
+                }
             }
         });
         let embedded = self.info().map(|i| i.subtitles.clone()).unwrap_or_default();

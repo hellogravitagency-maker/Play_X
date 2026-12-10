@@ -1499,7 +1499,8 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("transcript_search_input").performScrollTo().performTextInput("quantum")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("transcript_result_0").performClick()
+        composeRule.onNodeWithTag("transcript_result_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertEquals(83_500L, soughtToMs)
     }
 
@@ -1530,6 +1531,114 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithText("Tone-map SDR").performClick()
         composeRule.waitForIdle()
         assertEquals(com.playx.player.model.HdrMode.TONE_MAP_SDR, latestHdr)
+    }
+
+    @Test
+    fun ui_ai_subtitles_shows_model_size_progress_and_cancel() {
+        var cancelledCount = 0
+        var started = false
+        composeRule.setContent {
+            var currentSettings by remember { mutableStateOf(PlayerSettings()) }
+            var aiState by remember {
+                mutableStateOf(com.playx.player.subtitles.AiSubtitleState())
+            }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                PlayerSideSettingsPanel(
+                    activeTab = PlayerSideTab.SUBTITLES,
+                    onSelectTab = {},
+                    onDismiss = {},
+                    settings = currentSettings,
+                    decoderMode = DecoderMode.AUTO,
+                    abLoop = ABLoopState(),
+                    positionState = remember { mutableLongStateOf(0L) },
+                    durationState = remember { mutableLongStateOf(120_000L) },
+                    sleepTimerRemainingSec = null,
+                    activeSleepMinutes = null,
+                    videoRotationDeg = 0,
+                    mirrorHorizontal = false,
+                    flipVertical = false,
+                    videoTrackOff = false,
+                    backgroundPlayEnabled = false,
+                    onSelectDecoder = {},
+                    onSetPointA = {},
+                    onSetPointB = {},
+                    onClearABLoop = {},
+                    onSetSleepTimerMin = {},
+                    onRotateVideo = {},
+                    onToggleMirror = {},
+                    onToggleFlipVertical = {},
+                    onToggleVideoTrackOff = {},
+                    onToggleBackgroundPlay = {},
+                    onToggleGestureFlag = {},
+                    onUpdateSettings = { updater -> currentSettings = updater(currentSettings) },
+                    eqState = EqualizerState(),
+                    presets = emptyList(),
+                    audioTracks = emptyList(),
+                    stereoMode = StereoMode.STEREO,
+                    muted = false,
+                    externalAudioName = null,
+                    onSelectAudioTrack = {},
+                    onPickExternalAudio = {},
+                    onToggleMute = {},
+                    onSelectStereoMode = {},
+                    onToggleEq = {},
+                    onSelectPreset = {},
+                    onBandLevelChange = { _, _ -> },
+                    onBassBoostChange = {},
+                    onReverbChange = {},
+                    onSoftwareBoostChange = {},
+                    hasLoadedSubtitle = false,
+                    syncOffsetMs = 0L,
+                    subtitleSpeed = 1.0f,
+                    subtitleCues = emptyList(),
+                    activeCueIndex = -1,
+                    embeddedSubTracks = emptyList(),
+                    onSelectEmbeddedSubTrack = {},
+                    onSeekToMs = {},
+                    onSubtitleSpeedChange = {},
+                    onPickSubtitleFile = {},
+                    onToggleSubtitleVisible = {},
+                    onSyncOffsetChange = {},
+                    title = "Sample Reel",
+                    videoResolution = "1080p",
+                    playlistTitles = listOf("Sample Reel"),
+                    currentIndex = 0,
+                    bookmarks = emptyList(),
+                    aiSubtitleState = aiState,
+                    onStartAiSubtitles = {
+                        started = true
+                        aiState = com.playx.player.subtitles.AiSubtitleState(
+                            stage = com.playx.player.subtitles.AiSubtitleStage.TRANSCRIBING,
+                            model = currentSettings.whisperModel,
+                            translateToEnglish = currentSettings.whisperTranslateToEnglish,
+                            progress = 0.55f,
+                            statusText = "Transcribing (Base) · 55%"
+                        )
+                    },
+                    onCancelAiSubtitles = {
+                        cancelledCount++
+                        aiState = com.playx.player.subtitles.AiSubtitleState(
+                            stage = com.playx.player.subtitles.AiSubtitleStage.CANCELLED,
+                            statusText = "Cancelled"
+                        )
+                    },
+                    onSelectPlaylistIndex = {},
+                    onAddBookmark = {},
+                    onSeekToBookmark = {},
+                    onDeleteBookmark = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ai_subtitles_card", useUnmergedTree = true).performScrollTo().assertExists()
+        composeRule.onNodeWithText("Base (142 MB)").performScrollTo().performClick()
+        composeRule.onNodeWithTag("ai_subtitles_translate_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("ai_subtitles_generate_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(started)
+        composeRule.onNodeWithTag("ai_subtitles_cancel_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, cancelledCount)
     }
 
     private fun renderLibraryHost(

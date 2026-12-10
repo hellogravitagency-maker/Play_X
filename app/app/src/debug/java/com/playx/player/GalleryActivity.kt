@@ -475,6 +475,36 @@ fun GxDesignGalleryScreen(
                     }
                 }
             }
+
+            // Offline AI subtitles (Phase 7)
+            item {
+                GalleryCard(title = "Offline AI subtitles (whisper.cpp)", surfaceColor = surfaceColor) {
+                    var selectedModel by remember { mutableStateOf(com.playx.player.model.WhisperModelOption.TINY) }
+                    var translateEn by remember { mutableStateOf(false) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                        com.playx.player.model.WhisperModelOption.entries.forEach { m ->
+                            GravitPillButton(
+                                text = m.pickerLabel,
+                                primary = selectedModel == m,
+                                onClick = { selectedModel = m }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Translate to English", style = GxType.Subhead, color = GravitTextPrimary)
+                        GravitMonochromeSwitch(checked = translateEn, onCheckedChange = { translateEn = it })
+                    }
+                    GravitPillButton(
+                        text = "Download (${selectedModel.sizeLabel}) & Generate",
+                        primary = true,
+                        onClick = {}
+                    )
+                }
+            }
         }
     }
 }

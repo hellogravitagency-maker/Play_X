@@ -4268,6 +4268,29 @@ impl PlayerApp {
             ui.add_space(6.0);
             save |= k::switch(ui, &mut self.s.sub_background, "Background Plate").changed();
             save |= k::switch(ui, &mut self.s.sub_fade_out, "Smooth Fade-Out").changed();
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Offline AI Subtitles (whisper.cpp)")
+                    .size(13.5)
+                    .color(k::text()),
+            );
+            let m_w = ((w - 16.0) / 3.0).floor();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for m in crate::whisper_subtitles::WhisperModelSize::ALL {
+                    let lbl = m.picker_label();
+                    if k::chip_fixed(ui, &lbl, m_w, self.s.whisper_model == m).clicked() {
+                        self.s.whisper_model = m;
+                        save = true;
+                    }
+                }
+            });
+            save |= k::switch(
+                ui,
+                &mut self.s.whisper_translate_english,
+                "Translate AI subtitles to English",
+            )
+            .changed();
         });
         save
     }

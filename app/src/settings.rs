@@ -345,6 +345,10 @@ pub struct Settings {
     pub network_servers: Vec<crate::network_shares::NetworkServerConfig>,
     #[serde(default)]
     pub hdr_mode: crate::hdr::HdrMode,
+    #[serde(default)]
+    pub whisper_model: crate::whisper_subtitles::WhisperModelSize,
+    #[serde(default)]
+    pub whisper_translate_english: bool,
     pub theme_mode: ThemeMode,
     #[serde(default)]
     pub jam_relay_only: bool,
@@ -455,6 +459,8 @@ impl Default for Settings {
             home_view: HomeViewTab::Explorer,
             network_servers: Vec::new(),
             hdr_mode: crate::hdr::HdrMode::Auto,
+            whisper_model: crate::whisper_subtitles::WhisperModelSize::Small,
+            whisper_translate_english: false,
             theme_mode: ThemeMode::Dark,
             jam_relay_only: false,
             jam_host_stream: true,

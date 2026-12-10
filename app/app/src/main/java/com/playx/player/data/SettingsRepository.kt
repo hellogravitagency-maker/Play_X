@@ -19,6 +19,7 @@ import com.playx.player.model.StereoMode
 import com.playx.player.model.SubtitleAlignment
 import com.playx.player.model.SubtitleStyle
 import com.playx.player.model.VideoBookmark
+import com.playx.player.model.WhisperModelOption
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -194,7 +195,14 @@ class SettingsRepository(context: Context) {
             continueOnOtherDeviceEnabled = prefs.getBoolean("continue_other_device", false),
             hdrMode = runCatching {
                 HdrMode.valueOf(prefs.getString("hdr_mode", HdrMode.AUTO.name) ?: HdrMode.AUTO.name)
-            }.getOrDefault(HdrMode.AUTO)
+            }.getOrDefault(HdrMode.AUTO),
+            whisperModel = runCatching {
+                WhisperModelOption.valueOf(
+                    prefs.getString("whisper_model", WhisperModelOption.TINY.name)
+                        ?: WhisperModelOption.TINY.name
+                )
+            }.getOrDefault(WhisperModelOption.TINY),
+            whisperTranslateToEnglish = prefs.getBoolean("whisper_translate_english", false)
         )
     }
 
@@ -275,6 +283,8 @@ class SettingsRepository(context: Context) {
             putBoolean("jam_presence_enabled", updated.jamPresenceEnabled)
             putBoolean("continue_other_device", updated.continueOnOtherDeviceEnabled)
             putString("hdr_mode", updated.hdrMode.name)
+            putString("whisper_model", updated.whisperModel.name)
+            putBoolean("whisper_translate_english", updated.whisperTranslateToEnglish)
             apply()
         }
     }

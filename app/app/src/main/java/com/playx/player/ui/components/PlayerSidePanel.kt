@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import com.playx.player.data.SettingsRepository
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AspectMode
@@ -88,7 +89,11 @@ import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
 import com.playx.player.model.VideoChapter
+import com.playx.player.model.WhisperModelOption
 import com.playx.player.player.GestureEngine
+import com.playx.player.subtitles.AiSubtitleStage
+import com.playx.player.subtitles.AiSubtitleState
+import com.playx.player.subtitles.WhisperSubtitleGenerator
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
@@ -189,6 +194,9 @@ fun PlayerSideSettingsPanel(
     currentIndex: Int,
     bookmarks: List<VideoBookmark>,
     chapters: List<VideoChapter> = emptyList(),
+    aiSubtitleState: AiSubtitleState = AiSubtitleState(),
+    onStartAiSubtitles: () -> Unit = {},
+    onCancelAiSubtitles: () -> Unit = {},
     onSelectPlaylistIndex: (Int) -> Unit,
     onAddBookmark: () -> Unit,
     onSeekToBookmark: (VideoBookmark) -> Unit,
@@ -816,6 +824,10 @@ fun PlayerSideSettingsPanel(
 
                         PlayerSideTab.SUBTITLES -> {
                             val subStyle = settings.subtitleStyle
+                            val panelCtx = LocalContext.current
+                            val modelCached = remember(settings.whisperModel, aiSubtitleState.stage) {
+                                WhisperSubtitleGenerator.isModelDownloaded(panelCtx, settings.whisperModel)
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
                                 SideChip(
                                     label = "Load file",
@@ -956,6 +968,119 @@ fun PlayerSideSettingsPanel(
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
+                                    }
+                                }
+                            }
+
+                            SideDivider()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                    .background(GravitTitanium)
+                                    .padding(GxTokens.Spacing.s12)
+                                    .testTag("ai_subtitles_card"),
+                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                            ) {
+                                SideLabel("Offline AI subtitles (whisper.cpp)")
+                                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
+                                    WhisperModelOption.entries.forEach { m ->
+                                        SideChip(
+                                            label = m.pickerLabel,
+                                            selected = settings.whisperModel == m,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onUpdateSettings { it.copy(whisperModel = m) } }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (modelCached) {
+                                        "${settings.whisperModel.label} (${settings.whisperModel.sizeLabel}) ready offline"
+                                    } else {
+                                        "Downloads ${settings.whisperModel.sizeLabel} on first use · saves .srt"
+                                    },
+                                    style = GxType.Footnote,
+                                    color = GravitTextSecondaryAccessible
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                        .testTag("ai_subtitles_translate_toggle")
+                                        .clickable {
+                                            onUpdateSettings {
+                                                it.copy(whisperTranslateToEnglish = !it.whisperTranslateToEnglish)
+                                            }
+                                        },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Translate to English", style = GxType.Subhead, color = GravitTextPrimary)
+                                    GravitMonochromeSwitch(
+                                        checked = settings.whisperTranslateToEnglish,
+                                        onCheckedChange = { c ->
+                                            onUpdateSettings { it.copy(whisperTranslateToEnglish = c) }
+                                        }
+                                    )
+                                }
+                                if (aiSubtitleState.isRunning) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(GxTokens.Spacing.s4)
+                                            .clip(CircleShape)
+                                            .background(GravitBorderSubtle)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(aiSubtitleState.progress.coerceIn(0.02f, 1f))
+                                                .height(GxTokens.Spacing.s4)
+                                                .clip(CircleShape)
+                                                .background(if (GravitIsDark) GxTokens.Colors.Dark.blue else GxTokens.Colors.Light.blue)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = aiSubtitleState.statusText,
+                                            style = GxType.Footnote,
+                                            color = GravitTextSecondaryAccessible,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = GxTokens.Spacing.s8)
+                                        )
+                                        SideChip(
+                                            label = "Cancel",
+                                            selected = false,
+                                            modifier = Modifier.testTag("ai_subtitles_cancel_btn"),
+                                            onClick = onCancelAiSubtitles
+                                        )
+                                    }
+                                } else {
+                                    SideChip(
+                                        label = if (modelCached) {
+                                            "Generate AI subtitles"
+                                        } else {
+                                            "Download (${settings.whisperModel.sizeLabel}) & Generate"
+                                        },
+                                        selected = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("ai_subtitles_generate_btn"),
+                                        onClick = onStartAiSubtitles
+                                    )
+                                    if (aiSubtitleState.statusText.isNotBlank()) {
+                                        val statusColor = if (aiSubtitleState.stage == AiSubtitleStage.FAILED) {
+                                            if (GravitIsDark) GxTokens.Colors.Dark.red else GxTokens.Colors.Light.red
+                                        } else {
+                                            GravitTextSecondaryAccessible
+                                        }
+                                        Text(
+                                            text = aiSubtitleState.statusText,
+                                            style = GxType.Footnote,
+                                            color = statusColor
+                                        )
                                     }
                                 }
                             }

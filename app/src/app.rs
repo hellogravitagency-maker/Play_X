@@ -458,6 +458,8 @@ pub struct PlayerApp {
     pub(crate) transcript_rx: Option<Receiver<crate::transcript_index::TranscriptIndex>>,
     // Display HDR capability
     pub(crate) display_hdr_capable: bool,
+    // Offline AI Subtitles (whisper.cpp)
+    pub(crate) ai_sub_worker: crate::whisper_subtitles::AiSubtitleWorker,
 }
 
 #[derive(Default)]
@@ -708,6 +710,7 @@ impl PlayerApp {
             pending_open_seek_s: None,
             transcript_rx: None,
             display_hdr_capable: false,
+            ai_sub_worker: crate::whisper_subtitles::AiSubtitleWorker::new(),
         }
     }
 
@@ -974,6 +977,7 @@ impl PlayerApp {
             pending_open_seek_s: None,
             transcript_rx: None,
             display_hdr_capable: crate::hdr::detect_display_hdr_support(),
+            ai_sub_worker: crate::whisper_subtitles::AiSubtitleWorker::new(),
         };
         app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
@@ -1202,6 +1206,27 @@ impl PlayerApp {
         self.poll_updates(ctx);
         self.poll_net_shares();
         self.poll_private_vault(ctx);
+        self.poll_ai_subtitles(ctx);
+    }
+
+    fn poll_ai_subtitles(&mut self, ctx: &egui::Context) {
+        if let Some((video_source, srt_path)) = self.ai_sub_worker.take_completed() {
+            if self
+                .current
+                .as_ref()
+                .is_some_and(|c| c.source == video_source)
+            {
+                self.load_subtitle_file(&srt_path);
+            }
+            self.rebuild_transcript_index(ctx);
+            self.toast(format!(
+                "AI subtitles saved: {}",
+                srt_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("subtitles.srt")
+            ));
+        }
     }
 
     pub(crate) fn lock_private_vault(&mut self) {

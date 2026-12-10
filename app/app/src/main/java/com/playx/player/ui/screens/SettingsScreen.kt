@@ -98,6 +98,7 @@ import com.playx.player.model.ReverbPreset
 import com.playx.player.model.StereoMode
 import com.playx.player.model.StorageVolumeSummary
 import com.playx.player.model.SubtitleAlignment
+import com.playx.player.model.WhisperModelOption
 import com.playx.player.ui.components.AppUpdateDialog
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitMotion
@@ -736,6 +737,26 @@ fun SettingsScreen(
                                             }
                                         },
                                         onSelect = { code -> onUpdateSettings { it.copy(preferredSubtitleLanguage = code) } }
+                                    )
+                                    SettingsInsetDivider()
+                                    SettingsPickerRow(
+                                        title = "Offline AI subtitle model",
+                                        description = "Downloaded once on first use · saved next to video or app storage",
+                                        options = WhisperModelOption.entries,
+                                        selected = settings.whisperModel,
+                                        labelOf = { it.pickerLabel },
+                                        testTag = "settings_whisper_model_row",
+                                        onSelect = { model -> onUpdateSettings { it.copy(whisperModel = model) } }
+                                    )
+                                    SettingsInsetDivider()
+                                    SettingsToggleRow(
+                                        title = "Translate AI subtitles to English",
+                                        description = "Translate speech while transcribing offline via whisper.cpp",
+                                        checked = settings.whisperTranslateToEnglish,
+                                        testTag = "settings_whisper_translate_toggle",
+                                        onCheckedChange = { c ->
+                                            onUpdateSettings { it.copy(whisperTranslateToEnglish = c) }
+                                        }
                                     )
                                     SettingsInsetDivider()
                                     SubtitleColorPickerRow(
