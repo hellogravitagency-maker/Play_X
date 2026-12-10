@@ -995,6 +995,12 @@ impl PlayerEngine for MpvEngine {
         if let Some(ua) = req.http_user_agent.as_deref().filter(|u| !u.is_empty()) {
             let _ = self.mpv.set_property("user-agent", ua);
         }
+        if !req.http_header_fields.is_empty() {
+            let joined = req.http_header_fields.join(",");
+            let _ = self.mpv.set_property("http-header-fields", joined.as_str());
+        } else {
+            let _ = self.mpv.set_property("http-header-fields", "");
+        }
         let start_arg = if req.start_pos > 0.05 {
             format!("start=+{:.3}", req.start_pos)
         } else {

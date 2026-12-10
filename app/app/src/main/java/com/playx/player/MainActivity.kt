@@ -48,6 +48,10 @@ import com.playx.player.data.MediaRepository
 import com.playx.player.data.PlaylistHolder
 import com.playx.player.data.SettingsRepository
 import com.playx.player.data.StorageOptimizer
+import com.playx.player.network.NetworkCredentialStore
+import com.playx.player.network.NetworkDiscoveryClient
+import com.playx.player.network.NetworkServerRepository
+import com.playx.player.network.NetworkShareClients
 import com.playx.player.jam.crypto.JamCrypto
 import com.playx.player.jam.domain.JamControlMode
 import com.playx.player.jam.friends.FriendEntity
@@ -266,6 +270,9 @@ class MainActivity : ComponentActivity() {
                 var bootPreloadConsumed by remember { mutableStateOf(false) }
                 ReportDrawnWhen { !isLoading }
                 var showSettingsScreen by remember { mutableStateOf(false) }
+                var networkServers by remember {
+                    mutableStateOf(NetworkServerRepository.listServers(applicationContext))
+                }
                 var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
                 var showHostPickerSheet by remember { mutableStateOf(false) }
                 var showJoinSheet by remember { mutableStateOf(false) }
@@ -871,6 +878,30 @@ class MainActivity : ComponentActivity() {
                                 startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
                             },
                             onOpenTunerSettings = { showSettingsScreen = true },
+                            networkServers = networkServers,
+                            onSaveNetworkServer = { cfg, password ->
+                                if (cfg.username.isNotBlank() || password.isNotEmpty()) {
+                                    NetworkCredentialStore.storeCredential(
+                                        applicationContext,
+                                        cfg.id,
+                                        cfg.username,
+                                        password
+                                    )
+                                }
+                                networkServers = NetworkServerRepository.saveServer(applicationContext, cfg)
+                            },
+                            onDeleteNetworkServer = { id ->
+                                networkServers = NetworkServerRepository.deleteServer(applicationContext, id)
+                            },
+                            onDiscoverNetworkServers = {
+                                NetworkDiscoveryClient.discoverLanServers(applicationContext)
+                            },
+                            onBrowseNetworkServer = { srv, pathOrId ->
+                                NetworkShareClients.browseServer(applicationContext, srv, pathOrId)
+                            },
+                            onPlayNetworkStream = { title, streamUrl ->
+                                startActivity(PlayerActivity.createIntent(this@MainActivity, Uri.parse(streamUrl), title))
+                            },
                             jamAvailable = jamAvailable,
                             jamActive = jamSession?.active == true,
                             jamIsHost = jamSession?.isHost == true,

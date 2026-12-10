@@ -9,6 +9,7 @@ pub mod jam_stream;
 pub mod jam_ui;
 pub mod mechanics;
 pub mod media;
+pub mod network_shares;
 pub mod player;
 pub mod settings;
 pub mod shoot;

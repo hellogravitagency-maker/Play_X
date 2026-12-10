@@ -337,6 +337,27 @@ fun GxDesignGalleryScreen(
                 }
             }
 
+            // Network shares card (Phase 7)
+            item {
+                GalleryCard(title = "Network shares", surfaceColor = surfaceColor) {
+                    com.playx.player.ui.components.NetworkSharesSectionCard(
+                        servers = listOf(
+                            com.playx.player.network.NetworkServerConfig(
+                                id = "demo_smb",
+                                name = "Studio NAS",
+                                protocol = com.playx.player.network.NetworkProtocol.SMB,
+                                host = "192.168.1.40",
+                                port = 445,
+                                share = "Movies"
+                            )
+                        ),
+                        onOpenAddServer = {},
+                        onBrowseServer = {},
+                        onDeleteServer = {}
+                    )
+                }
+            }
+
             // Home-screen widget preview (Phase 7)
             item {
                 GalleryCard(title = "Home-screen widget", surfaceColor = surfaceColor) {

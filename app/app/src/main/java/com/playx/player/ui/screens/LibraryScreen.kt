@@ -152,7 +152,13 @@ import com.playx.player.model.StorageVolumeSummary
 import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
 import com.playx.player.model.filterSmartPlaylist
+import com.playx.player.network.DiscoveredServer
+import com.playx.player.network.NetworkEntry
+import com.playx.player.network.NetworkServerConfig
+import com.playx.player.ui.components.AddNetworkServerSheet
 import com.playx.player.ui.components.AppleSheetDragHandle
+import com.playx.player.ui.components.NetworkShareBrowserSheet
+import com.playx.player.ui.components.NetworkSharesSectionCard
 import com.playx.player.ui.components.AppleVideoThumbnail
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitIconTile
@@ -262,6 +268,12 @@ fun LibraryScreen(
     onScanJamQr: () -> Unit = {},
     onInviteJamFriend: (FriendEntity) -> Unit = {},
     onCheckPendingJamInvites: () -> Unit = {},
+    onDiscoverNetworkServers: suspend () -> List<DiscoveredServer> = { emptyList() },
+    onBrowseNetworkServer: suspend (NetworkServerConfig, String) -> Result<List<NetworkEntry>> = { _, _ -> Result.success(emptyList()) },
+    networkServers: List<NetworkServerConfig>? = null,
+    onSaveNetworkServer: (NetworkServerConfig, String) -> Unit = { _, _ -> },
+    onDeleteNetworkServer: (String) -> Unit = {},
+    onPlayNetworkStream: (title: String, streamUrl: String) -> Unit = { _, url -> onOpenStreamUrl(url) },
     onOpenJamFriends: () -> Unit = {}
 ) {
     // Keep unused legacy signature parameter referenced cleanly without breaking callers.
@@ -284,6 +296,10 @@ fun LibraryScreen(
     var selectedCategory by remember { mutableStateOf(LibraryCategory.ALL) }
     var selectedSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
     var selectedVolumeRoot by remember { mutableStateOf<String?>(null) }
+    var showAddNetworkServerSheet by remember { mutableStateOf(false) }
+    var browsingNetworkServer by remember { mutableStateOf<NetworkServerConfig?>(null) }
+    var localNetworkServers by remember { mutableStateOf<List<NetworkServerConfig>>(emptyList()) }
+    val effectiveNetworkServers = networkServers ?: localNetworkServers
     var selectedFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
@@ -713,6 +729,15 @@ fun LibraryScreen(
                                 onToggleFavorite = onToggleFavorite,
                                 onShareVideo = onShareVideo,
                                 onShowVideoInfo = onShowVideoInfo,
+                                networkServers = effectiveNetworkServers,
+                                onOpenAddNetworkServer = { showAddNetworkServerSheet = true },
+                                onBrowseNetworkServerCard = { browsingNetworkServer = it },
+                                onDeleteNetworkServer = { id ->
+                                    if (networkServers == null) {
+                                        localNetworkServers = localNetworkServers.filterNot { it.id == id }
+                                    }
+                                    onDeleteNetworkServer(id)
+                                },
                                 onDeleteVideo = onDeleteVideo
                             )
                         }
@@ -754,6 +779,15 @@ fun LibraryScreen(
                                 onToggleFavorite = onToggleFavorite,
                                 onShareVideo = onShareVideo,
                                 onShowVideoInfo = onShowVideoInfo,
+                                networkServers = effectiveNetworkServers,
+                                onOpenAddNetworkServer = { showAddNetworkServerSheet = true },
+                                onBrowseNetworkServerCard = { browsingNetworkServer = it },
+                                onDeleteNetworkServer = { id ->
+                                    if (networkServers == null) {
+                                        localNetworkServers = localNetworkServers.filterNot { it.id == id }
+                                    }
+                                    onDeleteNetworkServer(id)
+                                },
                                 onDeleteVideo = onDeleteVideo
                             )
                         }
@@ -838,6 +872,32 @@ fun LibraryScreen(
                 showFilterSheet = false
             },
             onDismiss = { showFilterSheet = false }
+        )
+    }
+
+    if (showAddNetworkServerSheet) {
+        AddNetworkServerSheet(
+            onDiscover = onDiscoverNetworkServers,
+            onSaveServer = { cfg, password ->
+                if (networkServers == null) {
+                    localNetworkServers = localNetworkServers.filterNot { it.id == cfg.id } + cfg
+                }
+                onSaveNetworkServer(cfg, password)
+                showAddNetworkServerSheet = false
+            },
+            onDismiss = { showAddNetworkServerSheet = false }
+        )
+    }
+
+    if (browsingNetworkServer != null) {
+        NetworkShareBrowserSheet(
+            server = browsingNetworkServer!!,
+            onBrowse = onBrowseNetworkServer,
+            onStreamVideo = { title, url ->
+                browsingNetworkServer = null
+                onPlayNetworkStream(title, url)
+            },
+            onDismiss = { browsingNetworkServer = null }
         )
     }
 
@@ -1117,6 +1177,10 @@ private fun LazyListScope.homeTabItems(
     onToggleFavorite: (VideoItem) -> Unit,
     onShareVideo: (VideoItem) -> Unit,
     onShowVideoInfo: (VideoItem) -> Unit,
+    networkServers: List<NetworkServerConfig> = emptyList(),
+    onOpenAddNetworkServer: () -> Unit = {},
+    onBrowseNetworkServerCard: (NetworkServerConfig) -> Unit = {},
+    onDeleteNetworkServer: (String) -> Unit = {},
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     if (availableUpdateVersion != null && searchQuery.isBlank()) {
@@ -1420,6 +1484,10 @@ private fun LazyListScope.libraryTabItems(
     onToggleFavorite: (VideoItem) -> Unit,
     onShareVideo: (VideoItem) -> Unit,
     onShowVideoInfo: (VideoItem) -> Unit,
+    networkServers: List<NetworkServerConfig> = emptyList(),
+    onOpenAddNetworkServer: () -> Unit = {},
+    onBrowseNetworkServerCard: (NetworkServerConfig) -> Unit = {},
+    onDeleteNetworkServer: (String) -> Unit = {},
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     if (selectedFolder == null) {
@@ -1495,6 +1563,16 @@ private fun LazyListScope.libraryTabItems(
     }
 
     if (selectedSubTab == LibrarySubTab.FOLDERS && selectedFolder == null) {
+        item(key = "network_shares_section") {
+            Box(modifier = Modifier.padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s8)) {
+                NetworkSharesSectionCard(
+                    servers = networkServers,
+                    onOpenAddServer = onOpenAddNetworkServer,
+                    onBrowseServer = onBrowseNetworkServerCard,
+                    onDeleteServer = onDeleteNetworkServer
+                )
+            }
+        }
         if (filteredFolders.isEmpty() && !isLoading) {
             item(key = "folders_empty") {
                 Spacer(Modifier.height(GxTokens.Spacing.s12))
@@ -1835,6 +1913,10 @@ private fun LazyListScope.lazyVideoCollectionItems(
     onToggleFavorite: (VideoItem) -> Unit,
     onShareVideo: (VideoItem) -> Unit,
     onShowVideoInfo: (VideoItem) -> Unit,
+    networkServers: List<NetworkServerConfig> = emptyList(),
+    onOpenAddNetworkServer: () -> Unit = {},
+    onBrowseNetworkServerCard: (NetworkServerConfig) -> Unit = {},
+    onDeleteNetworkServer: (String) -> Unit = {},
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     when (viewMode) {

@@ -323,6 +323,24 @@ impl PlayerApp {
                                 }
                             }
                         }
+                        let net_count_badge = if self.s.network_servers.is_empty() {
+                            String::new()
+                        } else {
+                            self.s.network_servers.len().to_string()
+                        };
+                        if rail_nav_row(
+                            ui,
+                            Icon::Link,
+                            "Network shares",
+                            &net_count_badge,
+                            self.s.home_view == HomeViewTab::NetworkShares,
+                            true,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.switch_home_view(HomeViewTab::NetworkShares);
+                        }
 
                         if !quick.is_empty() {
                             ui.add_space(4.0);
@@ -1276,6 +1294,18 @@ impl PlayerApp {
                         let fav_n = self.items.iter().filter(|it| self.s.favorites.contains(&it.key)).count();
                         ("Favorites".to_string(), format!("{fav_n} starred"))
                     }
+                    HomeViewTab::NetworkShares => (
+                        "Network shares".to_string(),
+                        format!(
+                            "{} {} (SMB, WebDAV, DLNA)",
+                            self.s.network_servers.len(),
+                            if self.s.network_servers.len() == 1 {
+                                "server"
+                            } else {
+                                "servers"
+                            }
+                        ),
+                    ),
                     _ => (String::new(), String::new()),
                 };
                 if !context_title.is_empty() {
@@ -2057,6 +2087,10 @@ impl PlayerApp {
                             }
                         }
 
+                        HomeViewTab::NetworkShares => {
+                            self.render_network_shares_view(ui);
+                        }
+
                         HomeViewTab::WatchTogether | HomeViewTab::Settings => {}
                     }
                 });
@@ -2112,6 +2146,435 @@ impl PlayerApp {
                 }
             }
         });
+    }
+
+    fn render_network_shares_view(&mut self, ui: &mut Ui) {
+        use crate::network_shares::{
+            delete_credential, new_server_id, store_credential, NetworkProtocol,
+            NetworkServerConfig,
+        };
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+            if k::chip_fixed_icon(
+                ui,
+                Some(Icon::Plus),
+                "Add server",
+                132.0,
+                self.net_shares.show_add_modal,
+                k::text(),
+            )
+            .clicked()
+            {
+                self.net_shares.show_add_modal = !self.net_shares.show_add_modal;
+                self.net_shares.form_error = None;
+                if self.net_shares.show_add_modal && self.net_shares.form_port.is_empty() {
+                    self.net_shares.form_port = self
+                        .net_shares
+                        .form_protocol
+                        .default_port(self.net_shares.form_use_tls)
+                        .to_string();
+                }
+                if self.net_shares.show_add_modal {
+                    self.start_net_discovery(ui.ctx());
+                }
+            }
+            if k::chip_fixed_icon(
+                ui,
+                Some(Icon::Refresh),
+                if self.net_shares.discovering {
+                    "Scanning LAN…"
+                } else {
+                    "Discover LAN"
+                },
+                148.0,
+                self.net_shares.discovering,
+                k::text(),
+            )
+            .clicked()
+            {
+                self.net_shares.show_add_modal = true;
+                self.start_net_discovery(ui.ctx());
+            }
+            if self.net_shares.active_server_id.is_some()
+                && k::chip(ui, "All servers", false).clicked()
+            {
+                self.net_shares.active_server_id = None;
+                self.net_shares.nav_stack.clear();
+                self.net_shares.entries.clear();
+                self.net_shares.browse_error = None;
+            }
+        });
+        ui.add_space(crate::gx_tokens::spacing::S12);
+
+        if self.net_shares.show_add_modal {
+            k::bento_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Add network server")
+                            .size(crate::gx_tokens::typography::HEADLINE.size)
+                            .family(k::semibold())
+                            .color(k::text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if k::chip(ui, "Close", false).clicked() {
+                            self.net_shares.show_add_modal = false;
+                            self.net_shares.form_password.clear();
+                        }
+                    });
+                });
+                ui.add_space(crate::gx_tokens::spacing::S8);
+
+                if !self.net_shares.discovered.is_empty() || self.net_shares.discovering {
+                    k::section(ui, "DISCOVERED ON THIS NETWORK");
+                    if self.net_shares.discovering {
+                        ui.label(
+                            RichText::new("Scanning for SMB, WebDAV, and DLNA servers…")
+                                .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                .color(k::text2()),
+                        );
+                    }
+                    let found_list = self.net_shares.discovered.clone();
+                    for srv in found_list {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{} · {}", srv.protocol.label(), srv.name))
+                                    .size(crate::gx_tokens::typography::SUBHEAD.size)
+                                    .color(k::text()),
+                            );
+                            ui.label(
+                                RichText::new(format!("{}:{}", srv.host, srv.port))
+                                    .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                    .color(k::text2()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if k::chip(ui, "Use", false).clicked() {
+                                    self.net_shares.form_protocol = srv.protocol;
+                                    self.net_shares.form_name = srv.name;
+                                    self.net_shares.form_host = srv.host;
+                                    self.net_shares.form_port = srv.port.to_string();
+                                    self.net_shares.form_share = srv.share;
+                                    self.net_shares.form_use_tls = srv.use_tls;
+                                    self.net_shares.form_error = None;
+                                }
+                            });
+                        });
+                    }
+                    ui.add_space(crate::gx_tokens::spacing::S8);
+                }
+
+                k::section(ui, "PROTOCOL");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                    for proto in NetworkProtocol::ALL {
+                        let active = self.net_shares.form_protocol == proto;
+                        if k::chip(ui, proto.label(), active).clicked() {
+                            self.net_shares.form_protocol = proto;
+                            self.net_shares.form_port =
+                                proto.default_port(self.net_shares.form_use_tls).to_string();
+                        }
+                    }
+                });
+                ui.add_space(crate::gx_tokens::spacing::S8);
+
+                let field_w = (ui.available_width() - 16.0).min(460.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Name")
+                            .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                            .color(k::text2()),
+                    );
+                    ui.add_space(8.0);
+                    k::text_input_box(
+                        ui,
+                        &mut self.net_shares.form_name,
+                        "Living Room NAS",
+                        field_w * 0.65,
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Host / URL")
+                            .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                            .color(k::text2()),
+                    );
+                    ui.add_space(8.0);
+                    k::text_input_box(
+                        ui,
+                        &mut self.net_shares.form_host,
+                        "192.168.1.50 or nas.local",
+                        field_w * 0.55,
+                    );
+                    k::text_input_box(ui, &mut self.net_shares.form_port, "Port", 72.0);
+                });
+                let share_hint = match self.net_shares.form_protocol {
+                    NetworkProtocol::Smb => "Share name (e.g. Media)",
+                    NetworkProtocol::WebDav => "Base path (e.g. /webdav)",
+                    NetworkProtocol::Dlna => "ContentDirectory Control URL",
+                };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Share / Path")
+                            .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                            .color(k::text2()),
+                    );
+                    ui.add_space(8.0);
+                    k::text_input_box(
+                        ui,
+                        &mut self.net_shares.form_share,
+                        share_hint,
+                        field_w * 0.65,
+                    );
+                });
+                if self.net_shares.form_protocol == NetworkProtocol::WebDav {
+                    ui.checkbox(&mut self.net_shares.form_use_tls, "Use HTTPS (TLS)");
+                }
+                if self.net_shares.form_protocol != NetworkProtocol::Dlna {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Username")
+                                .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                .color(k::text2()),
+                        );
+                        ui.add_space(8.0);
+                        k::text_input_box(
+                            ui,
+                            &mut self.net_shares.form_username,
+                            "Optional username",
+                            field_w * 0.5,
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Password")
+                                .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                .color(k::text2()),
+                        );
+                        ui.add_space(8.0);
+                        ui.add_sized(
+                            [field_w * 0.5, 32.0],
+                            egui::TextEdit::singleline(&mut self.net_shares.form_password)
+                                .password(true)
+                                .hint_text("Stored in Windows Credential Manager"),
+                        );
+                    });
+                }
+                if let Some(err) = &self.net_shares.form_error {
+                    ui.label(
+                        RichText::new(err)
+                            .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                            .color(k::sys_red()),
+                    );
+                }
+                ui.add_space(crate::gx_tokens::spacing::S8);
+                if k::chip(ui, "Save server", true).clicked() {
+                    let host = self.net_shares.form_host.trim().to_string();
+                    if host.is_empty() {
+                        self.net_shares.form_error =
+                            Some("Enter a server host or IP address.".into());
+                    } else {
+                        let proto = self.net_shares.form_protocol;
+                        let use_tls = self.net_shares.form_use_tls;
+                        let port = self
+                            .net_shares
+                            .form_port
+                            .trim()
+                            .parse::<u16>()
+                            .unwrap_or_else(|_| proto.default_port(use_tls));
+                        let name = if self.net_shares.form_name.trim().is_empty() {
+                            host.clone()
+                        } else {
+                            self.net_shares.form_name.trim().to_string()
+                        };
+                        let id = new_server_id();
+                        let user = self.net_shares.form_username.trim().to_string();
+                        let pass = self.net_shares.form_password.clone();
+                        let cred_res = if !user.is_empty() || !pass.is_empty() {
+                            store_credential(&id, &user, &pass)
+                        } else {
+                            Ok(())
+                        };
+                        match cred_res {
+                            Ok(()) => {
+                                let cfg = NetworkServerConfig {
+                                    id,
+                                    name,
+                                    protocol: proto,
+                                    host,
+                                    port,
+                                    share: self.net_shares.form_share.trim().to_string(),
+                                    use_tls,
+                                    username: user,
+                                };
+                                self.s.network_servers.push(cfg);
+                                self.s.save();
+                                self.net_shares.form_password.clear();
+                                self.net_shares.form_name.clear();
+                                self.net_shares.form_host.clear();
+                                self.net_shares.form_share.clear();
+                                self.net_shares.form_username.clear();
+                                self.net_shares.show_add_modal = false;
+                                self.toast("Server saved securely".into());
+                            }
+                            Err(e) => {
+                                self.net_shares.form_error = Some(e);
+                            }
+                        }
+                    }
+                }
+            });
+            ui.add_space(crate::gx_tokens::spacing::S12);
+        }
+
+        let active_server = self
+            .net_shares
+            .active_server_id
+            .as_ref()
+            .and_then(|id| self.s.network_servers.iter().find(|s| &s.id == id))
+            .cloned();
+
+        if let Some(srv) = active_server {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                if self.net_shares.nav_stack.len() > 1 && k::chip(ui, "Up", false).clicked() {
+                    self.net_shares.nav_stack.pop();
+                    if let Some((lbl, path)) = self.net_shares.nav_stack.last().cloned() {
+                        self.net_shares.nav_stack.pop();
+                        self.open_net_server_path(srv.clone(), lbl, path, false, ui.ctx());
+                    }
+                }
+                let trail: Vec<String> = self
+                    .net_shares
+                    .nav_stack
+                    .iter()
+                    .map(|(l, _)| l.clone())
+                    .collect();
+                ui.label(
+                    RichText::new(trail.join("  /  "))
+                        .size(crate::gx_tokens::typography::SUBHEAD.size)
+                        .family(k::semibold())
+                        .color(k::text()),
+                );
+            });
+            ui.add_space(crate::gx_tokens::spacing::S8);
+
+            if self.net_shares.browsing {
+                ui.label(
+                    RichText::new("Loading remote folder…")
+                        .size(crate::gx_tokens::typography::BODY.size)
+                        .color(k::text2()),
+                );
+                return;
+            }
+            if let Some(err) = &self.net_shares.browse_error {
+                k::empty_state_card(ui, Icon::Link, "Could not connect to server", err);
+                return;
+            }
+            let entries = self.net_shares.entries.clone();
+            if entries.is_empty() {
+                k::empty_state_card(
+                    ui,
+                    Icon::Folder,
+                    "No playable videos found",
+                    "This folder has no supported video files or subfolders.",
+                );
+                return;
+            }
+            for entry in entries {
+                k::bento_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let icon = if entry.is_dir {
+                            Icon::Folder
+                        } else {
+                            Icon::VideoFile
+                        };
+                        let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                        k::paint_icon(ui.painter(), icon, r, k::text2());
+                        ui.label(
+                            RichText::new(&entry.name)
+                                .size(crate::gx_tokens::typography::BODY.size)
+                                .color(k::text()),
+                        );
+                        if !entry.is_dir && entry.size_bytes > 0 {
+                            ui.label(
+                                RichText::new(k::fmt_size(entry.size_bytes))
+                                    .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                    .color(k::text2()),
+                            );
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let btn_lbl = if entry.is_dir { "Open" } else { "Stream" };
+                            if k::chip(ui, btn_lbl, !entry.is_dir).clicked() {
+                                if entry.is_dir {
+                                    self.open_net_server_path(
+                                        srv.clone(),
+                                        entry.name.clone(),
+                                        entry.path_or_id.clone(),
+                                        false,
+                                        ui.ctx(),
+                                    );
+                                } else {
+                                    self.open_media_with_headers(
+                                        entry.stream_url.clone(),
+                                        entry.name.clone(),
+                                        entry.http_headers.clone(),
+                                    );
+                                }
+                            }
+                        });
+                    });
+                });
+                ui.add_space(crate::gx_tokens::spacing::S8);
+            }
+            return;
+        }
+
+        let servers = self.s.network_servers.clone();
+        if servers.is_empty() && !self.net_shares.show_add_modal {
+            k::empty_state_card(
+                ui,
+                Icon::Link,
+                "No network servers saved",
+                "Click Add server to connect to SMB (v2/v3), WebDAV, or DLNA/UPnP shares on your network.",
+            );
+            return;
+        }
+        for srv in servers {
+            k::bento_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(format!("{}  ·  {}", srv.name, srv.protocol.label()))
+                                .size(crate::gx_tokens::typography::HEADLINE.size)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                        ui.label(
+                            RichText::new(srv.display_address())
+                                .size(crate::gx_tokens::typography::FOOTNOTE.size)
+                                .color(k::text2()),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if k::chip(ui, "Remove", false).clicked() {
+                            delete_credential(&srv.id);
+                            self.s.network_servers.retain(|s| s.id != srv.id);
+                            self.s.save();
+                        }
+                        if k::chip(ui, "Browse", true).clicked() {
+                            self.open_net_server_path(
+                                srv.clone(),
+                                srv.name.clone(),
+                                String::new(),
+                                true,
+                                ui.ctx(),
+                            );
+                        }
+                    });
+                });
+            });
+            ui.add_space(crate::gx_tokens::spacing::S8);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5246,6 +5709,7 @@ fn home_pill_bar(
             }
             HomeViewTab::Recent => Icon::Clock,
             HomeViewTab::WatchTogether => Icon::Groups,
+            HomeViewTab::NetworkShares => Icon::Link,
             HomeViewTab::Settings => Icon::Settings,
         };
         let icon_s = 13.5 + 1.5 * sel;
@@ -6436,5 +6900,54 @@ mod tests {
             !app.show_current_update,
             "Clicking Done should close Current Update modal"
         );
+    }
+
+    #[test]
+    fn network_shares_view_renders_add_server_discovery_and_saved_list() {
+        let ctx = egui::Context::default();
+        super::k::setup_style(&ctx);
+        super::k::apply_theme(&ctx, true);
+        let mut app = crate::app::PlayerApp::new_for_test(&ctx);
+        app.set_home_tab_for_test(super::HomeViewTab::NetworkShares);
+        app.s
+            .network_servers
+            .push(crate::network_shares::NetworkServerConfig {
+                id: "srv_test_ui".into(),
+                name: "Media NAS".into(),
+                protocol: crate::network_shares::NetworkProtocol::Smb,
+                host: "192.168.1.40".into(),
+                port: 445,
+                share: "Movies".into(),
+                use_tls: false,
+                username: "gx".into(),
+            });
+        app.net_shares.show_add_modal = false;
+        let mut out = egui::FullOutput::default();
+        for i in 0..2 {
+            out.textures_delta.clear();
+            out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 820.0))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ui| app.ui_headless(ui),
+            );
+        }
+        assert!(find_text_center(&out.shapes, "Media NAS  ·  SMB (v2/v3)").is_some());
+        app.net_shares.show_add_modal = true;
+        for i in 2..4 {
+            out.textures_delta.clear();
+            out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 820.0))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ui| app.ui_headless(ui),
+            );
+        }
+        assert!(find_text_center(&out.shapes, "Add network server").is_some());
+        out.textures_delta.clear();
     }
 }

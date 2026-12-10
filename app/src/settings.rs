@@ -153,6 +153,7 @@ pub enum HomeViewTab {
     Favorites,
     Recent,
     WatchTogether,
+    NetworkShares,
     Settings,
 }
 
@@ -339,6 +340,8 @@ pub struct Settings {
     pub home_display_mode: VideoDisplayMode,
     pub home_folders_first: bool,
     pub home_view: HomeViewTab,
+    #[serde(default)]
+    pub network_servers: Vec<crate::network_shares::NetworkServerConfig>,
     pub theme_mode: ThemeMode,
     #[serde(default)]
     pub jam_relay_only: bool,
@@ -447,6 +450,7 @@ impl Default for Settings {
             home_display_mode: VideoDisplayMode::Standard,
             home_folders_first: true,
             home_view: HomeViewTab::Explorer,
+            network_servers: Vec::new(),
             theme_mode: ThemeMode::Dark,
             jam_relay_only: false,
             jam_host_stream: true,

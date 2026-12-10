@@ -1384,6 +1384,24 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals(true, latestContinueSync)
     }
 
+    @Test
+    fun ui_network_shares_add_server_flow_opens_and_saves_server() {
+        renderLibraryHost(initialOpenVideosTab = false)
+        composeRule.onNodeWithTag("tab_library").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_list")
+            .performScrollToNode(hasTestTag("add_server_button"))
+        composeRule.onNodeWithTag("add_server_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("add_server_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_server_name_input").performTextInput("Office NAS")
+        composeRule.onNodeWithTag("add_server_host_input").performTextInput("192.168.1.99")
+        composeRule.onNodeWithTag("add_server_share_input").performTextInput("Media")
+        composeRule.onNodeWithTag("save_network_server_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Office NAS · SMB (v2/v3)", substring = true).assertIsDisplayed()
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

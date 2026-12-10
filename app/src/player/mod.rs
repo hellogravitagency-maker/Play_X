@@ -36,6 +36,7 @@ pub struct OpenMediaRequest {
     pub sub_track_index: Option<i64>,
     pub external_sub: Option<String>,
     pub http_user_agent: Option<String>,
+    pub http_header_fields: Vec<String>,
     pub hwdec: bool,
     pub video_off: bool,
 }
@@ -54,6 +55,7 @@ impl Default for OpenMediaRequest {
             sub_track_index: None,
             external_sub: None,
             http_user_agent: None,
+            http_header_fields: Vec::new(),
             hwdec: true,
             video_off: false,
         }

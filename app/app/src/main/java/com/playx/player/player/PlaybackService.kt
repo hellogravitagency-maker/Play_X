@@ -40,6 +40,7 @@ import com.playx.player.jam.player.JamTranscoder
 import com.playx.player.jam.player.Media3JamPlaybackPort
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.StereoMode
+import com.playx.player.network.NetworkShareDataSourceFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -354,7 +355,7 @@ class PlaybackService : MediaSessionService() {
         }.setExtensionRendererMode(extMode)
 
         val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(configuredUserAgent)
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val dataSourceFactory = NetworkShareDataSourceFactory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
         val loadControl: LoadControl = if (jamLoadControl) {

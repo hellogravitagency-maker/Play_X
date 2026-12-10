@@ -440,6 +440,33 @@ pub struct PlayerApp {
     pub(crate) win_assoc_status: crate::win_assoc::AssocStatus,
     pub(crate) win_assoc_note: Option<String>,
     pub(crate) win_media: crate::win_smtc::WinMediaBridge,
+    // Network Shares (SMB v2/v3, WebDAV, DLNA/UPnP)
+    pub(crate) active_http_headers: Vec<String>,
+    pub(crate) pending_http_headers: Option<Vec<String>>,
+    pub(crate) net_shares: NetSharesUiState,
+}
+
+#[derive(Default)]
+pub(crate) struct NetSharesUiState {
+    pub active_server_id: Option<String>,
+    pub nav_stack: Vec<(String, String)>,
+    pub entries: Vec<crate::network_shares::NetworkEntry>,
+    pub browsing: bool,
+    pub browse_error: Option<String>,
+    pub browse_rx: Option<Receiver<Result<Vec<crate::network_shares::NetworkEntry>, String>>>,
+    pub show_add_modal: bool,
+    pub discovering: bool,
+    pub discovered: Vec<crate::network_shares::DiscoveredServer>,
+    pub discover_rx: Option<Receiver<Vec<crate::network_shares::DiscoveredServer>>>,
+    pub form_name: String,
+    pub form_protocol: crate::network_shares::NetworkProtocol,
+    pub form_host: String,
+    pub form_port: String,
+    pub form_share: String,
+    pub form_use_tls: bool,
+    pub form_username: String,
+    pub form_password: String,
+    pub form_error: Option<String>,
 }
 
 fn spawn_worker(
@@ -653,6 +680,9 @@ impl PlayerApp {
             win_assoc_status: crate::win_assoc::AssocStatus::default(),
             win_assoc_note: None,
             win_media: crate::win_smtc::WinMediaBridge::new(),
+            active_http_headers: Vec::new(),
+            pending_http_headers: None,
+            net_shares: NetSharesUiState::default(),
         }
     }
 
@@ -903,6 +933,9 @@ impl PlayerApp {
             win_assoc_status: crate::win_assoc::AssocStatus::default(),
             win_assoc_note: None,
             win_media,
+            active_http_headers: Vec::new(),
+            pending_http_headers: None,
+            net_shares: NetSharesUiState::default(),
         };
         app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
@@ -1128,6 +1161,75 @@ impl PlayerApp {
         }
         self.poll_jam(ctx);
         self.poll_updates(ctx);
+        self.poll_net_shares();
+    }
+
+    pub(crate) fn start_net_discovery(&mut self, ctx: &egui::Context) {
+        if self.net_shares.discovering {
+            return;
+        }
+        self.net_shares.discovering = true;
+        let (tx, rx) = mpsc::channel();
+        self.net_shares.discover_rx = Some(rx);
+        let ctx_c = ctx.clone();
+        std::thread::spawn(move || {
+            let found = crate::network_shares::discover_lan_servers(Duration::from_secs(2));
+            let _ = tx.send(found);
+            ctx_c.request_repaint();
+        });
+    }
+
+    pub(crate) fn open_net_server_path(
+        &mut self,
+        server: crate::network_shares::NetworkServerConfig,
+        label: String,
+        path_or_id: String,
+        reset_stack: bool,
+        ctx: &egui::Context,
+    ) {
+        self.net_shares.active_server_id = Some(server.id.clone());
+        if reset_stack {
+            self.net_shares.nav_stack.clear();
+        }
+        if !path_or_id.is_empty() || self.net_shares.nav_stack.is_empty() {
+            self.net_shares.nav_stack.push((label, path_or_id.clone()));
+        }
+        self.net_shares.browsing = true;
+        self.net_shares.browse_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.net_shares.browse_rx = Some(rx);
+        let ctx_c = ctx.clone();
+        std::thread::spawn(move || {
+            let res = crate::network_shares::browse_server(&server, &path_or_id);
+            let _ = tx.send(res);
+            ctx_c.request_repaint();
+        });
+    }
+
+    fn poll_net_shares(&mut self) {
+        if let Some(rx) = &self.net_shares.discover_rx {
+            if let Ok(found) = rx.try_recv() {
+                self.net_shares.discovered = found;
+                self.net_shares.discovering = false;
+                self.net_shares.discover_rx = None;
+            }
+        }
+        if let Some(rx) = &self.net_shares.browse_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.net_shares.browsing = false;
+                self.net_shares.browse_rx = None;
+                match res {
+                    Ok(entries) => {
+                        self.net_shares.entries = entries;
+                        self.net_shares.browse_error = None;
+                    }
+                    Err(e) => {
+                        self.net_shares.entries.clear();
+                        self.net_shares.browse_error = Some(e);
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn check_for_updates(&mut self, manual: bool) {
@@ -1877,6 +1979,16 @@ impl PlayerApp {
         }
     }
 
+    pub(crate) fn open_media_with_headers(
+        &mut self,
+        source: String,
+        title: String,
+        headers: Vec<String>,
+    ) {
+        self.pending_http_headers = Some(headers);
+        self.open_media(source, title);
+    }
+
     pub(crate) fn open_media(&mut self, source: String, title: String) {
         let cached = self
             .items
@@ -1980,6 +2092,7 @@ impl PlayerApp {
             self.s.save();
             self.win_media.sync_jump_list(&self.s.recent_files);
         }
+        self.active_http_headers = self.pending_http_headers.take().unwrap_or_default();
         self.previews.clear();
         self.preview_asked = None;
         self.preview_source = source.clone();
@@ -2426,6 +2539,7 @@ impl PlayerApp {
                 sub_track_index: None,
                 external_sub: None,
                 http_user_agent: Some(self.s.http_user_agent.clone()),
+                http_header_fields: self.active_http_headers.clone(),
                 hwdec: self.s.hw_decode,
                 video_off: self.video_off,
             };
