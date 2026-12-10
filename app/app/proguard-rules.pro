@@ -75,6 +75,12 @@
 -keep class com.playx.player.cast.** { *; }
 -dontwarn androidx.mediarouter.**
 
+# SMBJ optional desktop JDK / Kerberos / mbassador EL references unused on Android NTLM auth
+-dontwarn javax.el.**
+-dontwarn org.ietf.jgss.**
+-dontwarn net.engio.mbassy.**
+-keep class com.hierynomus.smbj.** { *; }
+
 # Ktor / Supabase / SLF4J
 -dontwarn io.ktor.**
 -dontwarn io.github.jan.supabase.**
