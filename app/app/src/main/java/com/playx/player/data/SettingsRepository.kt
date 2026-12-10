@@ -6,6 +6,7 @@ import com.playx.player.BuildConfig
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.GestureFlags
+import com.playx.player.model.HdrMode
 import com.playx.player.model.LockTarget
 import com.playx.player.model.LoopMode
 import com.playx.player.model.PlayerSettings
@@ -190,7 +191,10 @@ class SettingsRepository(context: Context) {
             jamShowHudChip = prefs.getBoolean("jam_show_hud_chip", true),
             jamCopyrightNoticeAck = prefs.getBoolean("jam_copyright_notice_ack", false),
             jamPresenceEnabled = prefs.getBoolean("jam_presence_enabled", false),
-            continueOnOtherDeviceEnabled = prefs.getBoolean("continue_other_device", false)
+            continueOnOtherDeviceEnabled = prefs.getBoolean("continue_other_device", false),
+            hdrMode = runCatching {
+                HdrMode.valueOf(prefs.getString("hdr_mode", HdrMode.AUTO.name) ?: HdrMode.AUTO.name)
+            }.getOrDefault(HdrMode.AUTO)
         )
     }
 
@@ -270,6 +274,7 @@ class SettingsRepository(context: Context) {
             putBoolean("jam_copyright_notice_ack", updated.jamCopyrightNoticeAck)
             putBoolean("jam_presence_enabled", updated.jamPresenceEnabled)
             putBoolean("continue_other_device", updated.continueOnOtherDeviceEnabled)
+            putString("hdr_mode", updated.hdrMode.name)
             apply()
         }
     }

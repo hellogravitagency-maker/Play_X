@@ -89,6 +89,7 @@ import com.playx.player.model.VideoBookmark
 import com.playx.player.model.VideoChapter
 import com.playx.player.player.ChapterParser
 import com.playx.player.player.GestureEngine
+import com.playx.player.player.HdrController
 import com.playx.player.player.PlaybackService
 import com.playx.player.subtitles.SubtitleParser
 import com.playx.player.subtitles.TranscriptSearchIndex
@@ -561,6 +562,10 @@ class PlayerActivity : ComponentActivity() {
                             currentPosState.longValue = merged
                         }
                     }
+                }
+
+                LaunchedEffect(player, settings.hdrMode) {
+                    HdrController.applyToPlayerAndWindow(this@PlayerActivity, player, settings.hdrMode)
                 }
 
                 LaunchedEffect(player, muted, jamSessionState.active, jamSessionState.videoDuckFactor) {

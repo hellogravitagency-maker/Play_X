@@ -87,6 +87,7 @@ import com.playx.player.jam.crypto.JamIdentityStore
 import com.playx.player.model.AppThemeMode
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.GestureFlags
+import com.playx.player.model.HdrMode
 import com.playx.player.model.LibraryDisplayMode
 import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.LockTarget
@@ -521,6 +522,16 @@ fun SettingsScreen(
                                         checked = settings.continueOnOtherDeviceEnabled,
                                         testTag = "settings_continue_other_device_toggle",
                                         onCheckedChange = { c -> onUpdateSettings { it.copy(continueOnOtherDeviceEnabled = c) } }
+                                    )
+                                    SettingsInsetDivider()
+                                    SettingsPickerRow(
+                                        title = "HDR output",
+                                        description = "Pass HDR through on HDR displays or tone-map to SDR",
+                                        options = HdrMode.entries,
+                                        selected = settings.hdrMode,
+                                        labelOf = { it.label },
+                                        testTag = "settings_hdr_mode_row",
+                                        onSelect = { mode -> onUpdateSettings { it.copy(hdrMode = mode) } }
                                     )
                                     SettingsInsetDivider()
                                     SettingsToggleRow(
@@ -1440,12 +1451,14 @@ private fun <T> SettingsPickerRow(
     options: List<T>,
     selected: T,
     labelOf: (T) -> String,
+    testTag: String? = null,
     onSelect: (T) -> Unit
 ) {
     val reduceMotion = rememberReduceMotion()
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .let { if (testTag != null) it.testTag(testTag) else it }
             .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
         verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
     ) {

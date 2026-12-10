@@ -456,6 +456,8 @@ pub struct PlayerApp {
     pub(crate) transcript_query: String,
     pub(crate) pending_open_seek_s: Option<f64>,
     pub(crate) transcript_rx: Option<Receiver<crate::transcript_index::TranscriptIndex>>,
+    // Display HDR capability
+    pub(crate) display_hdr_capable: bool,
 }
 
 #[derive(Default)]
@@ -705,6 +707,7 @@ impl PlayerApp {
             transcript_query: String::new(),
             pending_open_seek_s: None,
             transcript_rx: None,
+            display_hdr_capable: false,
         }
     }
 
@@ -970,6 +973,7 @@ impl PlayerApp {
             transcript_query: String::new(),
             pending_open_seek_s: None,
             transcript_rx: None,
+            display_hdr_capable: crate::hdr::detect_display_hdr_support(),
         };
         app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
@@ -2540,6 +2544,8 @@ impl PlayerApp {
             contrast: self.tune.contrast,
             saturation: self.tune.saturation,
             gamma: self.tune.gamma,
+            hdr_mode: self.s.hdr_mode,
+            display_hdr_capable: self.display_hdr_capable,
         }
     }
 

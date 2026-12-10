@@ -337,6 +337,18 @@ fun GxDesignGalleryScreen(
                 }
             }
 
+            // HDR output preview (Phase 7)
+            item {
+                GalleryCard(title = "HDR output", surfaceColor = surfaceColor) {
+                    var selectedIdx by remember { mutableIntStateOf(0) }
+                    com.playx.player.ui.components.GravitSegmentedPill(
+                        tabs = listOf("Auto", "Passthrough", "Tone-map SDR"),
+                        selectedIndex = selectedIdx,
+                        onSelect = { selectedIdx = it }
+                    )
+                }
+            }
+
             // Transcript search preview (Phase 7)
             item {
                 GalleryCard(title = "Transcript search", surfaceColor = surfaceColor) {

@@ -343,6 +343,8 @@ pub struct Settings {
     pub home_view: HomeViewTab,
     #[serde(default)]
     pub network_servers: Vec<crate::network_shares::NetworkServerConfig>,
+    #[serde(default)]
+    pub hdr_mode: crate::hdr::HdrMode,
     pub theme_mode: ThemeMode,
     #[serde(default)]
     pub jam_relay_only: bool,
@@ -452,6 +454,7 @@ impl Default for Settings {
             home_folders_first: true,
             home_view: HomeViewTab::Explorer,
             network_servers: Vec::new(),
+            hdr_mode: crate::hdr::HdrMode::Auto,
             theme_mode: ThemeMode::Dark,
             jam_relay_only: false,
             jam_host_stream: true,

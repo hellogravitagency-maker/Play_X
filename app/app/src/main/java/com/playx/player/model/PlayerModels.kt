@@ -98,6 +98,12 @@ enum class DecoderMode(val label: String, val description: String) {
     SW("SW", "Software decoder preference")
 }
 
+enum class HdrMode(val label: String) {
+    AUTO("Auto"),
+    PASSTHROUGH("Passthrough"),
+    TONE_MAP_SDR("Tone-map SDR")
+}
+
 enum class AspectMode(val label: String) {
     FIT("Fit"),
     FILL("Crop"),
@@ -381,6 +387,7 @@ data class PlayerSettings(
     val jamCopyrightNoticeAck: Boolean = false,
     val jamPresenceEnabled: Boolean = false,
     val continueOnOtherDeviceEnabled: Boolean = false,
+    val hdrMode: HdrMode = HdrMode.AUTO,
     val firstPlayGuideSeen: Boolean = false
 )
 

@@ -2,6 +2,7 @@ pub mod ambient;
 pub mod app;
 pub mod demo;
 pub mod gx_tokens;
+pub mod hdr;
 pub mod home_ui;
 pub mod inspector_ui;
 pub mod jam;

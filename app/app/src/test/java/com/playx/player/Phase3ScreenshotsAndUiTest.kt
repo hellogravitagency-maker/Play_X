@@ -1503,6 +1503,35 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals(83_500L, soughtToMs)
     }
 
+    @Test
+    fun ui_settings_hdr_mode_selector_updates_preference() {
+        var latestHdr = com.playx.player.model.HdrMode.AUTO
+        composeRule.setContent {
+            var currentSettings by remember { mutableStateOf(PlayerSettings()) }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                SettingsScreen(
+                    settings = currentSettings,
+                    volumes = emptyList(),
+                    totalVideos = 2,
+                    onBack = {},
+                    onRefreshLibrary = {},
+                    onClearRecentStreams = {},
+                    onToggleGestureFlag = {},
+                    onUpdateSettings = { updater ->
+                        currentSettings = updater(currentSettings)
+                        latestHdr = currentSettings.hdrMode
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_hdr_mode_row"))
+        composeRule.onNodeWithText("Tone-map SDR").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.playx.player.model.HdrMode.TONE_MAP_SDR, latestHdr)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

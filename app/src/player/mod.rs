@@ -141,6 +141,8 @@ pub struct VideoTransformConfig {
     pub contrast: f32,
     pub saturation: f32,
     pub gamma: f32,
+    pub hdr_mode: crate::hdr::HdrMode,
+    pub display_hdr_capable: bool,
 }
 
 impl Default for VideoTransformConfig {
@@ -154,6 +156,8 @@ impl Default for VideoTransformConfig {
             contrast: 1.0,
             saturation: 1.0,
             gamma: 1.0,
+            hdr_mode: crate::hdr::HdrMode::Auto,
+            display_hdr_capable: false,
         }
     }
 }

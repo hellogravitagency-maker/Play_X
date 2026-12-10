@@ -1237,6 +1237,19 @@ impl PlayerEngine for MpvEngine {
             format!("lavfi=[{}]", vf_parts.join(","))
         };
         let _ = self.mpv.set_property("vf", vf.as_str());
+        let hdr_policy = crate::hdr::resolve_hdr_policy(cfg.hdr_mode, cfg.display_hdr_capable);
+        let _ = self
+            .mpv
+            .set_property("target-colorspace-hint", hdr_policy.target_colorspace_hint);
+        let _ = self
+            .mpv
+            .set_property("tone-mapping", hdr_policy.tone_mapping);
+        let _ = self
+            .mpv
+            .set_property("hdr-compute-peak", hdr_policy.hdr_compute_peak);
+        let _ = self
+            .mpv
+            .set_property("gamut-mapping-mode", hdr_policy.gamut_mapping_mode);
         self.last_video_transform = Some(cfg.clone());
         Ok(())
     }

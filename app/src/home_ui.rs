@@ -3861,6 +3861,28 @@ impl PlayerApp {
         );
         ui.add_space(6.0);
         k::bento_frame().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("HDR Output")
+                        .size(13.5)
+                        .family(k::semibold())
+                        .color(k::text()),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for mode in crate::hdr::HdrMode::ALL {
+                        let active = self.s.hdr_mode == mode;
+                        if k::chip(ui, mode.label(), active).clicked() {
+                            self.s.hdr_mode = mode;
+                            self.apply_live_video_transform();
+                            save = true;
+                        }
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            k::bento_divider(ui);
+            ui.add_space(6.0);
             let step_lbl = format!("{:.0} s", self.s.seek_step);
             if k::gravit_slider_row(
                 ui,
