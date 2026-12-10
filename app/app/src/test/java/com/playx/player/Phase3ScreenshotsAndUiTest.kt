@@ -1641,6 +1641,94 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals(1, cancelledCount)
     }
 
+    @Test
+    fun ui_cast_sheet_shows_devices_and_starts_local_http_stream() {
+        var selectedRoute: String? = null
+        var disconnected = false
+        composeRule.setContent {
+            val pos = remember { mutableLongStateOf(5_000L) }
+            val dur = remember { mutableLongStateOf(60_000L) }
+            val fakePlayer = remember { createFakePlayer() }
+            var castState by remember {
+                mutableStateOf(
+                    com.playx.player.cast.CastSessionUiState(
+                        routes = listOf(
+                            com.playx.player.cast.CastDeviceRoute("route-tv", "Living Room TV")
+                        )
+                    )
+                )
+            }
+            PlayXTheme(themeMode = AppThemeMode.DARK, reduceMotionOverride = true) {
+                PlayerScreen(
+                    player = fakePlayer,
+                    title = "Sample Reel",
+                    isPlaying = true,
+                    positionState = pos,
+                    durationState = dur,
+                    playbackSpeed = 1.0f,
+                    decoderMode = DecoderMode.HW,
+                    aspectMode = AspectMode.FIT,
+                    settings = PlayerSettings(themeMode = AppThemeMode.DARK, firstPlayGuideSeen = true, reduceMotion = true),
+                    brightnessNormalized = 0.5f,
+                    volumePercent = 50,
+                    activeSubtitleText = null,
+                    abLoop = ABLoopState(),
+                    sleepTimerRemainingSec = null,
+                    videoRotationDeg = 0,
+                    mirrorHorizontal = false,
+                    backgroundPlayEnabled = false,
+                    isInPipMode = false,
+                    hasNext = false,
+                    hasPrev = false,
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSeekBy = {},
+                    onStepFrame = {},
+                    onChangeSpeed = {},
+                    onCycleDecoder = {},
+                    onCycleAspect = {},
+                    onBrightnessChange = {},
+                    onVolumePercentChange = {},
+                    onJumpSubtitleCue = {},
+                    onSubtitleBottomPaddingChange = {},
+                    onToggleRemainingTime = {},
+                    onEnterPip = {},
+                    onCaptureSnapshot = {},
+                    onToggleBackgroundPlay = {},
+                    onOpenAudioSheet = {},
+                    onOpenSubtitleSheet = {},
+                    onOpenToolsSheet = {},
+                    onPrevVideo = {},
+                    onNextVideo = {},
+                    castUiState = castState,
+                    onSelectCastRoute = { rid ->
+                        selectedRoute = rid
+                        castState = castState.copy(isCasting = true, activeDeviceName = "Living Room TV", isPlayingRemote = true)
+                    },
+                    onDisconnectCast = {
+                        disconnected = true
+                        castState = castState.copy(isCasting = false, activeDeviceName = null, isPlayingRemote = false)
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_cast_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cast_device_sheet").assertExists()
+        composeRule.onNodeWithText("Living Room TV").performClick()
+        composeRule.waitForIdle()
+        assertEquals("route-tv", selectedRoute)
+
+        composeRule.onNodeWithTag("player_cast_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Casting to Living Room TV").assertExists()
+        composeRule.onNodeWithTag("cast_disconnect_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(disconnected)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

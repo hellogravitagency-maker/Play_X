@@ -58,6 +58,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -76,6 +78,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -178,8 +181,12 @@ import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.components.rememberReduceTransparency
 import com.playx.player.ui.components.sampleAmbientFogFromArgb
 import com.playx.player.ui.components.stepCriticallyDamped
+import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitMonoStyle
+import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPitch
+import com.playx.player.ui.theme.GravitTextPrimary
+import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GxTokens
 import com.playx.player.ui.theme.GxType
 import kotlinx.coroutines.Job
@@ -303,7 +310,12 @@ fun PlayerScreen(
     jamDrawColorIdx: Int = 0,
     onToggleJamDrawMode: () -> Unit = {},
     onSendJamDrawStroke: (String, Int, List<DrawPoint>) -> Unit = { _, _, _ -> },
-    onSetJamVoiceTalking: (Boolean) -> Unit = {}
+    onSetJamVoiceTalking: (Boolean) -> Unit = {},
+    castUiState: com.playx.player.cast.CastSessionUiState = com.playx.player.cast.CastSessionUiState(),
+    onRefreshCastRoutes: () -> Unit = {},
+    onSelectCastRoute: (String) -> Unit = {},
+    onDisconnectCast: () -> Unit = {},
+    onToggleCastPlayPause: () -> Unit = {}
 ) {
     val recompositionProbe = LocalPlayerRecompositionProbe.current
     if (recompositionProbe != null) {
@@ -322,6 +334,7 @@ fun PlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
     var showJamChat by remember { mutableStateOf(false) }
+    var showCastSheet by remember { mutableStateOf(false) }
     @Suppress("UNUSED_VARIABLE")
     val _keepLegacyHudCallbacks = listOf(
         onCycleDecoder, onCycleAspect, onOpenAudioSheet, onOpenSubtitleSheet,
@@ -1549,6 +1562,20 @@ fun PlayerScreen(
                                 }
                             )
                     )
+                    if (!jamSessionState.active) {
+                        GravitHudIconButton(
+                            icon = if (castUiState.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
+                            contentDescription = if (castUiState.isCasting) "Connected to Chromecast" else "Cast to Chromecast",
+                            onClick = {
+                                onRefreshCastRoutes()
+                                showCastSheet = true
+                            },
+                            buttonSize = GxTokens.Size.hudSecondaryButton,
+                            iconSize = GxTokens.Size.iconStandard,
+                            containerColor = GxTokens.Colors.VideoHud.glass,
+                            modifier = Modifier.testTag("player_cast_button")
+                        )
+                    }
                 }
 
                 // Bottom HUD: Scrubber with thumbnail preview + [Lock | -10s  Play/Pause(64dp)  +10s | ...]
@@ -1775,6 +1802,120 @@ fun PlayerScreen(
                     )
                 }
             }
+        }
+
+        if (showCastSheet) {
+            CastDeviceSheet(
+                castUiState = castUiState,
+                onSelectRoute = { routeId ->
+                    onSelectCastRoute(routeId)
+                    showCastSheet = false
+                },
+                onTogglePlayPause = onToggleCastPlayPause,
+                onDisconnect = {
+                    onDisconnectCast()
+                    showCastSheet = false
+                },
+                onDismiss = { showCastSheet = false }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CastDeviceSheet(
+    castUiState: com.playx.player.cast.CastSessionUiState,
+    onSelectRoute: (String) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = GravitElevated,
+        contentColor = GravitTextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = GxTokens.Spacing.s24, vertical = GxTokens.Spacing.s16)
+                .testTag("cast_device_sheet"),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+        ) {
+            Text(
+                text = if (castUiState.isCasting) {
+                    "Casting to ${castUiState.activeDeviceName ?: "Chromecast"}"
+                } else {
+                    "Cast to TV"
+                },
+                style = GxType.Title,
+                color = GravitTextPrimary
+            )
+            if (castUiState.isCasting) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    GravitPillButton(
+                        text = if (castUiState.isPlayingRemote) "Pause" else "Play",
+                        primary = true,
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GravitPillButton(
+                        text = "Disconnect",
+                        primary = false,
+                        onClick = onDisconnect,
+                        modifier = Modifier.weight(1f).testTag("cast_disconnect_btn")
+                    )
+                }
+            } else if (castUiState.routes.isEmpty()) {
+                Text(
+                    text = "No Chromecast devices found on your Wi-Fi network.",
+                    style = GxType.Subhead,
+                    color = GravitTextSecondaryAccessible
+                )
+            } else {
+                castUiState.routes.forEach { route ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .clip(RoundedCornerShape(GxTokens.Radius.card))
+                            .background(if (route.isConnected) GravitPillFill else GravitPitch.copy(alpha = 0.08f))
+                            .clickable { onSelectRoute(route.id) }
+                            .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                        ) {
+                            Icon(
+                                imageVector = if (route.isConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                                contentDescription = null,
+                                tint = GravitTextPrimary,
+                                modifier = Modifier.size(GxTokens.Size.iconStandard)
+                            )
+                            Text(
+                                text = route.name,
+                                style = GxType.Body,
+                                color = GravitTextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+            if (!castUiState.errorMessage.isNullOrBlank()) {
+                Text(
+                    text = castUiState.errorMessage,
+                    style = GxType.Footnote,
+                    color = GxTokens.Colors.Dark.red
+                )
+            }
+            Spacer(Modifier.height(GxTokens.Spacing.s12))
         }
     }
 }

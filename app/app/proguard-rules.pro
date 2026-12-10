@@ -71,6 +71,10 @@
 -keep class io.getstream.webrtc.** { *; }
 -dontwarn org.webrtc.**
 
+# Chromecast / MediaRouter
+-keep class com.playx.player.cast.** { *; }
+-dontwarn androidx.mediarouter.**
+
 # Ktor / Supabase / SLF4J
 -dontwarn io.ktor.**
 -dontwarn io.github.jan.supabase.**

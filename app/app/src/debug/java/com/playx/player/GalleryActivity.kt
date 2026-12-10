@@ -505,6 +505,23 @@ fun GxDesignGalleryScreen(
                     )
                 }
             }
+
+            // Chromecast casting (Phase 7)
+            item {
+                GalleryCard(title = "Chromecast casting", surfaceColor = surfaceColor) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Living Room TV", style = GxType.Headline, color = GravitTextPrimary)
+                            Text("Local HTTP range stream · 206 Partial Content", style = GxType.Footnote, color = GravitTextSecondaryAccessible)
+                        }
+                        GravitPillButton(text = "Disconnect", primary = false, onClick = {})
+                    }
+                }
+            }
         }
     }
 }

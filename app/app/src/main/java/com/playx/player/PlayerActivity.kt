@@ -290,6 +290,16 @@ class PlayerActivity : ComponentActivity() {
                 val aiCancelRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
                 val aiScope = androidx.compose.runtime.rememberCoroutineScope()
                 var aiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                val castController = remember(applicationContext) {
+                    com.playx.player.cast.ChromecastController(applicationContext)
+                }
+                val castUiState by castController.state.collectAsState()
+                androidx.compose.runtime.LaunchedEffect(castController) {
+                    castController.startDiscovery()
+                }
+                androidx.compose.runtime.DisposableEffect(castController) {
+                    onDispose { castController.close() }
+                }
 
                 var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
                 var embeddedSubTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
@@ -1196,7 +1206,29 @@ class PlayerActivity : ComponentActivity() {
                         } else {
                             jamCoordinator?.setVoiceTalking(false)
                         }
-                    }
+                    },
+                    castUiState = castUiState,
+                    onRefreshCastRoutes = { castController.refreshRoutes() },
+                    onSelectCastRoute = { routeId ->
+                        val ok = castController.castMediaToRoute(
+                            routeId = routeId,
+                            videoUri = currentUri,
+                            title = currentTitle,
+                            positionMs = controlPlayer.currentPosition.coerceAtLeast(0L),
+                            subtitleCues = externalCues
+                        )
+                        if (ok) {
+                            controlPlayer.pause()
+                        } else {
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                "Cast works with local videos on this device.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onDisconnectCast = { castController.stopCasting() },
+                    onToggleCastPlayPause = { castController.toggleRemotePlayPause() }
                 )
 
                 if (showJamSheet) {
