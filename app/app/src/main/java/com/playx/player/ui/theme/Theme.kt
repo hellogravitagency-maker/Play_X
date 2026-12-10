@@ -1,5 +1,9 @@
 package com.playx.player.ui.theme
 
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -8,10 +12,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -195,6 +204,22 @@ private fun applyAccentToPalette(base: GravitPalette, accentColorArgb: Long): Gr
 val LocalGravitColors = staticCompositionLocalOf { GravitDarkPalette }
 val LocalReduceMotionOverride = staticCompositionLocalOf { false }
 val LocalReduceTransparencyOverride = staticCompositionLocalOf { false }
+val LocalIsTvMode = staticCompositionLocalOf { false }
+val LocalTvTypeScale = staticCompositionLocalOf { 1f }
+
+const val TV_TYPE_SCALE: Float = 1.5f
+
+fun isAndroidTvDevice(context: Context): Boolean {
+    val uiModeManager = runCatching {
+        context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    }.getOrNull()
+    val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    val hasLeanback = runCatching {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }.getOrDefault(false)
+    return isTvUiMode || hasLeanback
+}
 
 val GravitIsDark: Boolean @Composable @ReadOnlyComposable get() = LocalGravitColors.current.isDark
 val GravitPitch: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.pitch
@@ -290,55 +315,76 @@ object GravitRadius {
 }
 
 object GxType {
-    val LargeTitle = TextStyle(
+    val LargeTitleBase = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = GxTokens.Type.largeTitleSize,
         lineHeight = GxTokens.Type.largeTitleLineHeight,
         fontWeight = GxTokens.Type.largeTitleWeight,
         letterSpacing = GxTokens.Type.largeTitleLetterSpacing
     )
-    val Title = TextStyle(
+    val TitleBase = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = GxTokens.Type.titleSize,
         lineHeight = GxTokens.Type.titleLineHeight,
         fontWeight = GxTokens.Type.titleWeight,
         letterSpacing = GxTokens.Type.titleLetterSpacing
     )
-    val Headline = TextStyle(
+    val HeadlineBase = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = GxTokens.Type.headlineSize,
         lineHeight = GxTokens.Type.headlineLineHeight,
         fontWeight = GxTokens.Type.headlineWeight,
         letterSpacing = GxTokens.Type.headlineLetterSpacing
     )
-    val Body = TextStyle(
+    val BodyBase = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = GxTokens.Type.bodySize,
         lineHeight = GxTokens.Type.bodyLineHeight,
         fontWeight = GxTokens.Type.bodyWeight,
         letterSpacing = GxTokens.Type.bodyLetterSpacing
     )
-    val Subhead = TextStyle(
+    val SubheadBase = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = GxTokens.Type.subheadSize,
         lineHeight = GxTokens.Type.subheadLineHeight,
         fontWeight = GxTokens.Type.subheadWeight,
         letterSpacing = GxTokens.Type.subheadLetterSpacing
     )
-    val Footnote = TextStyle(
+    val FootnoteBase = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = GxTokens.Type.footnoteSize,
         lineHeight = GxTokens.Type.footnoteLineHeight,
         fontWeight = GxTokens.Type.footnoteWeight,
         letterSpacing = GxTokens.Type.footnoteLetterSpacing
     )
-    val Caption = TextStyle(
+    val CaptionBase = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = GxTokens.Type.captionSize,
         lineHeight = GxTokens.Type.captionLineHeight,
         fontWeight = GxTokens.Type.captionWeight,
         letterSpacing = GxTokens.Type.captionLetterSpacing
     )
+
+    fun scaled(style: TextStyle, scale: Float): TextStyle =
+        if (scale == 1f) style else style.copy(
+            fontSize = style.fontSize * scale,
+            lineHeight = style.lineHeight * scale
+        )
+
+    val LargeTitle: TextStyle
+        @Composable @ReadOnlyComposable get() = scaled(LargeTitleBase, LocalTvTypeScale.current)
+    val Title: TextStyle
+        @Composable @ReadOnlyComposable get() = scaled(TitleBase, LocalTvTypeScale.current)
+    val Headline: TextStyle
+        @Composable @ReadOnlyComposable get() = scaled(HeadlineBase, LocalTvTypeScale.current)
+    val Body: TextStyle
+        @Composable @ReadOnlyComposable get() = scaled(BodyBase, LocalTvTypeScale.current)
+    val Subhead: TextStyle
+        @Composable @ReadOnlyComposable get() = scaled(SubheadBase, LocalTvTypeScale.current)
+    val Footnote: TextStyle
+        @Composable @ReadOnlyComposable get() = scaled(FootnoteBase, LocalTvTypeScale.current)
+    val Caption: TextStyle
+        @Composable @ReadOnlyComposable get() = scaled(CaptionBase, LocalTvTypeScale.current)
 }
 
 val GravitMonoStyle = TextStyle(
@@ -351,26 +397,37 @@ val GravitCodeStyle = TextStyle(
     fontFeatureSettings = "tnum"
 )
 
-private fun buildGravitTypography(palette: GravitPalette): Typography = Typography(
-    displayLarge = GxType.LargeTitle.copy(color = palette.textPrimary),
-    displaySmall = GxType.Title.copy(color = palette.textPrimary),
-    headlineSmall = GxType.Title.copy(color = palette.textPrimary),
-    titleMedium = GxType.Headline.copy(color = palette.textPrimary),
-    bodyLarge = GxType.Body.copy(color = palette.textPrimary),
-    bodyMedium = GxType.Subhead.copy(color = palette.textPrimary),
-    bodySmall = GxType.Footnote.copy(color = palette.textSecondaryAccessible),
-    labelMedium = GxType.Caption.copy(color = palette.textSecondaryAccessible),
-    labelSmall = GxType.Caption.copy(color = palette.textSecondaryAccessible)
+private fun buildGravitTypography(palette: GravitPalette, typeScale: Float = 1f): Typography = Typography(
+    displayLarge = GxType.scaled(GxType.LargeTitleBase, typeScale).copy(color = palette.textPrimary),
+    displaySmall = GxType.scaled(GxType.TitleBase, typeScale).copy(color = palette.textPrimary),
+    headlineSmall = GxType.scaled(GxType.TitleBase, typeScale).copy(color = palette.textPrimary),
+    titleMedium = GxType.scaled(GxType.HeadlineBase, typeScale).copy(color = palette.textPrimary),
+    bodyLarge = GxType.scaled(GxType.BodyBase, typeScale).copy(color = palette.textPrimary),
+    bodyMedium = GxType.scaled(GxType.SubheadBase, typeScale).copy(color = palette.textPrimary),
+    bodySmall = GxType.scaled(GxType.FootnoteBase, typeScale).copy(color = palette.textSecondaryAccessible),
+    labelMedium = GxType.scaled(GxType.CaptionBase, typeScale).copy(color = palette.textSecondaryAccessible),
+    labelSmall = GxType.scaled(GxType.CaptionBase, typeScale).copy(color = palette.textSecondaryAccessible)
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlayXTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     reduceMotionOverride: Boolean = false,
     reduceTransparencyOverride: Boolean = false,
     accentColorArgb: Long = 0L,
+    tvModeOverride: Boolean? = null,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+    val inputModeManager = LocalInputModeManager.current
+    val isTv = remember(context, tvModeOverride) { tvModeOverride ?: isAndroidTvDevice(context) }
+    LaunchedEffect(isTv, inputModeManager) {
+        if (isTv) {
+            runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        }
+    }
+    val tvTypeScale = if (isTv) TV_TYPE_SCALE else 1f
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         AppThemeMode.SYSTEM -> systemDark
@@ -415,12 +472,14 @@ fun PlayXTheme(
             )
         }
     }
-    val typography = remember(palette) { buildGravitTypography(palette) }
+    val typography = remember(palette, tvTypeScale) { buildGravitTypography(palette, tvTypeScale) }
 
     CompositionLocalProvider(
         LocalGravitColors provides palette,
         LocalReduceMotionOverride provides reduceMotionOverride,
-        LocalReduceTransparencyOverride provides reduceTransparencyOverride
+        LocalReduceTransparencyOverride provides reduceTransparencyOverride,
+        LocalIsTvMode provides isTv,
+        LocalTvTypeScale provides tvTypeScale
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

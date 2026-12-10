@@ -180,6 +180,7 @@ import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.gravitPressScale
 import com.playx.player.ui.components.gravitSheetCardFill
 import com.playx.player.ui.components.gravitThemedIcon
+import com.playx.player.ui.components.gxDpadFocusable
 import com.playx.player.ui.components.gxFloatingElevation
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.components.rememberReduceTransparency
@@ -590,6 +591,7 @@ fun LibraryScreen(
                                         )
                                         .clip(CircleShape)
                                         .testTag("open_media_button")
+                                        .gxDpadFocusable(CircleShape)
                                         .clickable { showActionsSheet = true },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -610,6 +612,7 @@ fun LibraryScreen(
                                     )
                                     .clip(CircleShape)
                                     .testTag("profile_settings_button")
+                                    .gxDpadFocusable(CircleShape)
                                     .semantics {
                                         role = Role.Button
                                         contentDescription = "Settings"
@@ -3393,6 +3396,7 @@ private fun GxFloatingBottomNav(
                             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                             .testTag("tab_${tab.name.lowercase()}")
                             .clip(dockShape)
+                            .gxDpadFocusable(dockShape)
                             .semantics {
                                 selected = isSelected
                                 role = Role.Tab

@@ -106,6 +106,7 @@ import com.playx.player.ui.components.GravitProfileAvatar
 import com.playx.player.ui.components.GravitSlider
 import com.playx.player.ui.components.GravitTextField
 import com.playx.player.ui.components.gravitPressScale
+import com.playx.player.ui.components.gxDpadFocusable
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorderSubtle
@@ -235,6 +236,7 @@ fun SettingsScreen(
                                 minWidth = GxTokens.Size.touchTargetAndroid,
                                 minHeight = GxTokens.Size.touchTargetAndroid
                             )
+                            .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
                             .testTag("settings_back_button")
                     ) {
                         Icon(
@@ -1352,6 +1354,7 @@ private fun SettingsToggleRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
         .let { if (testTag != null) it.testTag(testTag) else it }
+        .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
         .clickable { onCheckedChange(!checked) }
         .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12)
 
@@ -1388,6 +1391,7 @@ private fun SettingsNavigationRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
         .let { if (testTag != null) it.testTag(testTag) else it }
+        .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
         .clickable(onClick = onClick)
         .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12)
 
@@ -1438,6 +1442,7 @@ private fun SettingsActionRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
             .clickable(onClick = onClick)
             .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
         verticalAlignment = Alignment.CenterVertically,

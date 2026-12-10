@@ -342,6 +342,7 @@ fun PlayerSideSettingsPanel(
                                     else SolidColor(Color.Transparent)
                                 )
                                 .testTag("side_tab_${entry.name.lowercase()}")
+                                .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.chip))
                                 .semantics {
                                     this.selected = selected
                                     role = Role.Tab
@@ -1340,6 +1341,7 @@ private fun SideChip(
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .clip(RoundedCornerShape(GxTokens.Radius.chip))
             .background(if (selected) GravitPillFill else GravitElevated)
+            .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.chip))
             .semantics {
                 this.selected = selected
                 role = Role.Button
@@ -1368,6 +1370,7 @@ private fun SideToggle(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.chip))
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = GxTokens.Spacing.s4),
         horizontalArrangement = Arrangement.SpaceBetween,

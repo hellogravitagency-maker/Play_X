@@ -18,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +74,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -111,8 +117,10 @@ import com.playx.player.ui.theme.GravitVoid
 import com.playx.player.ui.theme.GxTokens
 import com.playx.player.ui.theme.GxType
 import com.playx.player.ui.theme.LocalGravitColors
+import com.playx.player.ui.theme.LocalIsTvMode
 import com.playx.player.ui.theme.LocalReduceMotionOverride
 import com.playx.player.ui.theme.LocalReduceTransparencyOverride
+import com.playx.player.ui.theme.LocalTvTypeScale
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -204,8 +212,50 @@ fun rememberReduceMotion(): Boolean {
 fun rememberReduceTransparency(): Boolean = LocalReduceTransparencyOverride.current
 
 /**
+ * Adds a 2 dp high-contrast focus ring when focused via D-pad or keyboard navigation.
+ */
+fun Modifier.gxDpadFocusable(
+    shape: Shape = RoundedCornerShape(GxTokens.Radius.card)
+): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val focusColor = if (GravitIsDark) GxTokens.Colors.Dark.blue else GxTokens.Colors.Light.blue
+    this
+        .onFocusChanged { focused = it.isFocused }
+        .then(
+            if (focused) {
+                Modifier.border(GxTokens.Spacing.s2, focusColor, shape)
+            } else {
+                Modifier
+            }
+        )
+}
+
+/**
+ * Combines D-pad focusability, visible 2 dp focus ring, and Enter / D-pad center activation.
+ */
+fun Modifier.gxDpadClickableFocus(
+    shape: Shape = RoundedCornerShape(GxTokens.Radius.card),
+    onActivate: () -> Unit
+): Modifier = composed {
+    val latestActivate by rememberUpdatedState(onActivate)
+    this
+        .gxDpadFocusable(shape = shape)
+        .onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyUp &&
+                (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+            ) {
+                latestActivate()
+                true
+            } else {
+                false
+            }
+        }
+        .focusable()
+}
+
+/**
  * Instant pointer-down tactile compression (`0.97f` default),
- * with optional haptic feedback on commit.
+ * with optional haptic feedback on commit plus full D-pad focus/Enter support.
  */
 fun Modifier.gravitPressScale(
     pressedScale: Float = 0.97f,
@@ -221,6 +271,7 @@ fun Modifier.gravitPressScale(
     val pressProgress = remember { Animatable(0f) }
 
     this
+        .gxDpadClickableFocus(onActivate = { latestOnClick() })
         .graphicsLayer {
             val p = pressProgress.value
             if (p > 0.001f) {
@@ -379,6 +430,7 @@ fun GravitTwoToneTitle(
     lineHeight: TextUnit = GxTokens.Type.largeTitleLineHeight,
     modifier: Modifier = Modifier
 ) {
+    val tvScale = LocalTvTypeScale.current
     Text(
         text = buildAnnotatedString {
             withStyle(SpanStyle(color = GravitTextPrimary, fontWeight = FontWeight.Bold)) {
@@ -391,8 +443,8 @@ fun GravitTwoToneTitle(
                 }
             }
         },
-        fontSize = fontSize,
-        lineHeight = lineHeight,
+        fontSize = fontSize * tvScale,
+        lineHeight = lineHeight * tvScale,
         letterSpacing = GxTokens.Type.largeTitleLetterSpacing,
         modifier = modifier
     )

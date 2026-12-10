@@ -522,6 +522,29 @@ fun GxDesignGalleryScreen(
                     }
                 }
             }
+
+            // Android TV 10-foot UI (Phase 7)
+            item {
+                GalleryCard(title = "Android TV (10-foot UI · 1.5x type)", surfaceColor = surfaceColor) {
+                    com.playx.player.ui.theme.PlayXTheme(
+                        themeMode = if (isDark) com.playx.player.model.AppThemeMode.DARK else com.playx.player.model.AppThemeMode.WHITE,
+                        tvModeOverride = true
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                            Text(
+                                text = "Headline 1.5x (25.5 sp)",
+                                style = GxType.Headline,
+                                color = GravitTextPrimary
+                            )
+                            Text(
+                                text = "Body 1.5x (25.5 sp) · D-pad focus & Leanback launcher",
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

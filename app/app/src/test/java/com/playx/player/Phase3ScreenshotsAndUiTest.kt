@@ -12,14 +12,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -31,10 +34,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -1727,6 +1733,128 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("cast_disconnect_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(disconnected)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun ui_tv_dpad_focus_traverses_and_activates_screens() {
+        var playToggled = 0
+        var moreOpened = 0
+        var screenStage by mutableStateOf(0)
+        composeRule.setContent {
+            val pos = remember { mutableLongStateOf(5_000L) }
+            val dur = remember { mutableLongStateOf(60_000L) }
+            val fakePlayer = remember { createFakePlayer() }
+            PlayXTheme(themeMode = AppThemeMode.DARK, tvModeOverride = true, reduceMotionOverride = true) {
+                when (screenStage) {
+                    0 -> PlayerScreen(
+                        player = fakePlayer,
+                        title = "TV Focus Sample",
+                        isPlaying = true,
+                        positionState = pos,
+                        durationState = dur,
+                        playbackSpeed = 1.0f,
+                        decoderMode = DecoderMode.HW,
+                        aspectMode = AspectMode.FIT,
+                        settings = PlayerSettings(themeMode = AppThemeMode.DARK, firstPlayGuideSeen = true, reduceMotion = true),
+                        brightnessNormalized = 0.5f,
+                        volumePercent = 50,
+                        activeSubtitleText = null,
+                        abLoop = ABLoopState(),
+                        sleepTimerRemainingSec = null,
+                        videoRotationDeg = 0,
+                        mirrorHorizontal = false,
+                        backgroundPlayEnabled = false,
+                        isInPipMode = false,
+                        hasNext = false,
+                        hasPrev = false,
+                        onBack = {},
+                        onTogglePlayPause = { playToggled++ },
+                        onSeekTo = {},
+                        onSeekBy = {},
+                        onStepFrame = {},
+                        onChangeSpeed = {},
+                        onCycleDecoder = {},
+                        onCycleAspect = {},
+                        onBrightnessChange = {},
+                        onVolumePercentChange = {},
+                        onJumpSubtitleCue = {},
+                        onSubtitleBottomPaddingChange = {},
+                        onToggleRemainingTime = {},
+                        onEnterPip = {},
+                        onCaptureSnapshot = {},
+                        onToggleBackgroundPlay = {},
+                        onOpenAudioSheet = {},
+                        onOpenSubtitleSheet = {},
+                        onOpenToolsSheet = { moreOpened++ },
+                        onPrevVideo = {},
+                        onNextVideo = {}
+                    )
+                    1 -> LibraryScreen(
+                        videos = sampleVideos,
+                        folders = sampleFolders,
+                        volumes = emptyList(),
+                        hasStoragePermission = true,
+                        sortOrder = SortOrder.DATE,
+                        isLoading = false,
+                        viewMode = LibraryViewMode.LIST,
+                        displayMode = LibraryDisplayMode.STANDARD,
+                        favoriteUris = emptySet(),
+                        lastPlayedUri = null,
+                        jamAvailable = true,
+                        jamFriends = sampleFriends,
+                        onRequestPermission = {},
+                        onRefresh = {},
+                        onChangeSort = {},
+                        onChangeViewMode = {},
+                        onPlayVideo = {},
+                        onOpenSystemFile = {},
+                        onOpenStreamUrl = {},
+                        onOpenTunerSettings = {}
+                    )
+                    else -> SettingsScreen(
+                        settings = PlayerSettings(),
+                        volumes = emptyList(),
+                        totalVideos = 2,
+                        onBack = {},
+                        onRefreshLibrary = {},
+                        onClearRecentStreams = {},
+                        onToggleGestureFlag = {},
+                        onUpdateSettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_play_pause")
+            .requestFocus()
+            .assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+        assertEquals(1, playToggled)
+
+        composeRule.onNodeWithTag("player_more_button")
+            .requestFocus()
+            .assertIsFocused()
+            .performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        assertEquals(1, moreOpened)
+
+        screenStage = 1
+        composeRule.waitForIdle()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_library").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_together").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("together_start_button").requestFocus().assertIsFocused()
+
+        screenStage = 2
+        composeRule.waitForIdle()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_back_button").requestFocus().assertIsFocused()
     }
 
     private fun renderLibraryHost(

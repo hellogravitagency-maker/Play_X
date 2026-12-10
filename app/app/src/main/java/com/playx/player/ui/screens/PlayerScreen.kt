@@ -113,6 +113,11 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -621,6 +626,18 @@ fun PlayerScreen(
             .testTag("player_root")
             .background(GravitPitch)
             .onSizeChanged { containerSize = it }
+            .onPreviewKeyEvent { ev ->
+                if (!controlsVisible &&
+                    !isInPipMode &&
+                    ev.type == KeyEventType.KeyUp &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.DirectionUp || ev.key == Key.DirectionDown)
+                ) {
+                    controlsVisible = true
+                    true
+                } else {
+                    false
+                }
+            }
     ) {
         // 1. Video Surface + 2. Eye-Comfort Warm Blue-Light Filter
         // Multiplicative compositing attenuates blue/green channels while keeping pure black
