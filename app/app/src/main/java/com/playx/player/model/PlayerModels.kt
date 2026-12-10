@@ -81,6 +81,51 @@ enum class StereoMode(val code: Int, val label: String) {
 }
 
 @Immutable
+data class VideoChapter(
+    val startMs: Long,
+    val endMs: Long,
+    val title: String
+)
+
+private val INTRO_OP_TOKEN_REGEX = Regex("""^op\d*$""")
+private val NON_WORD_SPLIT_REGEX = Regex("""[^a-z0-9]+""")
+
+/**
+ * Matches chapters whose title indicates an opening / intro sequence (`intro`, `opening`, or `OP`).
+ */
+fun isIntroChapterTitle(title: String): Boolean {
+    val norm = title.trim().lowercase()
+    if (norm.isEmpty()) return false
+    if (norm.contains("intro") || norm.contains("opening")) return true
+    return norm.split(NON_WORD_SPLIT_REGEX).any { token ->
+        token.isNotEmpty() && INTRO_OP_TOKEN_REGEX.matches(token)
+    }
+}
+
+fun activeIntroChapter(
+    chapters: List<VideoChapter>,
+    positionMs: Long,
+    durationMs: Long
+): VideoChapter? {
+    if (chapters.isEmpty() || positionMs < 0L) return null
+    for (idx in chapters.indices) {
+        val ch = chapters[idx]
+        val nextStart = chapters.getOrNull(idx + 1)?.startMs
+        val effectiveEnd = when {
+            ch.endMs > ch.startMs -> ch.endMs
+            nextStart != null && nextStart > ch.startMs -> nextStart
+            durationMs > ch.startMs -> durationMs
+            else -> ch.startMs
+        }
+        if (effectiveEnd <= ch.startMs + 300L) continue
+        if (positionMs in ch.startMs until effectiveEnd && isIntroChapterTitle(ch.title)) {
+            return ch.copy(endMs = effectiveEnd)
+        }
+    }
+    return null
+}
+
+@Immutable
 data class VideoBookmark(
     val positionMs: Long,
     val label: String

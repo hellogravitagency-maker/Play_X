@@ -55,6 +55,7 @@ import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamSessionState
 import com.playx.player.jam.ui.JamPlayerOverlayHud
 import com.playx.player.model.AppThemeMode
+import com.playx.player.model.VideoChapter
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitGlassSurface
 import com.playx.player.ui.components.GravitMonochromeSwitch
@@ -305,6 +306,39 @@ fun GxDesignGalleryScreen(
                                         .background(if (GravitIsDark) GxTokens.Colors.Dark.blue else GxTokens.Colors.Light.blue)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Chapters & Skip intro (Phase 7)
+            item {
+                GalleryCard(title = "Chapters & Skip intro", surfaceColor = surfaceColor) {
+                    val sampleChapters = listOf(
+                        VideoChapter(0L, 90_000L, "Opening"),
+                        VideoChapter(90_000L, 600_000L, "Act I")
+                    )
+                    com.playx.player.ui.screens.SkipIntroGlassPill(onSkip = {})
+                    sampleChapters.forEachIndexed { idx, ch ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                .background(backgroundColor)
+                                .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${ch.title}",
+                                style = GxType.Subhead,
+                                color = GravitTextPrimary
+                            )
+                            Text(
+                                text = "${ch.startMs / 1000}s",
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible
+                            )
                         }
                     }
                 }

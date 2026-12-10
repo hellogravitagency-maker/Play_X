@@ -155,6 +155,8 @@ import com.playx.player.model.PlayerSettings
 import com.playx.player.model.ScreenOrientationMode
 import com.playx.player.model.SubtitleAlignment
 import com.playx.player.model.VideoBookmark
+import com.playx.player.model.VideoChapter
+import com.playx.player.model.activeIntroChapter
 import com.playx.player.player.GestureEngine
 import com.playx.player.player.SwipeDirection
 import com.playx.player.player.TapZone
@@ -230,6 +232,7 @@ fun PlayerScreen(
     videoTrackOff: Boolean = false,
     backgroundPlayEnabled: Boolean,
     bookmarks: List<VideoBookmark> = emptyList(),
+    chapters: List<VideoChapter> = emptyList(),
     isInPipMode: Boolean,
     hasNext: Boolean,
     hasPrev: Boolean,
@@ -1579,6 +1582,7 @@ fun PlayerScreen(
                                 durationState = durationState,
                                 abLoop = abLoop,
                                 bookmarks = bookmarks,
+                                chapters = chapters,
                                 pinnedReactions = jamSessionState.pinnedReactions,
                                 isScrubbingBar = isScrubbingBar,
                                 scrubBarTargetMs = scrubBarTargetMs,
@@ -1716,7 +1720,20 @@ fun PlayerScreen(
             )
         }
 
-        // 7b. Up Next Card (final 10 seconds of video > 30s)
+        // 7c. Skip intro glass pill (bottom-right when active chapter matches intro/opening/OP)
+        PlayerSkipIntroOverlay(
+            chapters = chapters,
+            isInPipMode = isInPipMode,
+            isLocked = isLocked,
+            playbackErrorMessage = playbackErrorMessage,
+            controlsVisible = controlsVisible,
+            reduceMotion = reduceMotion,
+            positionState = positionState,
+            durationState = durationState,
+            onSkipToMs = onSeekTo
+        )
+
+        // 7d. Up Next Card (final 10 seconds of video > 30s)
         PlayerUpNextOverlay(
             title = title,
             nextTitle = nextTitle,
@@ -1769,6 +1786,7 @@ private fun PlayerTimelineSection(
     durationState: State<Long>,
     abLoop: ABLoopState,
     bookmarks: List<VideoBookmark>,
+    chapters: List<VideoChapter> = emptyList(),
     pinnedReactions: List<JamPinnedReaction>,
     isScrubbingBar: Boolean,
     scrubBarTargetMs: Long,
@@ -1807,6 +1825,7 @@ private fun PlayerTimelineSection(
             durationState = durationState,
             abLoop = abLoop,
             bookmarks = bookmarks,
+            chapters = chapters,
             pinnedReactions = pinnedReactions,
             isScrubbing = isScrubbingBar,
             scrubBarTargetMs = scrubBarTargetMs,
@@ -1925,6 +1944,7 @@ private fun TimelineScrubberSlot(
     durationState: State<Long>,
     abLoop: ABLoopState,
     bookmarks: List<VideoBookmark>,
+    chapters: List<VideoChapter> = emptyList(),
     pinnedReactions: List<JamPinnedReaction>,
     isScrubbing: Boolean,
     scrubBarTargetMs: Long,
@@ -1942,6 +1962,7 @@ private fun TimelineScrubberSlot(
         durationMs = safeDuration,
         abLoop = abLoop,
         bookmarks = bookmarks,
+        chapters = chapters,
         pinnedReactions = pinnedReactions,
         isScrubbing = isScrubbing,
         reduceMotion = reduceMotion,
@@ -2126,6 +2147,75 @@ private fun BoxScope.PlayerSubtitleOverlay(
 }
 
 @Composable
+fun SkipIntroGlassPill(
+    onSkip: () -> Unit,
+    reduceTransparency: Boolean = rememberReduceTransparency(),
+    modifier: Modifier = Modifier
+) {
+    val pillShape = RoundedCornerShape(GxTokens.Radius.dock)
+    val fill = if (reduceTransparency) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.glass
+    GravitGlassSurface(
+        shape = pillShape,
+        fillColor = fill,
+        borderColor = GxTokens.Colors.VideoHud.border,
+        modifier = modifier
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .clip(pillShape)
+            .clickable(onClick = onSkip)
+            .testTag("skip_intro_pill")
+    ) {
+        Text(
+            text = "Skip intro",
+            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+            color = GxTokens.Colors.VideoHud.text,
+            modifier = Modifier.padding(
+                horizontal = GxTokens.Spacing.s16,
+                vertical = GxTokens.Spacing.s10
+            )
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerSkipIntroOverlay(
+    chapters: List<VideoChapter>,
+    isInPipMode: Boolean,
+    isLocked: Boolean,
+    playbackErrorMessage: String?,
+    controlsVisible: Boolean,
+    reduceMotion: Boolean,
+    positionState: State<Long>,
+    durationState: State<Long>,
+    onSkipToMs: (Long) -> Unit
+) {
+    val activeIntro by remember(chapters, isInPipMode, isLocked, playbackErrorMessage) {
+        derivedStateOf {
+            if (isInPipMode || isLocked || playbackErrorMessage != null || chapters.isEmpty()) {
+                null
+            } else {
+                activeIntroChapter(chapters, positionState.value, durationState.value)
+            }
+        }
+    }
+    AnimatedVisibility(
+        visible = activeIntro != null,
+        enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
+        exit = fadeOut(GravitMotion.adaptiveSpring(reduceMotion)),
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .padding(
+                end = GxTokens.Spacing.s16,
+                bottom = if (controlsVisible) GxTokens.Spacing.s92 + GxTokens.Spacing.s44 else GxTokens.Spacing.s24
+            )
+    ) {
+        val targetMs = activeIntro?.endMs ?: 0L
+        SkipIntroGlassPill(onSkip = { onSkipToMs(targetMs) })
+    }
+}
+
+@Composable
 private fun BoxScope.PlayerUpNextOverlay(
     title: String,
     nextTitle: String?,
@@ -2221,6 +2311,7 @@ private fun GravitCapsuleScrubber(
     durationMs: Long,
     abLoop: ABLoopState,
     bookmarks: List<VideoBookmark>,
+    chapters: List<VideoChapter> = emptyList(),
     pinnedReactions: List<JamPinnedReaction>,
     isScrubbing: Boolean,
     reduceMotion: Boolean,
@@ -2342,6 +2433,20 @@ private fun GravitCapsuleScrubber(
             bookmarks.forEach { bm ->
                 val bx = (bm.positionMs / safeDur).coerceIn(0f, 1f) * size.width
                 drawCircle(CinemaInk.copy(alpha = 0.90f), radius = GxTokens.Spacing.s4.toPx(), center = Offset(bx, cy))
+            }
+
+            chapters.forEach { ch ->
+                if (ch.startMs > 0L) {
+                    val cx = (ch.startMs / safeDur).coerceIn(0f, 1f) * size.width
+                    val tickW = GxTokens.Spacing.s2.toPx()
+                    val tickH = GxTokens.Spacing.s12.toPx()
+                    drawRoundRect(
+                        color = CinemaInk.copy(alpha = 0.85f),
+                        topLeft = Offset(cx - tickW / 2f, cy - tickH / 2f),
+                        size = Size(tickW, tickH),
+                        cornerRadius = CornerRadius(tickW / 2f, tickW / 2f)
+                    )
+                }
             }
 
             pinnedReactions.forEach { pin ->

@@ -1171,6 +1171,152 @@ class Phase3ScreenshotsAndUiTest {
         assertEquals("g1" to true, mutedPeer)
     }
 
+    @Test
+    fun ui_chapters_skip_intro_pill_and_side_panel_chapter_list() {
+        val chapters = listOf(
+            com.playx.player.model.VideoChapter(0L, 90_000L, "Opening"),
+            com.playx.player.model.VideoChapter(90_000L, 600_000L, "Episode")
+        )
+        var lastSeekMs = -1L
+        var sideTab by mutableStateOf<PlayerSideTab?>(PlayerSideTab.QUEUE)
+        val pos = mutableLongStateOf(15_000L)
+        val dur = mutableLongStateOf(600_000L)
+        composeRule.setContent {
+            val fakePlayer = remember { createFakePlayer() }
+            PlayXTheme(themeMode = AppThemeMode.DARK, reduceMotionOverride = true) {
+                androidx.compose.foundation.layout.Box {
+                    PlayerScreen(
+                        player = fakePlayer,
+                        title = "Anime Ep 1",
+                        isPlaying = true,
+                        positionState = pos,
+                        durationState = dur,
+                        playbackSpeed = 1.0f,
+                        decoderMode = DecoderMode.HW,
+                        aspectMode = AspectMode.FIT,
+                        settings = PlayerSettings(themeMode = AppThemeMode.DARK, firstPlayGuideSeen = true, reduceMotion = true),
+                        brightnessNormalized = 0.5f,
+                        volumePercent = 50,
+                        activeSubtitleText = null,
+                        abLoop = ABLoopState(),
+                        sleepTimerRemainingSec = null,
+                        videoRotationDeg = 0,
+                        mirrorHorizontal = false,
+                        backgroundPlayEnabled = false,
+                        chapters = chapters,
+                        isInPipMode = false,
+                        hasNext = false,
+                        hasPrev = false,
+                        onBack = {},
+                        onTogglePlayPause = {},
+                        onSeekTo = { lastSeekMs = it },
+                        onSeekBy = {},
+                        onStepFrame = {},
+                        onChangeSpeed = {},
+                        onCycleDecoder = {},
+                        onCycleAspect = {},
+                        onBrightnessChange = {},
+                        onVolumePercentChange = {},
+                        onJumpSubtitleCue = {},
+                        onSubtitleBottomPaddingChange = {},
+                        onToggleRemainingTime = {},
+                        onEnterPip = {},
+                        onCaptureSnapshot = {},
+                        onToggleBackgroundPlay = {},
+                        onOpenAudioSheet = { sideTab = PlayerSideTab.AUDIO },
+                        onOpenSubtitleSheet = { sideTab = PlayerSideTab.SUBTITLES },
+                        onOpenToolsSheet = { sideTab = PlayerSideTab.QUEUE },
+                        onPrevVideo = {},
+                        onNextVideo = {}
+                    )
+                    PlayerSideSettingsPanel(
+                        activeTab = sideTab,
+                        onSelectTab = { sideTab = it },
+                        onDismiss = { sideTab = null },
+                        settings = PlayerSettings(themeMode = AppThemeMode.DARK, firstPlayGuideSeen = true, reduceMotion = true),
+                        decoderMode = DecoderMode.HW,
+                        abLoop = ABLoopState(),
+                        positionState = pos,
+                        durationState = dur,
+                        sleepTimerRemainingSec = null,
+                        activeSleepMinutes = null,
+                        videoRotationDeg = 0,
+                        mirrorHorizontal = false,
+                        flipVertical = false,
+                        videoTrackOff = false,
+                        backgroundPlayEnabled = false,
+                        onSelectDecoder = {},
+                        onSetPointA = {},
+                        onSetPointB = {},
+                        onClearABLoop = {},
+                        onSetSleepTimerMin = {},
+                        onRotateVideo = {},
+                        onToggleMirror = {},
+                        onToggleFlipVertical = {},
+                        onToggleVideoTrackOff = {},
+                        onToggleBackgroundPlay = {},
+                        onToggleGestureFlag = {},
+                        onUpdateSettings = {},
+                        eqState = EqualizerState(),
+                        presets = emptyList(),
+                        audioTracks = emptyList(),
+                        stereoMode = StereoMode.STEREO,
+                        muted = false,
+                        externalAudioName = null,
+                        onSelectAudioTrack = {},
+                        onPickExternalAudio = {},
+                        onToggleMute = {},
+                        onSelectStereoMode = {},
+                        onToggleEq = {},
+                        onSelectPreset = {},
+                        onBandLevelChange = { _, _ -> },
+                        onBassBoostChange = {},
+                        onReverbChange = {},
+                        onSoftwareBoostChange = {},
+                        hasLoadedSubtitle = false,
+                        syncOffsetMs = 0L,
+                        subtitleSpeed = 1.0f,
+                        subtitleCues = emptyList(),
+                        activeCueIndex = -1,
+                        embeddedSubTracks = emptyList(),
+                        onSelectEmbeddedSubTrack = {},
+                        onSeekToMs = { lastSeekMs = it },
+                        onSubtitleSpeedChange = {},
+                        onPickSubtitleFile = {},
+                        onToggleSubtitleVisible = {},
+                        onSyncOffsetChange = {},
+                        title = "Anime Ep 1",
+                        videoResolution = "1080p",
+                        playlistTitles = emptyList(),
+                        currentIndex = 0,
+                        bookmarks = emptyList(),
+                        chapters = chapters,
+                        onSelectPlaylistIndex = {},
+                        onAddBookmark = {},
+                        onSeekToBookmark = {},
+                        onDeleteBookmark = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        // Side panel shows chapters and jumping to chapter 2 seeks to 90_000ms
+        composeRule.onNodeWithText("Chapters (2)").assertIsDisplayed()
+        composeRule.onNodeWithTag("side_panel_chapter_1").assertIsDisplayed().performClick()
+        assertEquals(90_000L, lastSeekMs)
+        composeRule.waitForIdle()
+
+        // Skip intro pill appears during "Opening" (0..90s) and seeks to end (90_000ms)
+        lastSeekMs = -1L
+        composeRule.onNodeWithTag("skip_intro_pill").assertIsDisplayed().performClick()
+        assertEquals(90_000L, lastSeekMs)
+
+        // Seeking past intro hides Skip intro pill
+        pos.longValue = 120_000L
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("skip_intro_pill").assertDoesNotExist()
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

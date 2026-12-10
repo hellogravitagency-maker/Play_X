@@ -128,12 +128,58 @@ impl Track {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chapter {
     pub start: f64,
-    #[allow(dead_code)]
     pub end: f64,
     pub title: String,
+}
+
+/// Returns `true` when a chapter title represents an intro or opening sequence (`intro`, `opening`, `OP`).
+pub fn is_intro_chapter_title(title: &str) -> bool {
+    let norm = title.trim().to_ascii_lowercase();
+    if norm.is_empty() {
+        return false;
+    }
+    if norm.contains("intro") || norm.contains("opening") {
+        return true;
+    }
+    norm.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| {
+        tok == "op"
+            || (tok.starts_with("op")
+                && tok.len() > 2
+                && tok[2..].chars().all(|c| c.is_ascii_digit()))
+    })
+}
+
+/// Returns the active intro chapter (with resolved `end`) when playback is currently inside one.
+pub fn active_intro_chapter(chapters: &[Chapter], pos: f64, dur: f64) -> Option<Chapter> {
+    if chapters.is_empty() || pos < 0.0 {
+        return None;
+    }
+    for (idx, ch) in chapters.iter().enumerate() {
+        let next_start = chapters.get(idx + 1).map(|c| c.start);
+        let eff_end = if ch.end > ch.start {
+            ch.end
+        } else if let Some(ns) = next_start.filter(|&ns| ns > ch.start) {
+            ns
+        } else if dur > ch.start {
+            dur
+        } else {
+            ch.start
+        };
+        if eff_end <= ch.start + 0.3 {
+            continue;
+        }
+        if pos >= ch.start && pos < eff_end && is_intro_chapter_title(&ch.title) {
+            return Some(Chapter {
+                start: ch.start,
+                end: eff_end,
+                title: ch.title.clone(),
+            });
+        }
+    }
+    None
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1414,5 +1460,36 @@ mod tests {
         assert!(args.contains(&"+nobuffer+fastseek".to_string()));
         assert!(args.contains(&"1048576".to_string()));
         assert!(args.contains(&"GX/1.0".to_string()));
+    }
+
+    #[test]
+    fn intro_chapter_matching_handles_intro_opening_and_op_only() {
+        for ok in [
+            "Intro",
+            "Cold Open / INTRO",
+            "Opening Theme",
+            "OP",
+            "OP 1",
+            "OP2",
+        ] {
+            assert!(is_intro_chapter_title(ok), "expected intro match for {ok}");
+        }
+        for bad in ["", "Episode 1", "Helicopter Chase", "Top Gear", "Ending"] {
+            assert!(!is_intro_chapter_title(bad), "unexpected match for {bad}");
+        }
+        let chs = vec![
+            Chapter {
+                start: 0.0,
+                end: 88.0,
+                title: "Opening".into(),
+            },
+            Chapter {
+                start: 88.0,
+                end: 1200.0,
+                title: "Main Story".into(),
+            },
+        ];
+        assert_eq!(active_intro_chapter(&chs, 12.0, 1200.0).unwrap().end, 88.0);
+        assert!(active_intro_chapter(&chs, 90.0, 1200.0).is_none());
     }
 }

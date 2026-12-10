@@ -4843,6 +4843,7 @@ impl PlayerApp {
         } else {
             self.show_speed_picker = false;
         }
+        self.skip_intro_pill(ctx, cv, hud);
         self.up_next_card(ctx, cv, hud);
         if self.locked && self.hud_visible {
             egui::Area::new(Id::new("lock"))
@@ -5099,6 +5100,49 @@ impl PlayerApp {
                             });
                     });
             }
+        }
+    }
+
+    /// "Skip intro": glass pill at bottom-right when the current chapter is intro / opening / OP.
+    fn skip_intro_pill(&mut self, ctx: &egui::Context, cv: Rect, hud: f32) {
+        if self.locked || self.mini {
+            return;
+        }
+        let (dur, pos) = (self.duration(), self.pos());
+        let Some(intro_ch) = self
+            .info()
+            .and_then(|i| media::active_intro_chapter(&i.chapters, pos, dur))
+        else {
+            return;
+        };
+        let lift = if hud > 0.5 { 142.0 } else { 24.0 };
+        let mut clicked = false;
+        egui::Area::new(Id::new("skip-intro-pill"))
+            .order(egui::Order::Foreground)
+            .pivot(Align2::RIGHT_BOTTOM)
+            .fixed_pos(pos2(cv.right() - 20.0, cv.bottom() - lift))
+            .show(ctx, |ui| {
+                k::cinema_glass_frame()
+                    .corner_radius(28.0)
+                    .inner_margin(Margin::symmetric(16, 10))
+                    .show(ui, |ui| {
+                        let resp = ui.add(
+                            egui::Button::new(
+                                RichText::new("Skip intro")
+                                    .size(15.0)
+                                    .family(k::semibold())
+                                    .color(k::CINEMA_INK),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::NONE),
+                        );
+                        if resp.clicked() {
+                            clicked = true;
+                        }
+                    });
+            });
+        if clicked {
+            self.seek(intro_ch.end);
         }
     }
 
@@ -6716,5 +6760,53 @@ mod tests {
         app.on_end();
         assert!(!app.playing);
         assert!(app.ended);
+    }
+
+    #[test]
+    fn chapters_tick_intro_matching_and_inspector_chapter_jump_work() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.open_demo();
+        if let Some(cur) = &mut app.current {
+            cur.info = Some(media::MediaInfo {
+                duration: 120.0,
+                width: 1280,
+                height: 720,
+                fps: 30.0,
+                video_codec: "h264".into(),
+                container: "matroska".into(),
+                bit_rate: 1_000_000,
+                audio: vec![],
+                subtitles: vec![],
+                chapters: vec![
+                    media::Chapter {
+                        start: 0.0,
+                        end: 42.0,
+                        title: "OP 1".into(),
+                    },
+                    media::Chapter {
+                        start: 42.0,
+                        end: 120.0,
+                        title: "Part A".into(),
+                    },
+                ],
+            });
+        }
+        let info = app.info().expect("chapters populated");
+        let active = media::active_intro_chapter(&info.chapters, 10.0, 120.0).unwrap();
+        assert_eq!(active.title, "OP 1");
+        assert_eq!(active.end, 42.0);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                app.player_ui(ui);
+            });
+            app.overlays(ui.ctx());
+        });
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
     }
 }

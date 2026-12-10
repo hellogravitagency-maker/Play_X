@@ -86,6 +86,8 @@ import com.playx.player.model.ScreenOrientationMode
 import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
+import com.playx.player.model.VideoChapter
+import com.playx.player.player.ChapterParser
 import com.playx.player.player.GestureEngine
 import com.playx.player.player.PlaybackService
 import com.playx.player.subtitles.SubtitleParser
@@ -304,6 +306,19 @@ class PlayerActivity : ComponentActivity() {
                 var videoResolution by remember { mutableStateOf("Auto") }
                 var bookmarks by remember(currentUri) {
                     mutableStateOf(settingsRepository.getBookmarks(currentUri.toString()))
+                }
+                var chapters by remember(currentUri) {
+                    mutableStateOf<List<VideoChapter>>(emptyList())
+                }
+                LaunchedEffect(currentUri, durationState.longValue) {
+                    val uriNow = currentUri
+                    val durNow = durationState.longValue
+                    val parsed = withContext(Dispatchers.IO) {
+                        ChapterParser.parseFromUri(this@PlayerActivity, uriNow, durNow)
+                    }
+                    if (parsed.isNotEmpty() && uriNow == currentUri) {
+                        chapters = parsed
+                    }
                 }
 
                 var sidePanelTab by remember { mutableStateOf<PlayerSideTab?>(null) }
@@ -914,6 +929,7 @@ class PlayerActivity : ComponentActivity() {
                     videoTrackOff = videoTrackOff,
                     backgroundPlayEnabled = backgroundPlayEnabled,
                     bookmarks = bookmarks,
+                    chapters = chapters,
                     isInPipMode = isInPip,
                     hasNext = currentIndex < currentPlaylistUris.lastIndex || settings.loopMode == LoopMode.ALL,
                     hasPrev = currentIndex > 0 || settings.loopMode == LoopMode.ALL,
@@ -1510,6 +1526,7 @@ class PlayerActivity : ComponentActivity() {
                     playlistTitles = currentPlaylistTitles,
                     currentIndex = currentIndex,
                     bookmarks = bookmarks,
+                    chapters = chapters,
                     onSelectPlaylistIndex = { idx ->
                         if (idx in currentPlaylistUris.indices) {
                             if (jamSessionState.active && !jamSessionState.canChangeVideo) {

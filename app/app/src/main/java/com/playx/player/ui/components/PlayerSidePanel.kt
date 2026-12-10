@@ -86,6 +86,7 @@ import com.playx.player.model.SubtitleAlignment
 import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
+import com.playx.player.model.VideoChapter
 import com.playx.player.player.GestureEngine
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
@@ -186,6 +187,7 @@ fun PlayerSideSettingsPanel(
     playlistTitles: List<String>,
     currentIndex: Int,
     bookmarks: List<VideoBookmark>,
+    chapters: List<VideoChapter> = emptyList(),
     onSelectPlaylistIndex: (Int) -> Unit,
     onAddBookmark: () -> Unit,
     onSeekToBookmark: (VideoBookmark) -> Unit,
@@ -1022,6 +1024,43 @@ fun PlayerSideSettingsPanel(
                         }
 
                         PlayerSideTab.QUEUE -> {
+                            if (chapters.isNotEmpty()) {
+                                SideLabel("Chapters (${chapters.size})")
+                                val curPos = positionState.value
+                                chapters.forEachIndexed { idx, ch ->
+                                    val isCurrent = curPos >= ch.startMs && (idx == chapters.lastIndex || curPos < chapters[idx + 1].startMs)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                            .background(if (isCurrent) GravitPillFill else GravitTitanium)
+                                            .clickable {
+                                                onSeekToMs(ch.startMs)
+                                                onDismiss()
+                                            }
+                                            .testTag("side_panel_chapter_$idx")
+                                            .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s8),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = formatTimeMs(ch.startMs),
+                                            style = GxType.Caption,
+                                            color = if (isCurrent) GravitPillText else GravitTextPrimary
+                                        )
+                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
+                                        Text(
+                                            text = ch.title,
+                                            style = GxType.Footnote,
+                                            color = if (isCurrent) GravitPillText else GravitTextSecondaryAccessible,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                SideDivider()
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
