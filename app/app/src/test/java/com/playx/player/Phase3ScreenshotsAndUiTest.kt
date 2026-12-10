@@ -1329,6 +1329,31 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithText("Cosmos: Episode 1", useUnmergedTree = true).assertDoesNotExist()
     }
 
+    @Test
+    fun ui_widget_preview_renders_3_items_and_resumes() {
+        var resumedUri: String? = null
+        val items = listOf(
+            com.playx.player.widget.ContinueWidgetItem("file:///a.mkv", "Alpha", 30_000L, 120_000L, 3L),
+            com.playx.player.widget.ContinueWidgetItem("file:///b.mkv", "Beta", 60_000L, 120_000L, 2L),
+            com.playx.player.widget.ContinueWidgetItem("file:///c.mkv", "Gamma", 90_000L, 120_000L, 1L)
+        )
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                com.playx.player.widget.ContinueWatchingWidgetPreviewCard(
+                    items = items,
+                    onResumeItem = { resumedUri = it.uri }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("widget_preview_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Alpha").assertIsDisplayed()
+        composeRule.onNodeWithText("Beta").assertIsDisplayed()
+        composeRule.onNodeWithText("Gamma").assertIsDisplayed()
+        composeRule.onNodeWithTag("widget_preview_item_1").performClick()
+        assertEquals("file:///b.mkv", resumedUri)
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST

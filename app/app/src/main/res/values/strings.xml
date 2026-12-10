@@ -3,4 +3,6 @@
     <string name="app_name">GX Player</string>
     <string name="playback_channel_name">GX Player Playback</string>
     <string name="playback_channel_description">Background video and audio playback controls for GX Player</string>
+    <string name="widget_continue_watching_label">Continue watching</string>
+    <string name="widget_continue_watching_description">Resume your 3 most recent videos directly from the home screen</string>
 </resources>

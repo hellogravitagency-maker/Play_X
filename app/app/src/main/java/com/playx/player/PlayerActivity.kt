@@ -601,7 +601,7 @@ class PlayerActivity : ComponentActivity() {
                                 val pos = player.currentPosition.coerceAtLeast(0L)
                                 val dur = player.duration.coerceAtLeast(0L)
                                 if (dur > 0L) {
-                                    settingsRepository.saveResumePosition(currentUri.toString(), pos, dur)
+                                    settingsRepository.saveResumePosition(currentUri.toString(), pos, dur, currentTitle)
                                 }
                             }
                         }
@@ -755,7 +755,7 @@ class PlayerActivity : ComponentActivity() {
                         }
 
                         if (tick > 0 && tick % 100 == 0 && dur > 0L && settings.resumeEnabled) {
-                            settingsRepository.saveResumePosition(currentUri.toString(), pos, dur)
+                            settingsRepository.saveResumePosition(currentUri.toString(), pos, dur, currentTitle)
                         }
                         tick++
                         delay(100L)
@@ -1643,7 +1643,8 @@ class PlayerActivity : ComponentActivity() {
             val dur = p.duration.coerceAtLeast(0L)
             val uri = p.currentMediaItem?.localConfiguration?.uri?.toString()
             if (uri != null && dur > 0L && settingsRepository.settings.value.resumeEnabled) {
-                settingsRepository.saveResumePosition(uri, pos, dur)
+                val resolvedTitle = p.currentMediaItem?.mediaMetadata?.title?.toString()
+                settingsRepository.saveResumePosition(uri, pos, dur, resolvedTitle)
             }
             if (!backgroundPlayEnabled && !jamActive) {
                 p.pause()

@@ -336,7 +336,7 @@ class SettingsRepository(context: Context) {
         updateSettings { it.copy(lastPlayedUri = uriKey) }
     }
 
-    fun saveResumePosition(uriKey: String, positionMs: Long, durationMs: Long) {
+    fun saveResumePosition(uriKey: String, positionMs: Long, durationMs: Long, title: String? = null) {
         val persisted = if (durationMs > 0L && positionMs >= durationMs - 2500L) 0L else positionMs.coerceAtLeast(0L)
         resumePrefs.edit().apply {
             if (persisted == 0L) remove(uriKey) else putLong(uriKey, persisted)
@@ -344,6 +344,14 @@ class SettingsRepository(context: Context) {
         if (_settings.value.lastPlayedUri != uriKey) {
             setLastPlayedUri(uriKey)
         }
+        com.playx.player.widget.ContinueWatchingWidgetStore.recordPlaybackProgress(
+            context = appContext,
+            uriKey = uriKey,
+            title = title,
+            positionMs = persisted,
+            durationMs = durationMs
+        )
+        com.playx.player.widget.ContinueWatchingWidgetStore.enqueueRefresh(appContext)
     }
 
     fun getResumePosition(uriKey: String): Long = resumePrefs.getLong(uriKey, 0L)

@@ -312,6 +312,19 @@ fun GxDesignGalleryScreen(
                 }
             }
 
+            // Home-screen widget preview (Phase 7)
+            item {
+                GalleryCard(title = "Home-screen widget", surfaceColor = surfaceColor) {
+                    com.playx.player.widget.ContinueWatchingWidgetPreviewCard(
+                        items = listOf(
+                            com.playx.player.widget.ContinueWidgetItem("file:///movies/a.mkv", "Blade Runner 2049", 2_400_000L, 9_800_000L, 3L),
+                            com.playx.player.widget.ContinueWidgetItem("file:///movies/b.mp4", "Dune: Part Two", 1_120_000L, 9_960_000L, 2L),
+                            com.playx.player.widget.ContinueWidgetItem("file:///movies/c.mkv", "Arrival", 900_000L, 7_000_000L, 1L)
+                        )
+                    )
+                }
+            }
+
             // Smart playlists (Phase 7)
             item {
                 GalleryCard(title = "Smart playlists", surfaceColor = surfaceColor) {
