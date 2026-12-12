@@ -5378,12 +5378,12 @@ impl PlayerApp {
             let _ = btn_w;
         });
         self.url_dialog_card(ui);
-        if self.tools.is_none() {
+        if !self.using_mpv() && self.tools.is_none() {
             k::bento_frame().show(ui, |ui| {
                 ui.label(RichText::new("Video engine not found").strong().color(k::text()));
                 ui.label(
                     RichText::new(
-                        "Install FFmpeg (for example: winget install Gyan.FFmpeg) to play your own files. The demo works without it.",
+                        "Install FFmpeg (for example: winget install Gyan.FFmpeg) to play files with the legacy engine.",
                     )
                     .color(k::text2()),
                 );
@@ -5899,16 +5899,6 @@ impl PlayerApp {
                 Align2::CENTER_CENTER,
                 "Drag ← / → to adjust speed",
                 FontId::proportional(11.0),
-                k::CINEMA_INK2,
-            );
-        }
-        if self.tools.is_none() && !self.is_demo() {
-            let msg = "Install FFmpeg to play this file";
-            painter.text(
-                canvas.center(),
-                Align2::CENTER_CENTER,
-                msg,
-                FontId::proportional(18.0),
                 k::CINEMA_INK2,
             );
         }
