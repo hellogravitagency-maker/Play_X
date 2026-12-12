@@ -136,8 +136,8 @@ pub const DOUBLE_TAP_MS: u64 = 300;
 /// TapSeekLayout.e badge reset.
 pub const TAP_SEEK_RESET_MS: u64 = 1000;
 /// P5+0x0afb: ViewConfiguration.getLongPressTimeout(), read from the device at run time
-/// (estimated here: Android 12+ default 400 ms).
-pub const LONG_PRESS_MS: u64 = 400;
+/// (snappy 350 ms hold for responsive MX-style speed boost).
+pub const LONG_PRESS_MS: u64 = 350;
 /// "interface_auto_hide_delay" default (uao.<init>) is index 2 of the uao.c table = 2000 ms.
 pub const AUTO_HIDE_DEFAULT_INDEX: u32 = 2;
 pub const AUTO_HIDE_MAX_INDEX: u32 = 23;
@@ -245,6 +245,17 @@ pub fn step_long_press_speed(current: f64, delta: i32) -> f64 {
     let next = (best_idx as i32 + delta.clamp(-1, 1))
         .clamp(0, (LONG_PRESS_SPEED_STEPS.len() - 1) as i32) as usize;
     LONG_PRESS_SPEED_STEPS[next]
+}
+
+/// Target speed when MX press-and-hold activates: jumps to `configured_fast` (default 2.0x),
+/// or steps up to the next higher preset if already playing at or above `configured_fast`.
+pub fn long_press_target_speed(current_speed: f64, configured_fast: f64) -> f64 {
+    let base = clamp_speed(configured_fast.max(1.25));
+    if current_speed < base - 0.05 {
+        base
+    } else {
+        step_long_press_speed(current_speed, 1)
+    }
 }
 
 /// lhh.a: clamp a zoom factor and snap it to 100% when it is within half a percent.
@@ -448,5 +459,7 @@ mod tests {
         assert_eq!(step_long_press_speed(2.0, -1), 1.5);
         assert_eq!(step_long_press_speed(0.25, -1), 0.25);
         assert_eq!(step_long_press_speed(4.0, 1), 4.0);
+        assert_eq!(long_press_target_speed(1.0, 2.0), 2.0);
+        assert_eq!(long_press_target_speed(2.0, 2.0), 2.5);
     }
 }

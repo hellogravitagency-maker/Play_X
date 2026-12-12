@@ -734,6 +734,7 @@ pub struct MpvEngine {
     fps: f64,
     audio_tracks: Vec<TrackDescriptor>,
     sub_tracks: Vec<TrackDescriptor>,
+    video_tracks: Vec<TrackDescriptor>,
     loaded_once: bool,
     last_af: Option<String>,
     last_video_transform: Option<VideoTransformConfig>,
@@ -774,6 +775,7 @@ impl MpvEngine {
             fps: 30.0,
             audio_tracks: Vec::new(),
             sub_tracks: Vec::new(),
+            video_tracks: Vec::new(),
             loaded_once: false,
             last_af: None,
             last_video_transform: None,
@@ -871,6 +873,7 @@ impl MpvEngine {
             .max(0);
         let mut audio = Vec::new();
         let mut subs = Vec::new();
+        let mut video = Vec::new();
         for idx in 0..count {
             let ty = self
                 .mpv
@@ -899,11 +902,36 @@ impl MpvEngine {
                 .mpv
                 .get_property::<bool>(&format!("track-list/{idx}/selected"))
                 .unwrap_or(false);
-            let label = match (title, &lang) {
-                (Some(t), Some(l)) => format!("{t} ({l})"),
-                (Some(t), None) => t,
-                (None, Some(l)) => format!("Track {id} ({l})"),
-                (None, None) => format!("Track {id}"),
+            let label = if ty == "video" {
+                let dw = self
+                    .mpv
+                    .get_property::<i64>(&format!("track-list/{idx}/demux-w"))
+                    .unwrap_or(0);
+                let dh = self
+                    .mpv
+                    .get_property::<i64>(&format!("track-list/{idx}/demux-h"))
+                    .unwrap_or(0);
+                let res_tag = if dh >= 2160 || dw >= 3840 {
+                    Some("4K".to_string())
+                } else if dh > 0 {
+                    Some(format!("{dh}p"))
+                } else {
+                    None
+                };
+                match (res_tag, title) {
+                    (Some(r), Some(t)) if !t.contains(&r) => format!("{r} · {t}"),
+                    (Some(r), _) if dw > 0 && dh > 0 => format!("{r} ({dw}×{dh})"),
+                    (Some(r), _) => r,
+                    (None, Some(t)) => t,
+                    (None, None) => format!("Video {id}"),
+                }
+            } else {
+                match (title, &lang) {
+                    (Some(t), Some(l)) => format!("{t} ({l})"),
+                    (Some(t), None) => t,
+                    (None, Some(l)) => format!("Track {id} ({l})"),
+                    (None, None) => format!("Track {id}"),
+                }
             };
             let desc = TrackDescriptor {
                 id,
@@ -915,11 +943,13 @@ impl MpvEngine {
             match ty.as_str() {
                 "audio" => audio.push(desc),
                 "sub" => subs.push(desc),
+                "video" => video.push(desc),
                 _ => {}
             }
         }
         self.audio_tracks = audio;
         self.sub_tracks = subs;
+        self.video_tracks = video;
     }
 
     /// Reads current live playback position directly from mpv.
@@ -1052,6 +1082,7 @@ impl PlayerEngine for MpvEngine {
         self.dims = (0, 0);
         self.audio_tracks.clear();
         self.sub_tracks.clear();
+        self.video_tracks.clear();
     }
 
     fn play(&mut self) -> Result<(), String> {
@@ -1111,6 +1142,23 @@ impl PlayerEngine for MpvEngine {
         self.mpv
             .set_property("aid", track_id)
             .map_err(|e| format!("mpv aid failed: {e:?}"))
+    }
+
+    fn select_video_track(&mut self, track_id: Option<i64>) -> Result<(), String> {
+        let res = match track_id {
+            Some(id) => self
+                .mpv
+                .set_property("vid", id)
+                .map_err(|e| format!("mpv vid failed: {e:?}")),
+            None => self
+                .mpv
+                .set_property("vid", "auto")
+                .map_err(|e| format!("mpv vid=auto failed: {e:?}")),
+        };
+        if res.is_ok() {
+            self.refresh_metadata();
+        }
+        res
     }
 
     fn load_external_audio(&mut self, path: &str) -> Result<(), String> {
@@ -1280,6 +1328,10 @@ impl PlayerEngine for MpvEngine {
 
     fn sub_tracks(&self) -> Vec<TrackDescriptor> {
         self.sub_tracks.clone()
+    }
+
+    fn video_tracks(&self) -> Vec<TrackDescriptor> {
+        self.video_tracks.clone()
     }
 
     fn poll_events(&mut self) -> Vec<EngineEvent> {

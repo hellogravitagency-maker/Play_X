@@ -344,8 +344,12 @@ class Phase3ScreenshotsAndUiTest {
                     backgroundPlayEnabled = false,
                     isInPipMode = false,
                     hasNext = true,
-                    hasPrev = false,
+                    hasPrev = true,
                     nextTitle = "Dune: Part Two",
+                    videoWidth = 1920,
+                    videoHeight = 1080,
+                    hasSubtitles = true,
+                    subtitlesEnabled = true,
                     jamAvailable = true,
                     jamSessionState = sampleJamSession,
                     jamChatMessages = listOf(
@@ -1733,6 +1737,101 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("cast_disconnect_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(disconnected)
+    }
+
+    @Test
+    fun playerHudQuickControls_nextPrev_speed_and_resolution_work() {
+        var nextClicks = 0
+        var prevClicks = 0
+        var speedSelected = 1.0f
+        var selectedAspect = AspectMode.FIT
+        var subsToggled = 0
+        composeRule.setContent {
+            val pos = remember { mutableLongStateOf(15_000L) }
+            val dur = remember { mutableLongStateOf(120_000L) }
+            val fakePlayer = remember { createFakePlayer() }
+            var currentSpeed by remember { mutableStateOf(1.0f) }
+            var currentAspect by remember { mutableStateOf(AspectMode.FIT) }
+            PlayXTheme(themeMode = AppThemeMode.DARK, reduceMotionOverride = true) {
+                PlayerScreen(
+                    player = fakePlayer,
+                    title = "Sample Reel",
+                    isPlaying = true,
+                    positionState = pos,
+                    durationState = dur,
+                    playbackSpeed = currentSpeed,
+                    decoderMode = DecoderMode.HW,
+                    aspectMode = currentAspect,
+                    settings = PlayerSettings(themeMode = AppThemeMode.DARK, firstPlayGuideSeen = true, reduceMotion = true),
+                    brightnessNormalized = 0.5f,
+                    volumePercent = 50,
+                    activeSubtitleText = null,
+                    abLoop = ABLoopState(),
+                    sleepTimerRemainingSec = null,
+                    videoRotationDeg = 0,
+                    mirrorHorizontal = false,
+                    backgroundPlayEnabled = false,
+                    isInPipMode = false,
+                    hasNext = true,
+                    hasPrev = true,
+                    videoWidth = 1920,
+                    videoHeight = 1080,
+                    hasSubtitles = true,
+                    subtitlesEnabled = true,
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSeekBy = {},
+                    onStepFrame = {},
+                    onChangeSpeed = {
+                        currentSpeed = it
+                        speedSelected = it
+                    },
+                    onCycleDecoder = {},
+                    onCycleAspect = {},
+                    onSelectAspect = {
+                        currentAspect = it
+                        selectedAspect = it
+                    },
+                    onToggleSubtitles = { subsToggled++ },
+                    onBrightnessChange = {},
+                    onVolumePercentChange = {},
+                    onJumpSubtitleCue = {},
+                    onSubtitleBottomPaddingChange = {},
+                    onToggleRemainingTime = {},
+                    onEnterPip = {},
+                    onCaptureSnapshot = {},
+                    onToggleBackgroundPlay = {},
+                    onOpenAudioSheet = {},
+                    onOpenSubtitleSheet = {},
+                    onOpenToolsSheet = {},
+                    onPrevVideo = { prevClicks++ },
+                    onNextVideo = { nextClicks++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_prev_button").performClick()
+        composeRule.onNodeWithTag("player_next_button").performClick()
+        composeRule.onNodeWithTag("player_subs_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, prevClicks)
+        assertEquals(1, nextClicks)
+        assertEquals(1, subsToggled)
+
+        // Open speed pill and select 2x
+        composeRule.onNodeWithText("1×").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2×").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2.0f, speedSelected, 0.01f)
+
+        // Open screen/aspect pill and select 16:9
+        composeRule.onNodeWithText("Fit").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("16:9").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AspectMode.RATIO_16_9, selectedAspect)
     }
 
     @OptIn(ExperimentalTestApi::class)

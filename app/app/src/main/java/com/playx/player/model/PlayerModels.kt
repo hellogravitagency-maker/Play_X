@@ -403,7 +403,11 @@ data class PlayerSettings(
     val hdrMode: HdrMode = HdrMode.AUTO,
     val whisperModel: WhisperModelOption = WhisperModelOption.TINY,
     val whisperTranslateToEnglish: Boolean = false,
-    val firstPlayGuideSeen: Boolean = false
+    val firstPlayGuideSeen: Boolean = false,
+    val recycleBinEnabled: Boolean = true,
+    val recycleBinRetentionDays: Int = 30,
+    val excludedFolderPaths: Set<String> = emptySet(),
+    val statusFolderTreeUris: Set<String> = emptySet()
 )
 
 @Immutable

@@ -32,10 +32,10 @@ class HostStreamChunkStore(
         const val FAST_STREAM_CHUNK_BYTES: Int = 131_072
         const val MAX_CHUNK_BYTES: Int = 262_144
         const val CHUNK_WAIT_TIMEOUT_MS: Long = 15_000L
-        const val PREFETCH_AHEAD_CHUNKS: Int = 32
+        const val PREFETCH_AHEAD_CHUNKS: Int = 12
         const val MAX_CACHED_CHUNKS: Int = 512
         const val PINNED_EDGE_CHUNKS: Long = 16L
-        const val CHUNK_RETRY_MS: Long = 900L
+        const val CHUNK_RETRY_MS: Long = 650L
     }
 
     private val lock = ReentrantLock()

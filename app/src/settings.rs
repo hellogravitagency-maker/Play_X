@@ -155,6 +155,9 @@ pub enum HomeViewTab {
     WatchTogether,
     NetworkShares,
     PrivateVault,
+    RecycleBin,
+    HiddenStatus,
+    Downloader,
     Settings,
 }
 
@@ -340,7 +343,10 @@ pub struct Settings {
     #[serde(default)]
     pub home_display_mode: VideoDisplayMode,
     pub home_folders_first: bool,
+    #[serde(default)]
     pub home_view: HomeViewTab,
+    #[serde(default)]
+    pub home_rail_collapsed: bool,
     #[serde(default)]
     pub network_servers: Vec<crate::network_shares::NetworkServerConfig>,
     #[serde(default)]
@@ -374,6 +380,20 @@ pub struct Settings {
     pub continue_other_device: bool,
     #[serde(default)]
     pub resume_by_fp: HashMap<String, SyncedResumeEntry>,
+    #[serde(default = "default_true")]
+    pub recycle_bin_enabled: bool,
+    #[serde(default = "default_recycle_retention_days")]
+    pub recycle_bin_retention_days: u32,
+    #[serde(default)]
+    pub excluded_folders: Vec<PathBuf>,
+    #[serde(default)]
+    pub custom_status_folders: Vec<PathBuf>,
+    #[serde(default)]
+    pub download_dir: Option<PathBuf>,
+}
+
+pub fn default_recycle_retention_days() -> u32 {
+    30
 }
 
 pub fn default_jam_display_name() -> String {
@@ -457,6 +477,7 @@ impl Default for Settings {
             home_display_mode: VideoDisplayMode::Standard,
             home_folders_first: true,
             home_view: HomeViewTab::Explorer,
+            home_rail_collapsed: false,
             network_servers: Vec::new(),
             hdr_mode: crate::hdr::HdrMode::Auto,
             whisper_model: crate::whisper_subtitles::WhisperModelSize::Small,
@@ -474,6 +495,11 @@ impl Default for Settings {
             jam_presence_enabled: false,
             continue_other_device: false,
             resume_by_fp: HashMap::new(),
+            recycle_bin_enabled: true,
+            recycle_bin_retention_days: default_recycle_retention_days(),
+            excluded_folders: Vec::new(),
+            custom_status_folders: Vec::new(),
+            download_dir: None,
         }
     }
 }

@@ -50,7 +50,10 @@ pub struct DerivedKeys {
     pub k_sas: [u8; 32],
 }
 
-pub fn derive_session_keys(ikm: &[u8], transcript_hash: &[u8; 32]) -> Result<DerivedKeys, CryptoError> {
+pub fn derive_session_keys(
+    ikm: &[u8],
+    transcript_hash: &[u8; 32],
+) -> Result<DerivedKeys, CryptoError> {
     let hk = Hkdf::<Sha256>::new(Some(transcript_hash), ikm);
     let mut k_confirm = [0u8; 32];
     let mut k_host_to_guest = [0u8; 32];
@@ -75,38 +78,33 @@ pub fn derive_session_keys(ikm: &[u8], transcript_hash: &[u8; 32]) -> Result<Der
 }
 
 const SAS_WORDS: [&str; 256] = [
-    "amber", "anchor", "apple", "apron", "arch", "arrow", "aspen", "atlas",
-    "autumn", "badge", "baker", "bamboo", "banjo", "barley", "barrel", "basin",
-    "beacon", "beaver", "bison", "blade", "blazer", "bloom", "bluff", "bolt",
-    "bonfire", "boulder", "branch", "brass", "breeze", "brick", "bridge", "bright",
-    "brook", "bubble", "bucket", "buck", "budget", "buffalo", "bugle", "cabin",
-    "cable", "cactus", "canyon", "canvas", "caper", "carbon", "cargo", "carpet",
-    "castle", "cedar", "cello", "chalk", "champ", "charm", "chase", "cherry",
-    "chest", "chime", "cider", "cinder", "circle", "citrus", "claim", "clamp",
-    "cliff", "climb", "cloak", "clock", "cloud", "clover", "coach", "coast",
-    "cobalt", "cobra", "coffee", "coil", "comet", "compass", "condor", "copper",
-    "coral", "corner", "cosmic", "cotton", "cougar", "cover", "coyote", "craft",
-    "crane", "crater", "creek", "crest", "cricket", "crimson", "cross", "crown",
-    "cruise", "crystal", "current", "custom", "cypress", "dagger", "daisy", "dance",
-    "dawn", "delta", "desert", "detail", "diamond", "dingo", "disco", "dock",
-    "dolphin", "domino", "donkey", "dove", "dragon", "drift", "drum", "dune",
-    "eagle", "earth", "echo", "eclipse", "edge", "elder", "ember", "emerald",
-    "engine", "epoch", "equinox", "falcon", "fable", "feather", "fern", "ferry",
-    "festival", "fiber", "field", "figure", "finch", "fjord", "flame", "flash",
-    "fleet", "flint", "flora", "flute", "focus", "forest", "forge", "fossil",
-    "fountain", "fox", "frost", "fruit", "galaxy", "garden", "garnet", "gazelle",
-    "gecko", "geyser", "ghost", "giant", "ginger", "glacier", "glade", "glass",
-    "gleam", "glider", "globe", "glow", "granite", "grape", "gravel", "gravity",
-    "griffin", "grove", "guitar", "gull", "hammer", "harbor", "harvest", "haven",
-    "hawk", "hazel", "hearth", "heather", "helmet", "heron", "hickory", "horizon",
-    "hornet", "hound", "humming", "iceberg", "igloo", "indigo", "inkwell", "iris",
-    "iron", "island", "ivory", "jacket", "jade", "jaguar", "jasper", "javelin",
-    "jay", "jester", "jigsaw", "jockey", "journey", "juniper", "kayak", "kestrel",
-    "kettle", "key", "king", "kite", "kitten", "knight", "koala", "lagoon",
-    "lantern", "lapis", "lark", "laser", "laurel", "lava", "leaf", "legend",
-    "lemon", "leopard", "level", "liberty", "lilac", "linden", "lion", "lizard",
-    "llama", "lobster", "lodge", "lotus", "lumber", "lunar", "lynx", "lyric",
-    "magnet", "magpie", "mahogany", "maize", "mammoth", "mango", "mantis", "maple",
+    "amber", "anchor", "apple", "apron", "arch", "arrow", "aspen", "atlas", "autumn", "badge",
+    "baker", "bamboo", "banjo", "barley", "barrel", "basin", "beacon", "beaver", "bison", "blade",
+    "blazer", "bloom", "bluff", "bolt", "bonfire", "boulder", "branch", "brass", "breeze", "brick",
+    "bridge", "bright", "brook", "bubble", "bucket", "buck", "budget", "buffalo", "bugle", "cabin",
+    "cable", "cactus", "canyon", "canvas", "caper", "carbon", "cargo", "carpet", "castle", "cedar",
+    "cello", "chalk", "champ", "charm", "chase", "cherry", "chest", "chime", "cider", "cinder",
+    "circle", "citrus", "claim", "clamp", "cliff", "climb", "cloak", "clock", "cloud", "clover",
+    "coach", "coast", "cobalt", "cobra", "coffee", "coil", "comet", "compass", "condor", "copper",
+    "coral", "corner", "cosmic", "cotton", "cougar", "cover", "coyote", "craft", "crane", "crater",
+    "creek", "crest", "cricket", "crimson", "cross", "crown", "cruise", "crystal", "current",
+    "custom", "cypress", "dagger", "daisy", "dance", "dawn", "delta", "desert", "detail",
+    "diamond", "dingo", "disco", "dock", "dolphin", "domino", "donkey", "dove", "dragon", "drift",
+    "drum", "dune", "eagle", "earth", "echo", "eclipse", "edge", "elder", "ember", "emerald",
+    "engine", "epoch", "equinox", "falcon", "fable", "feather", "fern", "ferry", "festival",
+    "fiber", "field", "figure", "finch", "fjord", "flame", "flash", "fleet", "flint", "flora",
+    "flute", "focus", "forest", "forge", "fossil", "fountain", "fox", "frost", "fruit", "galaxy",
+    "garden", "garnet", "gazelle", "gecko", "geyser", "ghost", "giant", "ginger", "glacier",
+    "glade", "glass", "gleam", "glider", "globe", "glow", "granite", "grape", "gravel", "gravity",
+    "griffin", "grove", "guitar", "gull", "hammer", "harbor", "harvest", "haven", "hawk", "hazel",
+    "hearth", "heather", "helmet", "heron", "hickory", "horizon", "hornet", "hound", "humming",
+    "iceberg", "igloo", "indigo", "inkwell", "iris", "iron", "island", "ivory", "jacket", "jade",
+    "jaguar", "jasper", "javelin", "jay", "jester", "jigsaw", "jockey", "journey", "juniper",
+    "kayak", "kestrel", "kettle", "key", "king", "kite", "kitten", "knight", "koala", "lagoon",
+    "lantern", "lapis", "lark", "laser", "laurel", "lava", "leaf", "legend", "lemon", "leopard",
+    "level", "liberty", "lilac", "linden", "lion", "lizard", "llama", "lobster", "lodge", "lotus",
+    "lumber", "lunar", "lynx", "lyric", "magnet", "magpie", "mahogany", "maize", "mammoth",
+    "mango", "mantis", "maple",
 ];
 
 pub(crate) fn derive_safety_words(k_sas: &[u8; 32]) -> Vec<String> {
@@ -152,7 +150,12 @@ impl ChannelState {
                 let word_shift = (shift / 64) as usize;
                 let bit_shift = (shift % 64) as u32;
                 let mut next = [0u64; REPLAY_WORDS];
-                for (i, slot) in next.iter_mut().enumerate().take(REPLAY_WORDS).skip(word_shift) {
+                for (i, slot) in next
+                    .iter_mut()
+                    .enumerate()
+                    .take(REPLAY_WORDS)
+                    .skip(word_shift)
+                {
                     let mut val = self.replay_bitmap[i - word_shift] << bit_shift;
                     if bit_shift > 0 && i > word_shift {
                         val |= self.replay_bitmap[i - word_shift - 1] >> (64 - bit_shift);
@@ -228,7 +231,10 @@ impl JamSessionCrypto {
 }
 
 #[uniffi::export]
-pub fn create_stream_cipher(role: JamRole, shared_secret: Vec<u8>) -> Result<Arc<JamSessionCrypto>, CryptoError> {
+pub fn create_stream_cipher(
+    role: JamRole,
+    shared_secret: Vec<u8>,
+) -> Result<Arc<JamSessionCrypto>, CryptoError> {
     JamSessionCrypto::from_stream_secret(role, &shared_secret).map(Arc::new)
 }
 
@@ -239,15 +245,16 @@ impl JamSessionCrypto {
     }
 
     pub fn encrypt_frame(&self, plaintext: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
-        let mut st = self
-            .state
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let mut st = self.state.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
 
         let next_seq = st
             .send_seq
             .checked_add(1)
-            .ok_or_else(|| CryptoError::InternalError { msg: "seq overflow".into() })?;
+            .ok_or_else(|| CryptoError::InternalError {
+                msg: "seq overflow".into(),
+            })?;
         st.send_seq = next_seq;
 
         let mut nonce_bytes = [0u8; 24];
@@ -265,7 +272,9 @@ impl JamSessionCrypto {
                     aad: &seq_bytes,
                 },
             )
-            .map_err(|_| CryptoError::InternalError { msg: "aead encrypt failed".into() })?;
+            .map_err(|_| CryptoError::InternalError {
+                msg: "aead encrypt failed".into(),
+            })?;
 
         let mut frame = Vec::with_capacity(24 + 8 + ciphertext.len());
         frame.extend_from_slice(&nonce_bytes);
@@ -285,10 +294,9 @@ impl JamSessionCrypto {
         let seq = u64::from_le_bytes(seq_bytes);
         let ciphertext = &frame[32..];
 
-        let mut st = self
-            .state
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let mut st = self.state.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
 
         if !st.check_replay(seq) {
             return Err(CryptoError::ReplayRejected);

@@ -52,10 +52,9 @@ impl Spake2Session {
     }
 
     pub fn outbound_message(&self) -> Result<Vec<u8>, CryptoError> {
-        let guard = self
-            .phase
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let guard = self.phase.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
         match &*guard {
             Spake2Phase::Init { outbound_msg, .. } => Ok(outbound_msg.clone()),
             _ => Err(CryptoError::HandshakeFailed),
@@ -63,10 +62,9 @@ impl Spake2Session {
     }
 
     pub fn process_peer_message(&self, peer_msg: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
-        let mut guard = self
-            .phase
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let mut guard = self.phase.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
         let current = std::mem::replace(&mut *guard, Spake2Phase::Done);
 
         let (state, outbound_msg, nameplate, role) = match current {
@@ -115,10 +113,9 @@ impl Spake2Session {
         &self,
         peer_confirm_mac: Vec<u8>,
     ) -> Result<Arc<JamSessionCrypto>, CryptoError> {
-        let mut guard = self
-            .phase
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let mut guard = self.phase.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
         let current = std::mem::replace(&mut *guard, Spake2Phase::Done);
 
         let (keys, transcript_hash, role) = match current {

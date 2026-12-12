@@ -58,7 +58,7 @@ class RelayTransport(
     private val fallbackTimeoutMs: Long = DEFAULT_ICE_FALLBACK_TIMEOUT_MS
 ) {
     companion object {
-        const val DEFAULT_ICE_FALLBACK_TIMEOUT_MS = 10_000L
+        const val DEFAULT_ICE_FALLBACK_TIMEOUT_MS = 4_500L
     }
 
     private val tracker = RelayFallbackTracker()

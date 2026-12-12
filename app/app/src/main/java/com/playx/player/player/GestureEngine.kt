@@ -49,6 +49,7 @@ object GestureEngine {
     const val VERTICAL_MAX_RANGE_DP = 460.0f
     const val DOUBLE_TAP_WINDOW_MS = 300L
     const val DOUBLE_TAP_WAIT_BITS = 0x1440 // 64 | 1024 | 4096 (ActivityScreen.P5 +0x0902)
+    const val LONG_PRESS_HOLD_DELAY_MS = 350L
     const val TAP_SEEK_RESET_MS = 1000L
     const val ZOOM_MIN = 0.5f
     const val ZOOM_MAX = 4.0f
@@ -251,6 +252,19 @@ object GestureEngine {
         }
         val nextIdx = (bestIdx + delta.coerceIn(-1, 1)).coerceIn(0, LONG_PRESS_SPEED_STEPS.lastIndex)
         return LONG_PRESS_SPEED_STEPS[nextIdx]
+    }
+
+    /**
+     * Target speed when MX press-and-hold activates: jumps to [configuredFast] (default 2.0x),
+     * or steps up to the next higher preset if already playing at or above [configuredFast].
+     */
+    fun longPressTargetSpeed(currentSpeed: Float, configuredFast: Float): Float {
+        val base = configuredFast.coerceIn(1.25f, MAX_SPEED)
+        return if (currentSpeed < base - 0.05f) {
+            base
+        } else {
+            stepLongPressSpeed(currentSpeed, 1)
+        }
     }
 
     /**

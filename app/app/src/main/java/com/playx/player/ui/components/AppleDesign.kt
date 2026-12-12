@@ -260,12 +260,14 @@ fun Modifier.gxDpadClickableFocus(
 fun Modifier.gravitPressScale(
     pressedScale: Float = 0.97f,
     enableHaptic: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
     val latestHaptic by rememberUpdatedState(enableHaptic)
     val latestReduceMotion by rememberUpdatedState(reduceMotion)
     val pressProgress = remember { Animatable(0f) }
@@ -282,8 +284,17 @@ fun Modifier.gravitPressScale(
             }
         }
         .pointerInput(pressedScale) {
+            var longPressed = false
             detectTapGestures(
+                onLongPress = if (latestOnLongPress != null) {
+                    {
+                        longPressed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestOnLongPress?.invoke()
+                    }
+                } else null,
                 onPress = {
+                    longPressed = false
                     if (latestReduceMotion) {
                         pressProgress.snapTo(1f)
                     } else {
@@ -295,7 +306,7 @@ fun Modifier.gravitPressScale(
                     } else {
                         scope.launch { pressProgress.animateTo(0f, GravitMotion.microSpring()) }
                     }
-                    if (released) {
+                    if (released && !longPressed) {
                         if (latestHaptic) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
@@ -309,8 +320,9 @@ fun Modifier.gravitPressScale(
 fun Modifier.applePressScale(
     pressedScale: Float = 0.96f,
     enableHaptic: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
     onClick: () -> Unit
-): Modifier = gravitPressScale(pressedScale, enableHaptic, onClick)
+): Modifier = gravitPressScale(pressedScale, enableHaptic, onLongPress, onClick)
 
 /**
  * Floating-only shadow helper matching Phase 0 elevation (y 8, blur 24, black 18%).

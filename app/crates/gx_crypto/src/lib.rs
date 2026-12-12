@@ -34,8 +34,14 @@ mod tests {
         assert_eq!(parsed.canonical, "4821-0112-K7P2");
 
         // Reject wrong lengths or invalid chars like U
-        assert!(matches!(normalize_code("4821-UUUU-1234".into()), Err(CryptoError::InvalidCode)));
-        assert!(matches!(normalize_code("123".into()), Err(CryptoError::InvalidCode)));
+        assert!(matches!(
+            normalize_code("4821-UUUU-1234".into()),
+            Err(CryptoError::InvalidCode)
+        ));
+        assert!(matches!(
+            normalize_code("123".into()),
+            Err(CryptoError::InvalidCode)
+        ));
     }
 
     #[test]
@@ -67,7 +73,10 @@ mod tests {
         assert_eq!(dec1.plaintext, b"play@1200");
 
         // Replay of frame1 must fail
-        assert!(matches!(guest_crypto.decrypt_frame(frame1), Err(CryptoError::ReplayRejected)));
+        assert!(matches!(
+            guest_crypto.decrypt_frame(frame1),
+            Err(CryptoError::ReplayRejected)
+        ));
 
         let dec2 = guest_crypto.decrypt_frame(frame2).unwrap();
         assert_eq!(dec2.seq, 2);
@@ -81,7 +90,10 @@ mod tests {
 
         // Wrong-direction key confusion must fail
         let bad_frame = host_crypto.encrypt_frame(b"oops".to_vec()).unwrap();
-        assert!(matches!(host_crypto.decrypt_frame(bad_frame), Err(CryptoError::DecryptionFailed)));
+        assert!(matches!(
+            host_crypto.decrypt_frame(bad_frame),
+            Err(CryptoError::DecryptionFailed)
+        ));
     }
 
     #[test]
@@ -95,8 +107,14 @@ mod tests {
         let h_mac = host.process_peer_message(g_msg).unwrap();
         let g_mac = guest.process_peer_message(h_msg).unwrap();
 
-        assert!(matches!(host.verify_peer_confirmation(g_mac), Err(CryptoError::KeyConfirmationFailed)));
-        assert!(matches!(guest.verify_peer_confirmation(h_mac), Err(CryptoError::KeyConfirmationFailed)));
+        assert!(matches!(
+            host.verify_peer_confirmation(g_mac),
+            Err(CryptoError::KeyConfirmationFailed)
+        ));
+        assert!(matches!(
+            guest.verify_peer_confirmation(h_mac),
+            Err(CryptoError::KeyConfirmationFailed)
+        ));
     }
 
     #[test]
@@ -150,14 +168,20 @@ mod tests {
         assert_eq!(mid.len(), 64);
 
         let sig = sign_ed25519(alice.ed_priv.clone(), b"challenge-123".to_vec()).unwrap();
-        assert!(verify_ed25519(alice.ed_pub.clone(), b"challenge-123".to_vec(), sig.clone()).unwrap());
+        assert!(
+            verify_ed25519(alice.ed_pub.clone(), b"challenge-123".to_vec(), sig.clone()).unwrap()
+        );
         assert!(!verify_ed25519(bob.ed_pub.clone(), b"challenge-123".to_vec(), sig).unwrap());
 
         let payload = br#"{"nameplate":"1042","ts":1733222222}"#.to_vec();
-        let sealed = seal_invite(alice.ed_priv.clone(), bob.x_pub.clone(), payload.clone()).unwrap();
+        let sealed =
+            seal_invite(alice.ed_priv.clone(), bob.x_pub.clone(), payload.clone()).unwrap();
 
         // Wrong receiver cannot decrypt
-        assert!(matches!(open_invite(mallory.x_priv.clone(), sealed.clone()), Err(CryptoError::DecryptionFailed)));
+        assert!(matches!(
+            open_invite(mallory.x_priv.clone(), sealed.clone()),
+            Err(CryptoError::DecryptionFailed)
+        ));
 
         // Intended receiver decrypts and verifies inviter Ed25519 key + payload
         let opened = open_invite(bob.x_priv.clone(), sealed.clone()).unwrap();
@@ -168,7 +192,10 @@ mod tests {
         let mut tampered = sealed.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 0xFF;
-        assert!(matches!(open_invite(bob.x_priv, tampered), Err(CryptoError::DecryptionFailed)));
+        assert!(matches!(
+            open_invite(bob.x_priv, tampered),
+            Err(CryptoError::DecryptionFailed)
+        ));
     }
 
     #[test]
@@ -185,17 +212,16 @@ mod tests {
         )
         .unwrap();
         // Eve pretends to be Bob when talking to Alice
-        let eve_resp = NoiseKkSession::new_responder(
-            eve.x_priv,
-            alice.x_pub,
-            "3344".into(),
-            JamRole::Guest,
-        )
-        .unwrap();
+        let eve_resp =
+            NoiseKkSession::new_responder(eve.x_priv, alice.x_pub, "3344".into(), JamRole::Guest)
+                .unwrap();
 
         let m1 = init.write_handshake_message().unwrap();
         // Noise KK fails immediately when static key doesn't match
-        assert!(matches!(eve_resp.read_handshake_message(m1), Err(CryptoError::HandshakeFailed)));
+        assert!(matches!(
+            eve_resp.read_handshake_message(m1),
+            Err(CryptoError::HandshakeFailed)
+        ));
     }
 
     #[test]
@@ -213,18 +239,27 @@ mod tests {
         // Flipping bit 0 of byte 24 turns seq 1 -> 0 -> ReplayRejected
         let mut seq_zero = frame.clone();
         seq_zero[24] ^= 0x01;
-        assert!(matches!(g_c.decrypt_frame(seq_zero), Err(CryptoError::ReplayRejected)));
+        assert!(matches!(
+            g_c.decrypt_frame(seq_zero),
+            Err(CryptoError::ReplayRejected)
+        ));
 
         // Flipping byte 25 turns seq 1 -> 257 -> passes seq check, fails AEAD AAD check
         let mut tampered_seq = frame.clone();
         tampered_seq[25] ^= 0x01;
-        assert!(matches!(g_c.decrypt_frame(tampered_seq), Err(CryptoError::DecryptionFailed)));
+        assert!(matches!(
+            g_c.decrypt_frame(tampered_seq),
+            Err(CryptoError::DecryptionFailed)
+        ));
 
         // Flipping ciphertext byte -> fails Poly1305 tag check
         let mut tampered_ct = frame;
         let last = tampered_ct.len() - 1;
         tampered_ct[last] ^= 0xFF;
-        assert!(matches!(g_c.decrypt_frame(tampered_ct), Err(CryptoError::DecryptionFailed)));
+        assert!(matches!(
+            g_c.decrypt_frame(tampered_ct),
+            Err(CryptoError::DecryptionFailed)
+        ));
     }
 
     #[test]
@@ -244,8 +279,17 @@ mod tests {
         assert_eq!(guest.decrypt_frame(f2.clone()).unwrap().plaintext, b"two");
 
         // Replaying any of them must fail
-        assert!(matches!(guest.decrypt_frame(f1), Err(CryptoError::ReplayRejected)));
-        assert!(matches!(guest.decrypt_frame(f2), Err(CryptoError::ReplayRejected)));
-        assert!(matches!(guest.decrypt_frame(f3), Err(CryptoError::ReplayRejected)));
+        assert!(matches!(
+            guest.decrypt_frame(f1),
+            Err(CryptoError::ReplayRejected)
+        ));
+        assert!(matches!(
+            guest.decrypt_frame(f2),
+            Err(CryptoError::ReplayRejected)
+        ));
+        assert!(matches!(
+            guest.decrypt_frame(f3),
+            Err(CryptoError::ReplayRejected)
+        ));
     }
 }

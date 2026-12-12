@@ -146,16 +146,18 @@ pub(crate) enum Aspect {
     Stretch,
     R16x9,
     R4x3,
+    R21x9,
     Original,
 }
 
 impl Aspect {
-    pub(crate) const ALL: [Aspect; 6] = [
+    pub(crate) const ALL: [Aspect; 7] = [
         Aspect::Fit,
         Aspect::Fill,
         Aspect::Stretch,
         Aspect::R16x9,
         Aspect::R4x3,
+        Aspect::R21x9,
         Aspect::Original,
     ];
     pub(crate) fn label(self) -> &'static str {
@@ -165,6 +167,7 @@ impl Aspect {
             Aspect::Stretch => "Stretch",
             Aspect::R16x9 => "16:9",
             Aspect::R4x3 => "4:3",
+            Aspect::R21x9 => "21:9",
             Aspect::Original => "100%",
         }
     }
@@ -384,6 +387,7 @@ pub struct PlayerApp {
     lib_shown_at: Instant,
     pub(crate) hud_visible: bool,
     pub(crate) show_speed_picker: bool,
+    pub(crate) show_resolution_picker: bool,
     pub(crate) last_activity: Instant,
     pub(crate) locked: bool,
     pub(crate) sheet: Option<Sheet>,
@@ -460,6 +464,32 @@ pub struct PlayerApp {
     pub(crate) display_hdr_capable: bool,
     // Offline AI Subtitles (whisper.cpp)
     pub(crate) ai_sub_worker: crate::whisper_subtitles::AiSubtitleWorker,
+    // Recycle Bin (Phase 8-1)
+    pub(crate) recycle_bin_entries: Vec<crate::recycle_bin::RecycleBinEntry>,
+    // Folder & Multi-item Selection (Phase 8-2)
+    pub(crate) selection_mode: bool,
+    pub(crate) selected_folders: std::collections::BTreeSet<PathBuf>,
+    pub(crate) selected_videos: std::collections::BTreeSet<String>,
+    pub(crate) show_selection_properties: bool,
+    // Playlist Link Detection & Universal Link Downloader (Phase 8-3 & 8-5)
+    pub(crate) downloader_url_input: String,
+    pub(crate) downloader_quality: crate::link_downloader::DownloadQuality,
+    pub(crate) downloader_inspecting: bool,
+    pub(crate) downloader_inspect_rx:
+        Option<Receiver<Result<crate::link_downloader::UrlInspectionResult, String>>>,
+    pub(crate) detected_playlist: Option<crate::link_downloader::UrlInspectionResult>,
+    pub(crate) downloader_error: Option<String>,
+    pub(crate) download_jobs: Vec<crate::link_downloader::DownloadJob>,
+    pub(crate) download_event_rx: Option<Receiver<crate::link_downloader::DownloadEvent>>,
+    pub(crate) download_event_tx: Option<mpsc::Sender<crate::link_downloader::DownloadEvent>>,
+    pub(crate) yt_dlp_available: bool,
+    // Hidden Media & Status Savers (Phase 8-4)
+    pub(crate) hidden_media_items: Vec<crate::hidden_status::HiddenMediaItem>,
+    pub(crate) status_items: Vec<crate::hidden_status::StatusItem>,
+    pub(crate) status_dirs: Vec<(String, PathBuf)>,
+    pub(crate) hidden_status_scanning: bool,
+    pub(crate) hidden_status_rx: Option<Receiver<crate::hidden_status::HiddenStatusScanResult>>,
+    pub(crate) home_rail_force_open: bool,
 }
 
 #[derive(Default)]
@@ -637,6 +667,7 @@ impl PlayerApp {
             lib_shown_at: Instant::now(),
             hud_visible: true,
             show_speed_picker: false,
+            show_resolution_picker: false,
             last_activity: Instant::now(),
             locked: false,
             sheet: None,
@@ -711,6 +742,27 @@ impl PlayerApp {
             transcript_rx: None,
             display_hdr_capable: false,
             ai_sub_worker: crate::whisper_subtitles::AiSubtitleWorker::new(),
+            recycle_bin_entries: Vec::new(),
+            selection_mode: false,
+            selected_folders: std::collections::BTreeSet::new(),
+            selected_videos: std::collections::BTreeSet::new(),
+            show_selection_properties: false,
+            downloader_url_input: String::new(),
+            downloader_quality: crate::link_downloader::DownloadQuality::Best,
+            downloader_inspecting: false,
+            downloader_inspect_rx: None,
+            detected_playlist: None,
+            downloader_error: None,
+            download_jobs: Vec::new(),
+            download_event_rx: None,
+            download_event_tx: None,
+            yt_dlp_available: false,
+            hidden_media_items: Vec::new(),
+            status_items: Vec::new(),
+            status_dirs: Vec::new(),
+            hidden_status_scanning: false,
+            hidden_status_rx: None,
+            home_rail_force_open: false,
         }
     }
 
@@ -823,6 +875,8 @@ impl PlayerApp {
         let fast_hold_speed = s.fast_speed;
         let jam_display_name = s.jam_display_name.clone();
         let jam_presence_enabled = s.jam_presence_enabled;
+        let recycle_bin_enabled = s.recycle_bin_enabled;
+        let recycle_bin_retention_days = s.recycle_bin_retention_days;
         let mut app = Self {
             s,
             system_dark,
@@ -902,6 +956,7 @@ impl PlayerApp {
             lib_shown_at: Instant::now(),
             hud_visible: true,
             show_speed_picker: false,
+            show_resolution_picker: false,
             last_activity: Instant::now(),
             locked: false,
             sheet: None,
@@ -978,6 +1033,37 @@ impl PlayerApp {
             transcript_rx: None,
             display_hdr_capable: crate::hdr::detect_display_hdr_support(),
             ai_sub_worker: crate::whisper_subtitles::AiSubtitleWorker::new(),
+            recycle_bin_entries: {
+                let bin_dir = crate::recycle_bin::default_bin_dir();
+                if recycle_bin_enabled && recycle_bin_retention_days > 0 {
+                    crate::recycle_bin::purge_expired(
+                        &bin_dir,
+                        recycle_bin_retention_days,
+                        crate::recycle_bin::now_millis(),
+                    );
+                }
+                crate::recycle_bin::load_index(&bin_dir)
+            },
+            selection_mode: false,
+            selected_folders: std::collections::BTreeSet::new(),
+            selected_videos: std::collections::BTreeSet::new(),
+            show_selection_properties: false,
+            downloader_url_input: String::new(),
+            downloader_quality: crate::link_downloader::DownloadQuality::Best,
+            downloader_inspecting: false,
+            downloader_inspect_rx: None,
+            detected_playlist: None,
+            downloader_error: None,
+            download_jobs: Vec::new(),
+            download_event_rx: None,
+            download_event_tx: None,
+            yt_dlp_available: crate::link_downloader::find_yt_dlp().is_some(),
+            hidden_media_items: Vec::new(),
+            status_items: Vec::new(),
+            status_dirs: Vec::new(),
+            hidden_status_scanning: false,
+            hidden_status_rx: None,
+            home_rail_force_open: false,
         };
         app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
@@ -1207,6 +1293,8 @@ impl PlayerApp {
         self.poll_net_shares();
         self.poll_private_vault(ctx);
         self.poll_ai_subtitles(ctx);
+        self.poll_link_downloader();
+        self.poll_hidden_status();
     }
 
     fn poll_ai_subtitles(&mut self, ctx: &egui::Context) {
@@ -1333,6 +1421,18 @@ impl PlayerApp {
             self.toast("Only local video files can be moved into Private folder".into());
             return;
         }
+        if self.current.as_ref().is_some_and(|c| c.source == key) {
+            self.video = None;
+            if let Some(a) = &mut self.audio {
+                a.stop();
+            }
+            if let Some(mpv) = &mut self.mpv {
+                mpv.stop();
+            }
+            self.current = None;
+            self.playing = false;
+            self.in_player = false;
+        }
         let meta = self.items.iter().find(|it| it.key == key);
         let duration_s = meta
             .and_then(|i| i.info.as_ref())
@@ -1376,6 +1476,559 @@ impl PlayerApp {
             Err(e) => {
                 self.toast(e);
             }
+        }
+    }
+
+    pub(crate) fn refresh_recycle_bin(&mut self) {
+        let bin_dir = crate::recycle_bin::default_bin_dir();
+        self.recycle_bin_entries = crate::recycle_bin::load_index(&bin_dir);
+    }
+
+    pub(crate) fn move_video_to_recycle_bin(&mut self, key: &str, batch_label: Option<&str>) {
+        let path = PathBuf::from(key);
+        if !path.is_file() {
+            self.toast("Only local video files can be moved to Recycle Bin".into());
+            return;
+        }
+        let (title, duration_s, dims) = self
+            .items
+            .iter()
+            .find(|it| it.key == key)
+            .map(|it| {
+                let dur = it.info.as_ref().map_or(0.0, |m| m.duration);
+                let dm = it.info.as_ref().map_or((0, 0), |m| (m.width, m.height));
+                (it.name.clone(), dur, dm)
+            })
+            .unwrap_or_else(|| {
+                let t = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Video")
+                    .to_string();
+                (t, 0.0, (0, 0))
+            });
+
+        if self.current.as_ref().is_some_and(|c| c.source == key) {
+            self.video = None;
+            if let Some(a) = &mut self.audio {
+                a.stop();
+            }
+            if let Some(mpv) = &mut self.mpv {
+                mpv.stop();
+            }
+            self.current = None;
+            self.playing = false;
+            self.in_player = false;
+        }
+
+        if !self.s.recycle_bin_enabled {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    self.items.retain(|it| it.key != key);
+                    self.s.favorites.remove(key);
+                    self.s.resume.remove(key);
+                    self.s.recent_files.retain(|p| !p.eq_ignore_ascii_case(key));
+                    self.s.save();
+                    self.toast("Deleted permanently".into());
+                }
+                Err(e) => self.toast(format!("Delete failed: {e}")),
+            }
+            return;
+        }
+
+        let bin_dir = crate::recycle_bin::default_bin_dir();
+        match crate::recycle_bin::move_file_to_bin(
+            &bin_dir,
+            &path,
+            &title,
+            duration_s,
+            dims,
+            batch_label,
+            crate::recycle_bin::now_millis(),
+        ) {
+            Ok(_) => {
+                self.items.retain(|it| it.key != key);
+                self.s.favorites.remove(key);
+                self.s.resume.remove(key);
+                self.s.recent_files.retain(|p| !p.eq_ignore_ascii_case(key));
+                self.s.save();
+                self.refresh_recycle_bin();
+                self.toast("Moved to Recycle Bin".into());
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    pub(crate) fn restore_recycle_bin_entry(&mut self, id: &str) {
+        let bin_dir = crate::recycle_bin::default_bin_dir();
+        match crate::recycle_bin::restore_entry(&bin_dir, id) {
+            Ok(restored_path) => {
+                self.refresh_recycle_bin();
+                self.rescan();
+                let name = restored_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("video");
+                self.toast(format!("Restored {name}"));
+            }
+            Err(e) => {
+                self.refresh_recycle_bin();
+                self.toast(e);
+            }
+        }
+    }
+
+    pub(crate) fn delete_recycle_bin_forever(&mut self, id: &str) {
+        let bin_dir = crate::recycle_bin::default_bin_dir();
+        match crate::recycle_bin::delete_forever(&bin_dir, id) {
+            Ok(()) => {
+                self.refresh_recycle_bin();
+                self.toast("Deleted forever".into());
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    pub(crate) fn empty_recycle_bin(&mut self) {
+        let bin_dir = crate::recycle_bin::default_bin_dir();
+        match crate::recycle_bin::empty_bin(&bin_dir) {
+            Ok(n) => {
+                self.refresh_recycle_bin();
+                self.toast(format!("Emptied Recycle Bin ({n} items)"));
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selection_mode = false;
+        self.selected_folders.clear();
+        self.selected_videos.clear();
+        self.show_selection_properties = false;
+    }
+
+    pub(crate) fn toggle_folder_selected(&mut self, path: &Path) {
+        let pb = path.to_path_buf();
+        if !self.selected_folders.remove(&pb) {
+            self.selected_folders.insert(pb);
+        }
+        self.selection_mode = !self.selected_folders.is_empty()
+            || !self.selected_videos.is_empty()
+            || self.selection_mode;
+    }
+
+    pub(crate) fn toggle_video_selected(&mut self, key: &str) {
+        if !self.selected_videos.remove(key) {
+            self.selected_videos.insert(key.to_string());
+        }
+        self.selection_mode = !self.selected_folders.is_empty()
+            || !self.selected_videos.is_empty()
+            || self.selection_mode;
+    }
+
+    pub(crate) fn is_folder_excluded(&self, folder: &Path) -> bool {
+        self.s
+            .excluded_folders
+            .iter()
+            .any(|ex| folder == ex || folder.starts_with(ex))
+    }
+
+    pub(crate) fn folder_has_nomedia(folder: &Path) -> bool {
+        folder.join(".nomedia").exists()
+    }
+
+    pub(crate) fn selected_item_keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        let mut seen = HashSet::new();
+        for it in &self.items {
+            let in_sel_folder = self
+                .selected_folders
+                .iter()
+                .any(|f| &it.folder == f || it.path.starts_with(f));
+            if (in_sel_folder || self.selected_videos.contains(&it.key))
+                && seen.insert(it.key.clone())
+            {
+                keys.push(it.key.clone());
+            }
+        }
+        keys
+    }
+
+    pub(crate) fn play_selected(&mut self) {
+        let keys = self.selected_item_keys();
+        if let Some(first_key) = keys.first() {
+            if let Some(it) = self.items.iter().find(|i| &i.key == first_key) {
+                let src = it.key.clone();
+                let name = it.name.clone();
+                self.clear_selection();
+                if src == demo::SOURCE {
+                    self.open_demo();
+                } else {
+                    self.open_media(src, name);
+                }
+                return;
+            }
+        }
+        self.toast("No playable videos in selection".into());
+    }
+
+    pub(crate) fn toggle_hide_selected_folders(&mut self) {
+        if self.selected_folders.is_empty() {
+            self.toast("Select one or more folders first".into());
+            return;
+        }
+        let folders: Vec<PathBuf> = self.selected_folders.iter().cloned().collect();
+        let all_hidden = folders.iter().all(|f| Self::folder_has_nomedia(f));
+        let mut changed = 0usize;
+        for f in &folders {
+            let marker = f.join(".nomedia");
+            if all_hidden {
+                if marker.exists() && std::fs::remove_file(&marker).is_ok() {
+                    changed += 1;
+                }
+            } else if f.is_dir() && std::fs::write(&marker, b"").is_ok() {
+                changed += 1;
+            }
+        }
+        self.clear_selection();
+        self.rescan();
+        if all_hidden {
+            self.toast(format!("Unhid {changed} folder(s)"));
+        } else {
+            self.toast(format!("Hid {changed} folder(s) with .nomedia"));
+        }
+    }
+
+    pub(crate) fn move_selected_to_private_vault(&mut self, ctx: &egui::Context) {
+        let keys = self.selected_item_keys();
+        if keys.is_empty() {
+            self.toast("No videos selected".into());
+            return;
+        }
+        for key in &keys {
+            if key != demo::SOURCE {
+                self.move_video_to_private_vault(key, ctx);
+            }
+        }
+        self.clear_selection();
+    }
+
+    pub(crate) fn move_selected_to_recycle_bin(&mut self) {
+        let keys = self.selected_item_keys();
+        if keys.is_empty() {
+            self.toast("No videos selected".into());
+            return;
+        }
+        let label = if self.selected_folders.len() == 1 {
+            self.selected_folders
+                .iter()
+                .next()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+        } else if self.selected_folders.len() > 1 {
+            Some(format!("{} folders", self.selected_folders.len()))
+        } else {
+            None
+        };
+        for key in &keys {
+            if key != demo::SOURCE {
+                self.move_video_to_recycle_bin(key, label.as_deref());
+            }
+        }
+        self.clear_selection();
+    }
+
+    pub(crate) fn exclude_selected_folders(&mut self) {
+        if self.selected_folders.is_empty() {
+            return;
+        }
+        let mut added = 0usize;
+        for f in self.selected_folders.iter() {
+            if !self.s.excluded_folders.contains(f) {
+                self.s.excluded_folders.push(f.clone());
+                added += 1;
+            }
+            if self
+                .folder_filter
+                .as_ref()
+                .is_some_and(|cur| cur == f || cur.starts_with(f))
+            {
+                self.folder_filter = None;
+            }
+            if self
+                .explorer_dir
+                .as_ref()
+                .is_some_and(|cur| cur == f || cur.starts_with(f))
+            {
+                self.explorer_dir = None;
+            }
+        }
+        self.s.save();
+        self.clear_selection();
+        self.toast(format!("Excluded {added} folder(s) from library"));
+    }
+
+    pub(crate) fn inspect_link_or_playlist(&mut self, url: &str, ctx: &egui::Context) {
+        let clean = url.trim().to_string();
+        if !crate::link_downloader::looks_like_http_url(&clean) {
+            self.downloader_error = Some("Enter a valid http:// or https:// link".into());
+            return;
+        }
+        self.downloader_inspecting = true;
+        self.downloader_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.downloader_inspect_rx = Some(rx);
+        let ua = self.s.http_user_agent.clone();
+        let ctx_c = ctx.clone();
+        std::thread::spawn(move || {
+            let res = crate::link_downloader::inspect_url(&clean, &ua);
+            let _ = tx.send(res);
+            ctx_c.request_repaint();
+        });
+    }
+
+    pub(crate) fn enqueue_link_download(
+        &mut self,
+        url: &str,
+        title_hint: &str,
+        quality: crate::link_downloader::DownloadQuality,
+        ctx: &egui::Context,
+    ) {
+        let clean = url.trim().to_string();
+        if !crate::link_downloader::looks_like_http_url(&clean) {
+            self.toast("Enter a valid http:// or https:// link".into());
+            return;
+        }
+        if self.download_event_tx.is_none() {
+            let (tx, rx) = mpsc::channel();
+            self.download_event_tx = Some(tx);
+            self.download_event_rx = Some(rx);
+        }
+        let Some(tx) = self.download_event_tx.clone() else {
+            return;
+        };
+        let platform = crate::link_downloader::classify_url(&clean);
+        let id = crate::link_downloader::next_download_id();
+        let title = if title_hint.trim().is_empty() {
+            clean
+                .rsplit('/')
+                .next()
+                .and_then(|s| s.split('?').next())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(platform.label())
+                .to_string()
+        } else {
+            title_hint.to_string()
+        };
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let job = crate::link_downloader::DownloadJob {
+            id: id.clone(),
+            url: clean.clone(),
+            title: title.clone(),
+            platform,
+            quality,
+            status: crate::link_downloader::DownloadStatus::Queued,
+            progress: 0.0,
+            speed_text: "Starting…".into(),
+            output_path: None,
+            cancel: cancel.clone(),
+        };
+        self.download_jobs.insert(0, job);
+        let out_dir = self
+            .s
+            .download_dir
+            .clone()
+            .unwrap_or_else(crate::link_downloader::default_downloads_dir);
+        let ua = self.s.http_user_agent.clone();
+        let tools = self.tools.clone();
+        let ctx_c = ctx.clone();
+        std::thread::spawn(move || {
+            let res =
+                crate::link_downloader::execute_download(crate::link_downloader::DownloadRequest {
+                    job_id: &id,
+                    url: &clean,
+                    title_hint: &title,
+                    quality,
+                    output_dir: &out_dir,
+                    user_agent: &ua,
+                    tools: tools.as_ref(),
+                    cancel: &cancel,
+                    tx: &tx,
+                });
+            let _ = tx.send(crate::link_downloader::DownloadEvent::Finished { id, result: res });
+            ctx_c.request_repaint();
+        });
+        self.toast(format!("Downloading from {}", platform.label()));
+    }
+
+    fn poll_link_downloader(&mut self) {
+        if let Some(rx) = &self.downloader_inspect_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.downloader_inspecting = false;
+                self.downloader_inspect_rx = None;
+                match res {
+                    Ok(info) => {
+                        self.downloader_error = None;
+                        self.detected_playlist = Some(info);
+                    }
+                    Err(e) => {
+                        self.downloader_error = Some(e);
+                    }
+                }
+            }
+        }
+        let mut completed_any = false;
+        if let Some(rx) = &self.download_event_rx {
+            while let Ok(ev) = rx.try_recv() {
+                match ev {
+                    crate::link_downloader::DownloadEvent::Progress {
+                        id,
+                        progress,
+                        speed_text,
+                        status,
+                        title,
+                    } => {
+                        if let Some(job) = self.download_jobs.iter_mut().find(|j| j.id == id) {
+                            job.progress = progress;
+                            job.speed_text = speed_text;
+                            job.status = status;
+                            if let Some(t) = title {
+                                job.title = t;
+                            }
+                        }
+                    }
+                    crate::link_downloader::DownloadEvent::Finished { id, result } => {
+                        if let Some(job) = self.download_jobs.iter_mut().find(|j| j.id == id) {
+                            match result {
+                                Ok(path) => {
+                                    job.status = crate::link_downloader::DownloadStatus::Completed;
+                                    job.progress = 1.0;
+                                    job.speed_text = "Completed".into();
+                                    if let Some(fname) = path.file_stem().and_then(|s| s.to_str()) {
+                                        job.title = fname.to_string();
+                                    }
+                                    job.output_path = Some(path.clone());
+                                    if let Some(parent) = path.parent() {
+                                        let p_buf = parent.to_path_buf();
+                                        if !self.s.folders.contains(&p_buf) {
+                                            self.s.folders.push(p_buf);
+                                            self.s.save();
+                                        }
+                                    }
+                                    completed_any = true;
+                                }
+                                Err(e) => {
+                                    if job.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                                        job.status =
+                                            crate::link_downloader::DownloadStatus::Cancelled;
+                                        job.speed_text = "Cancelled".into();
+                                    } else {
+                                        job.status = crate::link_downloader::DownloadStatus::Failed(
+                                            e.clone(),
+                                        );
+                                        job.speed_text = e;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if completed_any {
+            self.rescan();
+            self.toast("Download completed and added to library".into());
+        }
+    }
+
+    pub(crate) fn refresh_hidden_and_statuses(&mut self, ctx: &egui::Context) {
+        if self.hidden_status_scanning {
+            return;
+        }
+        self.hidden_status_scanning = true;
+        let (tx, rx) = mpsc::channel();
+        self.hidden_status_rx = Some(rx);
+        let mut roots = self.s.folders.clone();
+        if let Some(home) = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+        {
+            for sub in ["Videos", "Downloads", "Pictures", "Documents"] {
+                let p = home.join(sub);
+                if p.is_dir() && !roots.contains(&p) {
+                    roots.push(p);
+                }
+            }
+        }
+        let custom_status = self.s.custom_status_folders.clone();
+        let saved_dir = crate::hidden_status::default_saved_status_dir();
+        let ctx_c = ctx.clone();
+        std::thread::spawn(move || {
+            let (status_dirs, status_items) =
+                crate::hidden_status::scan_status_items(&custom_status, &saved_dir);
+            let hidden_items = crate::hidden_status::scan_hidden_media(&roots, 5);
+            let _ = tx.send(crate::hidden_status::HiddenStatusScanResult {
+                hidden_items,
+                status_items,
+                status_dirs,
+            });
+            ctx_c.request_repaint();
+        });
+    }
+
+    fn poll_hidden_status(&mut self) {
+        if let Some(rx) = &self.hidden_status_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.hidden_status_scanning = false;
+                self.hidden_status_rx = None;
+                self.hidden_media_items = res.hidden_items;
+                self.status_items = res.status_items;
+                self.status_dirs = res.status_dirs;
+            }
+        }
+    }
+
+    pub(crate) fn save_status_item(&mut self, idx: usize) {
+        let Some(item) = self.status_items.get(idx).cloned() else {
+            return;
+        };
+        let saved_dir = crate::hidden_status::default_saved_status_dir();
+        match crate::hidden_status::save_status_item(&item, &saved_dir) {
+            Ok(_) => {
+                if let Some(it) = self.status_items.get_mut(idx) {
+                    it.already_saved = true;
+                }
+                if !self.s.folders.contains(&saved_dir) {
+                    self.s.folders.push(saved_dir);
+                    self.s.save();
+                }
+                self.rescan();
+                self.toast(format!("Saved {}", item.name));
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    pub(crate) fn save_all_statuses(&mut self) {
+        let saved_dir = crate::hidden_status::default_saved_status_dir();
+        let mut count = 0usize;
+        for item in &mut self.status_items {
+            if !item.already_saved
+                && crate::hidden_status::save_status_item(item, &saved_dir).is_ok()
+            {
+                item.already_saved = true;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            if !self.s.folders.contains(&saved_dir) {
+                self.s.folders.push(saved_dir);
+                self.s.save();
+            }
+            self.rescan();
+            self.toast(format!("Saved {count} status item(s)"));
+        } else {
+            self.toast("All discovered statuses are already saved".into());
         }
     }
 
@@ -1755,6 +2408,9 @@ impl PlayerApp {
         (0..self.items.len())
             .filter(|&i| {
                 let it = &self.items[i];
+                if self.is_folder_excluded(&it.folder) {
+                    return false;
+                }
                 let drive_ok = self.folder_filter.is_some()
                     || self
                         .drive_filter
@@ -1801,6 +2457,9 @@ impl PlayerApp {
             .unwrap_or(SystemTime::UNIX_EPOCH);
         let mut map: HashMap<&Path, FolderSummary> = HashMap::new();
         for it in &self.items {
+            if self.is_folder_excluded(&it.folder) {
+                continue;
+            }
             if let Some(df) = &self.drive_filter {
                 if media::path_drive_root(&it.folder) != *df {
                     continue;
@@ -1978,6 +2637,9 @@ impl PlayerApp {
         let q = self.search.to_lowercase();
 
         for (idx, it) in self.items.iter().enumerate() {
+            if self.is_folder_excluded(&it.folder) {
+                continue;
+            }
             if it.folder == dir {
                 if q.is_empty() || it.name.to_lowercase().contains(&q) {
                     direct_videos.push(idx);
@@ -2103,6 +2765,8 @@ impl PlayerApp {
         self.save_resume();
         self.set_playing(false);
         self.sheet = None;
+        self.show_speed_picker = false;
+        self.show_resolution_picker = false;
         self.osd = None;
         self.volume_hud_at = None;
         self.brightness_hud_at = None;
@@ -2316,6 +2980,8 @@ impl PlayerApp {
         self.preview_asked = None;
         self.preview_source = source.clone();
         self.fade_next_start = self.s.audio_fade_in;
+        self.show_speed_picker = false;
+        self.show_resolution_picker = false;
         self.current = Some(Current {
             source,
             title,
@@ -3354,12 +4020,14 @@ impl PlayerApp {
             && self.sheet.is_none()
             && self.scrub.is_none()
             && !self.show_speed_picker
+            && !self.show_resolution_picker
             && self.shot_path.is_none()
             && !self.show_url
             && self.last_activity.elapsed() > auto_hide
         {
             self.hud_visible = false;
             self.show_speed_picker = false;
+            self.show_resolution_picker = false;
         }
 
         // A-B repeat and the end of the media.
@@ -3950,8 +4618,9 @@ impl PlayerApp {
                         self.toggle_fullscreen(ctx);
                     } else if self.mini {
                         self.toggle_mini(ctx);
-                    } else if self.show_speed_picker {
+                    } else if self.show_speed_picker || self.show_resolution_picker {
                         self.show_speed_picker = false;
+                        self.show_resolution_picker = false;
                     } else if self.sheet.is_some() {
                         self.sheet = None;
                     } else {
@@ -3978,6 +4647,16 @@ impl PlayerApp {
                 }
                 Key::P => {
                     self.play_neighbour(-1);
+                }
+                Key::V => {
+                    self.aspect = self.aspect.next();
+                    self.pan = Vec2::ZERO;
+                    self.show_osd(
+                        Icon::Aspect,
+                        "Screen",
+                        self.aspect.label().to_string(),
+                        None,
+                    );
                 }
                 Key::B => self.s.show_library = !self.s.show_library,
                 Key::I => self.toggle_sheet(Sheet::More),
@@ -4158,7 +4837,7 @@ impl PlayerApp {
                     hover.or(press_origin).map_or(canvas.center().x, |p| p.x);
                 self.pending_tap = None;
                 self.fast_hold = true;
-                self.fast_hold_speed = self.s.fast_speed;
+                self.fast_hold_speed = m::long_press_target_speed(self.speed, self.s.fast_speed);
                 self.apply_rate(true);
                 if self.jam.snap.active {
                     self.jam.send(JamCmd::ReqRate(self.fast_hold_speed as f32));
@@ -4524,6 +5203,27 @@ impl PlayerApp {
                     let title = u.rsplit('/').next().unwrap_or("Stream").to_string();
                     self.show_url = false;
                     self.open_media(u, title);
+                }
+                if k::chip(
+                    ui,
+                    "Detect Playlist",
+                    !self.downloader_inspecting
+                        && crate::link_downloader::looks_like_http_url(&self.url),
+                )
+                .clicked()
+                {
+                    let u = self.url.clone();
+                    self.downloader_url_input = u.clone();
+                    self.inspect_link_or_playlist(&u, ui.ctx());
+                    self.show_url = false;
+                    self.switch_home_view(HomeViewTab::Downloader);
+                }
+                if k::chip(ui, "Download", false).clicked() && !self.url.trim().is_empty() {
+                    let u = self.url.clone();
+                    self.downloader_url_input = u.clone();
+                    self.enqueue_link_download(&u, "", self.downloader_quality, ui.ctx());
+                    self.show_url = false;
+                    self.switch_home_view(HomeViewTab::Downloader);
                 }
                 if k::chip(ui, "Cancel", false).clicked() {
                     self.show_url = false;
@@ -4994,6 +5694,7 @@ impl PlayerApp {
             Aspect::Stretch => area,
             Aspect::R16x9 => fit(16.0 / 9.0),
             Aspect::R4x3 => fit(4.0 / 3.0),
+            Aspect::R21x9 => fit(21.0 / 9.0),
             Aspect::Original => {
                 let (ow, oh) = self
                     .info()
@@ -5186,17 +5887,30 @@ impl PlayerApp {
         }
         if self.fast_hold {
             let r = Rect::from_center_size(
-                pos2(canvas.center().x, canvas.top() + 104.0),
-                vec2(158.0, 38.0),
+                pos2(canvas.center().x, canvas.top() + 96.0),
+                vec2(216.0, 52.0),
             );
-            painter.rect_filled(r, 19.0, k::CINEMA_GLASS);
+            painter.rect_filled(r, 26.0, k::CINEMA_GLASS);
+            painter.rect_stroke(
+                r,
+                26.0,
+                Stroke::new(1.0, Color32::from_white_alpha(36)),
+                egui::StrokeKind::Inside,
+            );
             let label = format!("{:.2}×  ▶▶", self.fast_hold_speed);
             painter.text(
-                r.center(),
+                pos2(r.center().x, r.top() + 18.0),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::proportional(17.0),
+                FontId::new(17.0, k::semibold()),
                 k::CINEMA_INK,
+            );
+            painter.text(
+                pos2(r.center().x, r.bottom() - 13.0),
+                Align2::CENTER_CENTER,
+                "Drag ← / → to adjust speed",
+                FontId::proportional(11.0),
+                k::CINEMA_INK2,
             );
         }
         if self.tools.is_none() && !self.is_demo() {
@@ -5221,21 +5935,21 @@ impl PlayerApp {
         let hud =
             k::spring_bool(ctx, Id::new("hud-spring"), show_hud, 0.26, 1.0, reduce).clamp(0.0, 1.0);
         if hud > 0.01 {
-            // Protective edge gradient scrims (full-bleed, zero floating cards — matching Android PlayerScreen)
+            // Protective edge gradient scrims (full-bleed, zero bottom cards)
             let scrim_painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Middle,
                 Id::new("cinema-scrim"),
             ));
-            let top_scrim = Rect::from_min_size(cv.min, vec2(cv.width(), 116.0));
+            let top_scrim = Rect::from_min_size(cv.min, vec2(cv.width(), 112.0));
             let bot_scrim = Rect::from_min_size(
-                pos2(cv.left(), cv.bottom() - 178.0),
-                vec2(cv.width(), 178.0),
+                pos2(cv.left(), cv.bottom() - 196.0),
+                vec2(cv.width(), 196.0),
             );
-            k::paint_vertical_scrim(&scrim_painter, top_scrim, true, (184.0 * hud) as u8);
-            k::paint_vertical_scrim(&scrim_painter, bot_scrim, false, (214.0 * hud) as u8);
+            k::paint_vertical_scrim(&scrim_painter, top_scrim, true, (192.0 * hud) as u8);
+            k::paint_vertical_scrim(&scrim_painter, bot_scrim, false, (226.0 * hud) as u8);
 
-            if self.show_speed_picker {
-                egui::Area::new(Id::new("speed-picker-scrim"))
+            if self.show_speed_picker || self.show_resolution_picker {
+                egui::Area::new(Id::new("hud-picker-scrim"))
                     .order(egui::Order::Middle)
                     .fixed_pos(cv.min)
                     .show(ctx, |ui| {
@@ -5243,16 +5957,17 @@ impl PlayerApp {
                         ui.painter().rect_filled(
                             cv,
                             0.0,
-                            Color32::from_black_alpha((50.0 * hud) as u8),
+                            Color32::from_black_alpha((44.0 * hud) as u8),
                         );
                         if r.clicked() {
                             self.show_speed_picker = false;
+                            self.show_resolution_picker = false;
                         }
                     });
             }
 
             let top_w = (cv.width() - 32.0).max(220.0);
-            let dock_w = (cv.width() - 40.0).clamp(260.0, 920.0);
+            let dock_w = (cv.width() - 40.0).clamp(260.0, 960.0);
             let slide = if reduce { 0.0 } else { (1.0 - hud) * 14.0 };
             let top_resp = egui::Area::new(Id::new("top-bar"))
                 .order(egui::Order::Foreground)
@@ -5267,7 +5982,7 @@ impl PlayerApp {
                 .order(egui::Order::Foreground)
                 .interactable(show_hud)
                 .pivot(Align2::CENTER_BOTTOM)
-                .fixed_pos(pos2(cv.center().x, cv.bottom() - 16.0 + slide))
+                .fixed_pos(pos2(cv.center().x, cv.bottom() - 14.0 + slide))
                 .show(ctx, |ui| {
                     ui.multiply_opacity(hud);
                     self.bottom_bar(ui, dock_w)
@@ -5277,6 +5992,7 @@ impl PlayerApp {
             }
         } else {
             self.show_speed_picker = false;
+            self.show_resolution_picker = false;
         }
         self.skip_intro_pill(ctx, cv, hud);
         self.up_next_card(ctx, cv, hud);
@@ -5638,6 +6354,37 @@ impl PlayerApp {
         }
     }
 
+    fn current_video_resolution(&self) -> Option<(u32, u32, String)> {
+        let (w, h) = if self.is_demo() {
+            (demo::WIDTH as u32, demo::HEIGHT as u32)
+        } else if let Some((mw, mh)) = self
+            .mpv
+            .as_ref()
+            .filter(|_| self.using_mpv())
+            .map(|e| e.video_dimensions())
+            .filter(|&(w, h)| w > 0 && h > 0)
+        {
+            (mw, mh)
+        } else {
+            let info = self.info().filter(|i| i.width > 0 && i.height > 0)?;
+            (info.width, info.height)
+        };
+        let tag = if h >= 2160 || w >= 3840 {
+            "4K".to_string()
+        } else if h >= 1440 {
+            "1440p".to_string()
+        } else if h >= 1080 {
+            "1080p".to_string()
+        } else if h >= 720 {
+            "720p".to_string()
+        } else if h >= 480 {
+            "480p".to_string()
+        } else {
+            format!("{h}p")
+        };
+        Some((w, h, tag))
+    }
+
     fn top_bar(&mut self, ui: &mut Ui, width: f32) {
         ui.set_width(width.max(240.0));
         ui.horizontal(|ui| {
@@ -5651,23 +6398,38 @@ impl PlayerApp {
             } else {
                 1.0
             };
-            let title_w = (ui.available_width() - right_icons * 40.0 - 16.0).max(60.0);
+            let res_info = self.current_video_resolution();
+            let res_reserve = if res_info.is_some() { 72.0 } else { 0.0 };
+            let title_w =
+                (ui.available_width() - right_icons * 40.0 - res_reserve - 16.0).max(60.0);
             let title = self
                 .current
                 .as_ref()
                 .map_or(String::new(), |c| c.title.clone());
-            ui.allocate_ui_with_layout(vec2(title_w, 42.0), Layout::top_down(Align::LEFT), |ui| {
-                ui.add_space(9.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(title)
-                            .size(crate::gx_tokens::typography::HEADLINE.size)
-                            .family(k::semibold())
-                            .color(k::CINEMA_INK),
-                    )
-                    .truncate(),
-                );
-            });
+            ui.allocate_ui_with_layout(
+                vec2(title_w, 42.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .size(crate::gx_tokens::typography::HEADLINE.size)
+                                .family(k::semibold())
+                                .color(k::CINEMA_INK),
+                        )
+                        .truncate(),
+                    );
+                    if let Some((rw, rh, ref tag)) = res_info {
+                        if k::cinema_chip(ui, tag, self.show_resolution_picker)
+                            .on_hover_text(format!("{rw} × {rh} · Screen & Resolution"))
+                            .clicked()
+                        {
+                            self.show_speed_picker = false;
+                            self.show_resolution_picker = !self.show_resolution_picker;
+                        }
+                    }
+                },
+            );
 
             let capsule_slot = ui.painter().add(egui::Shape::Noop);
             let mut capsule_rect: Option<Rect> = None;
@@ -5683,6 +6445,7 @@ impl PlayerApp {
                 capsule_rect = Some(more_r.rect);
                 if more_r.clicked() {
                     self.show_speed_picker = false;
+                    self.show_resolution_picker = false;
                     self.toggle_sheet(Sheet::Play);
                 }
                 if self.jam.snap.active && DesktopJamController::is_configured() {
@@ -5696,6 +6459,7 @@ impl PlayerApp {
                     capsule_rect = capsule_rect.map(|r| r.union(jam_resp.rect));
                     if jam_resp.clicked() {
                         self.show_speed_picker = false;
+                        self.show_resolution_picker = false;
                         self.show_player_jam_popup = !self.show_player_jam_popup;
                     }
                 }
@@ -5715,7 +6479,7 @@ impl PlayerApp {
         let w = width.max(240.0);
         ui.set_width(w);
         ui.vertical_centered(|ui| {
-            // Inline Playback Speed Picker Pill (matching Android showSpeedPicker)
+            // Inline Playback Speed Picker Pill
             if self.show_speed_picker {
                 let compact_speed = w < 480.0;
                 let presets: &[f64] = if compact_speed {
@@ -5725,10 +6489,10 @@ impl PlayerApp {
                 };
                 k::cinema_glass_frame()
                     .corner_radius(22.0)
-                    .inner_margin(Margin::symmetric(8, 5))
+                    .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+                            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                             if k::cinema_chip(ui, "−", false)
                                 .on_hover_text("Slower (-0.05×)")
                                 .clicked()
@@ -5765,7 +6529,86 @@ impl PlayerApp {
                             }
                         });
                     });
-                ui.add_space(6.0);
+                ui.add_space(8.0);
+            } else if self.show_resolution_picker {
+                let res_info = self.current_video_resolution();
+                let video_tracks = self
+                    .mpv
+                    .as_ref()
+                    .filter(|_| self.using_mpv() && !self.is_demo())
+                    .map(|e| e.video_tracks())
+                    .unwrap_or_default();
+                k::cinema_glass_frame()
+                    .corner_radius(22.0)
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                                let header = match &res_info {
+                                    Some((rw, rh, tag)) => format!("Screen · {rw}×{rh} ({tag})"),
+                                    None => "Screen Fit".to_string(),
+                                };
+                                ui.label(
+                                    RichText::new(header)
+                                        .size(11.5)
+                                        .family(k::semibold())
+                                        .color(k::CINEMA_INK2),
+                                );
+                                for &a in &Aspect::ALL {
+                                    if k::cinema_chip(ui, a.label(), self.aspect == a).clicked() {
+                                        self.aspect = a;
+                                        self.pan = Vec2::ZERO;
+                                        self.show_osd(
+                                            Icon::Aspect,
+                                            "Screen",
+                                            a.label().to_string(),
+                                            None,
+                                        );
+                                    }
+                                }
+                                if (self.zoom - 1.0).abs() > 0.02
+                                    && k::cinema_chip(
+                                        ui,
+                                        &format!("Reset {:.0}%", self.zoom * 100.0),
+                                        false,
+                                    )
+                                    .clicked()
+                                {
+                                    self.zoom = 1.0;
+                                    self.pan = Vec2::ZERO;
+                                }
+                            });
+                            if video_tracks.len() > 1 {
+                                let mut picked_vid: Option<Option<i64>> = None;
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                                    ui.label(
+                                        RichText::new("Quality")
+                                            .size(11.5)
+                                            .family(k::semibold())
+                                            .color(k::CINEMA_INK2),
+                                    );
+                                    for tr in &video_tracks {
+                                        if k::cinema_chip(ui, &tr.title, tr.selected).clicked() {
+                                            picked_vid = Some(Some(tr.id));
+                                        }
+                                    }
+                                    if k::cinema_chip(ui, "Auto", false).clicked() {
+                                        picked_vid = Some(None);
+                                    }
+                                });
+                                if let Some(tid) = picked_vid {
+                                    if let Some(mpv) = &mut self.mpv {
+                                        let _ = mpv.select_video_track(tid);
+                                    }
+                                    self.show_resolution_picker = false;
+                                }
+                            }
+                        });
+                    });
+                ui.add_space(8.0);
             } else if self.ab.0.is_some() {
                 // Contextual A-B Repeat Pill
                 let ab_text = match self.ab {
@@ -5779,205 +6622,461 @@ impl PlayerApp {
                 {
                     self.mark_ab();
                 }
-                ui.add_space(6.0);
+                ui.add_space(8.0);
             }
 
+            // Cardless Cinema Bottom Bar: sits cleanly over the bottom gradient scrim
             let dur = self.duration();
             let pos = self.scrub.unwrap_or_else(|| self.pos());
-            k::cinema_glass_frame()
-                .corner_radius(24.0)
-                .inner_margin(Margin::symmetric(18, 12))
-                .show(ui, |ui| {
-                    let inner_w = (w - 36.0).max(200.0);
-                    ui.set_width(inner_w);
-                    ui.horizontal(|ui| {
-                        ui.set_height(24.0);
-                        ui.allocate_ui_with_layout(
-                            vec2(52.0, 24.0),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.label(
-                                    RichText::new(k::fmt_time(pos))
-                                        .size(11.5)
-                                        .monospace()
-                                        .color(k::CINEMA_INK),
-                                );
-                            },
+            ui.horizontal(|ui| {
+                ui.set_height(24.0);
+                ui.allocate_ui_with_layout(
+                    vec2(52.0, 24.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.label(
+                            RichText::new(k::fmt_time(pos))
+                                .size(12.0)
+                                .monospace()
+                                .color(k::CINEMA_INK),
                         );
-                        let sw = (ui.available_width() - 60.0).max(40.0);
-                        self.scrubber(ui, sw, dur);
-                        let right = if self.s.show_remaining_time {
-                            format!("-{}", k::fmt_time((dur - pos).max(0.0)))
+                    },
+                );
+                let sw = (ui.available_width() - 60.0).max(40.0);
+                self.scrubber(ui, sw, dur);
+                let right = if self.s.show_remaining_time {
+                    format!("-{}", k::fmt_time((dur - pos).max(0.0)))
+                } else {
+                    k::fmt_time(dur)
+                };
+                ui.allocate_ui_with_layout(
+                    vec2(52.0, 24.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        let label = egui::Label::new(
+                            RichText::new(right)
+                                .size(12.0)
+                                .monospace()
+                                .color(k::CINEMA_INK2),
+                        )
+                        .sense(Sense::click());
+                        if ui
+                            .add(label)
+                            .on_hover_text("Toggle remaining time")
+                            .clicked()
+                        {
+                            self.s.show_remaining_time = !self.s.show_remaining_time;
+                            self.s.save();
+                        }
+                    },
+                );
+            });
+
+            ui.add_space(8.0);
+            let compact = w < 760.0;
+            let play_sz = if compact {
+                crate::gx_tokens::size::PLAYER_PLAY_PAUSE_BUTTON.min(52.0)
+            } else {
+                crate::gx_tokens::size::PLAYER_PLAY_PAUSE_BUTTON.min(58.0)
+            };
+            let btn_sz = if compact { 34.0 } else { 38.0 };
+            let prev_idx = self.neighbour(-1);
+            let next_idx = self.neighbour(1);
+            let has_prev = prev_idx.is_some();
+            let has_next = next_idx.is_some();
+            let prev_tip = prev_idx
+                .map(|i| format!("Previous: {} (P)", self.items[i].name))
+                .unwrap_or_else(|| "No previous video".into());
+            let next_tip = next_idx
+                .map(|i| format!("Next: {} (N)", self.items[i].name))
+                .unwrap_or_else(|| "No next video".into());
+            let has_subs = !self.subs.is_empty()
+                || self
+                    .mpv
+                    .as_ref()
+                    .is_some_and(|e| !e.sub_tracks().is_empty());
+            let speed_lbl = if (self.speed - 1.0).abs() < 0.01 {
+                "1×".to_string()
+            } else if (self.speed * 10.0 - (self.speed * 10.0).round()).abs() < 0.01 {
+                format!("{:.1}×", self.speed)
+            } else {
+                format!("{:.2}×", self.speed)
+            };
+            let aspect_lbl = self.aspect.label();
+
+            if compact {
+                // Row 2: Centered transport + Next/Prev video changer
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                    let pad_x = ((w - (btn_sz * 4.0 + play_sz + 32.0)) * 0.5).max(0.0);
+                    if pad_x > 0.0 {
+                        ui.add_space(pad_x);
+                    }
+                    ui.scope(|ui| {
+                        if !has_prev {
+                            ui.multiply_opacity(0.32);
+                        }
+                        if k::cinema_icon_button(ui, Icon::Prev, btn_sz, false, &prev_tip).clicked()
+                            && has_prev
+                        {
+                            self.play_neighbour(-1);
+                        }
+                    });
+                    if k::cinema_icon_button(ui, Icon::Rewind, btn_sz, false, "Back 10 s (J)")
+                        .clicked()
+                    {
+                        self.seek_by(-10.0);
+                    }
+                    if self.ended {
+                        let (rp_rect, rp_resp) =
+                            ui.allocate_exact_size(vec2(play_sz, play_sz), Sense::click());
+                        let scale = if rp_resp.is_pointer_button_down_on() {
+                            0.91
                         } else {
-                            k::fmt_time(dur)
+                            1.0
                         };
-                        ui.allocate_ui_with_layout(
-                            vec2(52.0, 24.0),
-                            Layout::right_to_left(Align::Center),
-                            |ui| {
-                                let label = egui::Label::new(
-                                    RichText::new(right)
-                                        .size(11.5)
-                                        .monospace()
-                                        .color(k::CINEMA_INK2),
-                                )
-                                .sense(Sense::click());
-                                if ui
-                                    .add(label)
-                                    .on_hover_text("Toggle remaining time")
-                                    .clicked()
-                                {
-                                    self.s.show_remaining_time = !self.s.show_remaining_time;
-                                    self.s.save();
-                                }
-                            },
+                        ui.painter().circle_filled(
+                            rp_rect.center(),
+                            (play_sz * 0.5) * scale,
+                            k::CINEMA_INK,
                         );
-                    });
-
-                    ui.add_space(6.0);
-                    let compact = w < 580.0;
-                    let play_sz = if compact {
-                        crate::gx_tokens::size::PLAYER_PLAY_PAUSE_BUTTON.min(52.0)
-                    } else {
-                        crate::gx_tokens::size::PLAYER_PLAY_PAUSE_BUTTON
-                    };
-                    let row_h = play_sz;
-                    let (row_rect, _) =
-                        ui.allocate_exact_size(vec2(inner_w, row_h), Sense::hover());
-
-                    // Left cluster: lock controls (matches Android Phase 3 HUD)
-                    let left_rect =
-                        Rect::from_min_size(row_rect.min, vec2((inner_w * 0.25).max(52.0), row_h));
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
-                            if k::cinema_icon_button(
-                                ui,
-                                Icon::Lock,
-                                crate::gx_tokens::size::HUD_SECONDARY_BUTTON.min(38.0),
-                                false,
-                                "Lock controls",
-                            )
-                            .clicked()
-                            {
-                                self.locked = true;
-                                self.show_speed_picker = false;
-                                self.sheet = None;
-                                self.toast(
-                                    "Controls locked — click the lock or press Ctrl+L".into(),
-                                );
-                            }
-                        });
-                    });
-
-                    // Center transport cluster: -10 s · 64 px Play/Pause · +10 s
-                    let center_w = if compact { 148.0 } else { 184.0 };
-                    let center_rect =
-                        Rect::from_center_size(row_rect.center(), vec2(center_w, row_h));
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = if compact {
-                                crate::gx_tokens::spacing::S8
-                            } else {
-                                crate::gx_tokens::spacing::S16
-                            };
-                            let skip_sz = if compact { 34.0 } else { 40.0 };
-                            if k::cinema_icon_button(
-                                ui,
-                                Icon::Rewind,
-                                skip_sz,
-                                false,
-                                "Back 10 s (J)",
-                            )
-                            .clicked()
-                            {
-                                self.seek_by(-10.0);
-                            }
-                            if self.ended {
-                                let (rp_rect, rp_resp) =
-                                    ui.allocate_exact_size(vec2(play_sz, play_sz), Sense::click());
-                                let scale = if rp_resp.is_pointer_button_down_on() {
-                                    0.91
-                                } else {
-                                    1.0
-                                };
-                                ui.painter().circle_filled(
-                                    rp_rect.center(),
-                                    (play_sz * 0.5) * scale,
-                                    k::CINEMA_INK,
-                                );
-                                k::paint_icon(
-                                    ui.painter(),
-                                    Icon::Replay,
-                                    Rect::from_center_size(rp_rect.center(), vec2(22.0, 22.0)),
-                                    Color32::BLACK,
-                                );
-                                k::paint_focus_ring(ui, &rp_resp, play_sz * 0.5);
-                                if rp_resp.on_hover_text("Replay (Space)").clicked() {
-                                    if self.jam.snap.active {
-                                        if self.jam.snap.can_control_playback {
-                                            if self.jam.snap.is_host {
-                                                self.seek_direct(0.0);
-                                            }
-                                            self.jam.send(JamCmd::ReqSeek(0));
-                                            self.jam.send(JamCmd::ReqPlay(0));
-                                        } else {
-                                            self.toast("Host-only playback control".into());
-                                        }
-                                    } else {
-                                        self.playing = true;
-                                        self.seek(0.0);
+                        k::paint_icon(
+                            ui.painter(),
+                            Icon::Replay,
+                            Rect::from_center_size(rp_rect.center(), vec2(22.0, 22.0)),
+                            Color32::BLACK,
+                        );
+                        k::paint_focus_ring(ui, &rp_resp, play_sz * 0.5);
+                        if rp_resp.on_hover_text("Replay (Space)").clicked() {
+                            if self.jam.snap.active {
+                                if self.jam.snap.can_control_playback {
+                                    if self.jam.snap.is_host {
+                                        self.seek_direct(0.0);
                                     }
+                                    self.jam.send(JamCmd::ReqSeek(0));
+                                    self.jam.send(JamCmd::ReqPlay(0));
+                                } else {
+                                    self.toast("Host-only playback control".into());
                                 }
-                            } else if k::cinema_play_button(
-                                ui,
-                                self.playing,
-                                play_sz,
-                                "Play / pause (Space)",
-                            )
-                            .clicked()
-                            {
-                                self.toggle_play();
+                            } else {
+                                self.playing = true;
+                                self.seek(0.0);
                             }
-                            if k::cinema_icon_button(
-                                ui,
-                                Icon::Forward,
-                                skip_sz,
-                                false,
-                                "Forward 10 s (L)",
-                            )
-                            .clicked()
+                        }
+                    } else if k::cinema_play_button(
+                        ui,
+                        self.playing,
+                        play_sz,
+                        "Play / pause (Space)",
+                    )
+                    .clicked()
+                    {
+                        self.toggle_play();
+                    }
+                    if k::cinema_icon_button(ui, Icon::Forward, btn_sz, false, "Forward 10 s (L)")
+                        .clicked()
+                    {
+                        self.seek_by(10.0);
+                    }
+                    ui.scope(|ui| {
+                        if !has_next {
+                            ui.multiply_opacity(0.32);
+                        }
+                        if k::cinema_icon_button(ui, Icon::Next, btn_sz, false, &next_tip).clicked()
+                            && has_next
+                        {
+                            self.play_neighbour(1);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                // Row 3: Quick utility controls
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                    if k::cinema_icon_button(
+                        ui,
+                        Icon::Lock,
+                        btn_sz,
+                        false,
+                        "Lock controls (Ctrl+L)",
+                    )
+                    .clicked()
+                    {
+                        self.locked = true;
+                        self.show_speed_picker = false;
+                        self.show_resolution_picker = false;
+                        self.sheet = None;
+                        self.toast("Controls locked — click the lock or press Ctrl+L".into());
+                    }
+                    if k::cinema_chip(
+                        ui,
+                        &speed_lbl,
+                        self.show_speed_picker || (self.speed - 1.0).abs() > 0.01,
+                    )
+                    .on_hover_text("Playback speed ([ / ])")
+                    .clicked()
+                    {
+                        self.show_resolution_picker = false;
+                        self.show_speed_picker = !self.show_speed_picker;
+                    }
+                    if k::cinema_icon_button(
+                        ui,
+                        Icon::Subs,
+                        btn_sz,
+                        has_subs && self.subs_visible,
+                        if has_subs {
+                            "Toggle subtitles (C)"
+                        } else {
+                            "Subtitles"
+                        },
+                    )
+                    .clicked()
+                    {
+                        if has_subs {
+                            self.subs_visible = !self.subs_visible;
+                            self.apply_live_subtitle_config();
+                            self.toast(
+                                if self.subs_visible {
+                                    "Subtitles on"
+                                } else {
+                                    "Subtitles off"
+                                }
+                                .into(),
+                            );
+                        } else {
+                            self.toggle_sheet(Sheet::Subtitles);
+                        }
+                    }
+                    if k::cinema_chip(
+                        ui,
+                        aspect_lbl,
+                        self.show_resolution_picker || self.aspect != Aspect::Fit,
+                    )
+                    .on_hover_text("Screen & Resolution (V)")
+                    .clicked()
+                    {
+                        self.show_speed_picker = false;
+                        self.show_resolution_picker = !self.show_resolution_picker;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if k::cinema_icon_button(
+                            ui,
+                            Icon::Fullscreen,
+                            btn_sz,
+                            self.fullscreen,
+                            "Full screen (F)",
+                        )
+                        .clicked()
+                        {
+                            self.toggle_fullscreen(ui.ctx());
+                        }
+                    });
+                });
+            } else {
+                let row_h = play_sz;
+                let (row_rect, _) = ui.allocate_exact_size(vec2(w, row_h), Sense::hover());
+                let center_w = 278.0;
+                let center_rect = Rect::from_center_size(row_rect.center(), vec2(center_w, row_h));
+                let side_max_w = ((w - center_w) * 0.5 - 12.0).max(150.0);
+
+                // Left cluster: Lock · Speed · Subtitles · Mute
+                let left_rect = Rect::from_min_size(row_rect.min, vec2(side_max_w, row_h));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                        if k::cinema_icon_button(
+                            ui,
+                            Icon::Lock,
+                            btn_sz,
+                            false,
+                            "Lock controls (Ctrl+L)",
+                        )
+                        .clicked()
+                        {
+                            self.locked = true;
+                            self.show_speed_picker = false;
+                            self.show_resolution_picker = false;
+                            self.sheet = None;
+                            self.toast("Controls locked — click the lock or press Ctrl+L".into());
+                        }
+                        if k::cinema_chip(
+                            ui,
+                            &speed_lbl,
+                            self.show_speed_picker || (self.speed - 1.0).abs() > 0.01,
+                        )
+                        .on_hover_text("Playback speed ([ / ])")
+                        .clicked()
+                        {
+                            self.show_resolution_picker = false;
+                            self.show_speed_picker = !self.show_speed_picker;
+                        }
+                        if k::cinema_icon_button(
+                            ui,
+                            Icon::Subs,
+                            btn_sz,
+                            has_subs && self.subs_visible,
+                            if has_subs {
+                                "Toggle subtitles (C)"
+                            } else {
+                                "Subtitles"
+                            },
+                        )
+                        .clicked()
+                        {
+                            if has_subs {
+                                self.subs_visible = !self.subs_visible;
+                                self.apply_live_subtitle_config();
+                                self.toast(
+                                    if self.subs_visible {
+                                        "Subtitles on"
+                                    } else {
+                                        "Subtitles off"
+                                    }
+                                    .into(),
+                                );
+                            } else {
+                                self.toggle_sheet(Sheet::Subtitles);
+                            }
+                        }
+                        if k::cinema_icon_button(
+                            ui,
+                            if self.muted { Icon::Mute } else { Icon::Volume },
+                            btn_sz,
+                            self.muted,
+                            if self.muted { "Unmute (M)" } else { "Mute (M)" },
+                        )
+                        .clicked()
+                        {
+                            self.toggle_mute();
+                        }
+                    });
+                });
+
+                // Center transport cluster: Prev · -10 s · Play/Pause · +10 s · Next
+                ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S12;
+                        let skip_sz = 38.0;
+                        ui.scope(|ui| {
+                            if !has_prev {
+                                ui.multiply_opacity(0.32);
+                            }
+                            if k::cinema_icon_button(ui, Icon::Prev, skip_sz, false, &prev_tip)
+                                .clicked()
+                                && has_prev
                             {
-                                self.seek_by(10.0);
+                                self.play_neighbour(-1);
                             }
                         });
-                    });
-
-                    // Right cluster: desktop fullscreen toggle (other controls live in "..." sheet)
-                    let right_rect = Rect::from_min_max(
-                        pos2(
-                            row_rect.right() - (inner_w * 0.25).max(52.0),
-                            row_rect.top(),
-                        ),
-                        row_rect.max,
-                    );
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
-                            if k::cinema_icon_button(
-                                ui,
-                                Icon::Fullscreen,
-                                crate::gx_tokens::size::HUD_SECONDARY_BUTTON.min(38.0),
-                                self.fullscreen,
-                                "Full screen (F)",
-                            )
+                        if k::cinema_icon_button(ui, Icon::Rewind, skip_sz, false, "Back 10 s (J)")
                             .clicked()
+                        {
+                            self.seek_by(-10.0);
+                        }
+                        if self.ended {
+                            let (rp_rect, rp_resp) =
+                                ui.allocate_exact_size(vec2(play_sz, play_sz), Sense::click());
+                            let scale = if rp_resp.is_pointer_button_down_on() {
+                                0.91
+                            } else {
+                                1.0
+                            };
+                            ui.painter().circle_filled(
+                                rp_rect.center(),
+                                (play_sz * 0.5) * scale,
+                                k::CINEMA_INK,
+                            );
+                            k::paint_icon(
+                                ui.painter(),
+                                Icon::Replay,
+                                Rect::from_center_size(rp_rect.center(), vec2(22.0, 22.0)),
+                                Color32::BLACK,
+                            );
+                            k::paint_focus_ring(ui, &rp_resp, play_sz * 0.5);
+                            if rp_resp.on_hover_text("Replay (Space)").clicked() {
+                                if self.jam.snap.active {
+                                    if self.jam.snap.can_control_playback {
+                                        if self.jam.snap.is_host {
+                                            self.seek_direct(0.0);
+                                        }
+                                        self.jam.send(JamCmd::ReqSeek(0));
+                                        self.jam.send(JamCmd::ReqPlay(0));
+                                    } else {
+                                        self.toast("Host-only playback control".into());
+                                    }
+                                } else {
+                                    self.playing = true;
+                                    self.seek(0.0);
+                                }
+                            }
+                        } else if k::cinema_play_button(
+                            ui,
+                            self.playing,
+                            play_sz,
+                            "Play / pause (Space)",
+                        )
+                        .clicked()
+                        {
+                            self.toggle_play();
+                        }
+                        if k::cinema_icon_button(
+                            ui,
+                            Icon::Forward,
+                            skip_sz,
+                            false,
+                            "Forward 10 s (L)",
+                        )
+                        .clicked()
+                        {
+                            self.seek_by(10.0);
+                        }
+                        ui.scope(|ui| {
+                            if !has_next {
+                                ui.multiply_opacity(0.32);
+                            }
+                            if k::cinema_icon_button(ui, Icon::Next, skip_sz, false, &next_tip)
+                                .clicked()
+                                && has_next
                             {
-                                self.toggle_fullscreen(ui.ctx());
+                                self.play_neighbour(1);
                             }
                         });
                     });
                 });
+
+                // Right cluster: Screen & Resolution · Fullscreen
+                let right_rect = Rect::from_min_max(
+                    pos2(row_rect.right() - side_max_w, row_rect.top()),
+                    row_rect.max,
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                        if k::cinema_icon_button(
+                            ui,
+                            Icon::Fullscreen,
+                            btn_sz,
+                            self.fullscreen,
+                            "Full screen (F)",
+                        )
+                        .clicked()
+                        {
+                            self.toggle_fullscreen(ui.ctx());
+                        }
+                        if k::cinema_chip(
+                            ui,
+                            aspect_lbl,
+                            self.show_resolution_picker || self.aspect != Aspect::Fit,
+                        )
+                        .on_hover_text("Screen & Resolution (V)")
+                        .clicked()
+                        {
+                            self.show_speed_picker = false;
+                            self.show_resolution_picker = !self.show_resolution_picker;
+                        }
+                    });
+                });
+            }
         });
     }
 
@@ -6017,11 +7116,6 @@ impl PlayerApp {
             );
             p.rect_filled(r, th / 2.0, Color32::from_white_alpha(40));
         }
-        p.rect_filled(
-            Rect::from_min_max(track.min, pos2(x_of(shown), track.max.y)),
-            th / 2.0,
-            Color32::TRANSPARENT,
-        );
         let active_bar = Rect::from_min_max(track.min, pos2(x_of(shown), track.max.y));
         if active_bar.width() > 0.5 {
             p.rect_filled(active_bar, th / 2.0, Color32::WHITE);
@@ -6444,6 +7538,8 @@ impl PlayerApp {
         self.hud_visible = true;
         self.locked = false;
         self.sheet = None;
+        self.show_speed_picker = false;
+        self.show_resolution_picker = false;
         self.osd = None;
         self.toast = None;
         self.show_speed_picker = false;
@@ -6676,7 +7772,15 @@ impl PlayerApp {
             let win_w = ctx
                 .input(|i| i.viewport().inner_rect)
                 .map_or_else(|| ctx.content_rect().width(), |r| r.width());
-            let wide = win_w >= crate::gx_tokens::size::SIDEBAR_COLLAPSE_WIDTH;
+            let auto_collapse = win_w < crate::gx_tokens::size::SIDEBAR_COLLAPSE_WIDTH;
+            if win_w < 640.0 {
+                self.home_rail_force_open = false;
+            }
+            let wide = if auto_collapse {
+                self.home_rail_force_open && win_w >= 640.0
+            } else {
+                !self.s.home_rail_collapsed
+            };
             let rail_w = if wide { 248.0 } else { 68.0 };
             egui::Panel::left("home-rail")
                 .exact_size(rail_w)

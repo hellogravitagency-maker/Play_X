@@ -1,5 +1,6 @@
 package com.playx.player.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -12,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -54,16 +56,19 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -75,6 +80,7 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Folder
@@ -137,6 +143,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import com.playx.player.BuildConfig
@@ -154,7 +161,16 @@ import com.playx.player.model.VideoItem
 import com.playx.player.model.filterSmartPlaylist
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import com.playx.player.data.HiddenAndStatusSnapshot
+import com.playx.player.data.HiddenMediaItem
 import com.playx.player.data.PrivateVaultEntry
+import com.playx.player.data.RecycleBinEntry
+import com.playx.player.data.StatusMediaItem
+import com.playx.player.download.DownloadQuality
+import com.playx.player.download.LinkDownloadJob
+import com.playx.player.download.UrlInspectionResult
+import com.playx.player.ui.components.LinkDownloaderSheet
+import com.playx.player.ui.components.StatusSaverSheet
 import com.playx.player.subtitles.TranscriptHit
 import com.playx.player.network.DiscoveredServer
 import com.playx.player.network.NetworkEntry
@@ -164,6 +180,8 @@ import com.playx.player.ui.components.AppleSheetDragHandle
 import com.playx.player.ui.components.NetworkShareBrowserSheet
 import com.playx.player.ui.components.NetworkSharesSectionCard
 import com.playx.player.ui.components.PrivateFolderSheet
+import com.playx.player.ui.components.RecycleBinSheet
+import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.AppleVideoThumbnail
 import com.playx.player.ui.components.GravitBentoCard
 import com.playx.player.ui.components.GravitIconTile
@@ -290,6 +308,37 @@ fun LibraryScreen(
     onPlayPrivateEntry: (PrivateVaultEntry) -> Unit = {},
     onRestorePrivateEntry: (String) -> Unit = {},
     onDeletePrivateEntry: (String) -> Unit = {},
+    recycleBinEntries: List<RecycleBinEntry>? = null,
+    recycleBinEnabled: Boolean = true,
+    recycleBinRetentionDays: Int = 30,
+    onMoveToRecycleBin: (VideoItem) -> Unit = {},
+    onRestoreRecycleEntry: (String) -> Unit = {},
+    onDeleteRecycleForever: (String) -> Unit = {},
+    onEmptyRecycleBin: () -> Unit = {},
+    excludedFolderPaths: Set<String> = emptySet(),
+    onExcludeFolders: (Set<String>) -> Unit = {},
+    onToggleHideFolders: (Set<String>) -> Unit = {},
+    statusSnapshot: HiddenAndStatusSnapshot = HiddenAndStatusSnapshot(),
+    statusScanning: Boolean = false,
+    onRefreshStatuses: () -> Unit = {},
+    onGrantStatusFolder: () -> Unit = {},
+    onSaveStatus: (StatusMediaItem) -> Unit = {},
+    onSaveAllStatuses: () -> Unit = {},
+    onPlayStatusVideo: (StatusMediaItem) -> Unit = {},
+    onPlayHiddenVideo: (HiddenMediaItem) -> Unit = {},
+    onUnhideHiddenFolder: (HiddenMediaItem) -> Unit = {},
+    sharedLinkUrl: String? = null,
+    onConsumeSharedLinkUrl: () -> Unit = {},
+    downloaderInspecting: Boolean = false,
+    downloaderInspection: UrlInspectionResult? = null,
+    downloaderError: String? = null,
+    downloadJobs: List<LinkDownloadJob> = emptyList(),
+    onInspectDownloadLink: (String) -> Unit = {},
+    onDismissInspection: () -> Unit = {},
+    onEnqueueLinkDownload: (String, String, DownloadQuality) -> Unit = { _, _, _ -> },
+    onPlayDownloadedUri: (Uri, String) -> Unit = { _, _ -> },
+    onCancelDownloadJob: (String) -> Unit = {},
+    onRemoveDownloadJob: (String) -> Unit = {},
     onSearchTranscripts: (String) -> List<TranscriptHit> = { emptyList() },
     onOpenTranscriptHit: (TranscriptHit) -> Unit = {},
     onOpenJamFriends: () -> Unit = {}
@@ -321,6 +370,23 @@ fun LibraryScreen(
     var showPrivateFolderSheet by remember { mutableStateOf(false) }
     var localPrivateUnlocked by remember { mutableStateOf(false) }
     var localPrivateEntries by remember { mutableStateOf<List<PrivateVaultEntry>>(emptyList()) }
+    var showRecycleBinSheet by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showSelectionPropertiesSheet by remember { mutableStateOf(false) }
+    var showStatusSaverSheet by remember { mutableStateOf(false) }
+    var showDownloaderSheet by remember { mutableStateOf(false) }
+    var downloaderInitialUrl by remember { mutableStateOf("") }
+
+    LaunchedEffect(sharedLinkUrl) {
+        val u = sharedLinkUrl?.trim()
+        if (!u.isNullOrBlank()) {
+            downloaderInitialUrl = u
+            showDownloaderSheet = true
+            onInspectDownloadLink(u)
+            onConsumeSharedLinkUrl()
+        }
+    }
     var selectedFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
@@ -353,12 +419,18 @@ fun LibraryScreen(
     }
 
     BackHandler(
-        enabled = showSearch ||
+        enabled = selectionMode ||
+            selectedFolderPaths.isNotEmpty() ||
+            showSearch ||
             (selectedRootTab == LibraryRootTab.LIBRARY && selectedFolder != null) ||
             (selectedRootTab == LibraryRootTab.LIBRARY && (selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null)) ||
             selectedRootTab != LibraryRootTab.HOME
     ) {
         when {
+            selectionMode || selectedFolderPaths.isNotEmpty() -> {
+                selectionMode = false
+                selectedFolderPaths = emptySet()
+            }
             showSearch -> {
                 showSearch = false
                 searchQuery = ""
@@ -375,28 +447,38 @@ fun LibraryScreen(
         }
     }
 
-    val categoryFilteredVideos = remember(videos, selectedCategory, selectedSmartPlaylist, favoriteUris) {
+    val categoryFilteredVideos = remember(videos, selectedCategory, selectedSmartPlaylist, favoriteUris, excludedFolderPaths) {
+        val visibleBase = if (excludedFolderPaths.isEmpty()) {
+            videos
+        } else {
+            videos.filterNot { v -> excludedFolderPaths.any { ex -> v.folderPath == ex || v.folderPath.startsWith("$ex/") } }
+        }
         val sp = selectedSmartPlaylist
         if (sp != null) {
-            filterSmartPlaylist(videos, sp)
+            filterSmartPlaylist(visibleBase, sp)
         } else {
             when (selectedCategory) {
-                LibraryCategory.ALL -> videos
-                LibraryCategory.WATCHING -> videos.filter { it.resumePositionMs > 1000L }
-                LibraryCategory.RECENT -> videos.sortedByDescending { it.dateModifiedSec }.take(24)
-                LibraryCategory.FAVORITES -> videos.filter { it.uri.toString() in favoriteUris }
-                LibraryCategory.UHD_HD -> videos.filter { it.height >= 720 || it.width >= 1280 }
-                LibraryCategory.SUBTITLED -> videos.filter { it.subtitleUri != null }
-                LibraryCategory.LONG_FORM -> videos.filter { it.durationMs >= 10 * 60_000L }
+                LibraryCategory.ALL -> visibleBase
+                LibraryCategory.WATCHING -> visibleBase.filter { it.resumePositionMs > 1000L }
+                LibraryCategory.RECENT -> visibleBase.sortedByDescending { it.dateModifiedSec }.take(24)
+                LibraryCategory.FAVORITES -> visibleBase.filter { it.uri.toString() in favoriteUris }
+                LibraryCategory.UHD_HD -> visibleBase.filter { it.height >= 720 || it.width >= 1280 }
+                LibraryCategory.SUBTITLED -> visibleBase.filter { it.subtitleUri != null }
+                LibraryCategory.LONG_FORM -> visibleBase.filter { it.durationMs >= 10 * 60_000L }
             }
         }
     }
 
-    val filteredFolders = remember(folders, searchQuery, selectedVolumeRoot) {
-        val byVol = if (selectedVolumeRoot == null) {
+    val filteredFolders = remember(folders, searchQuery, selectedVolumeRoot, excludedFolderPaths) {
+        val visibleFolders = if (excludedFolderPaths.isEmpty()) {
             folders
         } else {
-            folders.filter { it.path.startsWith(selectedVolumeRoot!!) }
+            folders.filterNot { f -> excludedFolderPaths.any { ex -> f.path == ex || f.path.startsWith("$ex/") } }
+        }
+        val byVol = if (selectedVolumeRoot == null) {
+            visibleFolders
+        } else {
+            visibleFolders.filter { it.path.startsWith(selectedVolumeRoot!!) }
         }
         if (searchQuery.isBlank()) {
             byVol
@@ -409,9 +491,21 @@ fun LibraryScreen(
         }
     }
 
-    val filteredVideos = remember(categoryFilteredVideos, searchQuery, selectedFolder, selectedVolumeRoot) {
+    val activeSelectedFolder = remember(selectedFolder, filteredFolders, folders, excludedFolderPaths) {
+        selectedFolder?.let { sf ->
+            val excluded = excludedFolderPaths.any { ex -> sf.path == ex || sf.path.startsWith("$ex/") }
+            if (excluded) null else filteredFolders.find { it.path == sf.path } ?: folders.find { it.path == sf.path } ?: sf
+        }
+    }
+    LaunchedEffect(activeSelectedFolder) {
+        if (selectedFolder != null && activeSelectedFolder == null) {
+            selectedFolder = null
+        }
+    }
+
+    val filteredVideos = remember(categoryFilteredVideos, searchQuery, activeSelectedFolder, selectedVolumeRoot) {
         val base = when {
-            selectedFolder != null -> selectedFolder!!.videos
+            activeSelectedFolder != null -> activeSelectedFolder.videos
             selectedVolumeRoot != null -> categoryFilteredVideos.filter { it.folderPath.startsWith(selectedVolumeRoot!!) }
             else -> categoryFilteredVideos
         }
@@ -425,19 +519,25 @@ fun LibraryScreen(
         }
     }
 
-    val homeSearchVideos = remember(videos, searchQuery) {
+    val homeSearchVideos = remember(videos, searchQuery, excludedFolderPaths) {
         if (searchQuery.isBlank()) emptyList()
-        else videos.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
-                it.folderName.contains(searchQuery, ignoreCase = true)
+        else videos.filter { v ->
+            val excluded = excludedFolderPaths.any { ex -> v.folderPath == ex || v.folderPath.startsWith("$ex/") }
+            !excluded && (v.title.contains(searchQuery, ignoreCase = true) ||
+                v.folderName.contains(searchQuery, ignoreCase = true))
         }
     }
     val transcriptHits = remember(searchQuery, videos) {
         if (searchQuery.isBlank()) emptyList() else onSearchTranscripts(searchQuery)
     }
 
-    val continueWatching = remember(videos, lastPlayedUri) {
-        val inProgress = videos.filter { it.resumePositionMs > 1000L }
+    val continueWatching = remember(videos, lastPlayedUri, excludedFolderPaths) {
+        val visible = if (excludedFolderPaths.isEmpty()) {
+            videos
+        } else {
+            videos.filterNot { v -> excludedFolderPaths.any { ex -> v.folderPath == ex || v.folderPath.startsWith("$ex/") } }
+        }
+        val inProgress = visible.filter { it.resumePositionMs > 1000L }
         if (lastPlayedUri == null) {
             inProgress
         } else {
@@ -767,14 +867,16 @@ fun LibraryScreen(
                                 },
                                 onMoveToPrivateFolder = onMoveToPrivateFolder,
                                 onOpenTranscriptHit = onOpenTranscriptHit,
-                                onDeleteVideo = onDeleteVideo
+                                onDeleteVideo = { item ->
+                                    if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
+                                }
                             )
                         }
 
                         LibraryRootTab.LIBRARY -> {
                             libraryTabItems(
                                 selectedSubTab = selectedSubTab,
-                                selectedFolder = selectedFolder,
+                                selectedFolder = activeSelectedFolder,
                                 selectedCategory = selectedCategory,
                                 selectedSmartPlaylist = selectedSmartPlaylist,
                                 selectedVolumeRoot = selectedVolumeRoot,
@@ -792,6 +894,10 @@ fun LibraryScreen(
                                 onSelectSubTab = { sub ->
                                     selectedSubTab = sub
                                     selectedFolder = null
+                                    if (sub != LibrarySubTab.FOLDERS) {
+                                        selectionMode = false
+                                        selectedFolderPaths = emptySet()
+                                    }
                                 },
                                 onOpenFilterSheet = { showFilterSheet = true },
                                 onClearCategoryAndSearch = {
@@ -803,7 +909,35 @@ fun LibraryScreen(
                                 },
                                 onAddFolder = { showNewFolderDialog = true },
                                 onRetryLibrary = onRefresh,
-                                onSelectFolder = { folder -> selectedFolder = folder },
+                                onSelectFolder = { folder ->
+                                    if (selectionMode) {
+                                        selectedFolderPaths = if (folder.path in selectedFolderPaths) {
+                                            selectedFolderPaths - folder.path
+                                        } else {
+                                            selectedFolderPaths + folder.path
+                                        }
+                                    } else {
+                                        selectedFolder = folder
+                                    }
+                                },
+                                selectionMode = selectionMode,
+                                selectedFolderPaths = selectedFolderPaths,
+                                onToggleSelectionMode = {
+                                    if (selectionMode) {
+                                        selectionMode = false
+                                        selectedFolderPaths = emptySet()
+                                    } else {
+                                        selectionMode = true
+                                    }
+                                },
+                                onLongPressFolder = { folder ->
+                                    selectionMode = true
+                                    selectedFolderPaths = if (folder.path in selectedFolderPaths) {
+                                        selectedFolderPaths - folder.path
+                                    } else {
+                                        selectedFolderPaths + folder.path
+                                    }
+                                },
                                 onPlayVideo = onPlayVideo,
                                 onToggleFavorite = onToggleFavorite,
                                 onShareVideo = onShareVideo,
@@ -817,7 +951,9 @@ fun LibraryScreen(
                                     }
                                     onDeleteNetworkServer(id)
                                 },
-                                onDeleteVideo = onDeleteVideo,
+                                onDeleteVideo = { item ->
+                                    if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
+                                },
                                 onMoveToPrivateFolder = onMoveToPrivateFolder
                             )
                         }
@@ -839,30 +975,86 @@ fun LibraryScreen(
                     }
                 }
 
-                GxFloatingBottomNav(
-                    selectedTab = selectedRootTab,
-                    reduceMotion = reduceMotion,
-                    onSelectTab = { tab ->
-                        if (selectedRootTab == tab) {
-                            if (tab == LibraryRootTab.LIBRARY) selectedFolder = null
-                            scope.launch { listState.animateScrollToItem(0) }
-                        } else {
-                            selectedRootTab = tab
-                            if (tab != LibraryRootTab.LIBRARY) {
-                                selectedFolder = null
+                if (selectionMode || selectedFolderPaths.isNotEmpty()) {
+                    val selectedFoldersList = filteredFolders.filter { it.path in selectedFolderPaths }
+                    val selectedVideosList = selectedFoldersList.flatMap { it.videos }
+                    FolderSelectionActionDock(
+                        selectedFolderCount = selectedFoldersList.size,
+                        selectedVideoCount = selectedVideosList.size,
+                        onSelectAll = {
+                            selectedFolderPaths = filteredFolders.map { it.path }.toSet()
+                        },
+                        onPlaySelected = {
+                            if (selectedVideosList.isNotEmpty()) {
+                                selectionMode = false
+                                selectedFolderPaths = emptySet()
+                                onPlayFolder(selectedVideosList)
                             }
-                            if (tab == LibraryRootTab.TOGETHER && showSearch) {
-                                showSearch = false
-                                searchQuery = ""
+                        },
+                        onToggleHide = {
+                            val targets = selectedFolderPaths
+                            selectionMode = false
+                            selectedFolderPaths = emptySet()
+                            onToggleHideFolders(targets)
+                        },
+                        onMovePrivate = {
+                            selectedVideosList.forEach { onMoveToPrivateFolder(it) }
+                            selectionMode = false
+                            selectedFolderPaths = emptySet()
+                        },
+                        onMoveRecycleBin = {
+                            selectedVideosList.forEach { item ->
+                                if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
                             }
-                            scope.launch { listState.scrollToItem(0) }
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s12)
-                )
+                            selectionMode = false
+                            selectedFolderPaths = emptySet()
+                        },
+                        onExclude = {
+                            val targets = selectedFolderPaths
+                            selectionMode = false
+                            selectedFolderPaths = emptySet()
+                            onExcludeFolders(targets)
+                        },
+                        onShowProperties = {
+                            if (selectedFoldersList.isNotEmpty()) {
+                                showSelectionPropertiesSheet = true
+                            }
+                        },
+                        onDone = {
+                            selectionMode = false
+                            selectedFolderPaths = emptySet()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s12)
+                    )
+                } else {
+                    GxFloatingBottomNav(
+                        selectedTab = selectedRootTab,
+                        reduceMotion = reduceMotion,
+                        onSelectTab = { tab ->
+                            if (selectedRootTab == tab) {
+                                if (tab == LibraryRootTab.LIBRARY) selectedFolder = null
+                                scope.launch { listState.animateScrollToItem(0) }
+                            } else {
+                                selectedRootTab = tab
+                                if (tab != LibraryRootTab.LIBRARY) {
+                                    selectedFolder = null
+                                }
+                                if (tab == LibraryRootTab.TOGETHER && showSearch) {
+                                    showSearch = false
+                                    searchQuery = ""
+                                }
+                                scope.launch { listState.scrollToItem(0) }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s12)
+                    )
+                }
             }
         }
     }
@@ -904,11 +1096,117 @@ fun LibraryScreen(
                     onUnlockPrivateVault()
                 }
             },
+            recycleBinCount = recycleBinEntries?.size ?: 0,
+            onOpenRecycleBin = {
+                showFilterSheet = false
+                showRecycleBinSheet = true
+            },
+            onOpenStatusSaver = {
+                showFilterSheet = false
+                showStatusSaverSheet = true
+                onRefreshStatuses()
+            },
+            onOpenDownloader = {
+                showFilterSheet = false
+                showDownloaderSheet = true
+            },
             onRefresh = {
                 onRefresh()
                 showFilterSheet = false
             },
             onDismiss = { showFilterSheet = false }
+        )
+    }
+
+    if (showSelectionPropertiesSheet) {
+        val selectedFoldersList = filteredFolders.filter { it.path in selectedFolderPaths }
+        val totalVideos = selectedFoldersList.sumOf { it.videos.size }
+        val totalBytes = selectedFoldersList.sumOf { it.totalSizeBytes }
+        val totalDurMs = selectedFoldersList.sumOf { it.totalDurationMs }
+        GravitModalSheet(
+            onDismiss = { showSelectionPropertiesSheet = false },
+            title = "Folder properties",
+            subtitle = "${selectedFoldersList.size} folder(s) · $totalVideos video(s) · ${formatSize(totalBytes)}"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)) {
+                GravitBentoCard(fillColor = gravitSheetCardFill()) {
+                    Column(
+                        modifier = Modifier.padding(GxTokens.Spacing.s14),
+                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                    ) {
+                        Text(
+                            text = "Total duration: ${formatTimeMs(totalDurMs)}",
+                            style = GxType.Subhead,
+                            color = GravitTextPrimary
+                        )
+                        selectedFoldersList.take(8).forEach { fld ->
+                            Text(
+                                text = "${fld.name} (${fld.videos.size}) · ${fld.path}",
+                                style = GxType.Caption,
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                GravitPillButton(
+                    text = "Close",
+                    primary = true,
+                    onClick = { showSelectionPropertiesSheet = false },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    if (showStatusSaverSheet) {
+        StatusSaverSheet(
+            snapshot = statusSnapshot,
+            scanning = statusScanning,
+            onRefresh = onRefreshStatuses,
+            onGrantStatusFolder = onGrantStatusFolder,
+            onSaveStatus = onSaveStatus,
+            onSaveAllStatuses = onSaveAllStatuses,
+            onPlayStatusVideo = onPlayStatusVideo,
+            onPlayHiddenVideo = onPlayHiddenVideo,
+            onUnhideHiddenFolder = onUnhideHiddenFolder,
+            onDismiss = { showStatusSaverSheet = false }
+        )
+    }
+
+    if (showDownloaderSheet) {
+        LinkDownloaderSheet(
+            initialUrl = downloaderInitialUrl,
+            inspecting = downloaderInspecting,
+            inspectionResult = downloaderInspection,
+            inspectionError = downloaderError,
+            jobs = downloadJobs,
+            onInspectUrl = onInspectDownloadLink,
+            onDismissInspection = onDismissInspection,
+            onDownloadUrl = onEnqueueLinkDownload,
+            onStreamUrl = { url, _ ->
+                showDownloaderSheet = false
+                onOpenStreamUrl(url)
+            },
+            onPlayDownloadedUri = { uri, title ->
+                showDownloaderSheet = false
+                onPlayDownloadedUri(uri, title)
+            },
+            onCancelJob = onCancelDownloadJob,
+            onRemoveJob = onRemoveDownloadJob,
+            onDismiss = { showDownloaderSheet = false }
+        )
+    }
+
+    if (showRecycleBinSheet) {
+        RecycleBinSheet(
+            entries = recycleBinEntries.orEmpty(),
+            retentionDays = recycleBinRetentionDays,
+            onRestoreEntry = onRestoreRecycleEntry,
+            onDeleteForever = onDeleteRecycleForever,
+            onEmptyBin = onEmptyRecycleBin,
+            onDismiss = { showRecycleBinSheet = false }
         )
     }
 
@@ -1045,6 +1343,38 @@ fun LibraryScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
                 ) {
+                    val ready = urlText.isNotBlank()
+                    GravitPillButton(
+                        text = "Detect Playlist",
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (ready) {
+                                downloaderInitialUrl = urlText.trim()
+                                showStreamDialog = false
+                                showDownloaderSheet = true
+                                onInspectDownloadLink(urlText.trim())
+                            }
+                        }
+                    )
+                    GravitPillButton(
+                        text = "Download",
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (ready) {
+                                downloaderInitialUrl = urlText.trim()
+                                showStreamDialog = false
+                                showDownloaderSheet = true
+                                onEnqueueLinkDownload(urlText.trim(), "", DownloadQuality.BEST)
+                            }
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+                ) {
                     GravitPillButton(
                         text = "Cancel",
                         primary = false,
@@ -1137,6 +1467,15 @@ fun LibraryScreen(
             onOpenStream = {
                 showActionsSheet = false
                 showStreamDialog = true
+            },
+            onOpenDownloader = {
+                showActionsSheet = false
+                showDownloaderSheet = true
+            },
+            onOpenStatusSaver = {
+                showActionsSheet = false
+                showStatusSaverSheet = true
+                onRefreshStatuses()
             },
             onNewFolder = {
                 showActionsSheet = false
@@ -1604,6 +1943,10 @@ private fun LazyListScope.libraryTabItems(
     onAddFolder: () -> Unit,
     onRetryLibrary: () -> Unit,
     onSelectFolder: (VideoFolder) -> Unit,
+    selectionMode: Boolean = false,
+    selectedFolderPaths: Set<String> = emptySet(),
+    onToggleSelectionMode: () -> Unit = {},
+    onLongPressFolder: (VideoFolder) -> Unit = {},
     onPlayVideo: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onShareVideo: (VideoItem) -> Unit,
@@ -1633,6 +1976,24 @@ private fun LazyListScope.libraryTabItems(
                         .weight(1f)
                         .testTag("library_segmented_control")
                 )
+                if (selectedSubTab == LibrarySubTab.FOLDERS) {
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
+                            .clip(RoundedCornerShape(GxTokens.Radius.pill))
+                            .background(if (selectionMode) GravitPillFill else GravitTitanium)
+                            .testTag("library_select_folders_button")
+                            .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onToggleSelectionMode)
+                            .padding(horizontal = GxTokens.Spacing.s12),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (selectionMode) "Done" else "Select",
+                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selectionMode) GravitPillText else GravitTextPrimary
+                        )
+                    }
+                }
                 val filterActive = selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null || selectedVolumeRoot != null
                 Row(
                     modifier = Modifier
@@ -1716,11 +2077,15 @@ private fun LazyListScope.libraryTabItems(
                 key = { _, folder -> "folder_${folder.path}" },
                 contentType = { _, _ -> "dir_row" }
             ) { idx, folder ->
+                val isFolderSelected = folder.path in selectedFolderPaths
                 GravitDirectoryRow(
                     title = folder.name,
                     subtitle = "${folder.videos.size} ${if (folder.videos.size == 1) "video" else "videos"} · ${formatSize(folder.totalSizeBytes)}",
                     hasNew = folder.hasNew,
+                    selected = isFolderSelected,
+                    selectionMode = selectionMode,
                     screenMargin = screenMargin,
+                    onLongPress = { onLongPressFolder(folder) },
                     onClick = { onSelectFolder(folder) }
                 )
                 if (idx < filteredFolders.lastIndex) {
@@ -2215,6 +2580,10 @@ private fun LibraryFilterSheet(
     onSelectVolumeRoot: (String?) -> Unit,
     onNewFolder: () -> Unit,
     onOpenPrivateFolder: () -> Unit = {},
+    recycleBinCount: Int = 0,
+    onOpenRecycleBin: () -> Unit = {},
+    onOpenStatusSaver: () -> Unit = {},
+    onOpenDownloader: () -> Unit = {},
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -2465,6 +2834,34 @@ private fun LibraryFilterSheet(
                     .fillMaxWidth()
                     .testTag("private_folder_entry")
             )
+            GravitPillButton(
+                text = if (recycleBinCount > 0) "Recycle Bin ($recycleBinCount)" else "Recycle Bin",
+                icon = Icons.Default.Delete,
+                primary = false,
+                onClick = onOpenRecycleBin,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("recycle_bin_entry")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+            ) {
+                GravitPillButton(
+                    text = "Status Saver",
+                    icon = Icons.Default.Visibility,
+                    primary = false,
+                    onClick = onOpenStatusSaver,
+                    modifier = Modifier.weight(1f)
+                )
+                GravitPillButton(
+                    text = "Link Downloader",
+                    icon = Icons.Default.Download,
+                    primary = false,
+                    onClick = onOpenDownloader,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             Spacer(Modifier.height(GxTokens.Spacing.s12))
         }
@@ -2505,6 +2902,8 @@ private fun QuickActionsSheet(
     jamAvailable: Boolean,
     onOpenFile: () -> Unit,
     onOpenStream: () -> Unit,
+    onOpenDownloader: () -> Unit = {},
+    onOpenStatusSaver: () -> Unit = {},
     onNewFolder: () -> Unit,
     onPlayDemoReel: () -> Unit,
     onOpenJam: () -> Unit,
@@ -2545,6 +2944,28 @@ private fun QuickActionsSheet(
                     title = "Play network stream",
                     subtitle = "Open an MP4, HLS, or DASH address",
                     onClick = onOpenStream
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
+                    thickness = GxTokens.Spacing.hairline,
+                    color = GravitBorderSubtle
+                )
+                GravitActionRow(
+                    icon = Icons.Default.Download,
+                    title = "Link & playlist downloader",
+                    subtitle = "Instagram, Pinterest, playlists, or any URL",
+                    onClick = onOpenDownloader
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
+                    thickness = GxTokens.Spacing.hairline,
+                    color = GravitBorderSubtle
+                )
+                GravitActionRow(
+                    icon = Icons.Default.Visibility,
+                    title = "Hidden media & status saver",
+                    subtitle = "Uncover .nomedia videos & save WhatsApp statuses",
+                    onClick = onOpenStatusSaver
                 )
                 HorizontalDivider(
                     modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
@@ -2811,20 +3232,26 @@ private fun GravitDirectoryRow(
     title: String,
     subtitle: String,
     hasNew: Boolean,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     screenMargin: Dp,
+    onLongPress: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-            .gravitPressScale(pressedScale = 0.985f, onClick = onClick)
+            .then(
+                if (selected) Modifier.background(GravitElevated) else Modifier
+            )
+            .gravitPressScale(pressedScale = 0.985f, onLongPress = onLongPress, onClick = onClick)
             .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s12),
         verticalAlignment = Alignment.CenterVertically
     ) {
         GravitIconTile(
-            icon = gravitThemedIcon(Icons.Rounded.Folder, Icons.Outlined.Folder),
-            tint = GravitTextPrimary,
+            icon = if (selected) Icons.Default.Check else gravitThemedIcon(Icons.Rounded.Folder, Icons.Outlined.Folder),
+            tint = if (selected) GravitPillFill else GravitTextPrimary,
             tileSize = GxTokens.Size.avatarTopBar,
             cornerRadius = GxTokens.Radius.card,
             iconSize = GxTokens.Size.iconStandard
@@ -2861,7 +3288,84 @@ private fun GravitDirectoryRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GravitTextSecondaryAccessible, modifier = Modifier.size(GxTokens.Size.iconMedium))
+        if (selectionMode && !selected) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .border(1.5.dp, GravitTextSecondaryAccessible, CircleShape)
+            )
+        } else {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GravitTextSecondaryAccessible, modifier = Modifier.size(GxTokens.Size.iconMedium))
+        }
+    }
+}
+
+@Composable
+private fun FolderSelectionActionDock(
+    selectedFolderCount: Int,
+    selectedVideoCount: Int,
+    onSelectAll: () -> Unit,
+    onPlaySelected: () -> Unit,
+    onToggleHide: () -> Unit,
+    onMovePrivate: () -> Unit,
+    onMoveRecycleBin: () -> Unit,
+    onExclude: () -> Unit,
+    onShowProperties: () -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    GravitBentoCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("folder_selection_action_dock"),
+        fillColor = GravitGlassOpaque
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s10),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (selectedFolderCount > 0) {
+                        "$selectedFolderCount folder(s) · $selectedVideoCount video(s)"
+                    } else {
+                        "Tap folders to select"
+                    },
+                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitTextPrimary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    GravitPillButton(text = "All", primary = false, onClick = onSelectAll)
+                    GravitPillButton(text = "Done", primary = true, onClick = onDone)
+                }
+            }
+            if (selectedFolderCount > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    if (selectedVideoCount > 0) {
+                        GravitPillButton(text = "Play", primary = true, onClick = onPlaySelected)
+                    }
+                    GravitPillButton(text = "Hide / Unhide", primary = false, onClick = onToggleHide)
+                    if (selectedVideoCount > 0) {
+                        GravitPillButton(text = "Private", primary = false, onClick = onMovePrivate)
+                        GravitPillButton(text = "Recycle", primary = false, onClick = onMoveRecycleBin)
+                    }
+                    GravitPillButton(text = "Exclude", primary = false, onClick = onExclude)
+                    GravitPillButton(text = "Properties", primary = false, onClick = onShowProperties)
+                }
+            }
+        }
     }
 }
 

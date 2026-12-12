@@ -159,6 +159,8 @@ fun SettingsScreen(
     availableUpdate: UpdateInfo? = null,
     onUpdateFound: (UpdateInfo?) -> Unit = {},
     onOpenPrivateFolder: (() -> Unit)? = null,
+    onOpenRecycleBin: (() -> Unit)? = null,
+    recycleBinCount: Int = 0,
     jamFriendId: String = ""
 ) {
     val context = LocalContext.current
@@ -366,6 +368,35 @@ fun SettingsScreen(
                                             trailingLabel = "Open",
                                             modifier = Modifier.testTag("settings_private_folder_row"),
                                             onClick = onOpenPrivateFolder
+                                        )
+                                    }
+                                    SettingsInsetDivider()
+                                    SettingsToggleRow(
+                                        title = "Recycle Bin (30-day recovery)",
+                                        description = "Move deleted videos to Recycle Bin instead of deleting immediately",
+                                        checked = settings.recycleBinEnabled,
+                                        onCheckedChange = { enabled -> onUpdateSettings { s -> s.copy(recycleBinEnabled = enabled) } }
+                                    )
+                                    if (onOpenRecycleBin != null) {
+                                        SettingsInsetDivider()
+                                        SettingsActionRow(
+                                            title = "Recycle Bin",
+                                            description = if (recycleBinCount > 0) "$recycleBinCount recoverable item(s)" else "Empty · Auto-purges after ${settings.recycleBinRetentionDays} days",
+                                            trailingLabel = "Open",
+                                            modifier = Modifier.testTag("settings_recycle_bin_row"),
+                                            onClick = onOpenRecycleBin
+                                        )
+                                    }
+                                    if (settings.excludedFolderPaths.isNotEmpty()) {
+                                        SettingsInsetDivider()
+                                        SettingsActionRow(
+                                            title = "Restore excluded folders",
+                                            description = "${settings.excludedFolderPaths.size} hidden folder(s) excluded from library",
+                                            trailingLabel = "Restore all",
+                                            onClick = {
+                                                onUpdateSettings { s -> s.copy(excludedFolderPaths = emptySet()) }
+                                                onRefreshLibrary()
+                                            }
                                         )
                                     }
                                 }

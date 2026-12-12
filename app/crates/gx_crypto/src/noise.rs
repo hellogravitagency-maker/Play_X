@@ -97,10 +97,9 @@ impl NoiseKkSession {
     }
 
     pub fn write_handshake_message(&self) -> Result<Vec<u8>, CryptoError> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let mut guard = self.inner.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
         let inner = guard.as_mut().ok_or(CryptoError::HandshakeFailed)?;
 
         let mut buf = vec![0u8; 256];
@@ -115,10 +114,9 @@ impl NoiseKkSession {
     }
 
     pub fn read_handshake_message(&self, msg: Vec<u8>) -> Result<(), CryptoError> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let mut guard = self.inner.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
         let inner = guard.as_mut().ok_or(CryptoError::HandshakeFailed)?;
 
         let mut payload_buf = Zeroizing::new(vec![0u8; 256]);
@@ -136,16 +134,18 @@ impl NoiseKkSession {
     }
 
     pub fn finish(&self) -> Result<Arc<JamSessionCrypto>, CryptoError> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| CryptoError::InternalError { msg: "mutex poisoned".into() })?;
+        let mut guard = self.inner.lock().map_err(|_| CryptoError::InternalError {
+            msg: "mutex poisoned".into(),
+        })?;
         let inner = guard.take().ok_or(CryptoError::HandshakeFailed)?;
 
         if !inner.state.is_handshake_finished() || !inner.seeds.sent_seed {
             return Err(CryptoError::HandshakeFailed);
         }
-        let remote_seed = inner.seeds.remote_seed.ok_or(CryptoError::HandshakeFailed)?;
+        let remote_seed = inner
+            .seeds
+            .remote_seed
+            .ok_or(CryptoError::HandshakeFailed)?;
         let hs_hash_slice = inner.state.get_handshake_hash();
         if hs_hash_slice.len() != 32 {
             return Err(CryptoError::HandshakeFailed);

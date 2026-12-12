@@ -200,7 +200,8 @@ fun PlayerSideSettingsPanel(
     onSelectPlaylistIndex: (Int) -> Unit,
     onAddBookmark: () -> Unit,
     onSeekToBookmark: (VideoBookmark) -> Unit,
-    onDeleteBookmark: (VideoBookmark) -> Unit
+    onDeleteBookmark: (VideoBookmark) -> Unit,
+    onDownloadCurrentStream: (() -> Unit)? = null
 ) {
     val reduceMotion = rememberReduceMotion()
     val reduceTransparency = rememberReduceTransparency()
@@ -467,6 +468,15 @@ fun PlayerSideSettingsPanel(
                             }
                             SideToggle("Show remaining time", settings.showRemainingTime) { c ->
                                 onUpdateSettings { it.copy(showRemainingTime = c) }
+                            }
+                            if (onDownloadCurrentStream != null) {
+                                SideDivider()
+                                GravitPillButton(
+                                    text = "Download Stream Video",
+                                    primary = true,
+                                    onClick = onDownloadCurrentStream,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                             SideToggle("Shuffle playlist", settings.shuffleEnabled) { c ->
                                 onUpdateSettings { it.copy(shuffleEnabled = c) }

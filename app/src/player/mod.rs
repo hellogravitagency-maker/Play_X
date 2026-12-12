@@ -269,6 +269,9 @@ pub trait PlayerEngine {
     fn set_speed(&mut self, speed: f64) -> Result<(), String>;
     fn set_volume(&mut self, volume_percent: f32, muted: bool) -> Result<(), String>;
     fn select_audio_track(&mut self, track_id: i64) -> Result<(), String>;
+    fn select_video_track(&mut self, _track_id: Option<i64>) -> Result<(), String> {
+        Ok(())
+    }
     fn load_external_audio(&mut self, path: &str) -> Result<(), String>;
     fn select_subtitle_track(&mut self, track_id: Option<i64>) -> Result<(), String>;
     fn load_external_subtitle(&mut self, path: &str) -> Result<(), String>;
@@ -283,5 +286,8 @@ pub trait PlayerEngine {
     fn video_dimensions(&self) -> (u32, u32);
     fn audio_tracks(&self) -> Vec<TrackDescriptor>;
     fn sub_tracks(&self) -> Vec<TrackDescriptor>;
+    fn video_tracks(&self) -> Vec<TrackDescriptor> {
+        Vec::new()
+    }
     fn poll_events(&mut self) -> Vec<EngineEvent>;
 }

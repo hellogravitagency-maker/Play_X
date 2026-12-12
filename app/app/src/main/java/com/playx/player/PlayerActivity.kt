@@ -293,6 +293,9 @@ class PlayerActivity : ComponentActivity() {
                 val castController = remember(applicationContext) {
                     com.playx.player.cast.ChromecastController(applicationContext)
                 }
+                val streamDownloadManager = remember(applicationContext) {
+                    com.playx.player.download.LinkDownloadManager(applicationContext)
+                }
                 val castUiState by castController.state.collectAsState()
                 androidx.compose.runtime.LaunchedEffect(castController) {
                     castController.startDiscovery()
@@ -303,6 +306,7 @@ class PlayerActivity : ComponentActivity() {
 
                 var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
                 var embeddedSubTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
+                var videoTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
                 var externalAudioUri by remember { mutableStateOf<Uri?>(null) }
                 var externalAudioName by remember { mutableStateOf<String?>(null) }
                 var audioDelayMs by remember { mutableLongStateOf(0L) }
@@ -723,24 +727,43 @@ class PlayerActivity : ComponentActivity() {
                         override fun onTracksChanged(tracks: Tracks) {
                             val aList = mutableListOf<TrackOption>()
                             val sList = mutableListOf<TrackOption>()
+                            val vList = mutableListOf<TrackOption>()
                             tracks.groups.forEachIndexed { gIdx, group ->
                                 for (tIdx in 0 until group.length) {
                                     if (!group.isTrackSupported(tIdx)) continue
                                     val fmt = group.getTrackFormat(tIdx)
                                     val lang = fmt.language?.takeIf { it.isNotBlank() && it != "und" }
                                     val title = fmt.label?.takeIf { it.isNotBlank() }
-                                    val label = listOfNotNull(title, lang, fmt.sampleMimeType?.substringAfter('/'))
-                                        .joinToString(" · ")
-                                        .ifBlank { "Track ${tIdx + 1}" }
+                                    val label = if (group.type == C.TRACK_TYPE_VIDEO) {
+                                        val w = fmt.width
+                                        val h = fmt.height
+                                        val tag = when {
+                                            h >= 2160 || w >= 3840 -> "4K"
+                                            h > 0 -> "${h}p"
+                                            else -> null
+                                        }
+                                        when {
+                                            tag != null && w > 0 && h > 0 -> "$tag (${w}×${h})"
+                                            tag != null -> tag
+                                            !title.isNullOrBlank() -> title
+                                            else -> "Video ${tIdx + 1}"
+                                        }
+                                    } else {
+                                        listOfNotNull(title, lang, fmt.sampleMimeType?.substringAfter('/'))
+                                            .joinToString(" · ")
+                                            .ifBlank { "Track ${tIdx + 1}" }
+                                    }
                                     val opt = TrackOption(gIdx, tIdx, label, group.isTrackSelected(tIdx))
                                     when (group.type) {
                                         C.TRACK_TYPE_AUDIO -> aList.add(opt)
                                         C.TRACK_TYPE_TEXT -> sList.add(opt)
+                                        C.TRACK_TYPE_VIDEO -> vList.add(opt)
                                     }
                                 }
                             }
                             audioTracks = aList
                             embeddedSubTracks = sList
+                            videoTracks = vList
                         }
 
                         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -926,6 +949,17 @@ class PlayerActivity : ComponentActivity() {
                         .build()
                 }
 
+                fun selectVideoTrack(opt: TrackOption?) {
+                    val builder = player.trackSelectionParameters.buildUpon()
+                    if (opt == null) {
+                        builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    } else {
+                        val group = player.currentTracks.groups.getOrNull(opt.groupIndex) ?: return
+                        builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
+                    }
+                    player.trackSelectionParameters = builder.build()
+                }
+
                 val activeCueState = remember {
                     derivedStateOf {
                         if (!subVisible || externalCues.isEmpty()) null
@@ -1012,6 +1046,10 @@ class PlayerActivity : ComponentActivity() {
                     videoWidth = videoNaturalWidth,
                     videoHeight = videoNaturalHeight,
                     videoUnappliedRotationDeg = videoUnappliedRotationDeg,
+                    videoResolution = videoResolution,
+                    videoTracks = videoTracks,
+                    hasSubtitles = externalCues.isNotEmpty() || embeddedSubTracks.isNotEmpty(),
+                    subtitlesEnabled = subVisible,
                     zoomScale = zoomScale,
                     onZoomScaleChange = { zoomScale = it },
                     onBack = { finish() },
@@ -1060,6 +1098,20 @@ class PlayerActivity : ComponentActivity() {
                     onCycleAspect = {
                         val all = AspectMode.entries
                         aspectMode = all[(all.indexOf(aspectMode) + 1) % all.size]
+                    },
+                    onSelectAspect = { aspectMode = it },
+                    onSelectVideoTrack = ::selectVideoTrack,
+                    onToggleSubtitles = {
+                        if (externalCues.isEmpty() && embeddedSubTracks.isEmpty()) {
+                            sidePanelTab = PlayerSideTab.SUBTITLES
+                        } else {
+                            subVisible = !subVisible
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                if (subVisible) "Subtitles on" else "Subtitles off",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     },
                     onBrightnessChange = ::applyBrightness,
                     onVolumePercentChange = ::applyVolumePercent,
@@ -1686,7 +1738,20 @@ class PlayerActivity : ComponentActivity() {
                         val next = bookmarks.filterNot { it == bm }
                         bookmarks = next
                         settingsRepository.saveBookmarks(currentUri.toString(), next)
-                    }
+                    },
+                    onDownloadCurrentStream = if (currentUri.scheme?.startsWith("http", ignoreCase = true) == true) {
+                        {
+                            streamDownloadManager.enqueueDownload(
+                                url = currentUri.toString(),
+                                titleHint = currentTitle,
+                                userAgent = settings.httpUserAgent,
+                                onCompleted = {
+                                    Toast.makeText(this@PlayerActivity, "Stream downloaded to Movies/GX-Downloads", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                            Toast.makeText(this@PlayerActivity, "Downloading stream in background…", Toast.LENGTH_SHORT).show()
+                        }
+                    } else null
                 )
             }
         }

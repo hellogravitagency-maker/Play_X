@@ -193,6 +193,10 @@ class SettingsRepository(context: Context) {
             jamCopyrightNoticeAck = prefs.getBoolean("jam_copyright_notice_ack", false),
             jamPresenceEnabled = prefs.getBoolean("jam_presence_enabled", false),
             continueOnOtherDeviceEnabled = prefs.getBoolean("continue_other_device", false),
+            recycleBinEnabled = prefs.getBoolean("recycle_bin_enabled", true),
+            recycleBinRetentionDays = prefs.getInt("recycle_bin_retention_days", 30).coerceIn(0, 365),
+            excludedFolderPaths = prefs.getStringSet("excluded_folder_paths", emptySet())?.toSet() ?: emptySet(),
+            statusFolderTreeUris = prefs.getStringSet("status_folder_tree_uris", emptySet())?.toSet() ?: emptySet(),
             hdrMode = runCatching {
                 HdrMode.valueOf(prefs.getString("hdr_mode", HdrMode.AUTO.name) ?: HdrMode.AUTO.name)
             }.getOrDefault(HdrMode.AUTO),
@@ -285,6 +289,10 @@ class SettingsRepository(context: Context) {
             putString("hdr_mode", updated.hdrMode.name)
             putString("whisper_model", updated.whisperModel.name)
             putBoolean("whisper_translate_english", updated.whisperTranslateToEnglish)
+            putBoolean("recycle_bin_enabled", updated.recycleBinEnabled)
+            putInt("recycle_bin_retention_days", updated.recycleBinRetentionDays)
+            putStringSet("excluded_folder_paths", updated.excludedFolderPaths)
+            putStringSet("status_folder_tree_uris", updated.statusFolderTreeUris)
             apply()
         }
     }

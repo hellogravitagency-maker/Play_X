@@ -108,6 +108,9 @@ class JamForwardingPlayer(
 class Media3JamPlaybackPort(
     private val playerProvider: () -> Player?
 ) : JamPlaybackPort {
+    override val hasAttachedPlayer: Boolean
+        get() = playerProvider() != null
+
     override val isPlaying: Boolean
         get() = playerProvider()?.playWhenReady == true
 

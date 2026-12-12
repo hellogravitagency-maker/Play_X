@@ -68,3 +68,15 @@
 | **5-Band Equalizer + Graph** | Hardware `Equalizer` DSP, 12 presets, monochrome harmonic frequency curve over glass | FFmpeg `equalizer` filtergraph, 12 presets, monochrome 5-band curve + vertical sliders | Parity |
 | **Audio Enhancement** | Bass Boost, Virtualizer, 7 Reverbs, `LoudnessEnhancer` (to 200%), Night Mode, Stereo mode | Bass Boost, Night Mode compression, Dialogue Presence Boost, Spatial Soundstage, Boost (to 200%) | Parity |
 | **Subtitle Workspace** | Tabbed sheet (`Transcript`, `Sync & Tracks`, `Typography`), 13 formats, achromatic ink swatches | Subtitles Inspector tab with track switcher, cue jumper, delay/scale, achromatic ink swatches & Transcript list | Parity |
+
+---
+
+## 6. Phase 8 — Media Management, Discovery & Link Downloader
+
+| Feature | Android (`LibraryScreen.kt`, `download/`, `data/`) | Windows (`home_ui.rs`, `recycle_bin.rs`, `link_downloader.rs`, `hidden_status.rs`) | Status |
+| :--- | :--- | :--- | :--- |
+| **Recycle Bin** | `RecycleBinRepository` (`gx_recycle_bin` + `.nomedia`) + `RecycleBinSheet` (Restore, Delete Forever, Empty Bin, 30-day auto-purge) | `recycle_bin.rs` + `HomeViewTab::RecycleBin` (Restore with collision safety, Delete Forever, Empty Bin, 30-day auto-purge) | Parity |
+| **Folder Selection & Contextual Options** | Long-press / `Select` mode on folders + `FolderSelectionActionDock` (Play, Hide/`.nomedia`, Private, Recycle, Exclude, Properties) | `Select` toggle + folder right-click context menu + `selection_action_bar` (Play, Hide/`.nomedia`, Private, Recycle, Exclude, Properties) | Parity |
+| **Playlist Link Detect & Download** | `PlaylistLinkDetector` (M3U/M3U8/MPD/PLS/XSPF + platform playlists) + `LinkDownloaderSheet` + in-player Stream Download | `link_downloader.rs` (`parse_m3u_or_hls`, `parse_mpd_variants`, `parse_pls`, `parse_xspf`, `yt-dlp --flat-playlist`) + `inspector_ui.rs` Download | Parity |
+| **Hidden Media & Status Saver** | `StatusSaverRepository` (`.nomedia`/dot-folder scanner + WhatsApp `.Statuses` + Android 11+ SAF tree grant) + `StatusSaverSheet` | `hidden_status.rs` (`.nomedia`/dot/OS-hidden scanner + WhatsApp Desktop & `.Statuses` discovery + 1-click Save & Unhide) | Parity |
+| **Universal Link Video Downloader** | `LinkDownloadManager` + `ACTION_SEND` Share-to-GX-Player (Instagram, Pinterest, YouTube, TikTok, X, HLS, Direct, Web) | `link_downloader.rs` (`yt-dlp` + `ffmpeg` HLS/DASH + native Rust Pinterest/Instagram/OG extractor) + `HomeViewTab::Downloader` | Parity |

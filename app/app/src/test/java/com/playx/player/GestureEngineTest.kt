@@ -109,6 +109,8 @@ class GestureEngineTest {
         assertEquals(1.5f, GestureEngine.stepLongPressSpeed(2.0f, -1), 0.001f)
         assertEquals(0.25f, GestureEngine.stepLongPressSpeed(0.25f, -1), 0.001f)
         assertEquals(4.0f, GestureEngine.stepLongPressSpeed(4.0f, +1), 0.001f)
+        assertEquals(2.0f, GestureEngine.longPressTargetSpeed(1.0f, 2.0f), 0.001f)
+        assertEquals(2.5f, GestureEngine.longPressTargetSpeed(2.0f, 2.0f), 0.001f)
     }
 
     @Test

@@ -1502,6 +1502,7 @@ impl PlayerApp {
             }
         }
         k::section(ui, "MEDIA PROPERTIES");
+        let mut pending_stream_download: Option<(String, String)> = None;
         k::bento_frame().show(ui, |ui| {
             egui::Grid::new("info-grid")
                 .num_columns(2)
@@ -1518,6 +1519,13 @@ impl PlayerApp {
                         ui.end_row();
                     }
                 });
+            if crate::link_downloader::looks_like_http_url(&c.source) {
+                ui.add_space(8.0);
+                if k::pill_button(ui, Some(Icon::Download), "Download Stream Video", true).clicked()
+                {
+                    pending_stream_download = Some((c.source.clone(), c.title.clone()));
+                }
+            }
         });
 
         let cur_key = c.source.clone();
@@ -1526,6 +1534,10 @@ impl PlayerApp {
             .as_ref()
             .map(|i| i.chapters.clone())
             .unwrap_or_default();
+        if let Some((src, title)) = pending_stream_download {
+            let q = self.downloader_quality;
+            self.enqueue_link_download(&src, &title, q, ui.ctx());
+        }
         if !chapters.is_empty() {
             k::section(ui, "CHAPTERS");
             let mut jump: Option<f64> = None;

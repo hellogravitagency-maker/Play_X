@@ -43,17 +43,28 @@ pub fn generate_identity() -> IdentityKeypair {
 
 #[uniffi::export]
 pub fn sign_ed25519(ed_priv: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
-    let bytes: [u8; 32] = ed_priv.try_into().map_err(|_| CryptoError::InvalidKeyLength)?;
+    let bytes: [u8; 32] = ed_priv
+        .try_into()
+        .map_err(|_| CryptoError::InvalidKeyLength)?;
     let signing = SigningKey::from_bytes(&bytes);
     let sig = signing.sign(&message);
     Ok(sig.to_bytes().to_vec())
 }
 
 #[uniffi::export]
-pub fn verify_ed25519(ed_pub: Vec<u8>, message: Vec<u8>, signature: Vec<u8>) -> Result<bool, CryptoError> {
-    let pub_bytes: [u8; 32] = ed_pub.try_into().map_err(|_| CryptoError::InvalidKeyLength)?;
-    let verifying = VerifyingKey::from_bytes(&pub_bytes).map_err(|_| CryptoError::InvalidKeyLength)?;
-    let sig_bytes: [u8; 64] = signature.try_into().map_err(|_| CryptoError::SignatureInvalid)?;
+pub fn verify_ed25519(
+    ed_pub: Vec<u8>,
+    message: Vec<u8>,
+    signature: Vec<u8>,
+) -> Result<bool, CryptoError> {
+    let pub_bytes: [u8; 32] = ed_pub
+        .try_into()
+        .map_err(|_| CryptoError::InvalidKeyLength)?;
+    let verifying =
+        VerifyingKey::from_bytes(&pub_bytes).map_err(|_| CryptoError::InvalidKeyLength)?;
+    let sig_bytes: [u8; 64] = signature
+        .try_into()
+        .map_err(|_| CryptoError::SignatureInvalid)?;
     let sig = Signature::from_bytes(&sig_bytes);
     Ok(verifying.verify(&message, &sig).is_ok())
 }
@@ -170,7 +181,9 @@ pub fn seal_invite(
                 aad: eph_pub.as_bytes(),
             },
         )
-        .map_err(|_| CryptoError::InternalError { msg: "invite seal failed".into() })?;
+        .map_err(|_| CryptoError::InternalError {
+            msg: "invite seal failed".into(),
+        })?;
 
     let mut out = Vec::with_capacity(32 + 24 + ciphertext.len());
     out.extend_from_slice(eph_pub.as_bytes());
@@ -180,7 +193,10 @@ pub fn seal_invite(
 }
 
 #[uniffi::export]
-pub fn open_invite(receiver_x_priv: Vec<u8>, sealed_bytes: Vec<u8>) -> Result<OpenedInvite, CryptoError> {
+pub fn open_invite(
+    receiver_x_priv: Vec<u8>,
+    sealed_bytes: Vec<u8>,
+) -> Result<OpenedInvite, CryptoError> {
     let recv_x_priv_bytes: [u8; 32] = receiver_x_priv
         .try_into()
         .map_err(|_| CryptoError::InvalidKeyLength)?;
@@ -229,8 +245,8 @@ pub fn open_invite(receiver_x_priv: Vec<u8>, sealed_bytes: Vec<u8>) -> Result<Op
         .map_err(|_| CryptoError::SignatureInvalid)?;
     let payload = inner[96..].to_vec();
 
-    let verifying =
-        VerifyingKey::from_bytes(&inviter_ed_pub_bytes).map_err(|_| CryptoError::SignatureInvalid)?;
+    let verifying = VerifyingKey::from_bytes(&inviter_ed_pub_bytes)
+        .map_err(|_| CryptoError::SignatureInvalid)?;
     let sig = Signature::from_bytes(&sig_bytes);
 
     let mut sig_msg = Vec::with_capacity(17 + 32 + 32 + payload.len());

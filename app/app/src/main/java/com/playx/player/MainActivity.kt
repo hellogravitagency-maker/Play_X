@@ -47,8 +47,15 @@ import androidx.lifecycle.lifecycleScope
 import com.playx.player.data.DemoVideoGenerator
 import com.playx.player.data.MediaRepository
 import com.playx.player.data.PlaylistHolder
+import com.playx.player.data.HiddenAndStatusSnapshot
 import com.playx.player.data.PrivateFolderVault
 import com.playx.player.data.PrivateVaultEntry
+import com.playx.player.data.RecycleBinRepository
+import com.playx.player.data.StatusSaverRepository
+import com.playx.player.download.LinkDownloadManager
+import com.playx.player.download.PlaylistLinkDetector
+import com.playx.player.download.UrlInspectionResult
+import com.playx.player.ui.components.RecycleBinSheet
 import com.playx.player.data.SettingsRepository
 import com.playx.player.data.StorageOptimizer
 import com.playx.player.subtitles.TranscriptSearchIndex
@@ -125,6 +132,7 @@ class MainActivity : FragmentActivity() {
     private var playbackService by mutableStateOf<PlaybackService?>(null)
     private var serviceBound = false
     private var pendingDeepLinkCode by mutableStateOf<String?>(null)
+    private var pendingSharedLinkUrl by mutableStateOf<String?>(null)
     private var pendingUpdateCheckTrigger by mutableIntStateOf(0)
     private var benchmarkSeedCount by mutableIntStateOf(0)
     private var benchmarkOpenVideosTab by mutableStateOf(false)
@@ -181,6 +189,13 @@ class MainActivity : FragmentActivity() {
             }
             UpdateNotificationManager.ACTION_SHOW_UPDATE -> {
                 pendingUpdateCheckTrigger++
+            }
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                val extracted = PlaylistLinkDetector.extractFirstHttpUrl(sharedText)
+                if (!extracted.isNullOrBlank()) {
+                    pendingSharedLinkUrl = extracted
+                }
             }
         }
     }
@@ -284,6 +299,37 @@ class MainActivity : FragmentActivity() {
                 var privateVaultUnlocked by remember { mutableStateOf(false) }
                 var privateVaultAuthError by remember { mutableStateOf<String?>(null) }
                 var showSettingsPrivateVaultSheet by remember { mutableStateOf(false) }
+                var recycleBinEntries by remember {
+                    val root = RecycleBinRepository.binRoot(applicationContext)
+                    val curSettings = settingsRepository.settings.value
+                    if (curSettings.recycleBinEnabled && curSettings.recycleBinRetentionDays > 0) {
+                        RecycleBinRepository.purgeExpired(root, curSettings.recycleBinRetentionDays)
+                    }
+                    mutableStateOf(RecycleBinRepository.loadEntries(root))
+                }
+                var showSettingsRecycleBinSheet by remember { mutableStateOf(false) }
+                var statusSnapshot by remember { mutableStateOf(HiddenAndStatusSnapshot()) }
+                var statusScanning by remember { mutableStateOf(false) }
+                val linkDownloadManager = remember { LinkDownloadManager(applicationContext) }
+                val downloadJobs by linkDownloadManager.jobs.collectAsState()
+                var downloaderInspecting by remember { mutableStateOf(false) }
+                var downloaderInspection by remember { mutableStateOf<UrlInspectionResult?>(null) }
+                var downloaderError by remember { mutableStateOf<String?>(null) }
+
+                fun refreshStatusAndHidden() {
+                    if (statusScanning) return
+                    statusScanning = true
+                    scope.launch(Dispatchers.IO) {
+                        val snap = StatusSaverRepository.scanAll(
+                            context = applicationContext,
+                            persistedTreeUris = settingsRepository.settings.value.statusFolderTreeUris
+                        )
+                        withContext(Dispatchers.Main) {
+                            statusSnapshot = snap
+                            statusScanning = false
+                        }
+                    }
+                }
 
                 fun triggerPrivateVaultAuth() {
                     privateVaultAuthError = null
@@ -470,6 +516,23 @@ class MainActivity : FragmentActivity() {
                 ) { granted ->
                     hasPermission = granted
                     refreshLibrary()
+                }
+
+                val statusFolderTreeLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocumentTree()
+                ) { treeUri ->
+                    if (treeUri != null) {
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(
+                                treeUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                        settingsRepository.updateSettings { cur ->
+                            cur.copy(statusFolderTreeUris = cur.statusFolderTreeUris + treeUri.toString())
+                        }
+                        refreshStatusAndHidden()
+                    }
                 }
 
                 val filePickerLauncher = rememberLauncherForActivityResult(
@@ -740,6 +803,11 @@ class MainActivity : FragmentActivity() {
                                 showSettingsPrivateVaultSheet = true
                                 triggerPrivateVaultAuth()
                             },
+                            onOpenRecycleBin = {
+                                recycleBinEntries = RecycleBinRepository.loadEntries(RecycleBinRepository.binRoot(applicationContext))
+                                showSettingsRecycleBinSheet = true
+                            },
+                            recycleBinCount = recycleBinEntries.size,
                             jamFriendId = myJamFriendId
                         )
                     } else {
@@ -981,6 +1049,178 @@ class MainActivity : FragmentActivity() {
                                 PrivateFolderVault.deleteEntry(applicationContext, entryId)
                                 privateVaultEntries = PrivateFolderVault.listEntries(applicationContext)
                             },
+                            recycleBinEntries = recycleBinEntries,
+                            recycleBinEnabled = settings.recycleBinEnabled,
+                            recycleBinRetentionDays = settings.recycleBinRetentionDays,
+                            onMoveToRecycleBin = { item ->
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        RecycleBinRepository.moveVideoToBin(applicationContext, item)
+                                    }
+                                    res.onSuccess { moveRes ->
+                                        recycleBinEntries = RecycleBinRepository.loadEntries(RecycleBinRepository.binRoot(applicationContext))
+                                        if (!moveRes.sourceDeletedDirectly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && item.uri.scheme == "content") {
+                                            runCatching {
+                                                val pi = MediaStore.createDeleteRequest(contentResolver, listOf(item.uri))
+                                                deleteRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                                            }
+                                        }
+                                        Toast.makeText(this@MainActivity, "Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                        refreshLibrary()
+                                    }.onFailure { err ->
+                                        Toast.makeText(this@MainActivity, err.localizedMessage ?: "Failed to move to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onRestoreRecycleEntry = { entryId ->
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        RecycleBinRepository.restoreEntry(applicationContext, entryId)
+                                    }
+                                    recycleBinEntries = RecycleBinRepository.loadEntries(RecycleBinRepository.binRoot(applicationContext))
+                                    res.onSuccess {
+                                        Toast.makeText(this@MainActivity, "Restored to library", Toast.LENGTH_SHORT).show()
+                                        refreshLibrary()
+                                    }.onFailure { err ->
+                                        Toast.makeText(this@MainActivity, err.localizedMessage ?: "Restore failed", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onDeleteRecycleForever = { entryId ->
+                                scope.launch {
+                                    val updated = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        val root = RecycleBinRepository.binRoot(applicationContext)
+                                        RecycleBinRepository.deleteForever(root, entryId)
+                                        RecycleBinRepository.loadEntries(root)
+                                    }
+                                    recycleBinEntries = updated
+                                }
+                            },
+                            onEmptyRecycleBin = {
+                                scope.launch {
+                                    val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        RecycleBinRepository.emptyBin(RecycleBinRepository.binRoot(applicationContext))
+                                    }
+                                    recycleBinEntries = emptyList()
+                                    Toast.makeText(this@MainActivity, "Emptied Recycle Bin ($count items)", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            excludedFolderPaths = settings.excludedFolderPaths,
+                            onExcludeFolders = { folderPaths ->
+                                settingsRepository.updateSettings { cur ->
+                                    cur.copy(excludedFolderPaths = cur.excludedFolderPaths + folderPaths)
+                                }
+                                Toast.makeText(this@MainActivity, "Excluded ${folderPaths.size} folder(s)", Toast.LENGTH_SHORT).show()
+                            },
+                            onToggleHideFolders = { folderPaths ->
+                                scope.launch {
+                                    val (toggled, hid) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        val dirs = folderPaths.map { java.io.File(it) }.filter { it.isDirectory }
+                                        val allHidden = dirs.isNotEmpty() && dirs.all { java.io.File(it, ".nomedia").exists() }
+                                        var count = 0
+                                        dirs.forEach { dir ->
+                                            val marker = java.io.File(dir, ".nomedia")
+                                            val ok = if (allHidden) {
+                                                marker.exists() && marker.delete()
+                                            } else {
+                                                marker.exists() || runCatching { marker.createNewFile() }.getOrDefault(false)
+                                            }
+                                            if (ok) count++
+                                        }
+                                        count to !allHidden
+                                    }
+                                    refreshLibrary()
+                                    val verb = if (hid) "Hid" else "Unhid"
+                                    Toast.makeText(this@MainActivity, "$verb $toggled folder(s)", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            statusSnapshot = statusSnapshot,
+                            statusScanning = statusScanning,
+                            onRefreshStatuses = { refreshStatusAndHidden() },
+                            onGrantStatusFolder = {
+                                statusFolderTreeLauncher.launch(StatusSaverRepository.buildWhatsAppStatusesInitialUri())
+                            },
+                            onSaveStatus = { st ->
+                                scope.launch(Dispatchers.IO) {
+                                    val res = StatusSaverRepository.saveStatusItem(applicationContext, st)
+                                    withContext(Dispatchers.Main) {
+                                        res.onSuccess {
+                                            Toast.makeText(this@MainActivity, "Saved ${st.name}", Toast.LENGTH_SHORT).show()
+                                            refreshStatusAndHidden()
+                                            refreshLibrary()
+                                        }.onFailure { err ->
+                                            Toast.makeText(this@MainActivity, err.localizedMessage ?: "Save failed", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            },
+                            onSaveAllStatuses = {
+                                scope.launch(Dispatchers.IO) {
+                                    var savedCount = 0
+                                    statusSnapshot.statuses.filterNot { it.alreadySaved }.forEach { st ->
+                                        if (StatusSaverRepository.saveStatusItem(applicationContext, st).isSuccess) {
+                                            savedCount++
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(this@MainActivity, "Saved $savedCount status item(s)", Toast.LENGTH_SHORT).show()
+                                        refreshStatusAndHidden()
+                                        refreshLibrary()
+                                    }
+                                }
+                            },
+                            onPlayStatusVideo = { st ->
+                                startActivity(PlayerActivity.createIntent(this@MainActivity, st.uri, st.name))
+                            },
+                            onPlayHiddenVideo = { hidden ->
+                                startActivity(PlayerActivity.createIntent(this@MainActivity, Uri.fromFile(java.io.File(hidden.path)), hidden.name))
+                            },
+                            onUnhideHiddenFolder = { hidden ->
+                                if (StatusSaverRepository.unhideFolder(hidden.folderPath)) {
+                                    Toast.makeText(this@MainActivity, "Removed .nomedia from folder", Toast.LENGTH_SHORT).show()
+                                    refreshStatusAndHidden()
+                                    refreshLibrary()
+                                } else {
+                                    Toast.makeText(this@MainActivity, "Could not unhide folder", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            sharedLinkUrl = pendingSharedLinkUrl,
+                            onConsumeSharedLinkUrl = { pendingSharedLinkUrl = null },
+                            downloaderInspecting = downloaderInspecting,
+                            downloaderInspection = downloaderInspection,
+                            downloaderError = downloaderError,
+                            downloadJobs = downloadJobs,
+                            onInspectDownloadLink = { linkUrl ->
+                                downloaderInspecting = true
+                                downloaderError = null
+                                scope.launch {
+                                    val res = linkDownloadManager.inspectUrl(linkUrl, settings.httpUserAgent)
+                                    downloaderInspecting = false
+                                    res.onSuccess {
+                                        downloaderInspection = it
+                                    }.onFailure { err ->
+                                        downloaderError = err.localizedMessage ?: "Inspection failed"
+                                    }
+                                }
+                            },
+                            onDismissInspection = { downloaderInspection = null },
+                            onEnqueueLinkDownload = { dlUrl, dlTitle, dlQuality ->
+                                linkDownloadManager.enqueueDownload(
+                                    url = dlUrl,
+                                    titleHint = dlTitle,
+                                    quality = dlQuality,
+                                    userAgent = settings.httpUserAgent,
+                                    onCompleted = {
+                                        Toast.makeText(this@MainActivity, "Download completed", Toast.LENGTH_SHORT).show()
+                                        refreshLibrary()
+                                    }
+                                )
+                            },
+                            onPlayDownloadedUri = { uri, title ->
+                                startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
+                            },
+                            onCancelDownloadJob = { id -> linkDownloadManager.cancelJob(id) },
+                            onRemoveDownloadJob = { id -> linkDownloadManager.removeJob(id) },
                             onSearchTranscripts = { q ->
                                 TranscriptSearchIndex.searchIndex(applicationContext, q)
                             },
@@ -1547,6 +1787,44 @@ class MainActivity : FragmentActivity() {
                         mimeType = item.mimeType,
                         sizeBytes = item.sizeBytes,
                         onDismiss = { inspectedVideo = null }
+                    )
+                }
+
+                if (showSettingsRecycleBinSheet) {
+                    RecycleBinSheet(
+                        entries = recycleBinEntries,
+                        retentionDays = settings.recycleBinRetentionDays,
+                        onRestoreEntry = { entryId ->
+                            scope.launch {
+                                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    RecycleBinRepository.restoreEntry(applicationContext, entryId)
+                                }
+                                recycleBinEntries = RecycleBinRepository.loadEntries(RecycleBinRepository.binRoot(applicationContext))
+                                res.onSuccess {
+                                    Toast.makeText(this@MainActivity, "Restored to library", Toast.LENGTH_SHORT).show()
+                                    refreshLibrary()
+                                }
+                            }
+                        },
+                        onDeleteForever = { entryId ->
+                            scope.launch {
+                                val updated = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    val root = RecycleBinRepository.binRoot(applicationContext)
+                                    RecycleBinRepository.deleteForever(root, entryId)
+                                    RecycleBinRepository.loadEntries(root)
+                                }
+                                recycleBinEntries = updated
+                            }
+                        },
+                        onEmptyBin = {
+                            scope.launch {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    RecycleBinRepository.emptyBin(RecycleBinRepository.binRoot(applicationContext))
+                                }
+                                recycleBinEntries = emptyList()
+                            }
+                        },
+                        onDismiss = { showSettingsRecycleBinSheet = false }
                     )
                 }
 

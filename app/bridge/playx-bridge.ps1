@@ -30,12 +30,30 @@ if ($Build -or (-not (Test-Path $PlayxDistApk))) {
         Pop-Location
     }
 
-    $releaseApk = Join-Path $AppDir "app\build\outputs\apk\release\app-release.apk"
-    if (-not (Test-Path $releaseApk)) {
-        throw "Expected signed release APK at $releaseApk"
+    $apkDir = Join-Path $AppDir "app\build\outputs\apk\release"
+    $universalApk = Join-Path $apkDir "app-universal-release.apk"
+    if (-not (Test-Path $universalApk)) {
+        $universalApk = Join-Path $apkDir "app-release.apk"
     }
-    Copy-Item $releaseApk $PlayxDistApk -Force
-    Copy-Item $releaseApk $PlayxRootApk -Force
+    if (-not (Test-Path $universalApk)) {
+        throw "Expected signed release APK in $apkDir"
+    }
+    Copy-Item $universalApk $PlayxDistApk -Force
+    Copy-Item $universalApk $PlayxRootApk -Force
+
+    $abiEntries = @{}
+    foreach ($abi in @("arm64-v8a", "armeabi-v7a", "x86_64")) {
+        $abiSrc = Join-Path $apkDir "app-$abi-release.apk"
+        if (Test-Path $abiSrc) {
+            $abiDst = Join-Path $DistDir "GX-Player-$abi.apk"
+            Copy-Item $abiSrc $abiDst -Force
+            $abiEntries[$abi] = @{
+                sizeBytes = (Get-Item $abiDst).Length
+                sha256 = (Get-FileHash $abiDst -Algorithm SHA256).Hash.ToLower()
+                apkUrl = "/GX-Player-$abi.apk"
+            }
+        }
+    }
 
     $gradleFile = Get-Content (Join-Path $AppDir "app\build.gradle.kts") -Raw
     $verCode = if ($gradleFile -match 'versionCode\s*=\s*(\d+)') { [int]$Matches[1] } else { 1 }
@@ -51,11 +69,15 @@ if ($Build -or (-not (Test-Path $PlayxDistApk))) {
         sizeBytes = $size
         sha256 = $hash
         apkUrl = "/GX-Player.apk"
+        apkAbis = $abiEntries
         builtAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
         notes = $Notes
-    } | ConvertTo-Json -Depth 3
+    } | ConvertTo-Json -Depth 4
     $manifest | Set-Content -Path (Join-Path $DistDir "version.json") -Encoding UTF8
-    Write-Host "Created $PlayxDistApk ($([math]::Round($size / 1MB, 2)) MB)" -ForegroundColor Green
+    Write-Host "Created $PlayxDistApk ($([math]::Round($size / 1MB, 2)) MB universal)" -ForegroundColor Green
+    foreach ($abi in $abiEntries.Keys) {
+        Write-Host "Created GX-Player-$abi.apk ($([math]::Round($abiEntries[$abi].sizeBytes / 1MB, 2)) MB)" -ForegroundColor Green
+    }
     Write-Host "Copied  $PlayxRootApk" -ForegroundColor Green
 }
 
@@ -67,9 +89,12 @@ if ($ConnectIP) {
 $adbLines = (& adb devices) | Select-String "\tdevice$"
 foreach ($line in $adbLines) {
     $serial = ($line.Line -split "\s+")[0]
-    Write-Host "Configuring USB reverse & pushing GX Player APK to $serial..." -ForegroundColor Cyan
+    $devAbi = ((& adb -s $serial shell getprop ro.product.cpu.abi) 2>$null | Out-String).Trim()
+    $abiApk = if ($devAbi) { Join-Path $DistDir "GX-Player-$devAbi.apk" } else { "" }
+    $targetApk = if ($abiApk -and (Test-Path $abiApk)) { $abiApk } else { $PlayxDistApk }
+    Write-Host "Configuring USB reverse & pushing $(Split-Path -Leaf $targetApk) to $serial..." -ForegroundColor Cyan
     & adb -s $serial reverse "tcp:$Port" "tcp:$Port" | Out-Null
-    & adb -s $serial install -r $PlayxDistApk
+    & adb -s $serial install -r $targetApk
 }
 
 if ($PushOnly -or $NoServe) {
