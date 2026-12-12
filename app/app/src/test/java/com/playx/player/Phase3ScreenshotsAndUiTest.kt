@@ -1790,7 +1790,12 @@ class Phase3ScreenshotsAndUiTest {
                         speedSelected = it
                     },
                     onCycleDecoder = {},
-                    onCycleAspect = {},
+                    onCycleAspect = {
+                        val all = AspectMode.entries
+                        val next = all[(all.indexOf(currentAspect) + 1) % all.size]
+                        currentAspect = next
+                        selectedAspect = next
+                    },
                     onSelectAspect = {
                         currentAspect = it
                         selectedAspect = it
@@ -1828,12 +1833,22 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.waitForIdle()
         assertEquals(2.0f, speedSelected, 0.01f)
 
-        // Open screen/aspect pill and select 16:9
-        composeRule.onNodeWithText("Fit").performClick()
+        // Direct-cycle aspect/fit button changes ratio immediately without opening an options menu
+        composeRule.onNodeWithTag("player_aspect_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("16:9").performClick()
-        composeRule.waitForIdle()
+        assertEquals(AspectMode.FILL, selectedAspect)
+        composeRule.onNodeWithText("Screen Fit").assertDoesNotExist()
+        composeRule.onNodeWithText("16:9").assertDoesNotExist()
+        composeRule.onNodeWithText("Crop").assertIsDisplayed()
+
+        // Tapping again directly cycles through Stretch -> 100% -> 16:9 without popups
+        repeat(3) {
+            composeRule.onNodeWithTag("player_aspect_button").performClick()
+            composeRule.waitForIdle()
+        }
         assertEquals(AspectMode.RATIO_16_9, selectedAspect)
+        composeRule.onNodeWithText("16:9").assertIsDisplayed()
+        composeRule.onNodeWithText("Screen Fit").assertDoesNotExist()
     }
 
     @OptIn(ExperimentalTestApi::class)

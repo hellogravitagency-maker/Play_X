@@ -2313,7 +2313,7 @@ impl PlayerApp {
             );
             let p = ui.painter();
             let fill = if chip_resp.hovered() {
-                Color32::from_rgba_unmultiplied(36, 36, 40, 228)
+                Color32::from_rgba_unmultiplied(22, 22, 26, 228)
             } else {
                 Color32::from_black_alpha(208)
             };
@@ -2929,27 +2929,6 @@ impl PlayerApp {
         has_rail: bool,
     ) {
         let configured = DesktopJamController::is_configured();
-        ui.horizontal(|ui| {
-            if k::pill_button(ui, Some(Icon::Back), "Library", false).clicked() {
-                self.switch_home_view(HomeViewTab::Explorer);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if configured
-                    && k::pill_button(ui, Some(Icon::Groups), "Open Popup", false).clicked()
-                {
-                    self.show_home_jam_sheet = !self.show_home_jam_sheet;
-                }
-                if self.jam.snap.active
-                    && k::pill_button(ui, Some(Icon::Play), "Open Player", true).clicked()
-                {
-                    self.jam.send(JamCmd::EnterPlayer);
-                    self.in_player = true;
-                }
-            });
-        });
-        ui.add_space(10.0);
-
         let bottom_pad = if has_rail { 24.0 } else { 84.0 };
         let w = content_w.min(1040.0);
         let pad_x = ((content_w - w) * 0.5).max(0.0);
@@ -2959,6 +2938,29 @@ impl PlayerApp {
             .id_salt("home-watch-together-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_width(content_w);
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if k::pill_button(ui, Some(Icon::Back), "Library", false).clicked() {
+                        self.switch_home_view(HomeViewTab::Explorer);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if configured
+                            && k::pill_button(ui, Some(Icon::Groups), "Open Popup", false).clicked()
+                        {
+                            self.show_home_jam_sheet = !self.show_home_jam_sheet;
+                        }
+                        if self.jam.snap.active
+                            && k::pill_button(ui, Some(Icon::Play), "Open Player", true).clicked()
+                        {
+                            self.jam.send(JamCmd::EnterPlayer);
+                            self.in_player = true;
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+
                 ui.horizontal(|ui| {
                     if pad_x > 0.5 {
                         ui.add_space(pad_x);

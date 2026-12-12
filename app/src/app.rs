@@ -7187,8 +7187,8 @@ impl PlayerApp {
             false,
         );
         let fill = k::mix(
-            Color32::from_rgba_unmultiplied(22, 22, 26, 152),
-            Color32::from_rgba_unmultiplied(40, 40, 46, 210),
+            Color32::from_rgba_unmultiplied(14, 14, 17, 168),
+            Color32::from_rgba_unmultiplied(26, 26, 30, 216),
             hover,
         );
         ui.painter()
@@ -7700,6 +7700,14 @@ fn paint_audio_only(p: &egui::Painter, canvas: Rect, title: &str, t: f64, tint: 
 }
 
 impl eframe::App for PlayerApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.in_player {
+            k::PITCH.to_normalized_gamma_f32()
+        } else {
+            k::bg().to_normalized_gamma_f32()
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.ui_headless(ui);
     }

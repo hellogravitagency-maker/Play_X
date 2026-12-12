@@ -511,6 +511,9 @@ class PlayerActivity : ComponentActivity() {
                     lastPreparedKey = prepKey
                     settingsRepository.setLastPlayedUri(currentUri.toString())
                     videoRotationDeg = 0
+                    if (settings.autoRotateToVideo) {
+                        screenOrientationMode = ScreenOrientationMode.AUTO
+                    }
                     mirrorHorizontal = false
                     flipVertical = false
                     videoNaturalWidth = 0
@@ -764,6 +767,26 @@ class PlayerActivity : ComponentActivity() {
                             audioTracks = aList
                             embeddedSubTracks = sList
                             videoTracks = vList
+                            if (videoNaturalWidth == 0 || videoNaturalHeight == 0) {
+                                val selectedVideoFmt = tracks.groups
+                                    .asSequence()
+                                    .filter { it.type == C.TRACK_TYPE_VIDEO }
+                                    .flatMap { grp ->
+                                        (0 until grp.length).asSequence()
+                                            .filter { grp.isTrackSelected(it) }
+                                            .map { grp.getTrackFormat(it) }
+                                    }
+                                    .firstOrNull { it.width > 0 && it.height > 0 }
+                                if (selectedVideoFmt != null) {
+                                    val pwr = if (selectedVideoFmt.pixelWidthHeightRatio > 0f) {
+                                        selectedVideoFmt.pixelWidthHeightRatio
+                                    } else 1f
+                                    videoNaturalWidth = (selectedVideoFmt.width * pwr).toInt().coerceAtLeast(1)
+                                    videoNaturalHeight = selectedVideoFmt.height
+                                    videoUnappliedRotationDeg = selectedVideoFmt.rotationDegrees
+                                    videoResolution = "${selectedVideoFmt.width} × ${selectedVideoFmt.height}"
+                                }
+                            }
                         }
 
                         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -821,6 +844,15 @@ class PlayerActivity : ComponentActivity() {
                     }
                     activeExoPlayer?.setVideoFrameMetadataListener(frameMetadataListener)
                     player.addListener(listener)
+                    val currentVideoSize = player.videoSize
+                    if (currentVideoSize.width > 0 && currentVideoSize.height > 0) {
+                        val scaledW = (currentVideoSize.width * currentVideoSize.pixelWidthHeightRatio).toInt().coerceAtLeast(1)
+                        videoNaturalWidth = scaledW
+                        videoNaturalHeight = currentVideoSize.height
+                        @Suppress("DEPRECATION")
+                        videoUnappliedRotationDeg = currentVideoSize.unappliedRotationDegrees
+                        videoResolution = "${currentVideoSize.width} × ${currentVideoSize.height}"
+                    }
                     if (player.audioSessionId > 0) {
                         audioDsp.attachToSession(player.audioSessionId)
                     }
@@ -918,7 +950,7 @@ class PlayerActivity : ComponentActivity() {
                         videoWidth = videoNaturalWidth,
                         videoHeight = videoNaturalHeight,
                         unappliedRotationDeg = videoUnappliedRotationDeg,
-                        manualRotationDeg = 0
+                        manualRotationDeg = videoRotationDeg
                     )
                     requestedOrientation = when (effective) {
                         ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -933,6 +965,7 @@ class PlayerActivity : ComponentActivity() {
                     videoNaturalWidth,
                     videoNaturalHeight,
                     videoUnappliedRotationDeg,
+                    videoRotationDeg,
                     isTouchLocked
                 ) {
                     if (!isTouchLocked || (settings.lockTarget and LockTarget.ROTATION) == 0) {
@@ -1148,7 +1181,7 @@ class PlayerActivity : ComponentActivity() {
                     onShowToast = { msg ->
                         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     },
-                    onEnterPip = { enterPip() },
+                    onEnterPip = { enterPip(videoNaturalWidth, videoNaturalHeight, videoUnappliedRotationDeg + videoRotationDeg) },
                     onCaptureSnapshot = { captureFrameSnapshot(currentUri, currentPosState.longValue) },
                     onToggleBackgroundPlay = {
                         backgroundPlayEnabled = !backgroundPlayEnabled
@@ -1176,6 +1209,10 @@ class PlayerActivity : ComponentActivity() {
                         val next = if (isLand) ScreenOrientationMode.PORTRAIT else ScreenOrientationMode.LANDSCAPE
                         applyScreenOrientation(next)
                         next
+                    },
+                    onResetAutoOrientation = {
+                        settingsRepository.updateSettings { it.copy(autoRotateToVideo = true) }
+                        applyScreenOrientation(ScreenOrientationMode.AUTO)
                     },
                     onCycleScreenOrientation = {
                         val all = ScreenOrientationMode.entries
@@ -1571,7 +1608,7 @@ class PlayerActivity : ComponentActivity() {
                         currentPosState.longValue = clamped
                     },
                     onCaptureSnapshot = { captureFrameSnapshot(currentUri, currentPosState.longValue) },
-                    onEnterPip = { enterPip() },
+                    onEnterPip = { enterPip(videoNaturalWidth, videoNaturalHeight, videoUnappliedRotationDeg + videoRotationDeg) },
                     onSelectDecoder = { mode ->
                         decoderMode = mode
                         settingsRepository.updateSettings { it.copy(defaultDecoderMode = mode) }
@@ -1594,7 +1631,13 @@ class PlayerActivity : ComponentActivity() {
                     onToggleVideoTrackOff = { videoTrackOff = it },
                     onToggleBackgroundPlay = { backgroundPlayEnabled = it },
                     onToggleGestureFlag = { settingsRepository.toggleGestureFlag(it) },
-                    onUpdateSettings = { settingsRepository.updateSettings(it) },
+                    onUpdateSettings = { updater ->
+                        val wasAuto = settings.autoRotateToVideo
+                        settingsRepository.updateSettings(updater)
+                        if (!wasAuto && settingsRepository.settings.value.autoRotateToVideo) {
+                            screenOrientationMode = ScreenOrientationMode.AUTO
+                        }
+                    },
                     eqState = eqState,
                     presets = audioDsp.presets,
                     audioTracks = audioTracks,
@@ -1757,9 +1800,21 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun enterPip() {
+    private fun enterPip(
+        videoWidth: Int = 0,
+        videoHeight: Int = 0,
+        rotationDeg: Int = 0
+    ) {
+        val ratio = if (videoWidth > 0 && videoHeight > 0) {
+            val totalRot = ((rotationDeg % 360) + 360) % 360
+            val (dispW, dispH) = if (totalRot % 180 == 90) videoHeight to videoWidth else videoWidth to videoHeight
+            val aspect = (dispW.toFloat() / dispH.toFloat()).coerceIn(0.45f, 2.2f)
+            Rational((aspect * 1000).toInt().coerceAtLeast(1), 1000)
+        } else {
+            Rational(16, 9)
+        }
         val params = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(16, 9))
+            .setAspectRatio(ratio)
             .build()
         enterPictureInPictureMode(params)
     }

@@ -123,6 +123,7 @@ import com.playx.player.ui.components.gxDpadFocusable
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorderSubtle
+import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitIsDark
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
@@ -130,6 +131,8 @@ import com.playx.player.ui.theme.GravitPillText
 import com.playx.player.ui.theme.GravitProfileColors
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondaryAccessible
+import com.playx.player.ui.theme.GravitTitanium
+import com.playx.player.ui.theme.GravitVoid
 import com.playx.player.ui.theme.GxTokens
 import com.playx.player.ui.theme.GxType
 import com.playx.player.update.AppUpdateManager
@@ -184,8 +187,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val reduceMotion = rememberReduceMotion()
     val isDark = GravitIsDark
-    val backgroundColor = if (isDark) GxTokens.Colors.Dark.background else GxTokens.Colors.Light.background
-    val surfaceColor = if (isDark) GxTokens.Colors.Dark.surface else GxTokens.Colors.Light.surface
+    val backgroundColor = GravitVoid
+    val surfaceColor = GravitTitanium
 
     var activeRoute by remember { mutableStateOf<SettingsDetailRoute?>(null) }
     var uaInput by remember(settings.httpUserAgent) { mutableStateOf(settings.httpUserAgent) }
@@ -239,77 +242,48 @@ fun SettingsScreen(
             val horizontalMargin = if (maxWidth.value >= 600f) GxTokens.Spacing.s24 else GxTokens.Spacing.marginPhone
 
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                        .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                if (activeRoute != null) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (activeRoute != null) activeRoute = null else onBack()
-                            },
-                            modifier = Modifier
-                                .defaultMinSize(
-                                    minWidth = GxTokens.Size.touchTargetAndroid,
-                                    minHeight = GxTokens.Size.touchTargetAndroid
-                                )
-                                .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
-                                .testTag("settings_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = GravitTextPrimary
-                            )
-                        }
-                        AnimatedVisibility(
-                            visible = collapsedTitle,
-                            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(GravitMotion.uiSpring()),
-                            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(GravitMotion.uiSpring())
-                        ) {
-                            Text(
-                                text = activeRoute?.title ?: "Settings",
-                                style = GxType.Headline,
-                                color = GravitTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    if (activeRoute == null) {
                         Row(
-                            modifier = Modifier
-                                .padding(end = GxTokens.Spacing.s8)
-                                .clip(CircleShape)
-                                .background(surfaceColor)
-                                .border(
-                                    GxTokens.Spacing.hairline,
-                                    GravitBorderSubtle.copy(alpha = 0.25f),
-                                    CircleShape
-                                )
-                                .padding(
-                                    start = GxTokens.Spacing.s6,
-                                    end = GxTokens.Spacing.s10,
-                                    top = GxTokens.Spacing.s4,
-                                    bottom = GxTokens.Spacing.s4
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            GravitBrandBadge(size = GxTokens.Spacing.s22)
-                            Text(
-                                text = "v$installedName",
-                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = GravitTextSecondaryAccessible,
-                                maxLines = 1
-                            )
+                            IconButton(
+                                onClick = { activeRoute = null },
+                                modifier = Modifier
+                                    .defaultMinSize(
+                                        minWidth = GxTokens.Size.touchTargetAndroid,
+                                        minHeight = GxTokens.Size.touchTargetAndroid
+                                    )
+                                    .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
+                                    .testTag("settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = GravitTextPrimary
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = collapsedTitle,
+                                enter = if (reduceMotion) fadeIn(snap()) else fadeIn(GravitMotion.uiSpring()),
+                                exit = if (reduceMotion) fadeOut(snap()) else fadeOut(GravitMotion.uiSpring())
+                            ) {
+                                Text(
+                                    text = activeRoute?.title ?: "Settings",
+                                    style = GxType.Headline,
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -344,6 +318,58 @@ fun SettingsScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s20)
                         ) {
+                            item(key = "settings_top_nav") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    IconButton(
+                                        onClick = onBack,
+                                        modifier = Modifier
+                                            .defaultMinSize(
+                                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                                minHeight = GxTokens.Size.touchTargetAndroid
+                                            )
+                                            .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
+                                            .testTag("settings_back_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back",
+                                            tint = GravitTextPrimary
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(surfaceColor)
+                                            .border(
+                                                GxTokens.Spacing.hairline,
+                                                GravitBorderSubtle.copy(alpha = 0.25f),
+                                                CircleShape
+                                            )
+                                            .padding(
+                                                start = GxTokens.Spacing.s6,
+                                                end = GxTokens.Spacing.s10,
+                                                top = GxTokens.Spacing.s4,
+                                                bottom = GxTokens.Spacing.s4
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                                    ) {
+                                        GravitBrandBadge(size = GxTokens.Spacing.s22)
+                                        Text(
+                                            text = "v$installedName",
+                                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                            color = GravitTextSecondaryAccessible,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                             item(key = "large_title") {
                                 Column(
                                     modifier = Modifier.padding(bottom = GxTokens.Spacing.s4),
@@ -1702,7 +1728,7 @@ private fun <T> SettingsPickerRow(
             options.forEach { option ->
                 val isSelected = option == selected
                 val bg by animateColorAsState(
-                    targetValue = if (isSelected) GravitPillFill else if (GravitIsDark) GxTokens.Colors.Dark.elevatedSurface else GxTokens.Colors.Light.background,
+                    targetValue = if (isSelected) GravitPillFill else if (GravitIsDark) GravitElevated else GxTokens.Colors.Light.background,
                     animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
                     label = "settingsOptionBg"
                 )
@@ -1844,7 +1870,7 @@ private fun SubtitleColorPickerRow(
                     modifier = Modifier
                         .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                         .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                        .background(if (selected) GravitPillFill else if (GravitIsDark) GxTokens.Colors.Dark.elevatedSurface else GxTokens.Colors.Light.background)
+                        .background(if (selected) GravitPillFill else if (GravitIsDark) GravitElevated else GxTokens.Colors.Light.background)
                         .clickable { onSelect(argb) }
                         .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
                     verticalAlignment = Alignment.CenterVertically,

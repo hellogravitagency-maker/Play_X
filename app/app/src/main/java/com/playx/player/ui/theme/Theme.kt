@@ -34,6 +34,7 @@ data class GravitPalette(
     val isDark: Boolean,
     val pitch: Color,
     val background: Color,
+    val sidebar: Color,
     val surface: Color,
     val surfaceHover: Color,
     val surfaceRaised: Color,
@@ -72,6 +73,7 @@ private val GravitLightPalette = GravitPalette(
     isDark = false,
     pitch = GxTokens.Colors.Dark.background,
     background = GxTokens.Colors.Light.background,
+    sidebar = GxTokens.Colors.Light.surface,
     surface = GxTokens.Colors.Light.surface,
     surfaceHover = GxTokens.Colors.Light.fillSubtle,
     surfaceRaised = GxTokens.Colors.Light.elevatedSurface,
@@ -108,26 +110,27 @@ private val GravitLightPalette = GravitPalette(
 
 private val GravitDarkPalette = GravitPalette(
     isDark = true,
-    pitch = GxTokens.Colors.Dark.background,
-    background = GxTokens.Colors.Dark.background,
-    surface = GxTokens.Colors.Dark.surface,
-    surfaceHover = GxTokens.Colors.Dark.fillSubtle,
-    surfaceRaised = GxTokens.Colors.Dark.elevatedSurface,
-    glass = GxTokens.Colors.Dark.dockGlass,
-    glassClear = GxTokens.Colors.VideoHud.glass,
-    glassOpaque = GxTokens.Colors.Dark.dockSolidFallback,
+    pitch = Color(0xFF000000),
+    background = Color(0xFF000000),
+    sidebar = Color(0xFF070709),
+    surface = Color(0xFF0C0C0E),
+    surfaceHover = Color(0xFF121215),
+    surfaceRaised = Color(0xFF18181C),
+    glass = Color(0xDA0A0A0C),
+    glassClear = Color(0xD40A0A0D),
+    glassOpaque = Color(0xFF101013),
     scrim = GxTokens.Colors.Dark.scrim,
     specularRim = GxTokens.Colors.VideoHud.border,
-    border = GxTokens.Colors.Dark.separator,
-    borderSubtle = GxTokens.Colors.Dark.separator,
+    border = Color(0x8C18181B),
+    borderSubtle = Color(0x8C18181B),
     textPrimary = GxTokens.Colors.Dark.label,
     textSecondary = GxTokens.Colors.Dark.secondaryLabel,
     textSecondaryAccessible = GxTokens.Colors.Dark.accessibleSecondaryLabel,
     textMuted = GxTokens.Colors.Dark.tertiaryLabel,
     pillFill = GxTokens.Colors.Dark.label,
     pillText = GxTokens.Colors.Dark.background,
-    trackNeutral = GxTokens.Colors.Dark.fillTrack,
-    switchOffTrack = GxTokens.Colors.Dark.separator,
+    trackNeutral = Color(0xAF1E1E21),
+    switchOffTrack = Color(0xAF1E1E21),
     switchKnobOn = GxTokens.Colors.Dark.background,
     switchKnobOff = GxTokens.Colors.Dark.label,
     systemBlue = GxTokens.Colors.Dark.blue,
@@ -224,7 +227,7 @@ fun isAndroidTvDevice(context: Context): Boolean {
 val GravitIsDark: Boolean @Composable @ReadOnlyComposable get() = LocalGravitColors.current.isDark
 val GravitPitch: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.pitch
 val GravitVoid: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.background
-val GravitSidebar: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.surface
+val GravitSidebar: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.sidebar
 val GravitTitanium: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.surface
 val GravitElevated: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.surfaceHover
 val GravitElevatedHigh: Color @Composable @ReadOnlyComposable get() = LocalGravitColors.current.surfaceRaised

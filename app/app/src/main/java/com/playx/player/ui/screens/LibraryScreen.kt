@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -414,12 +415,6 @@ fun LibraryScreen(
         }
     }
 
-    val isCollapsed by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 72
-        }
-    }
-
     BackHandler(
         enabled = selectionMode ||
             selectedFolderPaths.isNotEmpty() ||
@@ -610,188 +605,7 @@ fun LibraryScreen(
 
         Scaffold(
             containerColor = Color.Transparent,
-            topBar = {
-                val headerBg by animateColorAsState(
-                    targetValue = if (isCollapsed || isFolderDetail) {
-                        LocalGravitColors.current.background.copy(alpha = 0.96f)
-                    } else {
-                        Color.Transparent
-                    },
-                    animationSpec = GravitMotion.adaptiveFade(reduceMotion),
-                    label = "libraryHeaderBg"
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(headerBg)
-                        .statusBarsPadding()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = GxTokens.Size.s54OrDefault)
-                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s6),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isFolderDetail) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-                            ) {
-                                CleanNavBackButton(
-                                    label = "Folders",
-                                    onClick = { selectedFolder = null }
-                                )
-                                Text(
-                                    text = selectedFolder!!.name,
-                                    style = GxType.Headline,
-                                    color = GravitTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                    .clickable {
-                                        if (selectedRootTab != LibraryRootTab.HOME) {
-                                            selectedRootTab = LibraryRootTab.HOME
-                                        }
-                                        scope.launch { listState.animateScrollToItem(0) }
-                                    }
-                                    .padding(vertical = GxTokens.Spacing.s2),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GravitBrandLockup(
-                                    subtitle = if (isCollapsed) selectedRootTab.label else null,
-                                    badgeSize = GxTokens.Spacing.s32
-                                )
-                            }
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isFolderDetail && selectedFolder!!.videos.isNotEmpty()) {
-                                GravitPillButton(
-                                    text = "Play",
-                                    icon = Icons.Default.PlayArrow,
-                                    primary = true,
-                                    onClick = { onPlayFolder(selectedFolder!!.videos) }
-                                )
-                            } else if (selectedRootTab != LibraryRootTab.TOGETHER) {
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(
-                                            minWidth = GxTokens.Size.touchTargetAndroid,
-                                            minHeight = GxTokens.Size.touchTargetAndroid
-                                        )
-                                        .clip(CircleShape)
-                                        .testTag("nav_search_button")
-                                        .gxDpadFocusable(CircleShape)
-                                        .clickable {
-                                            if (showSearch) {
-                                                showSearch = false
-                                                searchQuery = ""
-                                            } else {
-                                                showSearch = true
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(GxTokens.Spacing.s36)
-                                            .clip(CircleShape)
-                                            .background(if (showSearch) GravitPillFill else LocalGravitColors.current.surface)
-                                            .border(
-                                                GxTokens.Spacing.hairline,
-                                                GravitBorderSubtle.copy(alpha = 0.25f),
-                                                CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Search,
-                                            contentDescription = "Search library",
-                                            tint = if (showSearch) GravitPillText else GravitTextPrimary,
-                                            modifier = Modifier.size(GxTokens.Size.iconMedium)
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(
-                                            minWidth = GxTokens.Size.touchTargetAndroid,
-                                            minHeight = GxTokens.Size.touchTargetAndroid
-                                        )
-                                        .clip(CircleShape)
-                                        .testTag("open_media_button")
-                                        .gxDpadFocusable(CircleShape)
-                                        .clickable { showActionsSheet = true },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(GxTokens.Spacing.s36)
-                                            .clip(CircleShape)
-                                            .background(LocalGravitColors.current.surface)
-                                            .border(
-                                                GxTokens.Spacing.hairline,
-                                                GravitBorderSubtle.copy(alpha = 0.25f),
-                                                CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Add,
-                                            contentDescription = "Open media",
-                                            tint = GravitTextPrimary,
-                                            modifier = Modifier.size(GxTokens.Size.iconMedium)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(
-                                        minWidth = GxTokens.Size.touchTargetAndroid,
-                                        minHeight = GxTokens.Size.touchTargetAndroid
-                                    )
-                                    .clip(CircleShape)
-                                    .testTag("profile_settings_button")
-                                    .gxDpadFocusable(CircleShape)
-                                    .semantics {
-                                        role = Role.Button
-                                        contentDescription = "Settings"
-                                    }
-                                    .clickable { onOpenTunerSettings() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                GravitProfileAvatar(
-                                    displayName = profileDisplayName,
-                                    avatarStyle = profileAvatarStyle,
-                                    colorArgb = profileColorArgb,
-                                    size = GxTokens.Size.avatarTopBar
-                                )
-                            }
-                        }
-                    }
-                    if (isCollapsed || isFolderDetail) {
-                        HorizontalDivider(
-                            thickness = GxTokens.Spacing.hairline,
-                            color = GravitBorderSubtle.copy(alpha = 0.25f)
-                        )
-                    }
-                }
-            }
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
         ) { innerPadding ->
             Box(
                 modifier = Modifier
@@ -808,6 +622,168 @@ fun LibraryScreen(
                         bottom = innerPadding.calculateBottomPadding() + GxTokens.Spacing.s92 + GxTokens.Spacing.s16
                     )
                 ) {
+                    item(key = "top_nav") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .defaultMinSize(minHeight = GxTokens.Size.s54OrDefault)
+                                .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s6),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isFolderDetail) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                                ) {
+                                    CleanNavBackButton(
+                                        label = "Folders",
+                                        onClick = { selectedFolder = null }
+                                    )
+                                    Text(
+                                        text = selectedFolder!!.name,
+                                        style = GxType.Headline,
+                                        color = GravitTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                        .clickable {
+                                            if (selectedRootTab != LibraryRootTab.HOME) {
+                                                selectedRootTab = LibraryRootTab.HOME
+                                            }
+                                            scope.launch { listState.animateScrollToItem(0) }
+                                        }
+                                        .padding(vertical = GxTokens.Spacing.s2),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GravitBrandLockup(
+                                        subtitle = null,
+                                        badgeSize = GxTokens.Spacing.s32
+                                    )
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isFolderDetail && selectedFolder!!.videos.isNotEmpty()) {
+                                    GravitPillButton(
+                                        text = "Play",
+                                        icon = Icons.Default.PlayArrow,
+                                        primary = true,
+                                        onClick = { onPlayFolder(selectedFolder!!.videos) }
+                                    )
+                                } else if (selectedRootTab != LibraryRootTab.TOGETHER) {
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(
+                                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                                minHeight = GxTokens.Size.touchTargetAndroid
+                                            )
+                                            .clip(CircleShape)
+                                            .testTag("nav_search_button")
+                                            .gxDpadFocusable(CircleShape)
+                                            .clickable {
+                                                if (showSearch) {
+                                                    showSearch = false
+                                                    searchQuery = ""
+                                                } else {
+                                                    showSearch = true
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(GxTokens.Spacing.s36)
+                                                .clip(CircleShape)
+                                                .background(if (showSearch) GravitPillFill else LocalGravitColors.current.surface)
+                                                .border(
+                                                    GxTokens.Spacing.hairline,
+                                                    GravitBorderSubtle.copy(alpha = 0.25f),
+                                                    CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Search,
+                                                contentDescription = "Search library",
+                                                tint = if (showSearch) GravitPillText else GravitTextPrimary,
+                                                modifier = Modifier.size(GxTokens.Size.iconMedium)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(
+                                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                                minHeight = GxTokens.Size.touchTargetAndroid
+                                            )
+                                            .clip(CircleShape)
+                                            .testTag("open_media_button")
+                                            .gxDpadFocusable(CircleShape)
+                                            .clickable { showActionsSheet = true },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(GxTokens.Spacing.s36)
+                                                .clip(CircleShape)
+                                                .background(LocalGravitColors.current.surface)
+                                                .border(
+                                                    GxTokens.Spacing.hairline,
+                                                    GravitBorderSubtle.copy(alpha = 0.25f),
+                                                    CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Add,
+                                                contentDescription = "Open media",
+                                                tint = GravitTextPrimary,
+                                                modifier = Modifier.size(GxTokens.Size.iconMedium)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = GxTokens.Size.touchTargetAndroid,
+                                            minHeight = GxTokens.Size.touchTargetAndroid
+                                        )
+                                        .clip(CircleShape)
+                                        .testTag("profile_settings_button")
+                                        .gxDpadFocusable(CircleShape)
+                                        .semantics {
+                                            role = Role.Button
+                                            contentDescription = "Settings"
+                                        }
+                                        .clickable { onOpenTunerSettings() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    GravitProfileAvatar(
+                                        displayName = profileDisplayName,
+                                        avatarStyle = profileAvatarStyle,
+                                        colorArgb = profileColorArgb,
+                                        size = GxTokens.Size.avatarTopBar
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (!isFolderDetail) {
                         item(key = "large_title") {
                             val pageSubtitle = when (selectedRootTab) {
@@ -826,8 +802,7 @@ fun LibraryScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s4)
-                                    .graphicsLayer { alpha = if (isCollapsed) 0f else 1f },
+                                    .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s4),
                                 verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
                             ) {
                                 Text(
@@ -3949,10 +3924,10 @@ private fun GxFloatingBottomNav(
         label = "bottomNavDragScale"
     )
 
-    val dockGlassFill = if (isDark) Color(0xEB18181B) else Color(0xF5FFFFFF)
-    val dockSolidFill = if (isDark) GxTokens.Colors.Dark.dockSolidFallback else GxTokens.Colors.Light.dockSolidFallback
+    val dockGlassFill = if (isDark) Color(0xEB0C0C0E) else Color(0xF5FFFFFF)
+    val dockSolidFill = if (isDark) GravitTitanium else GxTokens.Colors.Light.dockSolidFallback
     val trayFill = if (reduceTransparency) dockSolidFill else dockGlassFill
-    val trayBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.09f)
+    val trayBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.09f)
 
     val dockShape = CircleShape
     val inactiveTint = GravitTextSecondaryAccessible

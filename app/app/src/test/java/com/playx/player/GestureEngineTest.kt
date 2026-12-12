@@ -172,6 +172,11 @@ class GestureEngineTest {
             ScreenOrientationMode.PORTRAIT,
             GestureEngine.resolveScreenOrientation(ScreenOrientationMode.PORTRAIT, true, 1920, 1080)
         )
+        // Manual 90 deg video rotation on a landscape video flips resolved screen orientation to portrait
+        assertEquals(
+            ScreenOrientationMode.PORTRAIT,
+            GestureEngine.resolveScreenOrientation(ScreenOrientationMode.AUTO, true, 1920, 1080, manualRotationDeg = 90)
+        )
     }
 
     @Test

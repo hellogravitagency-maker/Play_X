@@ -39,10 +39,22 @@ const fn const_tok_c(c: [u8; 4]) -> Color32 {
     }
 }
 
+const DARK_SIDEBAR: Color32 = Color32::from_rgb(7, 7, 9);
+const DARK_SIDEBAR_HOVER: Color32 = Color32::from_rgb(13, 13, 16);
+const DARK_SIDEBAR_ACTIVE: Color32 = Color32::from_rgb(17, 17, 20);
+const DARK_CARD: Color32 = Color32::from_rgb(12, 12, 14);
+const DARK_CARD_HI: Color32 = Color32::from_rgb(18, 18, 21);
+const DARK_CARD_MAX: Color32 = Color32::from_rgb(24, 24, 28);
+const DARK_SHEET: Color32 = Color32::from_rgb(16, 16, 19);
+const DARK_GLASS: Color32 = Color32::from_rgba_premultiplied(10, 10, 12, 218);
+const DARK_HUD_GLASS: Color32 = Color32::from_rgba_premultiplied(10, 10, 13, 212);
+const DARK_SEPARATOR: Color32 = Color32::from_rgba_premultiplied(24, 24, 27, 140);
+const DARK_TRACK: Color32 = Color32::from_rgba_premultiplied(30, 30, 33, 175);
+
 pub const PITCH: Color32 = const_tok_c(colors::dark::BACKGROUND);
-pub const CINEMA_GLASS: Color32 = const_tok_c(colors::video_hud::GLASS);
+pub const CINEMA_GLASS: Color32 = DARK_HUD_GLASS;
 #[allow(dead_code)]
-pub const CINEMA_CHIP: Color32 = const_tok_c(colors::dark::ELEVATED_SURFACE);
+pub const CINEMA_CHIP: Color32 = DARK_CARD_HI;
 pub const CINEMA_INK: Color32 = const_tok_c(colors::video_hud::TEXT);
 pub const CINEMA_INK2: Color32 = const_tok_c(colors::dark::SECONDARY_LABEL);
 
@@ -61,9 +73,9 @@ pub fn reduce_transparency_enabled() -> bool {
 
 pub fn cinema_glass_color() -> Color32 {
     if reduce_transparency_enabled() {
-        tok_c(colors::dark::SURFACE)
+        DARK_CARD
     } else {
-        tok_c(colors::video_hud::GLASS)
+        DARK_HUD_GLASS
     }
 }
 
@@ -87,19 +99,35 @@ pub fn bg() -> Color32 {
 
 pub fn sidebar() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::SURFACE)
+        DARK_SIDEBAR
     } else {
         tok_c(colors::light::SURFACE)
     }
 }
 
+pub fn sidebar_row_hover() -> Color32 {
+    if is_dark() {
+        DARK_SIDEBAR_HOVER
+    } else {
+        Color32::from_black_alpha(10)
+    }
+}
+
+pub fn sidebar_row_active() -> Color32 {
+    if is_dark() {
+        DARK_SIDEBAR_ACTIVE
+    } else {
+        Color32::from_black_alpha(16)
+    }
+}
+
 pub fn cinema_sidebar() -> Color32 {
-    tok_c(colors::dark::SURFACE)
+    DARK_SIDEBAR
 }
 
 pub fn card() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::SURFACE)
+        DARK_CARD
     } else {
         tok_c(colors::light::SURFACE)
     }
@@ -107,7 +135,7 @@ pub fn card() -> Color32 {
 
 pub fn card_hi() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::ELEVATED_SURFACE)
+        DARK_CARD_HI
     } else {
         tok_c(colors::light::FILL_SUBTLE)
     }
@@ -115,7 +143,7 @@ pub fn card_hi() -> Color32 {
 
 pub fn card_max() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::ELEVATED_SURFACE)
+        DARK_CARD_MAX
     } else {
         tok_c(colors::light::ELEVATED_SURFACE)
     }
@@ -123,7 +151,7 @@ pub fn card_max() -> Color32 {
 
 pub fn border_subtle() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::SEPARATOR)
+        DARK_SEPARATOR
     } else {
         tok_c(colors::light::SEPARATOR)
     }
@@ -203,7 +231,7 @@ pub fn sys_red() -> Color32 {
 
 pub fn track_neutral() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::FILL_TRACK)
+        DARK_TRACK
     } else {
         tok_c(colors::light::FILL_TRACK)
     }
@@ -212,12 +240,12 @@ pub fn track_neutral() -> Color32 {
 pub fn glass() -> Color32 {
     if reduce_transparency_enabled() {
         if is_dark() {
-            tok_c(colors::dark::SURFACE)
+            DARK_CARD
         } else {
             tok_c(colors::light::DOCK_SOLID_FALLBACK)
         }
     } else if is_dark() {
-        tok_c(colors::dark::DOCK_GLASS)
+        DARK_GLASS
     } else {
         tok_c(colors::light::DOCK_GLASS)
     }
@@ -225,7 +253,7 @@ pub fn glass() -> Color32 {
 
 pub fn sheet() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::ELEVATED_SURFACE)
+        DARK_SHEET
     } else {
         tok_c(colors::light::SURFACE)
     }
@@ -615,7 +643,7 @@ pub fn paint_brand_badge(p: &Painter, rect: Rect) {
     let c = rect.center();
     let rad = rect.width().min(rect.height()) * 0.5;
     let badge_bg = if dark {
-        Color32::from_rgb(20, 20, 25)
+        Color32::from_rgb(13, 13, 16)
     } else {
         Color32::from_rgb(238, 238, 244)
     };
@@ -649,7 +677,7 @@ pub fn paint_brand_badge(p: &Painter, rect: Rect) {
 pub fn paint_icon_tile(p: &Painter, rect: Rect, radius: f32, icon: Icon, _tint: Color32) {
     let dark = is_dark();
     let bg_col = if dark {
-        Color32::from_rgb(26, 26, 32)
+        Color32::from_rgb(16, 16, 19)
     } else {
         Color32::from_rgb(240, 240, 246)
     };
@@ -1981,12 +2009,12 @@ pub fn icon_button_live(
     let p = ui.painter();
     let dark = is_dark();
     let rest_fill = if dark {
-        Color32::from_white_alpha(14)
+        Color32::from_white_alpha(8)
     } else {
         Color32::from_black_alpha(11)
     };
     let hover_fill = if dark {
-        Color32::from_rgb(40, 40, 48)
+        Color32::from_rgb(24, 24, 28)
     } else {
         Color32::from_rgb(232, 232, 239)
     };
@@ -2044,8 +2072,8 @@ pub fn cinema_back_button(ui: &mut Ui, size: f32, tip: &str) -> Response {
     let radius = size * 0.5 * scale;
     let p = ui.painter();
     let fill = mix(
-        Color32::from_rgba_unmultiplied(24, 24, 28, 210),
-        Color32::from_rgba_unmultiplied(44, 44, 50, 232),
+        Color32::from_rgba_unmultiplied(14, 14, 17, 214),
+        Color32::from_rgba_unmultiplied(26, 26, 30, 232),
         hover,
     );
     p.circle_filled(rect.center(), radius, fill);
@@ -2082,7 +2110,7 @@ pub fn cinema_icon_button(ui: &mut Ui, icon: Icon, size: f32, active: bool, tip:
     };
     let pulse = click_pulse(ui, resp.id, 0.32);
     let p = ui.painter();
-    let idle_bg = Color32::from_rgba_unmultiplied(20, 20, 24, (64.0 + 78.0 * hover) as u8);
+    let idle_bg = Color32::from_rgba_unmultiplied(12, 12, 15, (64.0 + 78.0 * hover) as u8);
     let bg_col = mix(idle_bg, CINEMA_INK, on);
     let rad = size * 0.5 * (0.94 + 0.06 * hover.max(on)) * (1.0 - 0.06 * press);
     p.circle_filled(rect.center(), rad, bg_col);
@@ -2165,8 +2193,8 @@ pub fn cinema_chip(ui: &mut Ui, text_str: &str, active: bool) -> Response {
         1.0
     };
     let r = Rect::from_center_size(rect.center(), rect.size() * press);
-    let idle_fill = Color32::from_rgba_unmultiplied(22, 22, 26, 184);
-    let hover_fill = Color32::from_rgba_unmultiplied(44, 44, 50, 222);
+    let idle_fill = Color32::from_rgba_unmultiplied(14, 14, 17, 196);
+    let hover_fill = Color32::from_rgba_unmultiplied(26, 26, 30, 228);
     let bg_col = mix(
         mix(idle_fill, hover_fill, hover),
         Color32::from_rgb(245, 245, 247),
@@ -2636,7 +2664,7 @@ pub fn paint_rounded_thumb(
         None => {
             p.rect_filled(rect, radius, card_hi());
             let disc_bg = if is_dark() {
-                Color32::from_white_alpha(22)
+                Color32::from_white_alpha(15)
             } else {
                 Color32::from_white_alpha(224)
             };
@@ -3189,7 +3217,7 @@ pub fn window_controls_bar(
     let rest_fg = if dark_surface { CINEMA_INK2 } else { text2() };
     let hover_fg = if dark_surface { CINEMA_INK } else { text() };
     let hover_bg = if dark_surface {
-        Color32::from_rgb(28, 28, 32)
+        Color32::from_rgb(18, 18, 22)
     } else {
         card_hi()
     };

@@ -21,6 +21,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -116,7 +117,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -297,6 +302,7 @@ fun PlayerScreen(
     onRotateVideo: () -> Unit = {},
     onToggleAutoRotateToVideo: () -> Unit = {},
     onToggleScreenOrientation: () -> ScreenOrientationMode = { ScreenOrientationMode.AUTO },
+    onResetAutoOrientation: () -> Unit = {},
     onCycleScreenOrientation: () -> ScreenOrientationMode = { ScreenOrientationMode.AUTO },
     onReplay: () -> Unit = {},
     onCycleSleepTimer: () -> Int? = { null },
@@ -357,12 +363,12 @@ fun PlayerScreen(
     var showJamChat by remember { mutableStateOf(false) }
     var showCastSheet by remember { mutableStateOf(false) }
     var showSpeedPicker by remember { mutableStateOf(false) }
-    var showResolutionPicker by remember { mutableStateOf(false) }
+    var showQualityPicker by remember { mutableStateOf(false) }
     @Suppress("UNUSED_VARIABLE")
     val _keepLegacyHudCallbacks = listOf(
-        onCycleDecoder, onCycleAspect, onOpenAudioSheet, onOpenSubtitleSheet,
+        onCycleDecoder, onSelectAspect, onOpenAudioSheet, onOpenSubtitleSheet,
         onToggleNightMode, onToggleFlipVertical, onToggleVideoTrackOff, onRotateVideo,
-        onToggleAutoRotateToVideo, onCycleScreenOrientation,
+        onToggleAutoRotateToVideo, onResetAutoOrientation, onCycleScreenOrientation,
         onCycleSleepTimer, onCycleLoop, onToggleShuffle, onToggleAbRepeat,
         onAddBookmark, onOpenQueueSheet, onOpenMediaInfo, onStepFrame,
         onEnterPip, onCaptureSnapshot, onToggleBackgroundPlay,
@@ -440,7 +446,7 @@ fun PlayerScreen(
     LaunchedEffect(controlsVisible) {
         if (!controlsVisible) {
             showSpeedPicker = false
-            showResolutionPicker = false
+            showQualityPicker = false
         }
     }
 
@@ -450,7 +456,7 @@ fun PlayerScreen(
         activeMode,
         isScrubbingBar,
         showSpeedPicker,
-        showResolutionPicker,
+        showQualityPicker,
         settings.autoHideDelayMs
     ) {
         if (controlsVisible &&
@@ -458,7 +464,7 @@ fun PlayerScreen(
             activeMode == ActiveGestureMode.NONE &&
             !isScrubbingBar &&
             !showSpeedPicker &&
-            !showResolutionPicker
+            !showQualityPicker
         ) {
             delay(settings.autoHideDelayMs.toLong().coerceAtLeast(1000L))
             controlsVisible = false
@@ -1150,8 +1156,7 @@ fun PlayerScreen(
         val effectiveBottomPadding by animateDpAsState(
             targetValue = when {
                 isInPipMode -> GxTokens.Spacing.s8
-                controlsVisible && !isLocked -> settings.subtitleStyle.bottomPaddingDp.dp +
-                    if (isCompactHud) GxTokens.Spacing.s92 + GxTokens.Spacing.s48 else GxTokens.Spacing.s92 + GxTokens.Spacing.s16
+                controlsVisible && !isLocked -> settings.subtitleStyle.bottomPaddingDp.dp + GxTokens.Spacing.s92 + GxTokens.Spacing.s24
                 else -> settings.subtitleStyle.bottomPaddingDp.dp
             },
             animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
@@ -1509,7 +1514,7 @@ fun PlayerScreen(
 
             val floatingBottomOffset by androidx.compose.animation.core.animateDpAsState(
                 targetValue = if (controlsVisible && !isLocked && playbackErrorMessage == null) {
-                    if (isCompactHud) GxTokens.Spacing.s48 * 4 else GxTokens.Spacing.s48 * 3 + GxTokens.Spacing.s24
+                    GxTokens.Spacing.s92 + GxTokens.Spacing.s40
                 } else {
                     GxTokens.Spacing.s32
                 },
@@ -1562,14 +1567,6 @@ fun PlayerScreen(
                     else -> ""
                 }
             }
-            val resSummary = remember(videoWidth, videoHeight, videoResolution, resTag) {
-                when {
-                    videoWidth > 0 && videoHeight > 0 && resTag.isNotEmpty() -> "$videoWidth × $videoHeight ($resTag)"
-                    videoWidth > 0 && videoHeight > 0 -> "$videoWidth × $videoHeight"
-                    videoResolution.isNotBlank() -> videoResolution
-                    else -> ""
-                }
-            }
             val speedChipLabel = remember(playbackSpeed) {
                 when {
                     abs(playbackSpeed - 1f) < 0.01f -> "1×"
@@ -1578,9 +1575,22 @@ fun PlayerScreen(
                     else -> String.format(java.util.Locale.US, "%.2f×", playbackSpeed)
                 }
             }
+            val metaSummary = remember(resTag, playbackSpeed, speedChipLabel, muted, aspectMode, screenOrientationMode, settings.autoRotateToVideo) {
+                buildList {
+                    if (resTag.isNotEmpty()) add(resTag)
+                    if (aspectMode != AspectMode.FIT) add(aspectMode.label)
+                    if (abs(playbackSpeed - 1f) > 0.01f) add(speedChipLabel)
+                    if (muted) add("Muted")
+                }.joinToString(" · ")
+            }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                // Top and bottom protective gradient scrims (cardless cinema layout)
+                // Soft backdrop dim + protective cinema edge scrims
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.24f))
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -1596,15 +1606,15 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(GxTokens.Size.previewThumbWidth + GxTokens.Spacing.s64)
+                        .height(GxTokens.Size.previewThumbWidth + GxTokens.Spacing.s40)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.48f), Color.Black.copy(alpha = 0.86f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.50f), Color.Black.copy(alpha = 0.88f))
                             )
                         )
                 )
 
-                if (showSpeedPicker || showResolutionPicker) {
+                if (showSpeedPicker || showQualityPicker) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1613,37 +1623,38 @@ fun PlayerScreen(
                                 indication = null
                             ) {
                                 showSpeedPicker = false
-                                showResolutionPicker = false
+                                showQualityPicker = false
                             }
                     )
                 }
 
-                // Top Row: Back + Title + Resolution badge + Rotate + Cast
+                // Top Row: Glass Back + Clean Title/Meta + Unified Top Action Pill (Rotate & Cast)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .displayCutoutPadding()
-                        .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s8),
+                        .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s10),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
                 ) {
-                    GravitHudIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        onClick = onBack,
-                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                        iconSize = GxTokens.Size.iconStandard,
-                        containerColor = GxTokens.Colors.VideoHud.glass,
-                        modifier = Modifier.testTag("player_back_button")
-                    )
-                    Text(
-                        text = title,
-                        style = GxType.Headline,
-                        color = CinemaInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    GravitGlassSurface(
+                        shape = CircleShape,
+                        fillColor = CinemaGlass,
+                        borderColor = CinemaBorder
+                    ) {
+                        GravitHudIconButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            onClick = onBack,
+                            buttonSize = GxTokens.Size.hudSecondaryButton,
+                            iconSize = GxTokens.Size.iconStandard,
+                            containerColor = Color.Transparent,
+                            modifier = Modifier.testTag("player_back_button")
+                        )
+                    }
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .padding(
@@ -1652,59 +1663,164 @@ fun PlayerScreen(
                                 } else {
                                     0.dp
                                 }
-                            )
-                    )
-                    if (!jamSessionState.active) {
-                        if (resTag.isNotEmpty() && !isCompactHud) {
-                            GravitHudPill(
-                                text = resTag,
-                                tint = CinemaInk,
-                                active = showResolutionPicker,
-                                horizontalPadding = GxTokens.Spacing.s10,
-                                onClick = {
-                                    showSpeedPicker = false
-                                    showResolutionPicker = !showResolutionPicker
+                            ),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = title,
+                            style = GxType.Headline,
+                            color = CinemaInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (metaSummary.isNotEmpty() && !jamSessionState.active) {
+                            Spacer(Modifier.height(GxTokens.Spacing.s2))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                            ) {
+                                if (videoTracks.size > 1 && resTag.isNotEmpty()) {
+                                    Text(
+                                        text = resTag,
+                                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                        color = CinemaInk,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                                            .background(CinemaBorder)
+                                            .clickable {
+                                                showSpeedPicker = false
+                                                showQualityPicker = !showQualityPicker
+                                            }
+                                            .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
+                                    )
+                                    val restMeta = remember(playbackSpeed, speedChipLabel, muted, aspectMode) {
+                                        buildList {
+                                            if (aspectMode != AspectMode.FIT) add(aspectMode.label)
+                                            if (abs(playbackSpeed - 1f) > 0.01f) add(speedChipLabel)
+                                            if (muted) add("Muted")
+                                        }.joinToString(" · ")
+                                    }
+                                    if (restMeta.isNotEmpty()) {
+                                        Text(
+                                            text = restMeta,
+                                            style = GxType.Caption,
+                                            color = CinemaInkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = metaSummary,
+                                        style = GxType.Caption,
+                                        color = CinemaInkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            )
+                            }
                         }
-                        GravitHudIconButton(
-                            icon = Icons.Default.ScreenRotation,
-                            contentDescription = "Rotate screen (${screenOrientationMode.label})",
-                            onClick = {
-                                val next = onToggleScreenOrientation()
-                                showModeToast("Orientation: ${next.label}")
-                            },
-                            buttonSize = GxTokens.Size.hudSecondaryButton,
-                            iconSize = GxTokens.Size.iconMedium,
-                            containerColor = GxTokens.Colors.VideoHud.glass,
-                            modifier = Modifier.testTag("player_rotate_button")
-                        )
-                        GravitHudIconButton(
-                            icon = if (castUiState.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
-                            contentDescription = if (castUiState.isCasting) "Connected to Chromecast" else "Cast to Chromecast",
-                            onClick = {
-                                onRefreshCastRoutes()
-                                showCastSheet = true
-                            },
-                            buttonSize = GxTokens.Size.hudSecondaryButton,
-                            iconSize = GxTokens.Size.iconStandard,
-                            containerColor = GxTokens.Colors.VideoHud.glass,
-                            modifier = Modifier.testTag("player_cast_button")
-                        )
+                    }
+                    if (!jamSessionState.active) {
+                        GravitGlassSurface(
+                            shape = CircleShape,
+                            fillColor = CinemaGlass,
+                            borderColor = CinemaBorder
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = GxTokens.Spacing.s4)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    GravitHudIconButton(
+                                        icon = Icons.Default.ScreenRotation,
+                                        contentDescription = "Rotate screen (${screenOrientationMode.label})",
+                                        onClick = {
+                                            val next = onToggleScreenOrientation()
+                                            showModeToast("Orientation: ${next.label}")
+                                        },
+                                        onLongClick = {
+                                            onResetAutoOrientation()
+                                            showModeToast("Auto-rotate: Match video")
+                                        },
+                                        buttonSize = GxTokens.Size.hudSecondaryButton,
+                                        iconSize = GxTokens.Size.iconMedium,
+                                        containerColor = Color.Transparent,
+                                        iconTint = if (screenOrientationMode != ScreenOrientationMode.AUTO) {
+                                            CinemaInk
+                                        } else {
+                                            CinemaInk.copy(alpha = 0.90f)
+                                        },
+                                        modifier = Modifier.testTag("player_rotate_button")
+                                    )
+                                    if (screenOrientationMode == ScreenOrientationMode.AUTO && settings.autoRotateToVideo) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = GxTokens.Spacing.s10, end = GxTokens.Spacing.s10)
+                                                .size(GxTokens.Spacing.s5)
+                                                .clip(CircleShape)
+                                                .background(GxTokens.Colors.Dark.green)
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(GxTokens.Spacing.hairline)
+                                        .height(GxTokens.Spacing.s18)
+                                        .background(CinemaBorder)
+                                )
+                                GravitHudIconButton(
+                                    icon = if (castUiState.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
+                                    contentDescription = if (castUiState.isCasting) "Connected to Chromecast" else "Cast to Chromecast",
+                                    onClick = {
+                                        onRefreshCastRoutes()
+                                        showCastSheet = true
+                                    },
+                                    buttonSize = GxTokens.Size.hudSecondaryButton,
+                                    iconSize = GxTokens.Size.iconMedium,
+                                    containerColor = Color.Transparent,
+                                    iconTint = if (castUiState.isCasting) GxTokens.Colors.Dark.blue else CinemaInk,
+                                    modifier = Modifier.testTag("player_cast_button")
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Bottom HUD (cardless): floating inline pickers + scrubber + transport & quick controls
+                // Centered Hero Transport Controls (hidden while gesture HUD / buffering / tap seek overlay active)
+                if (activeMode == ActiveGestureMode.NONE &&
+                    !isBuffering &&
+                    tapFeedbackZone == TapZone.NONE &&
+                    settings.firstPlayGuideSeen
+                ) {
+                    PlayerCenterTransport(
+                        isPlaying = isPlaying,
+                        isEnded = isEnded,
+                        hasPrev = hasPrev,
+                        hasNext = hasNext,
+                        isCompact = isCompactHud,
+                        onPrevVideo = onPrevVideo,
+                        onSeekBackward = { onSeekBy(-10_000L) },
+                        onTogglePlayPause = onTogglePlayPause,
+                        onReplay = onReplay,
+                        onSeekForward = { onSeekBy(10_000L) },
+                        onNextVideo = onNextVideo,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+
+                // Bottom HUD: Optional inline Speed / Stream Quality strip + Timeline + Unified Frosted Control Dock
                 BoxWithConstraints(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .displayCutoutPadding()
-                        .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s10),
+                        .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    val isCompactWidth = maxWidth < 680.dp
+                    val isVeryNarrow = maxWidth < 380.dp
                     Column(
                         modifier = Modifier
                             .widthIn(max = GxTokens.Size.maxContentWidth)
@@ -1760,83 +1876,38 @@ fun PlayerScreen(
                                 }
                             }
                             Spacer(Modifier.height(GxTokens.Spacing.s8))
-                        } else if (showResolutionPicker) {
+                        } else if (showQualityPicker && videoTracks.size > 1) {
                             GravitGlassSurface(
                                 shape = RoundedCornerShape(GxTokens.Radius.sheet),
                                 fillColor = CinemaGlass,
                                 borderColor = CinemaBorder
                             ) {
-                                Column(
+                                FlowRow(
                                     modifier = Modifier.padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
+                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
                                     verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                                 ) {
-                                    Text(
-                                        text = if (resSummary.isNotEmpty()) "Screen · $resSummary" else "Screen Fit",
-                                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                        color = CinemaInkMuted
+                                    GravitHudPill(
+                                        text = "Auto",
+                                        tint = CinemaInk,
+                                        active = videoTracks.none { it.selected },
+                                        horizontalPadding = GxTokens.Spacing.s10,
+                                        onClick = {
+                                            onSelectVideoTrack(null)
+                                            showQualityPicker = false
+                                        }
                                     )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
-                                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
-                                    ) {
-                                        AspectMode.entries.forEach { mode ->
-                                            GravitHudPill(
-                                                text = mode.label,
-                                                tint = CinemaInk,
-                                                active = aspectMode == mode,
-                                                horizontalPadding = GxTokens.Spacing.s10,
-                                                onClick = {
-                                                    onSelectAspect(mode)
-                                                    panOffset = Offset.Zero
-                                                    showModeToast("Screen: ${mode.label}")
-                                                }
-                                            )
-                                        }
-                                        if (abs(targetZoomScale - 1f) > 0.02f) {
-                                            GravitHudPill(
-                                                text = "Reset ${(targetZoomScale * 100).roundToInt()}%",
-                                                tint = CinemaInk,
-                                                horizontalPadding = GxTokens.Spacing.s10,
-                                                onClick = {
-                                                    updateZoom(1f)
-                                                    panOffset = Offset.Zero
-                                                }
-                                            )
-                                        }
-                                    }
-                                    if (videoTracks.size > 1) {
-                                        Text(
-                                            text = "Quality",
-                                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                            color = CinemaInkMuted
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
-                                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
-                                        ) {
-                                            GravitHudPill(
-                                                text = "Auto",
-                                                tint = CinemaInk,
-                                                active = videoTracks.none { it.selected },
-                                                horizontalPadding = GxTokens.Spacing.s10,
-                                                onClick = {
-                                                    onSelectVideoTrack(null)
-                                                    showResolutionPicker = false
-                                                }
-                                            )
-                                            videoTracks.forEach { tr ->
-                                                GravitHudPill(
-                                                    text = tr.label,
-                                                    tint = CinemaInk,
-                                                    active = tr.selected,
-                                                    horizontalPadding = GxTokens.Spacing.s10,
-                                                    onClick = {
-                                                        onSelectVideoTrack(tr)
-                                                        showResolutionPicker = false
-                                                    }
-                                                )
+                                    videoTracks.forEach { tr ->
+                                        GravitHudPill(
+                                            text = tr.label,
+                                            tint = CinemaInk,
+                                            active = tr.selected,
+                                            horizontalPadding = GxTokens.Spacing.s10,
+                                            onClick = {
+                                                onSelectVideoTrack(tr)
+                                                showQualityPicker = false
                                             }
-                                        }
+                                        )
                                     }
                                 }
                             }
@@ -1880,87 +1951,22 @@ fun PlayerScreen(
 
                         Spacer(Modifier.height(GxTokens.Spacing.s6))
 
-                        if (isCompactWidth) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                        // Unified Single-Row Frosted Control Dock
+                        GravitGlassSurface(
+                            shape = CircleShape,
+                            fillColor = CinemaGlass,
+                            borderColor = CinemaBorder
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                if (recompositionProbe != null) {
-                                    SideEffect { recompositionProbe.onHudTransportRow() }
-                                }
-                                // Row 2: Centered Transport + Prev/Next Video Changer
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
-                                ) {
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.SkipPrevious,
-                                        contentDescription = "Previous video",
-                                        onClick = { if (hasPrev) onPrevVideo() },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        iconTint = if (hasPrev) CinemaInk else CinemaInk.copy(alpha = 0.32f),
-                                        modifier = Modifier.testTag("player_prev_button")
-                                    )
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.Replay10,
-                                        contentDescription = "Rewind 10 seconds",
-                                        onClick = { onSeekBy(-10_000L) },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        modifier = Modifier.testTag("player_rw10_button")
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(GxTokens.Size.playerPlayPauseButton)
-                                            .clip(CircleShape)
-                                            .background(CinemaInk)
-                                            .testTag("player_play_pause")
-                                            .gravitPressScale(pressedScale = 0.90f, enableHaptic = true) {
-                                                if (isEnded) onReplay() else onTogglePlayPause()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isEnded) {
-                                            Icon(
-                                                imageVector = Icons.Default.Replay,
-                                                contentDescription = "Replay",
-                                                tint = GxTokens.Colors.Dark.background,
-                                                modifier = Modifier.size(GxTokens.Size.iconStandard)
-                                            )
-                                        } else {
-                                            AppleAnimatedPlayPauseIcon(
-                                                isPlaying = isPlaying,
-                                                tint = GxTokens.Colors.Dark.background,
-                                                modifier = Modifier.size(GxTokens.Size.iconStandard)
-                                            )
-                                        }
-                                    }
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.Forward10,
-                                        contentDescription = "Forward 10 seconds",
-                                        onClick = { onSeekBy(10_000L) },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        modifier = Modifier.testTag("player_ff10_button")
-                                    )
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.SkipNext,
-                                        contentDescription = "Next video",
-                                        onClick = { if (hasNext) onNextVideo() },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        iconTint = if (hasNext) CinemaInk else CinemaInk.copy(alpha = 0.32f),
-                                        modifier = Modifier.testTag("player_next_button")
-                                    )
-                                }
-
-                                // Row 3: Quick utility controls
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
                                 ) {
                                     GravitHudIconButton(
                                         icon = Icons.Default.Lock,
@@ -1969,10 +1975,11 @@ fun PlayerScreen(
                                             isLocked = true
                                             showUnlockButton = true
                                             showSpeedPicker = false
-                                            showResolutionPicker = false
+                                            showQualityPicker = false
                                             onLockChanged(true)
                                         },
                                         buttonSize = GxTokens.Size.hudSecondaryButton,
+                                        visualSize = GxTokens.Spacing.s40,
                                         iconSize = GxTokens.Size.iconMedium,
                                         modifier = Modifier.testTag("player_lock_button")
                                     )
@@ -1980,178 +1987,57 @@ fun PlayerScreen(
                                         text = speedChipLabel,
                                         tint = CinemaInk,
                                         active = showSpeedPicker || abs(playbackSpeed - 1f) > 0.01f,
-                                        horizontalPadding = GxTokens.Spacing.s12,
+                                        horizontalPadding = GxTokens.Spacing.s10,
+                                        compactPillHeight = GxTokens.Spacing.s36 + GxTokens.Spacing.s2,
                                         onClick = {
-                                            showResolutionPicker = false
+                                            showQualityPicker = false
                                             showSpeedPicker = !showSpeedPicker
                                         }
                                     )
+                                    val subsActive = hasSubtitles && subtitlesEnabled
                                     GravitHudIconButton(
                                         icon = Icons.Default.ClosedCaption,
                                         contentDescription = "Subtitles",
                                         onClick = onToggleSubtitles,
                                         buttonSize = GxTokens.Size.hudSecondaryButton,
+                                        visualSize = GxTokens.Spacing.s40,
                                         iconSize = GxTokens.Size.iconMedium,
-                                        containerColor = if (hasSubtitles && subtitlesEnabled) CinemaInk else Color.Transparent,
-                                        iconTint = if (hasSubtitles && subtitlesEnabled) GxTokens.Colors.Dark.background else CinemaInk,
+                                        containerColor = if (subsActive) CinemaInk.copy(alpha = 0.16f) else Color.Transparent,
+                                        borderColor = if (subsActive) CinemaInk.copy(alpha = 0.42f) else Color.Transparent,
+                                        iconTint = if (subsActive) CinemaInk else CinemaInk.copy(alpha = 0.68f),
                                         modifier = Modifier.testTag("player_subs_button")
                                     )
-                                    GravitHudPill(
-                                        text = aspectMode.label,
-                                        tint = CinemaInk,
-                                        active = showResolutionPicker || aspectMode != AspectMode.FIT,
-                                        horizontalPadding = GxTokens.Spacing.s12,
-                                        onClick = {
-                                            showSpeedPicker = false
-                                            showResolutionPicker = !showResolutionPicker
-                                        }
-                                    )
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.MoreHoriz,
-                                        contentDescription = "More options",
-                                        onClick = onOpenToolsSheet,
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        modifier = Modifier.testTag("player_more_button")
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                if (recompositionProbe != null) {
-                                    SideEffect { recompositionProbe.onHudTransportRow() }
-                                }
-                                Row(
-                                    modifier = Modifier.align(Alignment.CenterStart),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
-                                ) {
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.Lock,
-                                        contentDescription = "Lock controls",
-                                        onClick = {
-                                            isLocked = true
-                                            showUnlockButton = true
-                                            showSpeedPicker = false
-                                            showResolutionPicker = false
-                                            onLockChanged(true)
-                                        },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconMedium,
-                                        modifier = Modifier.testTag("player_lock_button")
-                                    )
-                                    GravitHudPill(
-                                        text = speedChipLabel,
-                                        tint = CinemaInk,
-                                        active = showSpeedPicker || abs(playbackSpeed - 1f) > 0.01f,
-                                        horizontalPadding = GxTokens.Spacing.s12,
-                                        onClick = {
-                                            showResolutionPicker = false
-                                            showSpeedPicker = !showSpeedPicker
-                                        }
-                                    )
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.ClosedCaption,
-                                        contentDescription = "Subtitles",
-                                        onClick = onToggleSubtitles,
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconMedium,
-                                        containerColor = if (hasSubtitles && subtitlesEnabled) CinemaInk else Color.Transparent,
-                                        iconTint = if (hasSubtitles && subtitlesEnabled) GxTokens.Colors.Dark.background else CinemaInk,
-                                        modifier = Modifier.testTag("player_subs_button")
-                                    )
-                                    GravitHudIconButton(
-                                        icon = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                        contentDescription = if (muted) "Unmute" else "Mute",
-                                        onClick = onToggleMute,
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconMedium,
-                                        containerColor = if (muted) CinemaInk else Color.Transparent,
-                                        iconTint = if (muted) GxTokens.Colors.Dark.background else CinemaInk,
-                                        modifier = Modifier.testTag("player_mute_button")
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.align(Alignment.Center),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
-                                ) {
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.SkipPrevious,
-                                        contentDescription = "Previous video",
-                                        onClick = { if (hasPrev) onPrevVideo() },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        iconTint = if (hasPrev) CinemaInk else CinemaInk.copy(alpha = 0.32f),
-                                        modifier = Modifier.testTag("player_prev_button")
-                                    )
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.Replay10,
-                                        contentDescription = "Rewind 10 seconds",
-                                        onClick = { onSeekBy(-10_000L) },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        modifier = Modifier.testTag("player_rw10_button")
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(GxTokens.Size.playerPlayPauseButton)
-                                            .clip(CircleShape)
-                                            .background(CinemaInk)
-                                            .testTag("player_play_pause")
-                                            .gravitPressScale(pressedScale = 0.90f, enableHaptic = true) {
-                                                if (isEnded) onReplay() else onTogglePlayPause()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isEnded) {
-                                            Icon(
-                                                imageVector = Icons.Default.Replay,
-                                                contentDescription = "Replay",
-                                                tint = GxTokens.Colors.Dark.background,
-                                                modifier = Modifier.size(GxTokens.Size.iconStandard)
-                                            )
-                                        } else {
-                                            AppleAnimatedPlayPauseIcon(
-                                                isPlaying = isPlaying,
-                                                tint = GxTokens.Colors.Dark.background,
-                                                modifier = Modifier.size(GxTokens.Size.iconStandard)
-                                            )
-                                        }
+                                    if (!isVeryNarrow) {
+                                        GravitHudIconButton(
+                                            icon = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = if (muted) "Unmute" else "Mute",
+                                            onClick = onToggleMute,
+                                            buttonSize = GxTokens.Size.hudSecondaryButton,
+                                            visualSize = GxTokens.Spacing.s40,
+                                            iconSize = GxTokens.Size.iconMedium,
+                                            containerColor = if (muted) CinemaInk.copy(alpha = 0.16f) else Color.Transparent,
+                                            borderColor = if (muted) CinemaInk.copy(alpha = 0.42f) else Color.Transparent,
+                                            iconTint = if (muted) CinemaInk else CinemaInk.copy(alpha = 0.86f),
+                                            modifier = Modifier.testTag("player_mute_button")
+                                        )
                                     }
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.Forward10,
-                                        contentDescription = "Forward 10 seconds",
-                                        onClick = { onSeekBy(10_000L) },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        modifier = Modifier.testTag("player_ff10_button")
-                                    )
-                                    GravitHudIconButton(
-                                        icon = Icons.Default.SkipNext,
-                                        contentDescription = "Next video",
-                                        onClick = { if (hasNext) onNextVideo() },
-                                        buttonSize = GxTokens.Size.hudSecondaryButton,
-                                        iconSize = GxTokens.Size.iconStandard,
-                                        iconTint = if (hasNext) CinemaInk else CinemaInk.copy(alpha = 0.32f),
-                                        modifier = Modifier.testTag("player_next_button")
-                                    )
                                 }
 
                                 Row(
-                                    modifier = Modifier.align(Alignment.CenterEnd),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
                                 ) {
-                                    GravitHudPill(
-                                        text = aspectMode.label,
-                                        tint = CinemaInk,
-                                        active = showResolutionPicker || aspectMode != AspectMode.FIT,
-                                        horizontalPadding = GxTokens.Spacing.s12,
+                                    AspectRatioCycleButton(
+                                        aspectMode = aspectMode,
+                                        showLabel = true,
                                         onClick = {
+                                            val all = AspectMode.entries
+                                            val nextMode = all[(all.indexOf(aspectMode) + 1) % all.size]
                                             showSpeedPicker = false
-                                            showResolutionPicker = !showResolutionPicker
+                                            showQualityPicker = false
+                                            onCycleAspect()
+                                            panOffset = Offset.Zero
+                                            showModeToast("Ratio · ${nextMode.label}")
                                         }
                                     )
                                     GravitHudIconButton(
@@ -2159,6 +2045,7 @@ fun PlayerScreen(
                                         contentDescription = "More options",
                                         onClick = onOpenToolsSheet,
                                         buttonSize = GxTokens.Size.hudSecondaryButton,
+                                        visualSize = GxTokens.Spacing.s40,
                                         iconSize = GxTokens.Size.iconStandard,
                                         modifier = Modifier.testTag("player_more_button")
                                     )
@@ -2789,7 +2676,7 @@ private fun BoxScope.PlayerSkipIntroOverlay(
             .displayCutoutPadding()
             .padding(
                 end = GxTokens.Spacing.s16,
-                bottom = if (controlsVisible) GxTokens.Spacing.s92 + GxTokens.Spacing.s44 else GxTokens.Spacing.s24
+                bottom = if (controlsVisible) GxTokens.Spacing.s92 + GxTokens.Spacing.s32 else GxTokens.Spacing.s24
             )
     ) {
         val targetMs = activeIntro?.endMs ?: 0L
@@ -2836,7 +2723,7 @@ private fun BoxScope.PlayerUpNextOverlay(
             .align(Alignment.BottomEnd)
             .navigationBarsPadding()
             .displayCutoutPadding()
-            .padding(end = GxTokens.Spacing.s14, bottom = if (controlsVisible) GxTokens.Spacing.s92 + GxTokens.Spacing.s44 else GxTokens.Spacing.s18)
+            .padding(end = GxTokens.Spacing.s14, bottom = if (controlsVisible) GxTokens.Spacing.s92 + GxTokens.Spacing.s32 else GxTokens.Spacing.s18)
     ) {
         val remSec = ((durationState.value - positionState.value).coerceAtLeast(0L) / 1000L).coerceAtLeast(1L)
         GravitGlassSurface(
@@ -3180,14 +3067,351 @@ private fun PlaybackErrorOverlay(
 }
 
 @Composable
+private fun PlayerCenterTransport(
+    isPlaying: Boolean,
+    isEnded: Boolean,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    isCompact: Boolean,
+    onPrevVideo: () -> Unit,
+    onSeekBackward: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onReplay: () -> Unit,
+    onSeekForward: () -> Unit,
+    onNextVideo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val recompositionProbe = LocalPlayerRecompositionProbe.current
+    if (recompositionProbe != null) {
+        SideEffect { recompositionProbe.onHudTransportRow() }
+    }
+    val gap = if (isCompact) GxTokens.Spacing.s10 else GxTokens.Spacing.s20
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        GravitHudIconButton(
+            icon = Icons.Default.SkipPrevious,
+            contentDescription = "Previous video",
+            onClick = { if (hasPrev) onPrevVideo() },
+            buttonSize = GxTokens.Size.hudSecondaryButton,
+            iconSize = GxTokens.Size.iconStandard,
+            containerColor = CinemaGlass,
+            borderColor = CinemaBorder,
+            iconTint = if (hasPrev) CinemaInk else CinemaInk.copy(alpha = 0.34f),
+            modifier = Modifier.testTag("player_prev_button")
+        )
+        GravitHudIconButton(
+            icon = Icons.Default.Replay10,
+            contentDescription = "Rewind 10 seconds",
+            onClick = onSeekBackward,
+            buttonSize = GxTokens.Size.touchTargetAndroid,
+            iconSize = GxTokens.Size.iconStandard,
+            containerColor = CinemaGlass,
+            borderColor = CinemaBorder,
+            modifier = Modifier.testTag("player_rw10_button")
+        )
+        Box(
+            modifier = Modifier
+                .size(GxTokens.Size.playerPlayPauseButton + GxTokens.Spacing.s4)
+                .gxFloatingElevation(CircleShape)
+                .clip(CircleShape)
+                .background(CinemaInk)
+                .testTag("player_play_pause")
+                .gravitPressScale(pressedScale = 0.90f, enableHaptic = true) {
+                    if (isEnded) onReplay() else onTogglePlayPause()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (isEnded) {
+                Icon(
+                    imageVector = Icons.Default.Replay,
+                    contentDescription = "Replay",
+                    tint = GxTokens.Colors.Dark.background,
+                    modifier = Modifier.size(GxTokens.Size.iconStandard + GxTokens.Spacing.s4)
+                )
+            } else {
+                AppleAnimatedPlayPauseIcon(
+                    isPlaying = isPlaying,
+                    tint = GxTokens.Colors.Dark.background,
+                    modifier = Modifier.size(GxTokens.Size.iconStandard + GxTokens.Spacing.s4)
+                )
+            }
+        }
+        GravitHudIconButton(
+            icon = Icons.Default.Forward10,
+            contentDescription = "Forward 10 seconds",
+            onClick = onSeekForward,
+            buttonSize = GxTokens.Size.touchTargetAndroid,
+            iconSize = GxTokens.Size.iconStandard,
+            containerColor = CinemaGlass,
+            borderColor = CinemaBorder,
+            modifier = Modifier.testTag("player_ff10_button")
+        )
+        GravitHudIconButton(
+            icon = Icons.Default.SkipNext,
+            contentDescription = "Next video",
+            onClick = { if (hasNext) onNextVideo() },
+            buttonSize = GxTokens.Size.hudSecondaryButton,
+            iconSize = GxTokens.Size.iconStandard,
+            containerColor = CinemaGlass,
+            borderColor = CinemaBorder,
+            iconTint = if (hasNext) CinemaInk else CinemaInk.copy(alpha = 0.34f),
+            modifier = Modifier.testTag("player_next_button")
+        )
+    }
+}
+
+@Composable
+private fun AspectRatioCycleButton(
+    aspectMode: AspectMode,
+    showLabel: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val active = aspectMode != AspectMode.FIT
+    val bg = if (active) CinemaInk.copy(alpha = 0.16f) else GxTokens.Colors.VideoHud.border
+    val border = if (active) CinemaInk.copy(alpha = 0.44f) else CinemaBorder
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = GxTokens.Size.hudSecondaryButton)
+            .clip(CircleShape)
+            .testTag("player_aspect_button")
+            .gravitPressScale(pressedScale = 0.92f, enableHaptic = true, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .height(GxTokens.Spacing.s36 + GxTokens.Spacing.s2)
+                .clip(CircleShape)
+                .background(bg)
+                .border(GxTokens.Spacing.hairline, border, CircleShape)
+                .padding(horizontal = GxTokens.Spacing.s12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+        ) {
+            AspectModeIcon(
+                mode = aspectMode,
+                tint = CinemaInk,
+                modifier = Modifier.size(GxTokens.Size.iconMedium)
+            )
+            if (showLabel) {
+                Text(
+                    text = aspectMode.label,
+                    style = GravitMotion.TabularStyle,
+                    color = CinemaInk,
+                    fontSize = GxTokens.Type.footnoteSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AspectModeIcon(
+    mode: AspectMode,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.6.dp.toPx()
+        val thinStrokePx = 1.2.dp.toPx()
+        val pad = size.minDimension * 0.10f
+        val left = pad
+        val right = size.width - pad
+        val top = pad + size.height * 0.08f
+        val bottom = size.height - pad - size.height * 0.08f
+        val frameW = (right - left).coerceAtLeast(1f)
+        val frameH = (bottom - top).coerceAtLeast(1f)
+        val corner = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+
+        fun drawCornerBrackets(alpha: Float = 0.52f) {
+            val leg = frameW * 0.22f
+            val c = tint.copy(alpha = alpha)
+            val s = Stroke(width = thinStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val tl = Path().apply {
+                moveTo(left, top + leg); lineTo(left, top); lineTo(left + leg, top)
+            }
+            val tr = Path().apply {
+                moveTo(right - leg, top); lineTo(right, top); lineTo(right, top + leg)
+            }
+            val bl = Path().apply {
+                moveTo(left, bottom - leg); lineTo(left, bottom); lineTo(left + leg, bottom)
+            }
+            val br = Path().apply {
+                moveTo(right - leg, bottom); lineTo(right, bottom); lineTo(right, bottom - leg)
+            }
+            drawPath(tl, c, style = s)
+            drawPath(tr, c, style = s)
+            drawPath(bl, c, style = s)
+            drawPath(br, c, style = s)
+        }
+
+        when (mode) {
+            AspectMode.FIT -> {
+                drawCornerBrackets(0.55f)
+                val innerW = frameW * 0.64f
+                val innerH = frameH * 0.60f
+                val ix = left + (frameW - innerW) / 2f
+                val iy = top + (frameH - innerH) / 2f
+                drawRoundRect(
+                    color = tint.copy(alpha = 0.16f),
+                    topLeft = Offset(ix, iy),
+                    size = Size(innerW, innerH),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(ix, iy),
+                    size = Size(innerW, innerH),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+            }
+            AspectMode.FILL -> {
+                drawRoundRect(
+                    color = tint.copy(alpha = 0.22f),
+                    topLeft = Offset(left, top),
+                    size = Size(frameW, frameH),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(left, top),
+                    size = Size(frameW, frameH),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+                // Subtle diagonal expand ticks indicating crop-to-fill
+                val diag = frameW * 0.20f
+                val inset = frameW * 0.16f
+                drawLine(
+                    tint,
+                    Offset(left + inset, top + inset),
+                    Offset(left + inset + diag, top + inset + diag * 0.85f),
+                    strokeWidth = thinStrokePx,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    tint,
+                    Offset(right - inset, bottom - inset),
+                    Offset(right - inset - diag, bottom - inset - diag * 0.85f),
+                    strokeWidth = thinStrokePx,
+                    cap = StrokeCap.Round
+                )
+            }
+            AspectMode.STRETCH -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(left, top),
+                    size = Size(frameW, frameH),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+                val cy = top + frameH / 2f
+                val arrowInset = frameW * 0.18f
+                val head = frameW * 0.12f
+                drawLine(tint, Offset(left + arrowInset, cy), Offset(right - arrowInset, cy), strokeWidth = thinStrokePx, cap = StrokeCap.Round)
+                drawLine(tint, Offset(left + arrowInset, cy), Offset(left + arrowInset + head, cy - head), strokeWidth = thinStrokePx, cap = StrokeCap.Round)
+                drawLine(tint, Offset(left + arrowInset, cy), Offset(left + arrowInset + head, cy + head), strokeWidth = thinStrokePx, cap = StrokeCap.Round)
+                drawLine(tint, Offset(right - arrowInset, cy), Offset(right - arrowInset - head, cy - head), strokeWidth = thinStrokePx, cap = StrokeCap.Round)
+                drawLine(tint, Offset(right - arrowInset, cy), Offset(right - arrowInset - head, cy + head), strokeWidth = thinStrokePx, cap = StrokeCap.Round)
+            }
+            AspectMode.ORIGINAL -> {
+                drawCornerBrackets(0.45f)
+                val innerW = frameW * 0.44f
+                val innerH = frameH * 0.50f
+                val ix = left + (frameW - innerW) / 2f
+                val iy = top + (frameH - innerH) / 2f
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(ix, iy),
+                    size = Size(innerW, innerH),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+                drawCircle(tint, radius = 1.4.dp.toPx(), center = Offset(left + frameW / 2f, top + frameH / 2f))
+            }
+            AspectMode.RATIO_16_9 -> {
+                drawCornerBrackets(0.42f)
+                val boxW = frameW * 0.90f
+                val boxH = frameH * 0.62f
+                val bx = left + (frameW - boxW) / 2f
+                val by = top + (frameH - boxH) / 2f
+                drawRoundRect(
+                    color = tint.copy(alpha = 0.18f),
+                    topLeft = Offset(bx, by),
+                    size = Size(boxW, boxH),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(bx, by),
+                    size = Size(boxW, boxH),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+            }
+            AspectMode.RATIO_4_3 -> {
+                drawCornerBrackets(0.42f)
+                val boxW = frameW * 0.60f
+                val boxH = frameH * 0.88f
+                val bx = left + (frameW - boxW) / 2f
+                val by = top + (frameH - boxH) / 2f
+                drawRoundRect(
+                    color = tint.copy(alpha = 0.18f),
+                    topLeft = Offset(bx, by),
+                    size = Size(boxW, boxH),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(bx, by),
+                    size = Size(boxW, boxH),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+            }
+            AspectMode.RATIO_21_9 -> {
+                drawCornerBrackets(0.42f)
+                val boxW = frameW * 0.94f
+                val boxH = frameH * 0.42f
+                val bx = left + (frameW - boxW) / 2f
+                val by = top + (frameH - boxH) / 2f
+                drawRoundRect(
+                    color = tint.copy(alpha = 0.22f),
+                    topLeft = Offset(bx, by),
+                    size = Size(boxW, boxH),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(bx, by),
+                    size = Size(boxW, boxH),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun GravitHudIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     buttonSize: Dp = GxTokens.Size.hudSecondaryButton,
+    visualSize: Dp? = null,
     iconSize: Dp = GxTokens.Size.iconStandard,
     containerColor: Color = Color.Transparent,
+    borderColor: Color = Color.Transparent,
     iconTint: Color = CinemaInk
 ) {
     Box(
@@ -3195,11 +3419,49 @@ private fun GravitHudIconButton(
             .defaultMinSize(minWidth = buttonSize, minHeight = buttonSize)
             .size(buttonSize)
             .clip(CircleShape)
-            .background(containerColor)
-            .gravitPressScale(pressedScale = 0.89f, enableHaptic = true, onClick = onClick),
+            .then(
+                if (visualSize == null) {
+                    Modifier
+                        .background(containerColor)
+                        .then(
+                            if (borderColor != Color.Transparent) {
+                                Modifier.border(GxTokens.Spacing.hairline, borderColor, CircleShape)
+                            } else {
+                                Modifier
+                            }
+                        )
+                } else {
+                    Modifier
+                }
+            )
+            .gravitPressScale(
+                pressedScale = 0.89f,
+                enableHaptic = true,
+                onLongPress = onLongClick,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(iconSize))
+        if (visualSize != null) {
+            Box(
+                modifier = Modifier
+                    .size(visualSize)
+                    .clip(CircleShape)
+                    .background(containerColor)
+                    .then(
+                        if (borderColor != Color.Transparent) {
+                            Modifier.border(GxTokens.Spacing.hairline, borderColor, CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(iconSize))
+            }
+        } else {
+            Icon(icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(iconSize))
+        }
     }
 }
 
@@ -3209,26 +3471,60 @@ private fun GravitHudPill(
     tint: Color,
     active: Boolean = false,
     horizontalPadding: Dp = GxTokens.Spacing.s12,
+    compactPillHeight: Dp? = null,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .defaultMinSize(minHeight = GxTokens.Size.hudSecondaryButton)
             .clip(CircleShape)
-            .background(if (active) CinemaInk else GxTokens.Colors.VideoHud.border)
+            .then(
+                if (compactPillHeight == null) {
+                    Modifier.background(if (active) CinemaInk else GxTokens.Colors.VideoHud.border)
+                } else {
+                    Modifier
+                }
+            )
             .gravitPressScale(pressedScale = 0.93f, enableHaptic = true, onClick = onClick)
-            .padding(horizontal = horizontalPadding, vertical = GxTokens.Spacing.s6),
+            .then(
+                if (compactPillHeight == null) {
+                    Modifier.padding(horizontal = horizontalPadding, vertical = GxTokens.Spacing.s6)
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            style = GravitMotion.TabularStyle,
-            color = if (active) GxTokens.Colors.Dark.background else tint,
-            fontSize = GxTokens.Type.footnoteSize,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false
-        )
+        if (compactPillHeight != null) {
+            Box(
+                modifier = Modifier
+                    .height(compactPillHeight)
+                    .clip(CircleShape)
+                    .background(if (active) CinemaInk else GxTokens.Colors.VideoHud.border)
+                    .padding(horizontal = horizontalPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = text,
+                    style = GravitMotion.TabularStyle,
+                    color = if (active) GxTokens.Colors.Dark.background else tint,
+                    fontSize = GxTokens.Type.footnoteSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else {
+            Text(
+                text = text,
+                style = GravitMotion.TabularStyle,
+                color = if (active) GxTokens.Colors.Dark.background else tint,
+                fontSize = GxTokens.Type.footnoteSize,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 

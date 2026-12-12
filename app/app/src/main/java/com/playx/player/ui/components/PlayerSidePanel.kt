@@ -100,6 +100,7 @@ import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitIsDark
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
+import com.playx.player.ui.theme.GravitSidebar
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GravitTitanium
@@ -255,9 +256,9 @@ fun PlayerSideSettingsPanel(
             val currentTab = activeTab ?: PlayerSideTab.PLAYBACK
             val panelShape = RoundedCornerShape(GxTokens.Radius.sheet)
             val panelFill = if (reduceTransparency) {
-                if (isDark) GxTokens.Colors.Dark.surface else GxTokens.Colors.Light.surface
+                if (isDark) GravitSidebar else GxTokens.Colors.Light.surface
             } else {
-                GravitGlassOpaque
+                if (isDark) GravitSidebar.copy(alpha = 0.96f) else GravitGlassOpaque
             }
 
             Column(
@@ -327,7 +328,7 @@ fun PlayerSideSettingsPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(GxTokens.Radius.card))
-                        .background(GravitElevated)
+                        .background(GravitTitanium)
                         .padding(GxTokens.Spacing.s4),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)

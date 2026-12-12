@@ -346,7 +346,7 @@ fun GravitGlassSurface(
     borderColor: Color = Color.Transparent,
     opaqueFallback: Boolean = false,
     shadowElevation: Dp = GxTokens.Spacing.none,
-    solidFallbackColor: Color = GxTokens.Colors.VideoHud.solidFallback,
+    solidFallbackColor: Color = GravitGlassOpaque,
     content: @Composable BoxScope.() -> Unit
 ) {
     val reduceTransparency = rememberReduceTransparency()

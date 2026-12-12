@@ -1311,8 +1311,8 @@ impl PlayerApp {
         let content_w = (avail.width() - min_pad * 2.0).clamp(260.0, 1240.0);
         let pad_x = ((avail.width() - content_w) * 0.5).max(min_pad);
         let content_rect = Rect::from_min_size(
-            pos2(avail.left() + pad_x, avail.top() + 14.0),
-            vec2(content_w, (avail.height() - 18.0).max(200.0)),
+            pos2(avail.left() + pad_x, avail.top()),
+            vec2(content_w, (avail.height() - 4.0).max(200.0)),
         );
 
         ui.scope_builder(UiBuilder::new().max_rect(content_rect), |ui| {
@@ -1342,11 +1342,27 @@ impl PlayerApp {
                 Vec::new()
             };
 
-            let mut tune_anchor = pos2(content_rect.right(), content_rect.top() + 44.0);
-            let mut actions_anchor = pos2(content_rect.right() - 80.0, content_rect.top() + 44.0);
+            let mut tune_anchor = pos2(content_rect.right(), content_rect.top() + 58.0);
+            let mut actions_anchor = pos2(content_rect.right() - 80.0, content_rect.top() + 58.0);
             let mut just_opened_actions = false;
             let mut just_opened_sort = false;
-            // Row 1: Unified Header (Brand or Search on left, frosted Apple toolbar capsule on right)
+
+            let cur = self.current.as_ref().map(|c| c.source.clone()).unwrap_or_default();
+            let mut open: Option<(String, String, bool)> = None;
+            let mut open_folder_first: Option<PathBuf> = None;
+            let mut action_to_run: Option<(String, VideoAction)> = None;
+            let mut folder_action_to_run: Option<FolderAction> = None;
+
+            let bottom_nav_h = if has_rail { 0.0 } else { 70.0 };
+            let scroll_h = (ui.available_height() - bottom_nav_h).max(160.0);
+            ui.allocate_ui_with_layout(vec2(content_w, scroll_h), Layout::top_down(Align::LEFT), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("mx-home-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                    ui.set_width(content_w);
+                    ui.add_space(14.0);
+                    // Row 1: Unified Header (Brand or Search on left, frosted Apple toolbar capsule on right)
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if !has_rail {
@@ -1472,8 +1488,6 @@ impl PlayerApp {
                 );
             }
 
-            self.quick_actions_panel(ui, actions_anchor, just_opened_actions);
-            self.advanced_sort_panel(ui, tune_anchor, just_opened_sort);
             if self.show_url {
                 ui.add_space(8.0);
                 self.url_dialog_card(ui);
@@ -1775,23 +1789,9 @@ impl PlayerApp {
                 ui.add_space(8.0);
                 self.home_pending_invite_banner(ui);
             }
-            self.home_jam_modal_ui(ui.ctx());
 
             ui.add_space(10.0);
 
-            let cur = self.current.as_ref().map(|c| c.source.clone()).unwrap_or_default();
-            let mut open: Option<(String, String, bool)> = None;
-            let mut open_folder_first: Option<PathBuf> = None;
-            let mut action_to_run: Option<(String, VideoAction)> = None;
-            let mut folder_action_to_run: Option<FolderAction> = None;
-
-            let bottom_nav_h = if has_rail { 0.0 } else { 70.0 };
-            let scroll_h = (ui.available_height() - bottom_nav_h).max(160.0);
-            ui.allocate_ui_with_layout(vec2(content_w, scroll_h), Layout::top_down(Align::LEFT), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("mx-home-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
                     let at_videos_home = self.s.home_view == HomeViewTab::AllVideos
                         && self.home_category == LibraryCategory::All
                         && self.folder_filter.is_none()
@@ -2627,6 +2627,9 @@ impl PlayerApp {
                 });
             });
 
+            self.quick_actions_panel(ui, actions_anchor, just_opened_actions);
+            self.advanced_sort_panel(ui, tune_anchor, just_opened_sort);
+            self.home_jam_modal_ui(ui.ctx());
             self.home_floating_bottom_nav(ui.ctx(), has_rail, avail, content_w);
 
             if let Some(f) = open_folder_first {
@@ -4502,41 +4505,43 @@ impl PlayerApp {
         let mut save = false;
         let dark = k::is_dark();
 
-        // Top navigation bar matching Android SettingsScreen
-        ui.horizontal(|ui| {
-            let back_lbl = if self.settings_page != SettingsPage::Overview {
-                "Settings"
-            } else {
-                "Library"
-            };
-            if k::pill_button(ui, Some(Icon::Back), back_lbl, false).clicked() {
-                if self.settings_page != SettingsPage::Overview {
-                    self.settings_page = SettingsPage::Overview;
-                } else {
-                    self.switch_home_view(HomeViewTab::Explorer);
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let theme_icon = if dark { Icon::Sun } else { Icon::Moon };
-                let theme_lbl = if dark { "White" } else { "Black" };
-                if k::pill_button(ui, Some(theme_icon), theme_lbl, false).clicked() {
-                    self.s.theme_mode = if dark {
-                        ThemeMode::White
-                    } else {
-                        ThemeMode::Dark
-                    };
-                    save = true;
-                }
-            });
-        });
-        ui.add_space(10.0);
-
         let w = content_w.min(720.0);
         let pad_settings = ((content_w - w) * 0.5).max(0.0);
         egui::ScrollArea::vertical()
             .id_salt("home-settings-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_width(content_w);
+                ui.add_space(14.0);
+                // Top navigation bar matching Android SettingsScreen
+                ui.horizontal(|ui| {
+                    let back_lbl = if self.settings_page != SettingsPage::Overview {
+                        "Settings"
+                    } else {
+                        "Library"
+                    };
+                    if k::pill_button(ui, Some(Icon::Back), back_lbl, false).clicked() {
+                        if self.settings_page != SettingsPage::Overview {
+                            self.settings_page = SettingsPage::Overview;
+                        } else {
+                            self.switch_home_view(HomeViewTab::Explorer);
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let theme_icon = if dark { Icon::Sun } else { Icon::Moon };
+                        let theme_lbl = if dark { "White" } else { "Black" };
+                        if k::pill_button(ui, Some(theme_icon), theme_lbl, false).clicked() {
+                            self.s.theme_mode = if dark {
+                                ThemeMode::White
+                            } else {
+                                ThemeMode::Dark
+                            };
+                            save = true;
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+
                 ui.horizontal(|ui| {
                     if pad_settings > 0.5 {
                         ui.add_space(pad_settings);
@@ -7419,16 +7424,8 @@ fn rail_nav_row(
     let dark = k::is_dark();
 
     // Subtle translucent-style pill on hover & selection (matches Settings row contrast, zero opaque block or border).
-    let hover_bg = if dark {
-        k::card_hi().gamma_multiply(0.65 * hover)
-    } else {
-        Color32::from_black_alpha((10.0 * hover).round() as u8)
-    };
-    let active_bg = if dark {
-        k::card_hi()
-    } else {
-        Color32::from_black_alpha(16)
-    };
+    let hover_bg = k::sidebar_row_hover().gamma_multiply(hover);
+    let active_bg = k::sidebar_row_active();
     let bg = k::mix(hover_bg, active_bg, sel);
     if bg.a() > 1 {
         p.rect_filled(rect, crate::gx_tokens::radius::CHIP, bg);
@@ -8832,5 +8829,58 @@ mod tests {
             "Clicking unhide sidebar icon should restore the expanded side nav"
         );
         assert!(find_text_center(&out_restored.shapes, "DRIVE LOCATIONS").is_some());
+    }
+
+    #[test]
+    fn home_top_nav_scrolls_with_content_not_sticky() {
+        let ctx = egui::Context::default();
+        super::k::setup_style(&ctx);
+        super::k::apply_theme(&ctx, true);
+        let mut app = crate::app::PlayerApp::new_for_test(&ctx);
+        app.seed_snapshot_items_for_test();
+        app.set_home_tab_for_test(super::HomeViewTab::Explorer);
+
+        let run_frame = |app: &mut crate::app::PlayerApp, t: f64, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.ui_headless(ui),
+            );
+            out.textures_delta.clear();
+            out
+        };
+
+        let before = run_frame(&mut app, 0.1, vec![]);
+        let y_before = find_text_center(&before.shapes, "Search videos, folders, or paths…")
+            .expect("Home search bar should render before scroll")
+            .y;
+
+        // Scroll downward over the Home content area.
+        let scroll_pt = pos2(640.0, 360.0);
+        run_frame(
+            &mut app,
+            0.2,
+            vec![
+                egui::Event::PointerMoved(scroll_pt),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -80.0),
+                    modifiers: Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                },
+            ],
+        );
+        let after = run_frame(&mut app, 0.3, vec![]);
+        let y_after = find_text_center(&after.shapes, "Search videos, folders, or paths…")
+            .map(|p| p.y)
+            .unwrap_or(f32::NEG_INFINITY);
+        assert!(
+            y_after < y_before - 10.0,
+            "Home top nav should scroll upward with content instead of staying sticky (before={y_before}, after={y_after})"
+        );
     }
 }

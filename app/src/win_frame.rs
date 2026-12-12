@@ -38,6 +38,7 @@ mod imp {
     const SUBCLASS_ID: usize = 0x4758_504C; // "GXPL"
     const GWL_STYLE: i32 = -16;
     const WS_CAPTION: i32 = 0x00C0_0000;
+    const WM_ERASEBKGND: UINT = 0x0014;
     const WM_SETTEXT: UINT = 0x000C;
     const WM_SETICON: UINT = 0x0080;
     const WM_NCDESTROY: UINT = 0x0082;
@@ -53,9 +54,12 @@ mod imp {
     const SWP_FRAMECHANGED: u32 = 0x0020;
 
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFD;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const DWMSBT_NONE: i32 = 1;
-    const DWMSBT_MAINWINDOW: i32 = 2;
 
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
     static LAST_DARK_INIT: AtomicBool = AtomicBool::new(false);
@@ -114,6 +118,7 @@ mod imp {
         _dw_ref_data: usize,
     ) -> LRESULT {
         match u_msg {
+            WM_ERASEBKGND => 1,
             WM_NCPAINT => 0,
             WM_NCACTIVATE => {
                 // lParam == -1 tells Win32 DefWindowProcW not to repaint the non-client caption bar,
@@ -157,12 +162,34 @@ mod imp {
 
     fn apply_dwm_dark(hwnd: HWND, dark: bool) {
         let val: i32 = if dark { 1 } else { 0 };
+        let border_color: u32 = if dark {
+            DWMWA_COLOR_NONE
+        } else {
+            DWMWA_COLOR_DEFAULT
+        };
+        let caption_color: u32 = if dark {
+            0x0000_0000
+        } else {
+            DWMWA_COLOR_DEFAULT
+        };
         unsafe {
             DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
                 (&val as *const i32).cast::<c_void>(),
                 std::mem::size_of::<i32>() as u32,
+            );
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&border_color as *const u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                (&caption_color as *const u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
             );
         }
     }
@@ -187,11 +214,13 @@ mod imp {
         }
     }
 
-    fn apply_dwm_backdrop(hwnd: HWND, mica: bool) {
+    fn apply_dwm_backdrop(hwnd: HWND, _mica: bool) {
         if !is_mica_supported() {
             return;
         }
-        let val: i32 = if mica { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+        // Keep DWM backdrop disabled on opaque GL windows so Windows 11 Mica does not tint
+        // the 1px non-client top seam light/white.
+        let val: i32 = DWMSBT_NONE;
         unsafe {
             DwmSetWindowAttribute(
                 hwnd,
