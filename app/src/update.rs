@@ -17,7 +17,7 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Embedded Ed25519 verifying key for `version.json.sig` (32-byte public key hex).
 pub const MANIFEST_VERIFYING_KEY_HEX: &str =
-    "56fcb077192aa48054e339be084de99c708f180a037987164d758164ea33c53b";
+    "d0d3c354108455039a63c699e029d0ac9ca906f66ff36243d2822c5b4edc1ee0";
 
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SIG_BYTES: usize = 1024;
@@ -672,22 +672,22 @@ mod tests {
         let sig = include_bytes!("../../version.json.sig");
         verify_manifest_signature(manifest, sig).expect("checked-in version.json.sig must verify");
 
-        let info = verify_and_parse_signed_manifest(manifest, sig, "1.0.7")
+        let info = verify_and_parse_signed_manifest(manifest, sig, "1.0.8")
             .expect("verified manifest must parse")
-            .expect("1.0.8 must be newer than 1.0.7");
-        assert_eq!(info.version_name, "1.0.8");
+            .expect("1.0.9 must be newer than 1.0.8");
+        assert_eq!(info.version_name, "1.0.9");
         assert!(info.has_direct_exe);
     }
 
     #[test]
     fn tampered_version_json_is_rejected() {
         let mut tampered = include_bytes!("../../version.json").to_vec();
-        let needle = b"\"1.0.8\"";
+        let needle = b"\"1.0.9\"";
         let pos = tampered
             .windows(needle.len())
             .position(|w| w == needle)
             .expect("version literal present");
-        tampered[pos + 5] = b'9';
+        tampered[pos + 5] = b'0';
         let sig = include_bytes!("../../version.json.sig");
 
         assert!(verify_manifest_signature(&tampered, sig).is_err());
