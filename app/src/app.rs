@@ -5942,11 +5942,11 @@ impl PlayerApp {
             ));
             let top_scrim = Rect::from_min_size(cv.min, vec2(cv.width(), 112.0));
             let bot_scrim = Rect::from_min_size(
-                pos2(cv.left(), cv.bottom() - 196.0),
-                vec2(cv.width(), 196.0),
+                pos2(cv.left(), cv.bottom() - 208.0),
+                vec2(cv.width(), 208.0),
             );
             k::paint_vertical_scrim(&scrim_painter, top_scrim, true, (192.0 * hud) as u8);
-            k::paint_vertical_scrim(&scrim_painter, bot_scrim, false, (226.0 * hud) as u8);
+            k::paint_vertical_scrim(&scrim_painter, bot_scrim, false, (228.0 * hud) as u8);
 
             if self.show_speed_picker || self.show_resolution_picker {
                 egui::Area::new(Id::new("hud-picker-scrim"))
@@ -5967,7 +5967,7 @@ impl PlayerApp {
             }
 
             let top_w = (cv.width() - 32.0).max(220.0);
-            let dock_w = (cv.width() - 40.0).clamp(260.0, 960.0);
+            let dock_w = (cv.width() - 48.0).clamp(260.0, 1680.0);
             let slide = if reduce { 0.0 } else { (1.0 - hud) * 14.0 };
             let top_resp = egui::Area::new(Id::new("top-bar"))
                 .order(egui::Order::Foreground)
@@ -6232,7 +6232,7 @@ impl PlayerApp {
                     (1.0 - t_in) * 18.0
                 };
                 let toast_y = if hud > 0.5 {
-                    cv.bottom() - 148.0
+                    cv.bottom() - 154.0
                 } else {
                     cv.bottom() - 48.0
                 };
@@ -6266,7 +6266,7 @@ impl PlayerApp {
         else {
             return;
         };
-        let lift = if hud > 0.5 { 142.0 } else { 24.0 };
+        let lift = if hud > 0.5 { 150.0 } else { 24.0 };
         let mut clicked = false;
         egui::Area::new(Id::new("skip-intro-pill"))
             .order(egui::Order::Foreground)
@@ -6314,7 +6314,7 @@ impl PlayerApp {
         let (src, name) = (self.items[next].key.clone(), self.items[next].name.clone());
         let thumb = self.items[next].thumb.clone();
         let left = (dur - pos).max(0.0).ceil();
-        let lift = if hud > 0.5 { 150.0 } else { 24.0 };
+        let lift = if hud > 0.5 { 156.0 } else { 24.0 };
         let mut go = false;
         egui::Area::new(Id::new("up-next"))
             .order(egui::Order::Foreground)
@@ -6625,13 +6625,13 @@ impl PlayerApp {
                 ui.add_space(8.0);
             }
 
-            // Cardless Cinema Bottom Bar: sits cleanly over the bottom gradient scrim
+            // Cardless Cinema Bottom Bar: full-width extended dock over the bottom gradient scrim
             let dur = self.duration();
             let pos = self.scrub.unwrap_or_else(|| self.pos());
             ui.horizontal(|ui| {
-                ui.set_height(24.0);
+                ui.set_height(26.0);
                 ui.allocate_ui_with_layout(
-                    vec2(52.0, 24.0),
+                    vec2(56.0, 26.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.label(
@@ -6642,7 +6642,7 @@ impl PlayerApp {
                         );
                     },
                 );
-                let sw = (ui.available_width() - 60.0).max(40.0);
+                let sw = (ui.available_width() - 64.0).max(40.0);
                 self.scrubber(ui, sw, dur);
                 let right = if self.s.show_remaining_time {
                     format!("-{}", k::fmt_time((dur - pos).max(0.0)))
@@ -6650,7 +6650,7 @@ impl PlayerApp {
                     k::fmt_time(dur)
                 };
                 ui.allocate_ui_with_layout(
-                    vec2(52.0, 24.0),
+                    vec2(56.0, 26.0),
                     Layout::right_to_left(Align::Center),
                     |ui| {
                         let label = egui::Label::new(
@@ -6873,17 +6873,24 @@ impl PlayerApp {
                     });
                 });
             } else {
+                let extended = w >= 980.0;
+                let wide_readout = w >= 1120.0;
                 let row_h = play_sz;
                 let (row_rect, _) = ui.allocate_exact_size(vec2(w, row_h), Sense::hover());
                 let center_w = 278.0;
                 let center_rect = Rect::from_center_size(row_rect.center(), vec2(center_w, row_h));
-                let side_max_w = ((w - center_w) * 0.5 - 12.0).max(150.0);
+                let side_max_w = ((w - center_w) * 0.5 - 14.0).max(150.0);
+                let cluster_gap = if wide_readout {
+                    crate::gx_tokens::spacing::S8
+                } else {
+                    6.0
+                };
 
-                // Left cluster: Lock · Speed · Subtitles · Mute
+                // Left cluster: Lock · Volume/Mute · [Inline Volume Slider] · Speed · Subtitles · [Audio & EQ]
                 let left_rect = Rect::from_min_size(row_rect.min, vec2(side_max_w, row_h));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
                     ui.horizontal_centered(|ui| {
-                        ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                        ui.spacing_mut().item_spacing.x = cluster_gap;
                         if k::cinema_icon_button(
                             ui,
                             Icon::Lock,
@@ -6898,6 +6905,21 @@ impl PlayerApp {
                             self.show_resolution_picker = false;
                             self.sheet = None;
                             self.toast("Controls locked — click the lock or press Ctrl+L".into());
+                        }
+                        if k::cinema_icon_button(
+                            ui,
+                            if self.muted { Icon::Mute } else { Icon::Volume },
+                            btn_sz,
+                            self.muted,
+                            if self.muted { "Unmute (M)" } else { "Mute (M)" },
+                        )
+                        .clicked()
+                        {
+                            self.toggle_mute();
+                        }
+                        if extended {
+                            let slider_w = if wide_readout { 88.0 } else { 76.0 };
+                            self.inline_volume_slider(ui, slider_w, wide_readout);
                         }
                         if k::cinema_chip(
                             ui,
@@ -6938,16 +6960,19 @@ impl PlayerApp {
                                 self.toggle_sheet(Sheet::Subtitles);
                             }
                         }
-                        if k::cinema_icon_button(
-                            ui,
-                            if self.muted { Icon::Mute } else { Icon::Volume },
-                            btn_sz,
-                            self.muted,
-                            if self.muted { "Unmute (M)" } else { "Mute (M)" },
-                        )
-                        .clicked()
+                        if extended
+                            && k::cinema_icon_button(
+                                ui,
+                                Icon::Eq,
+                                btn_sz,
+                                self.sheet == Some(Sheet::Audio),
+                                "Audio tracks & Equalizer (E)",
+                            )
+                            .clicked()
                         {
-                            self.toggle_mute();
+                            self.show_speed_picker = false;
+                            self.show_resolution_picker = false;
+                            self.toggle_sheet(Sheet::Audio);
                         }
                     });
                 });
@@ -7044,14 +7069,21 @@ impl PlayerApp {
                     });
                 });
 
-                // Right cluster: Screen & Resolution · Fullscreen
+                // Right cluster: [A-B Repeat · Bookmark · Snapshot · Display/More] · Screen & Resolution · [Mini-Player] · Fullscreen
                 let right_rect = Rect::from_min_max(
                     pos2(row_rect.right() - side_max_w, row_rect.top()),
                     row_rect.max,
                 );
+                let cur_pos = self.pos();
+                let near_bookmark = self.current.as_ref().is_some_and(|c| {
+                    self.s
+                        .bookmarks
+                        .get(&c.source)
+                        .is_some_and(|list| list.iter().any(|b| (b.pos - cur_pos).abs() < 3.0))
+                });
                 ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = crate::gx_tokens::spacing::S8;
+                        ui.spacing_mut().item_spacing.x = cluster_gap;
                         if k::cinema_icon_button(
                             ui,
                             Icon::Fullscreen,
@@ -7062,6 +7094,18 @@ impl PlayerApp {
                         .clicked()
                         {
                             self.toggle_fullscreen(ui.ctx());
+                        }
+                        if extended
+                            && k::cinema_icon_button(
+                                ui,
+                                Icon::Mini,
+                                btn_sz,
+                                self.mini,
+                                "Mini player (Ctrl+M)",
+                            )
+                            .clicked()
+                        {
+                            self.toggle_mini(ui.ctx());
                         }
                         if k::cinema_chip(
                             ui,
@@ -7074,10 +7118,162 @@ impl PlayerApp {
                             self.show_speed_picker = false;
                             self.show_resolution_picker = !self.show_resolution_picker;
                         }
+                        if extended {
+                            if k::cinema_icon_button(
+                                ui,
+                                Icon::Camera,
+                                btn_sz,
+                                false,
+                                "Save frame snapshot (S)",
+                            )
+                            .clicked()
+                            {
+                                self.snapshot(ui.ctx());
+                            }
+                            if k::cinema_icon_button(
+                                ui,
+                                Icon::Bookmark,
+                                btn_sz,
+                                near_bookmark,
+                                "Add scene bookmark",
+                            )
+                            .clicked()
+                            {
+                                self.add_bookmark();
+                            }
+                            if k::cinema_icon_button(
+                                ui,
+                                Icon::Repeat,
+                                btn_sz,
+                                self.ab.0.is_some(),
+                                "A-B repeat (A)",
+                            )
+                            .clicked()
+                            {
+                                self.mark_ab();
+                            }
+                            if k::cinema_icon_button(
+                                ui,
+                                Icon::Tune,
+                                btn_sz,
+                                self.sheet == Some(Sheet::More),
+                                "Video & display controls (I)",
+                            )
+                            .clicked()
+                            {
+                                self.show_speed_picker = false;
+                                self.show_resolution_picker = false;
+                                self.toggle_sheet(Sheet::More);
+                            }
+                        }
                     });
                 });
             }
         });
+    }
+
+    fn inline_volume_slider(&mut self, ui: &mut Ui, slider_w: f32, show_readout: bool) {
+        let vol = if self.muted { 0.0 } else { self.s.volume_pct };
+        let frac = (vol / m::VOLUME_MAX_PERCENT).clamp(0.0, 1.0);
+        let boosted = !self.muted && self.s.volume_pct > 100.5;
+        let tip = if self.muted {
+            "Volume: Muted (drag to set)".to_string()
+        } else if boosted {
+            format!("Volume: {:.0}% (Boost)", self.s.volume_pct)
+        } else {
+            format!("Volume: {:.0}%", self.s.volume_pct)
+        };
+
+        let pill_w = slider_w + if show_readout { 46.0 } else { 14.0 };
+        let (pill_rect, resp) = ui.allocate_exact_size(vec2(pill_w, 30.0), Sense::click_and_drag());
+        let hover = k::spring_bool(
+            ui.ctx(),
+            resp.id.with("vhov"),
+            resp.hovered() || resp.dragged(),
+            0.14,
+            1.0,
+            false,
+        );
+        let fill = k::mix(
+            Color32::from_rgba_unmultiplied(22, 22, 26, 152),
+            Color32::from_rgba_unmultiplied(40, 40, 46, 210),
+            hover,
+        );
+        ui.painter()
+            .rect_filled(pill_rect, pill_rect.height() * 0.5, fill);
+
+        let track_left = pill_rect.left() + 10.0;
+        let track_right = if show_readout {
+            pill_rect.right() - 42.0
+        } else {
+            pill_rect.right() - 10.0
+        };
+        let track_w = (track_right - track_left).max(24.0);
+        let track_h = 4.0 + 1.5 * hover;
+        let track = Rect::from_min_size(
+            pos2(track_left, pill_rect.center().y - track_h * 0.5),
+            vec2(track_w, track_h),
+        );
+        ui.painter()
+            .rect_filled(track, track_h * 0.5, Color32::from_white_alpha(48));
+
+        // 100% unity mark (midpoint of 0..=200%)
+        let unity_x = track.left() + track.width() * (100.0 / m::VOLUME_MAX_PERCENT);
+        ui.painter().line_segment(
+            [
+                pos2(unity_x, track.top() - 2.0),
+                pos2(unity_x, track.bottom() + 2.0),
+            ],
+            Stroke::new(1.0, Color32::from_white_alpha(96)),
+        );
+
+        let active_col = if boosted {
+            Color32::from_rgb(253, 223, 172)
+        } else {
+            k::CINEMA_INK
+        };
+        if frac > 0.005 {
+            let filled = Rect::from_min_max(
+                track.min,
+                pos2(track.left() + track.width() * frac, track.max.y),
+            );
+            ui.painter().rect_filled(filled, track_h * 0.5, active_col);
+        }
+        let knob_x = track.left() + track.width() * frac;
+        ui.painter().circle_filled(
+            pos2(knob_x, track.center().y),
+            5.0 + 1.5 * hover,
+            active_col,
+        );
+
+        if show_readout {
+            let lbl = if self.muted {
+                "Mute".to_string()
+            } else {
+                format!("{:.0}%", self.s.volume_pct)
+            };
+            ui.painter().text(
+                pos2(pill_rect.right() - 22.0, pill_rect.center().y),
+                Align2::CENTER_CENTER,
+                lbl,
+                FontId::new(11.0, k::semibold()),
+                if boosted { active_col } else { k::CINEMA_INK2 },
+            );
+        }
+
+        if (resp.clicked() || resp.dragged()) && !self.locked {
+            if let Some(p) = resp.interact_pointer_pos() {
+                let raw = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+                let mut pct = (raw * m::VOLUME_MAX_PERCENT).round();
+                // Gentle snap near 100% unity so exact 100% is easy to hit.
+                if (pct - 100.0).abs() <= 4.0 {
+                    pct = 100.0;
+                }
+                self.set_volume(pct);
+                self.wake();
+            }
+        }
+        resp.on_hover_text(tip);
     }
 
     fn scrubber(&mut self, ui: &mut Ui, width: f32, dur: f64) {
