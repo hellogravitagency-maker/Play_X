@@ -667,7 +667,7 @@ fun JamJoinSheetContent(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                 .clip(RoundedCornerShape(GxTokens.Radius.card))
-                .background(GravitTitanium)
+                .background(gravitSheetCardFill())
                 .clickable { relayOnly = !relayOnly }
                 .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
             verticalAlignment = Alignment.CenterVertically,

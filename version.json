@@ -1,31 +1,31 @@
 {
-  "versionCode": 10,
-  "versionName": "1.0.9",
-  "releaseTitle": "GX Player v1.0.9",
-  "releaseNotes": "• Redesigned Player Controls & Settings: Extended Windows bottom dock with inline volume slider, cleaner flat Player Settings inspector, and dimmed mobile side panel\n• Apple-Style Background Ambient Lighting: Smooth Gaussian diffusion rendered strictly behind the video frame with zero foreground video overlay\n• Cleaner Playback Stage: Removed false legacy FFmpeg notices when native libmpv playback is active\n• Bug Fixes & Polish: Fixed fullscreen floating sheet collisions, docked sidebar animation clipping, nested transcript scrolling, and repo-wide lint/clippy issues",
-  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player.apk",
-  "apkSize": 36777492,
-  "sha256": "c37f9031d369bd1db5a65477ecb05946183f7d17d3d0bd81dceeef8903658766",
+  "versionCode": 11,
+  "versionName": "1.0.10",
+  "releaseTitle": "GX Player v1.0.10",
+  "releaseNotes": "• Brand Header & Navigation: Added GX Player logo and name to the top bar, plus a Search shortcut and cleaner action buttons\n• Redesigned Floating Bottom Nav: Centered pill dock with crisp monochrome active capsule and smooth drag switching\n• Cleaner Settings & Subpages: Reorganized Settings into 4 clean sections with focused subpages for Appearance, Playback, Audio, Subtitles, and Watch Together\n• Library & Screen Polish: Moved Smart Playlists to the Library screen, grouped Home & Together cards, and elevated dark modal sheet surfaces",
+  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.10/GX-Player.apk",
+  "apkSize": 36840068,
+  "sha256": "c401668073be2adb20680ad2b90ac1d93d0ba68f621584e65982aa67625d0cd9",
   "apkAbis": {
     "arm64-v8a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player-arm64-v8a.apk",
-      "apkSize": 16629926,
-      "sha256": "96af3ec6313962bd74a94e02c47a53ffc8592916bdbac78e0e63b6794c028dbe"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.10/GX-Player-arm64-v8a.apk",
+      "apkSize": 16692498,
+      "sha256": "a512970431b4520551d5359bcbd775ec1275cddc33184fcd76e1a189c8d6d8b6"
     },
     "armeabi-v7a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player-armeabi-v7a.apk",
-      "apkSize": 14688228,
-      "sha256": "c30dc98a01bf6f72f470c0d19e46d24c56971c029386b4dcaf86d473e7ef0657"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.10/GX-Player-armeabi-v7a.apk",
+      "apkSize": 14750804,
+      "sha256": "94c9b49ee281b121b306ed9e0340a2d97bb579e5b32790293c8233c2b6cab3c3"
     },
     "x86_64": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player-x86_64.apk",
-      "apkSize": 16728907,
-      "sha256": "0ecdc2742847f93e8d560ae1b9529de1094a7970898af003f1a07367dccf7f81"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.10/GX-Player-x86_64.apk",
+      "apkSize": 16791483,
+      "sha256": "446b1ef9524ca53457edaa15cb52de190e719eb2ce977c90cc7247049da71b81"
     }
   },
   "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.9/GX-Player.exe",
   "windowsExeSize": 34146997,
   "windowsSha256": "18bd9415f9002048b7687005d1f06dc1aee133d175f99d4b35a78485702c8bbc",
   "mandatory": false,
-  "publishedAt": "2026-12-12T13:23:00Z"
+  "publishedAt": "2026-12-12T15:06:00Z"
 }

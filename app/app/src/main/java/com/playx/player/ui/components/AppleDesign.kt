@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.sp
 import com.playx.player.R
 import com.playx.player.model.ProfileAvatarStyle
 import com.playx.player.ui.theme.GravitAccent
+import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitElevatedHigh
 import com.playx.player.ui.theme.GravitGlass
@@ -394,7 +395,7 @@ fun GravitMeshBackground(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun gravitSheetCardFill(): Color = GravitVoid
+fun gravitSheetCardFill(): Color = if (GravitIsDark) GravitElevated else GravitVoid
 
 /**
  * Flat grouped card container (`surface`, radius 12 by default, zero shadow on flat surfaces).
@@ -538,9 +539,10 @@ fun GravitSegmentedPill(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(GxTokens.Size.segmentedHeight)
+                .height(GxTokens.Spacing.s44)
                 .clip(CircleShape)
                 .background(trackBg)
+                .border(GxTokens.Spacing.hairline, GravitBorderSubtle.copy(alpha = 0.28f), CircleShape)
                 .padding(GxTokens.Spacing.s4)
         ) {
             val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
@@ -770,7 +772,18 @@ fun AppleVideoThumbnail(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(GravitElevated),
+            .background(GravitElevated)
+            .then(
+                if (showBorder) {
+                    Modifier.border(
+                        GxTokens.Spacing.hairline,
+                        GravitBorderSubtle.copy(alpha = if (GravitIsDark) 0.22f else 0.26f),
+                        shape
+                    )
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         val bmp = image
@@ -915,6 +928,7 @@ fun GravitBrandBadge(
     modifier: Modifier = Modifier
 ) {
     val logoRes = if (GravitIsDark) R.drawable.playx_logo_black else R.drawable.playx_logo_white
+    val rimColor = if (GravitIsDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
     Image(
         painter = painterResource(id = logoRes),
         contentDescription = "GX Player",
@@ -922,7 +936,41 @@ fun GravitBrandBadge(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
+            .border(GxTokens.Spacing.hairline, rimColor, CircleShape)
     )
+}
+
+@Composable
+fun GravitBrandLockup(
+    subtitle: String? = null,
+    badgeSize: Dp = GxTokens.Spacing.s32,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+    ) {
+        GravitBrandBadge(size = badgeSize)
+        Column(verticalArrangement = Arrangement.Center) {
+            Text(
+                text = "GX Player",
+                style = GxType.Headline.copy(fontWeight = FontWeight.Bold),
+                color = GravitTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = GxType.Caption,
+                    color = GravitTextSecondaryAccessible,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable

@@ -1330,8 +1330,10 @@ class Phase3ScreenshotsAndUiTest {
     @Test
     fun ui_smart_playlists_home_and_library_filter_work() {
         renderLibraryHost(initialOpenVideosTab = false)
-        composeRule.onNodeWithTag("library_list")
-            .performScrollToNode(hasTestTag("smart_playlist_unfinished"))
+        // Smart playlists removed from Home and moved to Library
+        assertEquals(0, composeRule.onAllNodesWithTag("smart_playlist_unfinished").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("tab_library").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("smart_playlist_unfinished").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Unfinished", useUnmergedTree = true).assertIsDisplayed()

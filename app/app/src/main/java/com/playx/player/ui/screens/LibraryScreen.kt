@@ -184,6 +184,8 @@ import com.playx.player.ui.components.RecycleBinSheet
 import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.AppleVideoThumbnail
 import com.playx.player.ui.components.GravitBentoCard
+import com.playx.player.ui.components.GravitBrandBadge
+import com.playx.player.ui.components.GravitBrandLockup
 import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMeshBackground
 import com.playx.player.ui.components.GravitModalSheet
@@ -611,14 +613,14 @@ fun LibraryScreen(
             topBar = {
                 val headerBg by animateColorAsState(
                     targetValue = if (isCollapsed || isFolderDetail) {
-                        LocalGravitColors.current.background.copy(alpha = 0.94f)
+                        LocalGravitColors.current.background.copy(alpha = 0.96f)
                     } else {
                         Color.Transparent
                     },
                     animationSpec = GravitMotion.adaptiveFade(reduceMotion),
                     label = "libraryHeaderBg"
                 )
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(headerBg)
@@ -652,27 +654,28 @@ fun LibraryScreen(
                                 )
                             }
                         } else {
-                            AnimatedVisibility(
-                                visible = isCollapsed,
-                                enter = fadeIn(GravitMotion.adaptiveFade(reduceMotion)),
-                                exit = fadeOut(GravitMotion.adaptiveFade(reduceMotion)),
-                                modifier = Modifier.weight(1f)
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(GxTokens.Radius.card))
+                                    .clickable {
+                                        if (selectedRootTab != LibraryRootTab.HOME) {
+                                            selectedRootTab = LibraryRootTab.HOME
+                                        }
+                                        scope.launch { listState.animateScrollToItem(0) }
+                                    }
+                                    .padding(vertical = GxTokens.Spacing.s2),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = selectedRootTab.label,
-                                    style = GxType.Headline,
-                                    color = GravitTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                GravitBrandLockup(
+                                    subtitle = if (isCollapsed) selectedRootTab.label else null,
+                                    badgeSize = GxTokens.Spacing.s32
                                 )
-                            }
-                            if (!isCollapsed) {
-                                Spacer(Modifier.weight(1f))
                             }
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4),
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (isFolderDetail && selectedFolder!!.videos.isNotEmpty()) {
@@ -690,17 +693,69 @@ fun LibraryScreen(
                                             minHeight = GxTokens.Size.touchTargetAndroid
                                         )
                                         .clip(CircleShape)
+                                        .testTag("nav_search_button")
+                                        .gxDpadFocusable(CircleShape)
+                                        .clickable {
+                                            if (showSearch) {
+                                                showSearch = false
+                                                searchQuery = ""
+                                            } else {
+                                                showSearch = true
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(GxTokens.Spacing.s36)
+                                            .clip(CircleShape)
+                                            .background(if (showSearch) GravitPillFill else LocalGravitColors.current.surface)
+                                            .border(
+                                                GxTokens.Spacing.hairline,
+                                                GravitBorderSubtle.copy(alpha = 0.25f),
+                                                CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = "Search library",
+                                            tint = if (showSearch) GravitPillText else GravitTextPrimary,
+                                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = GxTokens.Size.touchTargetAndroid,
+                                            minHeight = GxTokens.Size.touchTargetAndroid
+                                        )
+                                        .clip(CircleShape)
                                         .testTag("open_media_button")
                                         .gxDpadFocusable(CircleShape)
                                         .clickable { showActionsSheet = true },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Add,
-                                        contentDescription = "Open media",
-                                        tint = GravitTextPrimary,
-                                        modifier = Modifier.size(GxTokens.Size.iconStandard)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(GxTokens.Spacing.s36)
+                                            .clip(CircleShape)
+                                            .background(LocalGravitColors.current.surface)
+                                            .border(
+                                                GxTokens.Spacing.hairline,
+                                                GravitBorderSubtle.copy(alpha = 0.25f),
+                                                CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Add,
+                                            contentDescription = "Open media",
+                                            tint = GravitTextPrimary,
+                                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                                        )
+                                    }
                                 }
                             }
 
@@ -729,6 +784,12 @@ fun LibraryScreen(
                             }
                         }
                     }
+                    if (isCollapsed || isFolderDetail) {
+                        HorizontalDivider(
+                            thickness = GxTokens.Spacing.hairline,
+                            color = GravitBorderSubtle.copy(alpha = 0.25f)
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
@@ -749,17 +810,41 @@ fun LibraryScreen(
                 ) {
                     if (!isFolderDetail) {
                         item(key = "large_title") {
-                            Text(
-                                text = selectedRootTab.label,
-                                style = GxType.LargeTitle,
-                                color = GravitTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            val pageSubtitle = when (selectedRootTab) {
+                                LibraryRootTab.HOME -> when {
+                                    isLoading && videos.isEmpty() -> "Scanning your video library…"
+                                    videos.isEmpty() -> "Local playback, streams & watch parties"
+                                    else -> "${videos.size} ${if (videos.size == 1) "video" else "videos"} · ${folders.size} ${if (folders.size == 1) "folder" else "folders"}"
+                                }
+                                LibraryRootTab.LIBRARY -> when {
+                                    selectedSmartPlaylist != null -> "Playlist · ${filteredVideos.size} ${if (filteredVideos.size == 1) "video" else "videos"}"
+                                    selectedCategory != LibraryCategory.ALL -> "Filtered · ${filteredVideos.size} ${if (filteredVideos.size == 1) "video" else "videos"}"
+                                    else -> "${filteredFolders.size} ${if (filteredFolders.size == 1) "folder" else "folders"} · ${filteredVideos.size} ${if (filteredVideos.size == 1) "video" else "videos"}"
+                                }
+                                LibraryRootTab.TOGETHER -> "Watch in sync · End-to-end encrypted"
+                            }
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s4)
-                                    .graphicsLayer { alpha = if (isCollapsed) 0f else 1f }
-                            )
+                                    .graphicsLayer { alpha = if (isCollapsed) 0f else 1f },
+                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
+                            ) {
+                                Text(
+                                    text = selectedRootTab.label,
+                                    style = GxType.LargeTitle,
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = pageSubtitle,
+                                    style = GxType.Footnote,
+                                    color = GravitTextSecondaryAccessible,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -844,14 +929,6 @@ fun LibraryScreen(
                                     searchQuery = ""
                                 },
                                 onAddFolder = { showNewFolderDialog = true },
-                                onOpenSmartPlaylist = { sp ->
-                                    selectedSmartPlaylist = sp
-                                    selectedCategory = LibraryCategory.ALL
-                                    selectedSubTab = LibrarySubTab.VIDEOS
-                                    selectedFolder = null
-                                    selectedRootTab = LibraryRootTab.LIBRARY
-                                    scope.launch { listState.scrollToItem(0) }
-                                },
                                 onPlayVideo = onPlayVideo,
                                 onToggleFavorite = onToggleFavorite,
                                 onShareVideo = onShareVideo,
@@ -875,6 +952,7 @@ fun LibraryScreen(
 
                         LibraryRootTab.LIBRARY -> {
                             libraryTabItems(
+                                allVideos = videos,
                                 selectedSubTab = selectedSubTab,
                                 selectedFolder = activeSelectedFolder,
                                 selectedCategory = selectedCategory,
@@ -897,6 +975,16 @@ fun LibraryScreen(
                                     if (sub != LibrarySubTab.FOLDERS) {
                                         selectionMode = false
                                         selectedFolderPaths = emptySet()
+                                    }
+                                },
+                                onSelectSmartPlaylist = { sp ->
+                                    if (selectedSmartPlaylist == sp) {
+                                        selectedSmartPlaylist = null
+                                    } else {
+                                        selectedSmartPlaylist = sp
+                                        selectedCategory = LibraryCategory.ALL
+                                        selectedSubTab = LibrarySubTab.VIDEOS
+                                        selectedFolder = null
                                     }
                                 },
                                 onOpenFilterSheet = { showFilterSheet = true },
@@ -1510,6 +1598,16 @@ private fun FirstRunPermissionScreen(onAllowAccess: () -> Unit) {
             .semantics { testTagsAsResourceId = true }
     ) {
         GravitMeshBackground()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = GxTokens.Spacing.marginPhone, vertical = GxTokens.Spacing.s16)
+                .align(Alignment.TopCenter),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            GravitBrandLockup(badgeSize = GxTokens.Spacing.s32)
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1523,7 +1621,8 @@ private fun FirstRunPermissionScreen(onAllowAccess: () -> Unit) {
                 modifier = Modifier
                     .size(boxSize)
                     .clip(CircleShape)
-                    .background(LocalGravitColors.current.surface),
+                    .background(LocalGravitColors.current.surface)
+                    .border(GxTokens.Spacing.hairline, GravitBorderSubtle.copy(alpha = 0.25f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1578,7 +1677,6 @@ private fun LazyListScope.homeTabItems(
     onRetryLibrary: () -> Unit,
     onClearSearch: () -> Unit,
     onAddFolder: () -> Unit,
-    onOpenSmartPlaylist: (SmartPlaylist) -> Unit = {},
     onPlayVideo: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onShareVideo: (VideoItem) -> Unit,
@@ -1809,93 +1907,39 @@ private fun LazyListScope.homeTabItems(
         }
     }
 
-    if (videos.isNotEmpty()) {
-        item(key = "smart_playlists_shelf") {
-            Spacer(Modifier.height(GxTokens.Spacing.s8))
-            SectionTitleRow("Smart playlists", "${SmartPlaylist.entries.size}", screenMargin)
-            Spacer(Modifier.height(GxTokens.Spacing.s12))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = screenMargin),
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
-            ) {
-                items(SmartPlaylist.entries, key = { "sp_${it.name}" }) { sp ->
-                    val count = filterSmartPlaylist(videos, sp).size
-                    GravitBentoCard(
-                        cornerRadius = GxTokens.Radius.card,
-                        modifier = Modifier
-                            .width(GxTokens.Size.carouselCardWidth)
-                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                            .gravitPressScale(pressedScale = 0.97f, enableHaptic = true) {
-                                onOpenSmartPlaylist(sp)
-                            }
-                            .testTag("smart_playlist_${sp.name.lowercase()}")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(GxTokens.Spacing.s12),
-                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = sp.label,
-                                    style = GxType.Headline,
-                                    color = GravitTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "$count",
-                                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                                    color = GravitTextSecondaryAccessible
-                                )
-                            }
-                            Text(
-                                text = sp.description,
-                                style = GxType.Footnote,
-                                color = GravitTextSecondaryAccessible,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(GxTokens.Spacing.s24))
-        }
-    }
-
     if (recentlyAdded.isNotEmpty()) {
         item(key = "recently_added_hdr") {
             SectionTitleRow("Recently added", "${recentlyAdded.size}", screenMargin)
-            Spacer(Modifier.height(GxTokens.Spacing.s8))
+            Spacer(Modifier.height(GxTokens.Spacing.s10))
         }
-        itemsIndexed(
-            items = recentlyAdded,
-            key = { _, it -> "home_recent_${it.id}_${it.uri}" },
-            contentType = { _, _ -> "video_row" }
-        ) { idx, video ->
-            GravitVideoRow(
-                video = video,
-                isFavorite = video.uri.toString() in favoriteUris,
-                displayMode = displayMode,
-                screenMargin = screenMargin,
-                onClick = { onPlayVideo(video) },
-                onToggleFavorite = { onToggleFavorite(video) },
-                onShare = { onShareVideo(video) },
-                onShowInfo = { onShowVideoInfo(video) },
-                onMoveToPrivate = { onMoveToPrivateFolder(video) },
-                onDelete = { onDeleteVideo(video) }
-            )
-            if (idx < recentlyAdded.lastIndex) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = screenMargin),
-                    thickness = GxTokens.Spacing.hairline,
-                    color = GravitBorderSubtle
-                )
+        item(key = "recently_added_card") {
+            GravitBentoCard(
+                cornerRadius = GxTokens.Radius.card,
+                borderColor = GravitBorderSubtle.copy(alpha = 0.22f),
+                modifier = Modifier.padding(horizontal = screenMargin)
+            ) {
+                recentlyAdded.forEachIndexed { idx, video ->
+                    GravitVideoRow(
+                        video = video,
+                        isFavorite = video.uri.toString() in favoriteUris,
+                        displayMode = displayMode,
+                        screenMargin = GxTokens.Spacing.s12,
+                        endMargin = GxTokens.Spacing.s4,
+                        onClick = { onPlayVideo(video) },
+                        onToggleFavorite = { onToggleFavorite(video) },
+                        onShare = { onShareVideo(video) },
+                        onShowInfo = { onShowVideoInfo(video) },
+                        onMoveToPrivate = { onMoveToPrivateFolder(video) },
+                        onDelete = { onDeleteVideo(video) }
+                    )
+                    if (idx < recentlyAdded.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = GxTokens.Spacing.s14),
+                            thickness = GxTokens.Spacing.hairline,
+                            color = GravitBorderSubtle.copy(alpha = 0.25f)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1921,6 +1965,7 @@ private fun LazyListScope.homeTabItems(
 }
 
 private fun LazyListScope.libraryTabItems(
+    allVideos: List<VideoItem> = emptyList(),
     selectedSubTab: LibrarySubTab,
     selectedFolder: VideoFolder?,
     selectedCategory: LibraryCategory,
@@ -1938,6 +1983,7 @@ private fun LazyListScope.libraryTabItems(
     favoriteUris: Set<String>,
     screenMargin: Dp,
     onSelectSubTab: (LibrarySubTab) -> Unit,
+    onSelectSmartPlaylist: (SmartPlaylist) -> Unit = {},
     onOpenFilterSheet: () -> Unit,
     onClearCategoryAndSearch: () -> Unit,
     onAddFolder: () -> Unit,
@@ -1977,47 +2023,130 @@ private fun LazyListScope.libraryTabItems(
                         .testTag("library_segmented_control")
                 )
                 if (selectedSubTab == LibrarySubTab.FOLDERS) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
-                            .clip(RoundedCornerShape(GxTokens.Radius.pill))
-                            .background(if (selectionMode) GravitPillFill else GravitTitanium)
                             .testTag("library_select_folders_button")
-                            .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onToggleSelectionMode)
-                            .padding(horizontal = GxTokens.Spacing.s12),
-                        verticalAlignment = Alignment.CenterVertically
+                            .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onToggleSelectionMode),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = if (selectionMode) "Done" else "Select",
-                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (selectionMode) GravitPillText else GravitTextPrimary
-                        )
+                        Row(
+                            modifier = Modifier
+                                .height(GxTokens.Spacing.s44)
+                                .clip(CircleShape)
+                                .background(if (selectionMode) GravitPillFill else GravitTitanium)
+                                .border(
+                                    GxTokens.Spacing.hairline,
+                                    GravitBorderSubtle.copy(alpha = 0.28f),
+                                    CircleShape
+                                )
+                                .padding(horizontal = GxTokens.Spacing.s14),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (selectionMode) "Done" else "Select",
+                                style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (selectionMode) GravitPillText else GravitTextPrimary
+                            )
+                        }
                     }
                 }
                 val filterActive = selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null || selectedVolumeRoot != null
-                Row(
+                Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
-                        .clip(RoundedCornerShape(GxTokens.Radius.pill))
-                        .background(if (filterActive) GravitPillFill else GravitTitanium)
                         .testTag("library_filter_button")
-                        .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onOpenFilterSheet)
-                        .padding(horizontal = GxTokens.Spacing.s16),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                        .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onOpenFilterSheet),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = "Filter",
-                        tint = if (filterActive) GravitPillText else GravitTextPrimary,
-                        modifier = Modifier.size(GxTokens.Size.iconMedium)
-                    )
-                    Text(
-                        text = selectedSmartPlaylist?.label ?: if (filterActive) selectedCategory.label else "Filter",
-                        style = GxType.Footnote.copy(fontWeight = FontWeight.Medium),
-                        color = if (filterActive) GravitPillText else GravitTextPrimary,
-                        maxLines = 1
-                    )
+                    Row(
+                        modifier = Modifier
+                            .height(GxTokens.Spacing.s44)
+                            .clip(CircleShape)
+                            .background(if (filterActive) GravitPillFill else GravitTitanium)
+                            .border(
+                                GxTokens.Spacing.hairline,
+                                GravitBorderSubtle.copy(alpha = 0.28f),
+                                CircleShape
+                            )
+                            .padding(horizontal = GxTokens.Spacing.s14),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Filter",
+                            tint = if (filterActive) GravitPillText else GravitTextPrimary,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
+                        Text(
+                            text = if (selectedCategory != LibraryCategory.ALL) selectedCategory.label else "Filter",
+                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (filterActive) GravitPillText else GravitTextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        if (allVideos.isNotEmpty()) {
+            item(key = "library_smart_playlists_shelf") {
+                LazyRow(
+                    modifier = Modifier.padding(top = GxTokens.Spacing.s4, bottom = GxTokens.Spacing.s8),
+                    contentPadding = PaddingValues(horizontal = screenMargin),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    items(SmartPlaylist.entries, key = { "lib_sp_${it.name}" }) { sp ->
+                        val active = selectedSmartPlaylist == sp
+                        val count = filterSmartPlaylist(allVideos, sp).size
+                        val chipBg = if (active) GravitPillFill else LocalGravitColors.current.surface
+                        val chipFg = if (active) GravitPillText else GravitTextPrimary
+                        val countBg = if (active) chipFg.copy(alpha = 0.16f) else GravitElevated
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                .testTag("smart_playlist_${sp.name.lowercase()}")
+                                .gravitPressScale(pressedScale = 0.96f, enableHaptic = true) {
+                                    onSelectSmartPlaylist(sp)
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .height(GxTokens.Spacing.s40)
+                                    .clip(CircleShape)
+                                    .background(chipBg)
+                                    .border(
+                                        GxTokens.Spacing.hairline,
+                                        if (active) chipBg else GravitBorderSubtle.copy(alpha = 0.28f),
+                                        CircleShape
+                                    )
+                                    .padding(horizontal = GxTokens.Spacing.s12),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                            ) {
+                                Text(
+                                    text = sp.label,
+                                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                                    color = chipFg,
+                                    maxLines = 1
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(countBg)
+                                        .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s1_5)
+                                ) {
+                                    Text(
+                                        text = "$count",
+                                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                        color = chipFg
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2152,9 +2281,8 @@ private fun LazyListScope.togetherTabItems(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s12),
-            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
         ) {
-            // Primary filled button (label colour background)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2184,34 +2312,80 @@ private fun LazyListScope.togetherTabItems(
                 }
             }
 
-            // Secondary tinted button
-            val tintedFill = if (GravitIsDark) GxTokens.Colors.Dark.fillSubtle else GxTokens.Colors.Light.fillSubtle
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                    .clip(RoundedCornerShape(GxTokens.Radius.card))
-                    .background(tintedFill)
-                    .testTag("together_join_button")
-                    .gravitPressScale(pressedScale = 0.98f, enableHaptic = true, onClick = onJoinJam)
-                    .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s14),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                        .clip(RoundedCornerShape(GxTokens.Radius.card))
+                        .background(LocalGravitColors.current.surface)
+                        .border(
+                            GxTokens.Spacing.hairline,
+                            GravitBorderSubtle.copy(alpha = 0.25f),
+                            RoundedCornerShape(GxTokens.Radius.card)
+                        )
+                        .testTag("together_join_button")
+                        .gravitPressScale(pressedScale = 0.98f, enableHaptic = true, onClick = onJoinJam)
+                        .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s14),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Link,
-                        contentDescription = null,
-                        tint = GravitTextPrimary,
-                        modifier = Modifier.size(GxTokens.Size.iconMedium)
-                    )
-                    Text(
-                        text = "Join with code",
-                        style = GxType.Headline,
-                        color = GravitTextPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Link,
+                            contentDescription = null,
+                            tint = GravitTextPrimary,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
+                        Text(
+                            text = "Join code",
+                            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                        .clip(RoundedCornerShape(GxTokens.Radius.card))
+                        .background(LocalGravitColors.current.surface)
+                        .border(
+                            GxTokens.Spacing.hairline,
+                            GravitBorderSubtle.copy(alpha = 0.25f),
+                            RoundedCornerShape(GxTokens.Radius.card)
+                        )
+                        .testTag("together_scan_qr_button")
+                        .gravitPressScale(pressedScale = 0.98f, enableHaptic = true, onClick = onScanJamQr)
+                        .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s14),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = null,
+                            tint = GravitTextPrimary,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
+                        Text(
+                            text = "Scan QR",
+                            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -2260,7 +2434,7 @@ private fun LazyListScope.togetherTabItems(
                     ) {
                         Text(
                             text = "Manage",
-                            style = GxType.Footnote.copy(fontWeight = FontWeight.Medium),
+                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
                             color = GravitTextPrimary
                         )
                     }
@@ -2272,7 +2446,10 @@ private fun LazyListScope.togetherTabItems(
     if (!jamAvailable) {
         item(key = "together_unavailable") {
             Spacer(Modifier.height(GxTokens.Spacing.s8))
-            GravitBentoCard(modifier = Modifier.padding(horizontal = screenMargin)) {
+            GravitBentoCard(
+                borderColor = GravitBorderSubtle.copy(alpha = 0.22f),
+                modifier = Modifier.padding(horizontal = screenMargin)
+            ) {
                 Text(
                     text = "Encrypted watch party sync is unavailable on this build.",
                     style = GxType.Footnote,
@@ -2284,7 +2461,10 @@ private fun LazyListScope.togetherTabItems(
     } else if (jamFriends.isEmpty()) {
         item(key = "together_friends_empty") {
             Spacer(Modifier.height(GxTokens.Spacing.s8))
-            GravitBentoCard(modifier = Modifier.padding(horizontal = screenMargin)) {
+            GravitBentoCard(
+                borderColor = GravitBorderSubtle.copy(alpha = 0.22f),
+                modifier = Modifier.padding(horizontal = screenMargin)
+            ) {
                 Text(
                     text = "Friends you save during a watch party appear here.",
                     style = GxType.Footnote,
@@ -2294,99 +2474,71 @@ private fun LazyListScope.togetherTabItems(
             }
         }
     } else {
-        itemsIndexed(
-            items = jamFriends,
-            key = { _, friend -> "tg_friend_${friend.friendId}" }
-        ) { idx, friend ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                    .gravitPressScale(pressedScale = 0.985f, onClick = { onInviteJamFriend(friend) })
-                    .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s12),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+        item(key = "together_friends_card") {
+            Spacer(Modifier.height(GxTokens.Spacing.s8))
+            GravitBentoCard(
+                borderColor = GravitBorderSubtle.copy(alpha = 0.22f),
+                modifier = Modifier.padding(horizontal = screenMargin)
             ) {
-                GravitProfileAvatar(
-                    displayName = friend.displayName,
-                    size = GxTokens.Size.avatarTopBar
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                jamFriends.forEachIndexed { idx, friend ->
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .gravitPressScale(pressedScale = 0.985f, onClick = { onInviteJamFriend(friend) })
+                            .padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s12),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
                     ) {
-                        Text(
-                            text = friend.displayName,
-                            style = GxType.Body,
-                            color = GravitTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                        GravitProfileAvatar(
+                            displayName = friend.displayName,
+                            size = GxTokens.Size.avatarTopBar
                         )
-                        if (friend.verified) {
-                            Icon(
-                                imageVector = Icons.Default.VerifiedUser,
-                                contentDescription = "Verified friend",
-                                tint = LocalGravitColors.current.systemGreen,
-                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                            ) {
+                                Text(
+                                    text = friend.displayName,
+                                    style = GxType.Body,
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (friend.verified) {
+                                    Icon(
+                                        imageVector = Icons.Default.VerifiedUser,
+                                        contentDescription = "Verified friend",
+                                        tint = LocalGravitColors.current.systemGreen,
+                                        modifier = Modifier.size(GxTokens.Size.iconSmall)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (friend.blocked) "Blocked" else "Tap to start watching",
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = GravitTextSecondaryAccessible,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
                     }
-                    Text(
-                        text = if (friend.blocked) "Blocked" else "Tap to start watching",
-                        style = GxType.Footnote,
-                        color = GravitTextSecondaryAccessible,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (idx < jamFriends.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = GxTokens.Spacing.s14),
+                            thickness = GxTokens.Spacing.hairline,
+                            color = GravitBorderSubtle.copy(alpha = 0.25f)
+                        )
+                    }
                 }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = GravitTextSecondaryAccessible,
-                    modifier = Modifier.size(GxTokens.Size.iconMedium)
-                )
-            }
-            if (idx < jamFriends.lastIndex) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = screenMargin),
-                    thickness = GxTokens.Spacing.hairline,
-                    color = GravitBorderSubtle
-                )
-            }
-        }
-    }
-
-    item(key = "together_scan_qr") {
-        Spacer(Modifier.height(GxTokens.Spacing.s24))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = screenMargin)
-                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                .clip(RoundedCornerShape(GxTokens.Radius.card))
-                .background(LocalGravitColors.current.surface)
-                .testTag("together_scan_qr_button")
-                .gravitPressScale(pressedScale = 0.98f, enableHaptic = true, onClick = onScanJamQr)
-                .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s14),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.QrCodeScanner,
-                    contentDescription = null,
-                    tint = GravitTextPrimary,
-                    modifier = Modifier.size(GxTokens.Size.iconMedium)
-                )
-                Text(
-                    text = "Scan QR code",
-                    style = GxType.Body.copy(fontWeight = FontWeight.Medium),
-                    color = GravitTextPrimary
-                )
             }
         }
     }
@@ -2806,62 +2958,75 @@ private fun LibraryFilterSheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
-            ) {
-                GravitPillButton(
-                    text = "Add a folder",
-                    icon = Icons.Default.CreateNewFolder,
-                    primary = false,
-                    onClick = onNewFolder,
-                    modifier = Modifier.weight(1f)
+            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                Text(
+                    "Library & tools",
+                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitTextSecondaryAccessible
                 )
-                GravitPillButton(
-                    text = "Refresh",
-                    icon = Icons.Default.Refresh,
-                    primary = true,
-                    onClick = onRefresh,
-                    modifier = Modifier.weight(1f)
-                )
+                GravitBentoCard(fillColor = gravitSheetCardFill()) {
+                    GravitActionRow(
+                        icon = Icons.Default.CreateNewFolder,
+                        title = "Add a folder",
+                        subtitle = "Create a folder in your library",
+                        onClick = onNewFolder
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
+                        thickness = GxTokens.Spacing.hairline,
+                        color = GravitBorderSubtle.copy(alpha = 0.25f)
+                    )
+                    GravitActionRow(
+                        icon = Icons.Default.Lock,
+                        title = "Private folder",
+                        subtitle = "Biometric-locked vault",
+                        modifier = Modifier.testTag("private_folder_entry"),
+                        onClick = onOpenPrivateFolder
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
+                        thickness = GxTokens.Spacing.hairline,
+                        color = GravitBorderSubtle.copy(alpha = 0.25f)
+                    )
+                    GravitActionRow(
+                        icon = Icons.Default.Delete,
+                        title = if (recycleBinCount > 0) "Recycle Bin ($recycleBinCount)" else "Recycle Bin",
+                        subtitle = "Recover recently deleted videos",
+                        modifier = Modifier.testTag("recycle_bin_entry"),
+                        onClick = onOpenRecycleBin
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
+                        thickness = GxTokens.Spacing.hairline,
+                        color = GravitBorderSubtle.copy(alpha = 0.25f)
+                    )
+                    GravitActionRow(
+                        icon = Icons.Default.Visibility,
+                        title = "Status Saver",
+                        subtitle = "Hidden .nomedia & WhatsApp statuses",
+                        onClick = onOpenStatusSaver
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
+                        thickness = GxTokens.Spacing.hairline,
+                        color = GravitBorderSubtle.copy(alpha = 0.25f)
+                    )
+                    GravitActionRow(
+                        icon = Icons.Default.Download,
+                        title = "Link Downloader",
+                        subtitle = "Save videos or playlists from a URL",
+                        onClick = onOpenDownloader
+                    )
+                }
             }
+
             GravitPillButton(
-                text = "Private folder",
-                icon = Icons.Default.Lock,
-                primary = false,
-                onClick = onOpenPrivateFolder,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("private_folder_entry")
+                text = "Refresh library",
+                icon = Icons.Default.Refresh,
+                primary = true,
+                onClick = onRefresh,
+                modifier = Modifier.fillMaxWidth()
             )
-            GravitPillButton(
-                text = if (recycleBinCount > 0) "Recycle Bin ($recycleBinCount)" else "Recycle Bin",
-                icon = Icons.Default.Delete,
-                primary = false,
-                onClick = onOpenRecycleBin,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("recycle_bin_entry")
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
-            ) {
-                GravitPillButton(
-                    text = "Status Saver",
-                    icon = Icons.Default.Visibility,
-                    primary = false,
-                    onClick = onOpenStatusSaver,
-                    modifier = Modifier.weight(1f)
-                )
-                GravitPillButton(
-                    text = "Link Downloader",
-                    icon = Icons.Default.Download,
-                    primary = false,
-                    onClick = onOpenDownloader,
-                    modifier = Modifier.weight(1f)
-                )
-            }
 
             Spacer(Modifier.height(GxTokens.Spacing.s12))
         }
@@ -3024,10 +3189,11 @@ private fun GravitActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
@@ -3101,7 +3267,7 @@ private fun GravitContinueCard(video: VideoItem, onClick: () -> Unit) {
                 uri = video.uri,
                 shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
                 showPlayIconOnEmpty = false,
-                showBorder = false,
+                showBorder = true,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -3173,7 +3339,7 @@ private fun GravitCompactReelCard(
             AppleVideoThumbnail(
                 uri = video.uri,
                 shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
-                showBorder = false,
+                showBorder = true,
                 iconSize = GxTokens.Size.iconMedium,
                 modifier = Modifier.fillMaxSize()
             )
@@ -3375,6 +3541,7 @@ private fun GravitVideoRow(
     isFavorite: Boolean,
     displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
     screenMargin: Dp,
+    endMargin: Dp = GxTokens.Spacing.s8,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
@@ -3403,7 +3570,7 @@ private fun GravitVideoRow(
             .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
             .padding(
                 start = screenMargin,
-                end = GxTokens.Spacing.s8,
+                end = endMargin,
                 top = if (compact) GxTokens.Spacing.s8 else GxTokens.Spacing.s12,
                 bottom = if (compact) GxTokens.Spacing.s8 else GxTokens.Spacing.s12
             ),
@@ -3417,7 +3584,7 @@ private fun GravitVideoRow(
             AppleVideoThumbnail(
                 uri = video.uri,
                 shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
-                showBorder = false,
+                showBorder = true,
                 modifier = Modifier.fillMaxSize()
             )
             if (!clean) {
@@ -3571,7 +3738,7 @@ private fun GravitVideoGridCard(
             AppleVideoThumbnail(
                 uri = video.uri,
                 shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
-                showBorder = false,
+                showBorder = true,
                 iconSize = GxTokens.Size.iconStandard,
                 modifier = Modifier.fillMaxSize()
             )
@@ -3777,49 +3944,37 @@ private fun GxFloatingBottomNav(
         label = "bottomNavPos"
     )
     val dragPillScale by animateFloatAsState(
-        targetValue = if (isDragging && !reduceMotion) 1.025f else 1f,
+        targetValue = if (isDragging && !reduceMotion) 1.02f else 1f,
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
         label = "bottomNavDragScale"
     )
 
-    val dockGlassFill = if (isDark) GxTokens.Colors.Dark.dockGlass else GxTokens.Colors.Light.dockGlass
+    val dockGlassFill = if (isDark) Color(0xEB18181B) else Color(0xF5FFFFFF)
     val dockSolidFill = if (isDark) GxTokens.Colors.Dark.dockSolidFallback else GxTokens.Colors.Light.dockSolidFallback
     val trayFill = if (reduceTransparency) dockSolidFill else dockGlassFill
+    val trayBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.09f)
 
-    val dockShape = RoundedCornerShape(GxTokens.Radius.dock)
+    val dockShape = CircleShape
     val inactiveTint = GravitTextSecondaryAccessible
-    val isMonochromeAccent = GravitAccent == GxTokens.Colors.Dark.label || GravitAccent == GxTokens.Colors.Light.label
-    val activePillBrush = when {
-        !isMonochromeAccent && isDark -> Brush.verticalGradient(
-            listOf(
-                lerp(GxTokens.Colors.Dark.elevatedSurface, GravitAccent, 0.26f),
-                lerp(GxTokens.Colors.Dark.surface, GravitAccent, 0.16f)
-            )
-        )
-        !isMonochromeAccent -> Brush.verticalGradient(
-            listOf(
-                lerp(GxTokens.Colors.Light.surface, GravitAccent, 0.18f),
-                lerp(GxTokens.Colors.Light.background, GravitAccent, 0.12f)
-            )
-        )
-        isDark -> Brush.verticalGradient(listOf(GxTokens.Colors.Dark.elevatedSurface, GxTokens.Colors.Dark.surface))
-        else -> Brush.verticalGradient(listOf(GxTokens.Colors.Light.surface, GxTokens.Colors.Light.background))
-    }
+    val activePillFill = GravitPillFill
+    val activeContentTint = GravitPillText
 
     Box(
         modifier = modifier
-            .widthIn(max = GxTokens.Size.dialogMaxWidth)
+            .padding(horizontal = GxTokens.Spacing.s8)
+            .widthIn(max = GxTokens.Size.sidePanelWidth)
             .fillMaxWidth()
-            .defaultMinSize(minHeight = GxTokens.Size.floatingDockHeight)
+            .defaultMinSize(minHeight = GxTokens.Size.floatingDockHeight - GxTokens.Spacing.s4)
             .gxFloatingElevation(dockShape)
             .clip(dockShape)
             .background(trayFill)
+            .border(GxTokens.Spacing.hairline, trayBorder, dockShape)
             .padding(GxTokens.Spacing.s4)
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = GxTokens.Size.floatingDockHeight - GxTokens.Spacing.s8)
+                .height(GxTokens.Size.floatingDockHeight - GxTokens.Spacing.s10)
                 .pointerInput(tabs.size) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -3857,13 +4012,13 @@ private fun GxFloatingBottomNav(
                 modifier = Modifier
                     .offset { IntOffset((tabWidth * animatedPosition).roundToPx(), 0) }
                     .width(tabWidth)
-                    .matchParentSize()
+                    .fillMaxHeight()
                     .graphicsLayer {
                         scaleX = dragPillScale
                         scaleY = dragPillScale
                     }
                     .clip(dockShape)
-                    .background(activePillBrush)
+                    .background(activePillFill)
             )
 
             Row(
@@ -3880,8 +4035,7 @@ private fun GxFloatingBottomNav(
                         isSelected
                     }
                     val proximity = (1f - abs(animatedPosition - idx)).coerceIn(0f, 1f)
-                    val contentColor = lerp(inactiveTint, GravitTextPrimary, proximity)
-                    val iconTintColor = lerp(inactiveTint, GravitAccent, proximity)
+                    val contentColor = lerp(inactiveTint, activeContentTint, proximity)
 
                     val pressScale by animateFloatAsState(
                         targetValue = if (isPressed && !reduceMotion) 0.94f else 1f,
@@ -3923,9 +4077,9 @@ private fun GxFloatingBottomNav(
                         Icon(
                             imageVector = if (isActiveVisual) tab.selectedIcon else tab.unselectedIcon,
                             contentDescription = null,
-                            tint = iconTintColor,
+                            tint = contentColor,
                             modifier = Modifier
-                                .size(GxTokens.Size.iconStandard)
+                                .size(GxTokens.Size.iconMedium + GxTokens.Spacing.s2)
                                 .graphicsLayer {
                                     scaleX = iconScale
                                     scaleY = iconScale
@@ -3934,7 +4088,9 @@ private fun GxFloatingBottomNav(
                         Spacer(Modifier.height(GxTokens.Spacing.s2))
                         Text(
                             text = tab.label,
-                            style = GxType.Caption,
+                            style = GxType.Caption.copy(
+                                fontWeight = if (isActiveVisual) FontWeight.SemiBold else FontWeight.Medium
+                            ),
                             color = contentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

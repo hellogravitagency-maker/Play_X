@@ -51,6 +51,17 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,6 +111,8 @@ import com.playx.player.model.StorageVolumeSummary
 import com.playx.player.model.SubtitleAlignment
 import com.playx.player.model.WhisperModelOption
 import com.playx.player.ui.components.AppUpdateDialog
+import com.playx.player.ui.components.GravitBrandBadge
+import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitMotion
 import com.playx.player.ui.components.GravitProfileAvatar
@@ -129,8 +142,12 @@ import kotlin.math.roundToInt
 
 private enum class SettingsDetailRoute(val title: String) {
     PROFILE_EDIT("Edit profile"),
+    APPEARANCE("Appearance"),
+    PLAYBACK("Playback & video"),
     GESTURES("Gestures"),
-    EQUALIZER("Equalizer"),
+    EQUALIZER("Audio & equalizer"),
+    SUBTITLES("Subtitles & AI"),
+    TOGETHER("Watch Together"),
     FOLDERS_STORAGE("Folders & storage")
 }
 
@@ -227,38 +244,73 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                         .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = {
-                            if (activeRoute != null) activeRoute = null else onBack()
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = GxTokens.Size.touchTargetAndroid,
-                                minHeight = GxTokens.Size.touchTargetAndroid
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (activeRoute != null) activeRoute = null else onBack()
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = GxTokens.Size.touchTargetAndroid,
+                                    minHeight = GxTokens.Size.touchTargetAndroid
+                                )
+                                .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
+                                .testTag("settings_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = GravitTextPrimary
                             )
-                            .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
-                            .testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = GravitTextPrimary
-                        )
+                        }
+                        AnimatedVisibility(
+                            visible = collapsedTitle,
+                            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(GravitMotion.uiSpring()),
+                            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(GravitMotion.uiSpring())
+                        ) {
+                            Text(
+                                text = activeRoute?.title ?: "Settings",
+                                style = GxType.Headline,
+                                color = GravitTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    AnimatedVisibility(
-                        visible = collapsedTitle,
-                        enter = if (reduceMotion) fadeIn(snap()) else fadeIn(GravitMotion.uiSpring()),
-                        exit = if (reduceMotion) fadeOut(snap()) else fadeOut(GravitMotion.uiSpring())
-                    ) {
-                        Text(
-                            text = activeRoute?.title ?: "Settings",
-                            style = GxType.Headline,
-                            color = GravitTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (activeRoute == null) {
+                        Row(
+                            modifier = Modifier
+                                .padding(end = GxTokens.Spacing.s8)
+                                .clip(CircleShape)
+                                .background(surfaceColor)
+                                .border(
+                                    GxTokens.Spacing.hairline,
+                                    GravitBorderSubtle.copy(alpha = 0.25f),
+                                    CircleShape
+                                )
+                                .padding(
+                                    start = GxTokens.Spacing.s6,
+                                    end = GxTokens.Spacing.s10,
+                                    top = GxTokens.Spacing.s4,
+                                    bottom = GxTokens.Spacing.s4
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                        ) {
+                            GravitBrandBadge(size = GxTokens.Spacing.s22)
+                            Text(
+                                text = "v$installedName",
+                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
@@ -287,25 +339,33 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(
                                 start = horizontalMargin,
                                 end = horizontalMargin,
-                                top = GxTokens.Spacing.s8,
+                                top = GxTokens.Spacing.s4,
                                 bottom = GxTokens.Spacing.s32
                             ),
-                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s24)
+                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s20)
                         ) {
                             item(key = "large_title") {
-                                Text(
-                                    text = "Settings",
-                                    style = GxType.LargeTitle,
-                                    color = GravitTextPrimary,
-                                    modifier = Modifier
-                                        .padding(bottom = GxTokens.Spacing.s4)
-                                        .semantics { heading() }
-                                )
+                                Column(
+                                    modifier = Modifier.padding(bottom = GxTokens.Spacing.s4),
+                                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
+                                ) {
+                                    Text(
+                                        text = "Settings",
+                                        style = GxType.LargeTitle,
+                                        color = GravitTextPrimary,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                    Text(
+                                        text = "Preferences, playback & privacy",
+                                        style = GxType.Footnote,
+                                        color = GravitTextSecondaryAccessible
+                                    )
+                                }
                             }
 
-                            // 1. Profile
+                            // 1. Account & App
                             item(key = "section_profile") {
-                                SettingsSection(title = "Profile", surfaceColor = surfaceColor) {
+                                SettingsSection(title = "Account & app", surfaceColor = surfaceColor) {
                                     SettingsProfileSummaryRow(
                                         settings = settings,
                                         onClick = { activeRoute = SettingsDetailRoute.PROFILE_EDIT }
@@ -326,8 +386,9 @@ fun SettingsScreen(
                                     }
                                     SettingsInsetDivider()
                                     SettingsActionRow(
-                                        title = if (availableUpdate != null) "Install update" else "Check for updates",
+                                        title = if (availableUpdate != null) "Install update" else "Software update",
                                         description = otaStatus,
+                                        leadingIcon = Icons.Outlined.SystemUpdate,
                                         trailingLabel = "Software update v$installedName",
                                         onClick = {
                                             if (availableUpdate != null) {
@@ -360,199 +421,63 @@ fun SettingsScreen(
                                             }
                                         }
                                     )
-                                    if (onOpenPrivateFolder != null) {
-                                        SettingsInsetDivider()
-                                        SettingsActionRow(
-                                            title = "Private folder",
-                                            description = "Hidden media behind biometrics with encrypted thumbnails",
-                                            trailingLabel = "Open",
-                                            modifier = Modifier.testTag("settings_private_folder_row"),
-                                            onClick = onOpenPrivateFolder
-                                        )
-                                    }
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Recycle Bin (30-day recovery)",
-                                        description = "Move deleted videos to Recycle Bin instead of deleting immediately",
-                                        checked = settings.recycleBinEnabled,
-                                        onCheckedChange = { enabled -> onUpdateSettings { s -> s.copy(recycleBinEnabled = enabled) } }
-                                    )
-                                    if (onOpenRecycleBin != null) {
-                                        SettingsInsetDivider()
-                                        SettingsActionRow(
-                                            title = "Recycle Bin",
-                                            description = if (recycleBinCount > 0) "$recycleBinCount recoverable item(s)" else "Empty · Auto-purges after ${settings.recycleBinRetentionDays} days",
-                                            trailingLabel = "Open",
-                                            modifier = Modifier.testTag("settings_recycle_bin_row"),
-                                            onClick = onOpenRecycleBin
-                                        )
-                                    }
-                                    if (settings.excludedFolderPaths.isNotEmpty()) {
-                                        SettingsInsetDivider()
-                                        SettingsActionRow(
-                                            title = "Restore excluded folders",
-                                            description = "${settings.excludedFolderPaths.size} hidden folder(s) excluded from library",
-                                            trailingLabel = "Restore all",
-                                            onClick = {
-                                                onUpdateSettings { s -> s.copy(excludedFolderPaths = emptySet()) }
-                                                onRefreshLibrary()
-                                            }
-                                        )
-                                    }
                                 }
                             }
 
-                            // 2. Appearance (Reduce Transparency next to Reduce Motion)
-                            item(key = "section_appearance") {
-                                SettingsSection(title = "Appearance", surfaceColor = surfaceColor) {
-                                    SettingsPickerRow(
-                                        title = "Theme",
-                                        description = "Choose light, dark, or system appearance",
-                                        options = AppThemeMode.entries,
-                                        selected = settings.themeMode,
-                                        labelOf = { it.label },
-                                        onSelect = { mode -> onUpdateSettings { it.copy(themeMode = mode) } }
+                            // 2. Preferences
+                            item(key = "section_preferences") {
+                                SettingsSection(title = "Preferences", surfaceColor = surfaceColor) {
+                                    SettingsNavigationRow(
+                                        title = "Appearance",
+                                        description = "${settings.themeMode.label} · ${settings.libraryViewMode.label} view · ${settings.displayMode.label}",
+                                        leadingIcon = Icons.Outlined.Palette,
+                                        onClick = { activeRoute = SettingsDetailRoute.APPEARANCE }
                                     )
                                     SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Library layout",
-                                        description = "Choose list or responsive thumbnail grid",
-                                        options = LibraryViewMode.entries,
-                                        selected = settings.libraryViewMode,
-                                        labelOf = { it.label },
-                                        onSelect = { view -> onUpdateSettings { it.copy(libraryViewMode = view) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Card density",
-                                        description = "Adjust spacing and metadata detail in lists",
-                                        options = LibraryDisplayMode.entries,
-                                        selected = settings.displayMode,
-                                        labelOf = { it.label },
-                                        onSelect = { mode -> onUpdateSettings { it.copy(displayMode = mode) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Show folders first",
-                                        description = "Keep folders pinned above files in Library",
-                                        checked = settings.foldersFirst,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(foldersFirst = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Show hidden media",
-                                        description = "Include dot-prefixed folders and files",
-                                        checked = settings.showHiddenFiles,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(showHiddenFiles = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Ambient lighting",
-                                        description = "Extend subtle edge glow around video frames",
-                                        checked = settings.ambientGlowEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(ambientGlowEnabled = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Eye comfort filter",
-                                        description = "Warm overlay for late-night viewing",
-                                        checked = settings.nightModeEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(nightModeEnabled = c) } }
-                                    )
-                                    if (settings.nightModeEnabled) {
-                                        SettingsSliderBlock(
-                                            label = "Warmth level",
-                                            valueLabel = "${(settings.nightModeStrength * 100f).roundToInt()}%",
-                                            value = settings.nightModeStrength,
-                                            range = 0.05f..0.75f,
-                                            onValueChange = { v -> onUpdateSettings { it.copy(nightModeStrength = v) } }
-                                        )
+                                    val speedLabel = if (settings.longPressFastSpeed == 2.0f || settings.longPressFastSpeed == 3.0f) {
+                                        "${settings.longPressFastSpeed.toInt()}×"
+                                    } else {
+                                        "${settings.longPressFastSpeed}×"
                                     }
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Reduce motion",
-                                        description = "Use instant fades instead of spring motion",
-                                        checked = settings.reduceMotion,
-                                        testTag = "settings_reduce_motion_toggle",
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(reduceMotion = c) } }
+                                    SettingsNavigationRow(
+                                        title = "Playback & video",
+                                        description = "${settings.defaultDecoderMode.label} · ${settings.doubleTapSeekSeconds}s skip · $speedLabel hold",
+                                        leadingIcon = Icons.Outlined.PlayCircleOutline,
+                                        onClick = { activeRoute = SettingsDetailRoute.PLAYBACK }
                                     )
                                     SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Reduce transparency",
-                                        description = "Use solid surfaces instead of glass blur",
-                                        checked = settings.reduceTransparency,
-                                        testTag = "settings_reduce_transparency_toggle",
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(reduceTransparency = c) } }
-                                    )
-                                }
-                            }
-
-                            // 3. Playback
-                            item(key = "section_playback") {
-                                SettingsSection(title = "Playback", surfaceColor = surfaceColor) {
                                     SettingsNavigationRow(
                                         title = "Gestures",
-                                        description = "Two-finger speed swipe, subtitle pinch, drag & tap",
+                                        description = "Speed swipe, subtitle pinch, drag & tap",
                                         valueLabel = enabledGestureCountText(settings.gestureFlags),
+                                        leadingIcon = Icons.Outlined.TouchApp,
                                         testTag = "settings_playback_gestures_row",
                                         onClick = { activeRoute = SettingsDetailRoute.GESTURES }
                                     )
                                     SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Decoder",
-                                        description = settings.defaultDecoderMode.description,
-                                        options = DecoderMode.entries,
-                                        selected = settings.defaultDecoderMode,
-                                        labelOf = { it.label },
-                                        onSelect = { m -> onUpdateSettings { it.copy(defaultDecoderMode = m) } }
+                                    SettingsNavigationRow(
+                                        title = "Audio & equalizer",
+                                        description = "${settings.stereoMode.label} · ${if (settings.eqEnabled) settings.eqPresetName else "EQ off"}",
+                                        leadingIcon = Icons.Outlined.GraphicEq,
+                                        testTag = "settings_equalizer_row",
+                                        onClick = { activeRoute = SettingsDetailRoute.EQUALIZER }
                                     )
                                     SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Double-tap skip",
-                                        description = "Seconds to jump backward or forward",
-                                        options = listOf(5, 10, 15, 30),
-                                        selected = settings.doubleTapSeekSeconds,
-                                        labelOf = { "${it}s" },
-                                        onSelect = { sec -> onUpdateSettings { it.copy(doubleTapSeekSeconds = sec) } }
+                                    SettingsNavigationRow(
+                                        title = "Subtitles & AI",
+                                        description = "${settings.subtitleStyle.textSizeSp.roundToInt()} sp · ${settings.whisperModel.pickerLabel}",
+                                        leadingIcon = Icons.Outlined.ClosedCaption,
+                                        onClick = { activeRoute = SettingsDetailRoute.SUBTITLES }
                                     )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Hold-to-speed rate",
-                                        description = "Playback speed while holding the screen",
-                                        options = listOf(1.5f, 2.0f, 3.0f),
-                                        selected = settings.longPressFastSpeed,
-                                        labelOf = { if (it == 2.0f || it == 3.0f) "${it.toInt()}×" else "${it}×" },
-                                        onSelect = { sp -> onUpdateSettings { it.copy(longPressFastSpeed = sp) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Controls auto-hide",
-                                        description = "Delay before player controls fade away",
-                                        options = listOf(2000, 3000, 5000, 8000),
-                                        selected = settings.autoHideDelayMs,
-                                        labelOf = { "${it / 1000}s" },
-                                        onSelect = { ms -> onUpdateSettings { it.copy(autoHideDelayMs = ms) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Repeat mode",
-                                        description = "Default repeat behavior for queues",
-                                        options = LoopMode.entries,
-                                        selected = settings.loopMode,
-                                        labelOf = { it.label },
-                                        onSelect = { m -> onUpdateSettings { it.copy(loopMode = m) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Resume playback",
-                                        description = "Continue from where you stopped last time",
-                                        checked = settings.resumeEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(resumeEnabled = c) } }
-                                    )
-                                    SettingsInsetDivider()
+                                }
+                            }
+
+                            // 3. Sync & HDR
+                            item(key = "section_sync_hdr") {
+                                SettingsSection(title = "Sync & display", surfaceColor = surfaceColor) {
                                     SettingsToggleRow(
                                         title = "Continue on another device",
-                                        description = "Sync resume positions via encrypted mailbox by file fingerprint",
+                                        description = "Sync resume positions via encrypted mailbox",
                                         checked = settings.continueOnOtherDeviceEnabled,
                                         testTag = "settings_continue_other_device_toggle",
                                         onCheckedChange = { c -> onUpdateSettings { it.copy(continueOnOtherDeviceEnabled = c) } }
@@ -567,307 +492,62 @@ fun SettingsScreen(
                                         testTag = "settings_hdr_mode_row",
                                         onSelect = { mode -> onUpdateSettings { it.copy(hdrMode = mode) } }
                                     )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Show time remaining",
-                                        description = "Display remaining duration on the player bar",
-                                        checked = settings.showRemainingTime,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(showRemainingTime = c) } }
+                                }
+                            }
+
+                            // 4. Watch Together & Storage
+                            item(key = "section_together_storage") {
+                                SettingsSection(title = "Watch Together & storage", surfaceColor = surfaceColor) {
+                                    SettingsNavigationRow(
+                                        title = "Watch Together",
+                                        description = if (settings.jamRelayOnly) "Relay only (IP hidden)" else "Direct LAN/P2P · Sync & reactions",
+                                        leadingIcon = Icons.Outlined.Group,
+                                        onClick = { activeRoute = SettingsDetailRoute.TOGETHER }
                                     )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Shuffle queue",
-                                        description = "Randomize upcoming videos in folder queues",
-                                        checked = settings.shuffleEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(shuffleEnabled = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Auto-rotate to video",
-                                        description = "Match screen orientation to landscape clips",
-                                        checked = settings.autoRotateToVideo,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(autoRotateToVideo = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Lock button behavior",
-                                        description = "Choose what the player lock button locks",
-                                        options = listOf(LockTarget.TOUCH, LockTarget.ROTATION, LockTarget.BOTH),
-                                        selected = settings.lockTarget,
-                                        labelOf = {
-                                            when (it) {
-                                                LockTarget.TOUCH -> "Touch"
-                                                LockTarget.ROTATION -> "Rotation"
-                                                else -> "Both"
-                                            }
-                                        },
-                                        onSelect = { t -> onUpdateSettings { it.copy(lockTarget = t) } }
-                                    )
+                                    if (onOpenPrivateFolder != null) {
+                                        SettingsInsetDivider()
+                                        SettingsActionRow(
+                                            title = "Private folder",
+                                            description = "Biometric-locked vault with encrypted thumbnails",
+                                            leadingIcon = Icons.Outlined.Lock,
+                                            trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            trailingLabel = "Open",
+                                            modifier = Modifier.testTag("settings_private_folder_row"),
+                                            onClick = onOpenPrivateFolder
+                                        )
+                                    }
+                                    if (onOpenRecycleBin != null) {
+                                        SettingsInsetDivider()
+                                        SettingsActionRow(
+                                            title = "Recycle Bin",
+                                            description = if (recycleBinCount > 0) "$recycleBinCount recoverable item(s)" else "Empty · ${settings.recycleBinRetentionDays}-day recovery",
+                                            leadingIcon = Icons.Outlined.DeleteOutline,
+                                            trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            trailingLabel = "Open",
+                                            modifier = Modifier.testTag("settings_recycle_bin_row"),
+                                            onClick = onOpenRecycleBin
+                                        )
+                                    }
                                     SettingsInsetDivider()
                                     SettingsNavigationRow(
                                         title = "Folders & storage",
                                         description = "$totalVideos videos indexed · ${settings.customFolders.size} custom folders",
+                                        leadingIcon = Icons.Outlined.FolderOpen,
                                         testTag = "settings_storage_row",
                                         onClick = { activeRoute = SettingsDetailRoute.FOLDERS_STORAGE }
                                     )
-                                    SettingsInsetDivider()
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
-                                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-                                    ) {
-                                        Text("Network User-Agent", style = GxType.Body, color = GravitTextPrimary)
-                                        Text(
-                                            "Header sent for HTTP streams and network shares",
-                                            style = GxType.Footnote,
-                                            color = GravitTextSecondaryAccessible,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        GravitTextField(
-                                            value = uaInput,
-                                            onValueChange = { next ->
-                                                uaInput = next
-                                                val fallbackUa = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)"
-                                                onUpdateSettings { cur -> cur.copy(httpUserAgent = next.ifBlank { fallbackUa }) }
-                                            },
-                                            placeholder = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 4. Audio
-                            item(key = "section_audio") {
-                                SettingsSection(title = "Audio", surfaceColor = surfaceColor) {
-                                    SettingsToggleRow(
-                                        title = "Software volume boost",
-                                        description = "Amplify quiet audio tracks up to 200%",
-                                        checked = settings.audioBoostEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(audioBoostEnabled = c) } }
-                                    )
-                                    if (settings.audioBoostEnabled) {
-                                        SettingsSliderBlock(
-                                            label = "Boost limit",
-                                            valueLabel = "${settings.softwareBoostPercent}%",
-                                            value = settings.softwareBoostPercent.toFloat(),
-                                            range = 100f..200f,
-                                            onValueChange = { v ->
-                                                onUpdateSettings { it.copy(softwareBoostPercent = v.roundToInt().coerceIn(100, 200)) }
+                                    if (settings.excludedFolderPaths.isNotEmpty()) {
+                                        SettingsInsetDivider()
+                                        SettingsActionRow(
+                                            title = "Restore excluded folders",
+                                            description = "${settings.excludedFolderPaths.size} hidden folder(s) excluded from library",
+                                            trailingLabel = "Restore all",
+                                            onClick = {
+                                                onUpdateSettings { s -> s.copy(excludedFolderPaths = emptySet()) }
+                                                onRefreshLibrary()
                                             }
                                         )
                                     }
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Equalizer",
-                                        description = "Preset: ${settings.eqPresetName}",
-                                        checked = settings.eqEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(eqEnabled = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsNavigationRow(
-                                        title = "Equalizer bands & effects",
-                                        description = "5-band EQ, bass boost, virtualizer, and reverb",
-                                        valueLabel = if (settings.eqEnabled) settings.eqPresetName else "Off",
-                                        testTag = "settings_equalizer_row",
-                                        onClick = { activeRoute = SettingsDetailRoute.EQUALIZER }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Stereo channels",
-                                        description = "Choose stereo, mono mixdown, or swapped channels",
-                                        options = StereoMode.entries,
-                                        selected = settings.stereoMode,
-                                        labelOf = { it.label },
-                                        onSelect = { m -> onUpdateSettings { it.copy(stereoMode = m) } }
-                                    )
-                                }
-                            }
-
-                            // 5. Subtitles
-                            item(key = "section_subtitles") {
-                                SettingsSection(title = "Subtitles", surfaceColor = surfaceColor) {
-                                    val sub = settings.subtitleStyle
-                                    SettingsSliderBlock(
-                                        label = "Text size",
-                                        valueLabel = "${sub.textSizeSp.roundToInt()} sp",
-                                        value = sub.textSizeSp,
-                                        range = 12f..36f,
-                                        onValueChange = { v ->
-                                            onUpdateSettings { it.copy(subtitleStyle = sub.copy(textSizeSp = v)) }
-                                        }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsSliderBlock(
-                                        label = "Subtitle scale",
-                                        valueLabel = String.format(Locale.US, "%.1f×", sub.scale),
-                                        value = sub.scale,
-                                        range = 0.6f..1.8f,
-                                        onValueChange = { v ->
-                                            onUpdateSettings { it.copy(subtitleStyle = sub.copy(scale = v)) }
-                                        }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsSliderBlock(
-                                        label = "Bottom margin",
-                                        valueLabel = "${sub.bottomPaddingDp.roundToInt()} dp",
-                                        value = sub.bottomPaddingDp,
-                                        range = 12f..120f,
-                                        onValueChange = { v ->
-                                            onUpdateSettings { it.copy(subtitleStyle = sub.copy(bottomPaddingDp = v)) }
-                                        }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Alignment",
-                                        description = "Horizontal placement for captions",
-                                        options = SubtitleAlignment.entries,
-                                        selected = sub.alignment,
-                                        labelOf = { it.label },
-                                        onSelect = { a -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(alignment = a)) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Outline & shadow",
-                                        description = "Draw contrast border behind caption text",
-                                        checked = sub.borderEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(borderEnabled = c)) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Caption backdrop",
-                                        description = "Show a translucent dark pill behind subtitles",
-                                        checked = sub.backgroundEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(backgroundEnabled = c)) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Smooth fade",
-                                        description = "Gently fade subtitles in and out",
-                                        checked = sub.fadeOut,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(fadeOut = c)) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Preferred language",
-                                        description = "Used locally for embedded subtitle tracks",
-                                        options = listOf("", "en", "es", "fr", "de", "ja", "ko", "hi", "ar"),
-                                        selected = settings.preferredSubtitleLanguage,
-                                        labelOf = { code ->
-                                            when (code) {
-                                                "" -> "Default"
-                                                "en" -> "English"
-                                                "es" -> "Español"
-                                                "fr" -> "Français"
-                                                "de" -> "Deutsch"
-                                                "ja" -> "日本語"
-                                                "ko" -> "한국어"
-                                                "hi" -> "हिन्दी"
-                                                "ar" -> "العربية"
-                                                else -> code.uppercase()
-                                            }
-                                        },
-                                        onSelect = { code -> onUpdateSettings { it.copy(preferredSubtitleLanguage = code) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "Offline AI subtitle model",
-                                        description = "Downloaded once on first use · saved next to video or app storage",
-                                        options = WhisperModelOption.entries,
-                                        selected = settings.whisperModel,
-                                        labelOf = { it.pickerLabel },
-                                        testTag = "settings_whisper_model_row",
-                                        onSelect = { model -> onUpdateSettings { it.copy(whisperModel = model) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Translate AI subtitles to English",
-                                        description = "Translate speech while transcribing offline via whisper.cpp",
-                                        checked = settings.whisperTranslateToEnglish,
-                                        testTag = "settings_whisper_translate_toggle",
-                                        onCheckedChange = { c ->
-                                            onUpdateSettings { it.copy(whisperTranslateToEnglish = c) }
-                                        }
-                                    )
-                                    SettingsInsetDivider()
-                                    SubtitleColorPickerRow(
-                                        selectedArgb = sub.textColorArgb,
-                                        onSelect = { argb ->
-                                            onUpdateSettings { it.copy(subtitleStyle = sub.copy(textColorArgb = argb)) }
-                                        }
-                                    )
-                                }
-                            }
-
-                            // 6. Together
-                            item(key = "section_together") {
-                                SettingsSection(title = "Together", surfaceColor = surfaceColor) {
-                                    SettingsToggleRow(
-                                        title = "Hide my IP",
-                                        description = "Route traffic through a server relay instead of peers",
-                                        checked = settings.jamRelayOnly,
-                                        testTag = "settings_hide_ip_toggle",
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamRelayOnly = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Stream to guests",
-                                        description = "Let friends watch from you if they lack a local file",
-                                        checked = settings.jamHostStreamEnabled,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamHostStreamEnabled = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Auto-stream on Wi-Fi",
-                                        description = "Skip host stream confirmation on Wi-Fi networks",
-                                        checked = settings.jamAutoStreamOnWifi,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamAutoStreamOnWifi = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Tight sync",
-                                        description = "Use stricter drift correction for local play",
-                                        checked = settings.jamTightSync,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamTightSync = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Pause on buffer",
-                                        description = "Wait for buffering participants before resuming",
-                                        checked = settings.jamPauseOnBuffer,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamPauseOnBuffer = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Host-only control",
-                                        description = "Restrict play and seek in rooms you start",
-                                        checked = settings.jamDefaultHostOnly,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamDefaultHostOnly = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Floating reactions",
-                                        description = "Show quick emoji reactions during watch parties",
-                                        checked = settings.jamShowReactions,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamShowReactions = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Room badge in player",
-                                        description = "Display participant avatars at top-right during Jam",
-                                        checked = settings.jamShowHudChip,
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamShowHudChip = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Share online presence",
-                                        description = "Send an encrypted heartbeat every 60 s to friends while open",
-                                        checked = settings.jamPresenceEnabled,
-                                        testTag = "settings_presence_toggle",
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(jamPresenceEnabled = c) } }
-                                    )
                                 }
                             }
                         }
@@ -879,8 +559,14 @@ fun SettingsScreen(
                             totalVideos = totalVideos,
                             surfaceColor = surfaceColor,
                             horizontalMargin = horizontalMargin,
+                            uaInput = uaInput,
                             jamNameInput = jamNameInput,
                             profileBioInput = profileBioInput,
+                            onUaChange = { next ->
+                                uaInput = next
+                                val fallbackUa = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)"
+                                onUpdateSettings { cur -> cur.copy(httpUserAgent = next.ifBlank { fallbackUa }) }
+                            },
                             onJamNameChange = { next ->
                                 val clean = next.take(24)
                                 jamNameInput = clean
@@ -928,8 +614,10 @@ private fun SettingsSubpageContent(
     totalVideos: Int,
     surfaceColor: Color,
     horizontalMargin: Dp,
+    uaInput: String,
     jamNameInput: String,
     profileBioInput: String,
+    onUaChange: (String) -> Unit,
     onJamNameChange: (String) -> Unit,
     onProfileBioChange: (String) -> Unit,
     onToggleGestureFlag: (Int) -> Unit,
@@ -1051,6 +739,230 @@ private fun SettingsSubpageContent(
                 }
             }
 
+            SettingsDetailRoute.APPEARANCE -> {
+                item {
+                    SettingsSection(title = "Theme & layout", surfaceColor = surfaceColor) {
+                        SettingsPickerRow(
+                            title = "Theme",
+                            description = "Choose light, dark, or system appearance",
+                            options = AppThemeMode.entries,
+                            selected = settings.themeMode,
+                            labelOf = { it.label },
+                            onSelect = { mode -> onUpdateSettings { it.copy(themeMode = mode) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Library layout",
+                            description = "Choose list or responsive thumbnail grid",
+                            options = LibraryViewMode.entries,
+                            selected = settings.libraryViewMode,
+                            labelOf = { it.label },
+                            onSelect = { view -> onUpdateSettings { it.copy(libraryViewMode = view) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Card density",
+                            description = "Adjust spacing and metadata detail in lists",
+                            options = LibraryDisplayMode.entries,
+                            selected = settings.displayMode,
+                            labelOf = { it.label },
+                            onSelect = { mode -> onUpdateSettings { it.copy(displayMode = mode) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Show folders first",
+                            description = "Keep folders pinned above files in Library",
+                            checked = settings.foldersFirst,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(foldersFirst = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Show hidden media",
+                            description = "Include dot-prefixed folders and files",
+                            checked = settings.showHiddenFiles,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(showHiddenFiles = c) } }
+                        )
+                    }
+                }
+                item {
+                    SettingsSection(title = "Visuals & accessibility", surfaceColor = surfaceColor) {
+                        SettingsToggleRow(
+                            title = "Ambient lighting",
+                            description = "Extend subtle edge glow around video frames",
+                            checked = settings.ambientGlowEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(ambientGlowEnabled = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Eye comfort filter",
+                            description = "Warm overlay for late-night viewing",
+                            checked = settings.nightModeEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(nightModeEnabled = c) } }
+                        )
+                        if (settings.nightModeEnabled) {
+                            SettingsSliderBlock(
+                                label = "Warmth level",
+                                valueLabel = "${(settings.nightModeStrength * 100f).roundToInt()}%",
+                                value = settings.nightModeStrength,
+                                range = 0.05f..0.75f,
+                                onValueChange = { v -> onUpdateSettings { it.copy(nightModeStrength = v) } }
+                            )
+                        }
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Reduce motion",
+                            description = "Use instant fades instead of spring motion",
+                            checked = settings.reduceMotion,
+                            testTag = "settings_reduce_motion_toggle",
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(reduceMotion = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Reduce transparency",
+                            description = "Use solid surfaces instead of glass blur",
+                            checked = settings.reduceTransparency,
+                            testTag = "settings_reduce_transparency_toggle",
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(reduceTransparency = c) } }
+                        )
+                    }
+                }
+            }
+
+            SettingsDetailRoute.PLAYBACK -> {
+                item {
+                    SettingsSection(title = "Engine & controls", surfaceColor = surfaceColor) {
+                        SettingsPickerRow(
+                            title = "Decoder",
+                            description = settings.defaultDecoderMode.description,
+                            options = DecoderMode.entries,
+                            selected = settings.defaultDecoderMode,
+                            labelOf = { it.label },
+                            onSelect = { m -> onUpdateSettings { it.copy(defaultDecoderMode = m) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "HDR output",
+                            description = "Pass HDR through on HDR displays or tone-map to SDR",
+                            options = HdrMode.entries,
+                            selected = settings.hdrMode,
+                            labelOf = { it.label },
+                            onSelect = { mode -> onUpdateSettings { it.copy(hdrMode = mode) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Double-tap skip",
+                            description = "Seconds to jump backward or forward",
+                            options = listOf(5, 10, 15, 30),
+                            selected = settings.doubleTapSeekSeconds,
+                            labelOf = { "${it}s" },
+                            onSelect = { sec -> onUpdateSettings { it.copy(doubleTapSeekSeconds = sec) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Hold-to-speed rate",
+                            description = "Playback speed while holding the screen",
+                            options = listOf(1.5f, 2.0f, 3.0f),
+                            selected = settings.longPressFastSpeed,
+                            labelOf = { if (it == 2.0f || it == 3.0f) "${it.toInt()}×" else "${it}×" },
+                            onSelect = { sp -> onUpdateSettings { it.copy(longPressFastSpeed = sp) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Controls auto-hide",
+                            description = "Delay before player controls fade away",
+                            options = listOf(2000, 3000, 5000, 8000),
+                            selected = settings.autoHideDelayMs,
+                            labelOf = { "${it / 1000}s" },
+                            onSelect = { ms -> onUpdateSettings { it.copy(autoHideDelayMs = ms) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Repeat mode",
+                            description = "Default repeat behavior for queues",
+                            options = LoopMode.entries,
+                            selected = settings.loopMode,
+                            labelOf = { it.label },
+                            onSelect = { m -> onUpdateSettings { it.copy(loopMode = m) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Lock button behavior",
+                            description = "Choose what the player lock button locks",
+                            options = listOf(LockTarget.TOUCH, LockTarget.ROTATION, LockTarget.BOTH),
+                            selected = settings.lockTarget,
+                            labelOf = {
+                                when (it) {
+                                    LockTarget.TOUCH -> "Touch"
+                                    LockTarget.ROTATION -> "Rotation"
+                                    else -> "Both"
+                                }
+                            },
+                            onSelect = { t -> onUpdateSettings { it.copy(lockTarget = t) } }
+                        )
+                    }
+                }
+                item {
+                    SettingsSection(title = "Behavior & network", surfaceColor = surfaceColor) {
+                        SettingsToggleRow(
+                            title = "Resume playback",
+                            description = "Continue from where you stopped last time",
+                            checked = settings.resumeEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(resumeEnabled = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Continue on another device",
+                            description = "Sync resume positions via encrypted mailbox by file fingerprint",
+                            checked = settings.continueOnOtherDeviceEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(continueOnOtherDeviceEnabled = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Show time remaining",
+                            description = "Display remaining duration on the player bar",
+                            checked = settings.showRemainingTime,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(showRemainingTime = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Shuffle queue",
+                            description = "Randomize upcoming videos in folder queues",
+                            checked = settings.shuffleEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(shuffleEnabled = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Auto-rotate to video",
+                            description = "Match screen orientation to landscape clips",
+                            checked = settings.autoRotateToVideo,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(autoRotateToVideo = c) } }
+                        )
+                        SettingsInsetDivider()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
+                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                        ) {
+                            Text("Network User-Agent", style = GxType.Body, color = GravitTextPrimary)
+                            Text(
+                                "Header sent for HTTP streams and network shares",
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            GravitTextField(
+                                value = uaInput,
+                                onValueChange = onUaChange,
+                                placeholder = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
             SettingsDetailRoute.GESTURES -> {
                 item {
                     SettingsSection(title = "Optional gestures", surfaceColor = surfaceColor) {
@@ -1105,6 +1017,36 @@ private fun SettingsSubpageContent(
             }
 
             SettingsDetailRoute.EQUALIZER -> {
+                item {
+                    SettingsSection(title = "Output & channels", surfaceColor = surfaceColor) {
+                        SettingsToggleRow(
+                            title = "Software volume boost",
+                            description = "Amplify quiet audio tracks up to 200%",
+                            checked = settings.audioBoostEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(audioBoostEnabled = c) } }
+                        )
+                        if (settings.audioBoostEnabled) {
+                            SettingsSliderBlock(
+                                label = "Boost limit",
+                                valueLabel = "${settings.softwareBoostPercent}%",
+                                value = settings.softwareBoostPercent.toFloat(),
+                                range = 100f..200f,
+                                onValueChange = { v ->
+                                    onUpdateSettings { it.copy(softwareBoostPercent = v.roundToInt().coerceIn(100, 200)) }
+                                }
+                            )
+                        }
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Stereo channels",
+                            description = "Choose stereo, mono mixdown, or swapped channels",
+                            options = StereoMode.entries,
+                            selected = settings.stereoMode,
+                            labelOf = { it.label },
+                            onSelect = { m -> onUpdateSettings { it.copy(stereoMode = m) } }
+                        )
+                    }
+                }
                 item {
                     val bandsHz = listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
                     SettingsSection(title = "Equalizer", surfaceColor = surfaceColor) {
@@ -1177,6 +1119,199 @@ private fun SettingsSubpageContent(
                 }
             }
 
+            SettingsDetailRoute.SUBTITLES -> {
+                val sub = settings.subtitleStyle
+                item {
+                    SettingsSection(title = "Appearance", surfaceColor = surfaceColor) {
+                        SettingsSliderBlock(
+                            label = "Text size",
+                            valueLabel = "${sub.textSizeSp.roundToInt()} sp",
+                            value = sub.textSizeSp,
+                            range = 12f..36f,
+                            onValueChange = { v ->
+                                onUpdateSettings { it.copy(subtitleStyle = sub.copy(textSizeSp = v)) }
+                            }
+                        )
+                        SettingsInsetDivider()
+                        SettingsSliderBlock(
+                            label = "Subtitle scale",
+                            valueLabel = String.format(Locale.US, "%.1f×", sub.scale),
+                            value = sub.scale,
+                            range = 0.6f..1.8f,
+                            onValueChange = { v ->
+                                onUpdateSettings { it.copy(subtitleStyle = sub.copy(scale = v)) }
+                            }
+                        )
+                        SettingsInsetDivider()
+                        SettingsSliderBlock(
+                            label = "Bottom margin",
+                            valueLabel = "${sub.bottomPaddingDp.roundToInt()} dp",
+                            value = sub.bottomPaddingDp,
+                            range = 12f..120f,
+                            onValueChange = { v ->
+                                onUpdateSettings { it.copy(subtitleStyle = sub.copy(bottomPaddingDp = v)) }
+                            }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Alignment",
+                            description = "Horizontal placement for captions",
+                            options = SubtitleAlignment.entries,
+                            selected = sub.alignment,
+                            labelOf = { it.label },
+                            onSelect = { a -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(alignment = a)) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Outline & shadow",
+                            description = "Draw contrast border behind caption text",
+                            checked = sub.borderEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(borderEnabled = c)) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Caption backdrop",
+                            description = "Show a translucent dark pill behind subtitles",
+                            checked = sub.backgroundEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(backgroundEnabled = c)) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Smooth fade",
+                            description = "Gently fade subtitles in and out",
+                            checked = sub.fadeOut,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(subtitleStyle = sub.copy(fadeOut = c)) } }
+                        )
+                        SettingsInsetDivider()
+                        SubtitleColorPickerRow(
+                            selectedArgb = sub.textColorArgb,
+                            onSelect = { argb ->
+                                onUpdateSettings { it.copy(subtitleStyle = sub.copy(textColorArgb = argb)) }
+                            }
+                        )
+                    }
+                }
+                item {
+                    SettingsSection(title = "Language & AI captions", surfaceColor = surfaceColor) {
+                        SettingsPickerRow(
+                            title = "Preferred language",
+                            description = "Used locally for embedded subtitle tracks",
+                            options = listOf("", "en", "es", "fr", "de", "ja", "ko", "hi", "ar"),
+                            selected = settings.preferredSubtitleLanguage,
+                            labelOf = { code ->
+                                when (code) {
+                                    "" -> "Default"
+                                    "en" -> "English"
+                                    "es" -> "Español"
+                                    "fr" -> "Français"
+                                    "de" -> "Deutsch"
+                                    "ja" -> "日本語"
+                                    "ko" -> "한국어"
+                                    "hi" -> "हिन्दी"
+                                    "ar" -> "العربية"
+                                    else -> code.uppercase()
+                                }
+                            },
+                            onSelect = { code -> onUpdateSettings { it.copy(preferredSubtitleLanguage = code) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsPickerRow(
+                            title = "Offline AI subtitle model",
+                            description = "Downloaded once on first use · saved next to video or app storage",
+                            options = WhisperModelOption.entries,
+                            selected = settings.whisperModel,
+                            labelOf = { it.pickerLabel },
+                            testTag = "settings_whisper_model_row",
+                            onSelect = { model -> onUpdateSettings { it.copy(whisperModel = model) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Translate AI subtitles to English",
+                            description = "Translate speech while transcribing offline via whisper.cpp",
+                            checked = settings.whisperTranslateToEnglish,
+                            testTag = "settings_whisper_translate_toggle",
+                            onCheckedChange = { c ->
+                                onUpdateSettings { it.copy(whisperTranslateToEnglish = c) }
+                            }
+                        )
+                    }
+                }
+            }
+
+            SettingsDetailRoute.TOGETHER -> {
+                item {
+                    SettingsSection(title = "Privacy & network", surfaceColor = surfaceColor) {
+                        SettingsToggleRow(
+                            title = "Hide my IP",
+                            description = "Route traffic through a server relay instead of peers",
+                            checked = settings.jamRelayOnly,
+                            testTag = "settings_hide_ip_toggle",
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamRelayOnly = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Stream to guests",
+                            description = "Let friends watch from you if they lack a local file",
+                            checked = settings.jamHostStreamEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamHostStreamEnabled = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Auto-stream on Wi-Fi",
+                            description = "Skip host stream confirmation on Wi-Fi networks",
+                            checked = settings.jamAutoStreamOnWifi,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamAutoStreamOnWifi = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Share online presence",
+                            description = "Send an encrypted heartbeat every 60 s to friends while open",
+                            checked = settings.jamPresenceEnabled,
+                            testTag = "settings_presence_toggle",
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamPresenceEnabled = c) } }
+                        )
+                    }
+                }
+                item {
+                    SettingsSection(title = "Sync & party HUD", surfaceColor = surfaceColor) {
+                        SettingsToggleRow(
+                            title = "Tight sync",
+                            description = "Use stricter drift correction for local play",
+                            checked = settings.jamTightSync,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamTightSync = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Pause on buffer",
+                            description = "Wait for buffering participants before resuming",
+                            checked = settings.jamPauseOnBuffer,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamPauseOnBuffer = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Host-only control",
+                            description = "Restrict play and seek in rooms you start",
+                            checked = settings.jamDefaultHostOnly,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamDefaultHostOnly = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Floating reactions",
+                            description = "Show quick emoji reactions during watch parties",
+                            checked = settings.jamShowReactions,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamShowReactions = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Room badge in player",
+                            description = "Display participant avatars at top-right during Jam",
+                            checked = settings.jamShowHudChip,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(jamShowHudChip = c) } }
+                        )
+                    }
+                }
+            }
+
             SettingsDetailRoute.FOLDERS_STORAGE -> {
                 item {
                     var storageStats by remember { mutableStateOf<AppStorageStats?>(null) }
@@ -1186,6 +1321,13 @@ private fun SettingsSubpageContent(
                     }
                     SettingsSection(title = "Cache & index", surfaceColor = surfaceColor) {
                         val stats = storageStats
+                        SettingsToggleRow(
+                            title = "Recycle Bin (30-day recovery)",
+                            description = "Move deleted videos to Recycle Bin instead of deleting immediately",
+                            checked = settings.recycleBinEnabled,
+                            onCheckedChange = { enabled -> onUpdateSettings { s -> s.copy(recycleBinEnabled = enabled) } }
+                        )
+                        SettingsInsetDivider()
                         SettingsActionRow(
                             title = "Rescan device storage",
                             description = "$totalVideos videos across ${volumes.size} volumes",
@@ -1297,20 +1439,22 @@ private fun SettingsSection(
     surfaceColor: Color,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val shape = RoundedCornerShape(GxTokens.Radius.card)
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = title,
-            style = GxType.Headline,
-            color = GravitTextPrimary,
+            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+            color = GravitTextSecondaryAccessible,
             modifier = Modifier
-                .padding(horizontal = GxTokens.Spacing.s4, vertical = GxTokens.Spacing.s8)
+                .padding(horizontal = GxTokens.Spacing.s4, vertical = GxTokens.Spacing.s6)
                 .semantics { heading() }
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(GxTokens.Radius.card))
-                .background(surfaceColor),
+                .clip(shape)
+                .background(surfaceColor)
+                .border(GxTokens.Spacing.hairline, GravitBorderSubtle.copy(alpha = 0.22f), shape),
             content = content
         )
     }
@@ -1321,7 +1465,7 @@ private fun SettingsInsetDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
         thickness = Dp.Hairline,
-        color = GravitBorderSubtle
+        color = GravitBorderSubtle.copy(alpha = 0.25f)
     )
 }
 
@@ -1415,6 +1559,7 @@ private fun SettingsNavigationRow(
     title: String,
     description: String? = null,
     valueLabel: String? = null,
+    leadingIcon: ImageVector? = null,
     testTag: String? = null,
     onClick: () -> Unit
 ) {
@@ -1431,6 +1576,15 @@ private fun SettingsNavigationRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
     ) {
+        if (leadingIcon != null) {
+            GravitIconTile(
+                icon = leadingIcon,
+                tint = GravitTextPrimary,
+                tileSize = GxTokens.Size.avatarTopBar,
+                cornerRadius = GxTokens.Radius.chip,
+                iconSize = GxTokens.Size.iconMedium
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = GxType.Body, color = GravitTextPrimary)
             if (!description.isNullOrBlank()) {
@@ -1464,7 +1618,8 @@ private fun SettingsNavigationRow(
 private fun SettingsActionRow(
     title: String,
     description: String? = null,
-    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
     trailingLabel: String? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -1477,9 +1632,18 @@ private fun SettingsActionRow(
             .clickable(onClick = onClick)
             .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = GxTokens.Spacing.s12)) {
+        if (leadingIcon != null) {
+            GravitIconTile(
+                icon = leadingIcon,
+                tint = GravitTextPrimary,
+                tileSize = GxTokens.Size.avatarTopBar,
+                cornerRadius = GxTokens.Radius.chip,
+                iconSize = GxTokens.Size.iconMedium
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = GxType.Body, color = GravitTextPrimary)
             if (!description.isNullOrBlank()) {
                 Text(
