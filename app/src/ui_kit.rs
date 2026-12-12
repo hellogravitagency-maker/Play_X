@@ -719,6 +719,15 @@ pub fn bento_frame() -> egui::Frame {
         .shadow(card_shadow())
 }
 
+/// Flat, elevated Apple-style grouped card for scrollable settings/inspector panels (no clipped shadows).
+pub fn clean_card_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(card_hi())
+        .stroke(Stroke::new(1.0, border_subtle().gamma_multiply(0.42)))
+        .corner_radius(14.0)
+        .inner_margin(Margin::same(12))
+}
+
 pub fn popover_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(sheet())
@@ -2304,18 +2313,19 @@ pub fn chip_fixed_icon(
     let bg_col = mix(idle, pill_fill(), on);
     ui.painter().rect_filled(r, r.height() / 2.0, bg_col);
     let color = mix(mix(text2(), text(), hover), pill_text(), on);
-    let start_x = r.center().x - (galley.size().x + icon_w) * 0.5;
+    let cp = ui.painter().with_clip_rect(r.shrink2(vec2(5.0, 2.0)));
+    let start_x = (r.center().x - (galley.size().x + icon_w) * 0.5).max(r.left() + 6.0);
     if let Some(ic) = icon {
         let glyph_dark = if on > 0.5 { !is_dark() } else { is_dark() };
         paint_icon_themed(
-            ui.painter(),
+            &cp,
             ic,
             Rect::from_center_size(pos2(start_x + 6.0, r.center().y), vec2(12.0, 12.0)),
             color,
             glyph_dark,
         );
     }
-    ui.painter().galley_with_override_text_color(
+    cp.galley_with_override_text_color(
         pos2(start_x + icon_w, r.center().y - galley.size().y / 2.0),
         galley,
         color,
@@ -2426,18 +2436,19 @@ pub fn segmented_tabs_with_icons<T: Copy + PartialEq>(
             FontId::proportional(12.0)
         };
         let g = p.layout_no_wrap(label.to_string(), font, col);
-        let show_ic = cell_w >= 62.0;
+        let show_ic = cell_w >= 82.0 && (g.size().x + 22.0) <= cell_w;
         let ic_w = if show_ic { 14.0 } else { 0.0 };
-        let start_x = cell.center().x - (g.size().x + ic_w) * 0.5;
+        let cp = p.with_clip_rect(cell.shrink2(vec2(3.0, 1.0)));
+        let start_x = (cell.center().x - (g.size().x + ic_w) * 0.5).max(cell.left() + 4.0);
         if show_ic {
             paint_icon(
-                &p,
+                &cp,
                 *icon,
                 Rect::from_center_size(pos2(start_x + 5.0, cell.center().y), vec2(11.5, 11.5)),
                 col,
             );
         }
-        p.galley_with_override_text_color(
+        cp.galley_with_override_text_color(
             pos2(start_x + ic_w, cell.center().y - g.size().y * 0.5),
             g,
             col,

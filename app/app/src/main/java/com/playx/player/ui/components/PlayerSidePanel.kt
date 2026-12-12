@@ -226,6 +226,7 @@ fun PlayerSideSettingsPanel(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.36f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -280,7 +281,7 @@ fun PlayerSideSettingsPanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Options",
+                        text = "Player Settings",
                         style = GxType.Headline,
                         color = GravitTextPrimary
                     )
@@ -349,7 +350,7 @@ fun PlayerSideSettingsPanel(
                                     role = Role.Tab
                                 }
                                 .clickable { onSelectTab(entry) }
-                                .padding(horizontal = GxTokens.Spacing.s4, vertical = GxTokens.Spacing.s6),
+                                .padding(horizontal = GxTokens.Spacing.s2, vertical = GxTokens.Spacing.s6),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
@@ -365,6 +366,7 @@ fun PlayerSideSettingsPanel(
                                 style = GxType.Caption,
                                 color = if (selected) GravitPillText else GravitTextSecondaryAccessible,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -376,6 +378,7 @@ fun PlayerSideSettingsPanel(
 
                 Column(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(top = GxTokens.Spacing.s12),
@@ -926,19 +929,18 @@ fun PlayerSideSettingsPanel(
                                 val visibleCues = remember(subtitleCues, activeCueIndex, transcriptQuery) {
                                     val q = transcriptQuery.trim().lowercase()
                                     if (q.isNotEmpty()) {
-                                        subtitleCues.filter { it.text.lowercase().contains(q) }.take(30)
+                                        subtitleCues.filter { it.text.lowercase().contains(q) }.take(12)
                                     } else {
-                                        val startWindow = if (activeCueIndex >= 0) (activeCueIndex - 4).coerceAtLeast(0) else 0
-                                        subtitleCues.drop(startWindow).take(30)
+                                        val startWindow = if (activeCueIndex >= 0) (activeCueIndex - 3).coerceAtLeast(0) else 0
+                                        subtitleCues.drop(startWindow).take(12)
                                     }
                                 }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = GxTokens.Size.previewThumbWidth)
                                         .clip(RoundedCornerShape(GxTokens.Radius.card))
                                         .background(GravitTitanium)
-                                        .verticalScroll(rememberScrollState())
+                                        .border(GxTokens.Spacing.hairline, GravitBorderSubtle, RoundedCornerShape(GxTokens.Radius.card))
                                         .padding(GxTokens.Spacing.s6),
                                     verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
                                 ) {

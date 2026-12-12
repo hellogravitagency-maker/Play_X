@@ -4498,6 +4498,11 @@ impl PlayerApp {
 
     fn toggle_sheet(&mut self, s: Sheet) {
         self.sheet = if self.sheet == Some(s) { None } else { Some(s) };
+        if self.sheet.is_some() {
+            self.show_speed_picker = false;
+            self.show_resolution_picker = false;
+            self.show_player_jam_popup = false;
+        }
         self.wake();
     }
 
@@ -5914,7 +5919,14 @@ impl PlayerApp {
     fn overlays(&mut self, ctx: &egui::Context) {
         let cv = self.canvas;
         let reduce = self.s.reduce_motion;
-        let show_hud = (self.hud_visible || !self.playing || self.ended) && !self.locked;
+        let win_w = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map_or(1360.0, |r| r.width());
+        let dock_inspector = win_w >= 860.0 && !self.fullscreen && !self.mini;
+        let sheet_open = self.sheet.is_some() && !self.locked;
+        let show_hud = (self.hud_visible || !self.playing || self.ended)
+            && !self.locked
+            && (dock_inspector || !sheet_open);
         // Spring-driven HUD visibility (critically damped, zero overshoot)
         let hud =
             k::spring_bool(ctx, Id::new("hud-spring"), show_hud, 0.26, 1.0, reduce).clamp(0.0, 1.0);
@@ -6007,27 +6019,25 @@ impl PlayerApp {
         }
         // Inspector: dock cleanly as right SidePanel on standard desktop widths so video & bottom dock never collide;
         // fall back to floating overlay sheet only in fullscreen/mini/narrow windows.
-        let win_w = ctx
-            .input(|i| i.viewport().inner_rect)
-            .map_or(1360.0, |r| r.width());
-        let dock_inspector = win_w >= 860.0 && !self.fullscreen && !self.mini;
         if let Some(s) = self.sheet {
             self.last_sheet = s;
         }
-        let open = self.sheet.is_some() && !self.locked;
+        let open = sheet_open;
         let raw = k::spring_bool(ctx, Id::new("sheet-spring"), open, 0.28, 0.90, reduce);
         let alpha = raw.clamp(0.0, 1.0);
+        let pad = 14.0;
+        let float_w = (cv.width() - pad * 2.0).clamp(240.0, 352.0);
         if alpha > 0.01 && !dock_inspector {
             if open {
                 egui::Area::new(Id::new("sheet-scrim"))
-                    .order(egui::Order::Middle)
+                    .order(egui::Order::Foreground)
                     .fixed_pos(cv.min)
                     .show(ctx, |ui| {
                         let (_, r) = ui.allocate_exact_size(cv.size(), Sense::click());
                         ui.painter().rect_filled(
                             cv,
                             0.0,
-                            Color32::from_black_alpha((96.0 * alpha) as u8),
+                            Color32::from_black_alpha((116.0 * alpha) as u8),
                         );
                         if r.clicked() {
                             self.sheet = None;
@@ -6035,15 +6045,15 @@ impl PlayerApp {
                     });
             }
             let sheet = self.last_sheet;
-            let offset_x = if reduce { 0.0 } else { (1.0 - raw) * 72.0 };
-            let sheet_top = cv.top() + 72.0;
-            let sheet_h = (cv.bottom() - 134.0 - sheet_top).max(220.0);
+            let offset_x = if reduce { 0.0 } else { (1.0 - raw) * 56.0 };
+            let sheet_h = (cv.height() - pad * 2.0).clamp(140.0, 660.0);
+            let sheet_top = cv.center().y - sheet_h * 0.5;
             egui::Area::new(Id::new("sheet"))
                 .order(egui::Order::Foreground)
                 .interactable(open)
-                .default_size(vec2(396.0, sheet_h))
+                .default_size(vec2(float_w, sheet_h))
                 .pivot(Align2::RIGHT_TOP)
-                .fixed_pos(pos2(cv.right() - 16.0 + offset_x, sheet_top))
+                .fixed_pos(pos2(cv.right() - pad + offset_x, sheet_top))
                 .show(ctx, |ui| {
                     ui.multiply_opacity(alpha);
                     self.inspector_ui(ui, sheet, sheet_h, false)
@@ -6089,7 +6099,7 @@ impl PlayerApp {
             let vol_active =
                 vol_dragging || self.volume_hud_at.is_some_and(|at| at.elapsed() < ms(1100));
             let sheet_offset = if !dock_inspector && alpha > 0.01 {
-                396.0 * alpha + 16.0
+                (float_w + pad) * alpha
             } else {
                 0.0
             };
@@ -6240,7 +6250,10 @@ impl PlayerApp {
 
     /// "Skip intro": glass pill at bottom-right when the current chapter is intro / opening / OP.
     fn skip_intro_pill(&mut self, ctx: &egui::Context, cv: Rect, hud: f32) {
-        if self.locked || self.mini {
+        if self.locked
+            || self.mini
+            || (self.sheet.is_some() && (self.fullscreen || cv.width() < 860.0))
+        {
             return;
         }
         let (dur, pos) = (self.duration(), self.pos());
@@ -6283,7 +6296,11 @@ impl PlayerApp {
 
     /// "Up next": in the last 10 seconds of a file, a card offers the next video.
     fn up_next_card(&mut self, ctx: &egui::Context, cv: Rect, hud: f32) {
-        if self.is_demo() || !self.playing || self.s.loop_mode == LoopMode::One {
+        if self.is_demo()
+            || !self.playing
+            || self.s.loop_mode == LoopMode::One
+            || (self.sheet.is_some() && (self.fullscreen || self.mini || cv.width() < 860.0))
+        {
             return;
         }
         let (dur, pos) = (self.duration(), self.pos());
@@ -6444,6 +6461,7 @@ impl PlayerApp {
                     if jam_resp.clicked() {
                         self.show_speed_picker = false;
                         self.show_resolution_picker = false;
+                        self.sheet = None;
                         self.show_player_jam_popup = !self.show_player_jam_popup;
                     }
                 }
@@ -7933,6 +7951,7 @@ impl PlayerApp {
                                 }),
                         )
                         .show(ui, |ui| {
+                            ui.set_clip_rect(ui.max_rect());
                             ui.multiply_opacity(insp_t);
                             let avail_h = ui.available_height();
                             self.inspector_ui(ui, sheet, avail_h, true);
