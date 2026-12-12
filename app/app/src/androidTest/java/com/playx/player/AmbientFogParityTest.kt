@@ -63,36 +63,6 @@ class AmbientFogParityTest {
         }
     }
 
-    @Test
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.TIRAMISU)
-    fun agslRimMatchesCpuWithinTolerance() {
-        val width = 720
-        val height = 400
-        val grid = buildTestGrid()
-        val insets = floatArrayOf(0f, 0.14f, 0f, 0.14f)
-        val videoRect = Rect(0f, 0f, width.toFloat(), height.toFloat())
-
-        val cpuRenderer = AmbientLightmapRenderer(forceCpu = true)
-        val gpuRenderer = AmbientLightmapRenderer(forceCpu = false)
-        assertTrue("Expected AGSL pipeline on API 33+", gpuRenderer.isUsingGpuShader)
-
-        try {
-            val cpuBmp = renderWithHardwareRenderer(width, height) {
-                drawRect(Color.Black)
-                cpuRenderer.drawRim(this, videoRect, grid, insets, vis = 1.0f, tick = 1)
-            }
-            val gpuBmp = renderWithHardwareRenderer(width, height) {
-                drawRect(Color.Black)
-                gpuRenderer.drawRim(this, videoRect, grid, insets, vis = 1.0f, tick = 1)
-            }
-            saveComparisonPngs("rim", cpuBmp, gpuBmp)
-            assertBitmapParity("Rim CPU vs AGSL", cpuBmp, gpuBmp, maxMeanDiff = 1.5, maxPeakDiff = 22)
-        } finally {
-            cpuRenderer.release()
-            gpuRenderer.release()
-        }
-    }
-
     private fun buildTestGrid(): FloatArray {
         val grid = FloatArray(AMBIENT_GRID_CELLS * 3)
         for (y in 0 until AMBIENT_GRID_ROWS) {

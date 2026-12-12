@@ -43,8 +43,7 @@ const val AMBIENT_GRID_CELLS = AMBIENT_GRID_COLS * AMBIENT_GRID_ROWS
 private const val SAMPLE_W = 24
 private const val SAMPLE_H = 16
 private const val LIGHTMAP_MAX_SIDE = 128
-private const val LIGHTMAP_MIN_SIDE = 40
-private const val RIM_MARGIN_CUTOFF = 14f
+private const val LIGHTMAP_MIN_SIDE = 48
 private const val BLACK_BAR_PIXEL_MAX = 22f
 
 private val SRGB_TO_LINEAR_LUT = FloatArray(256) { i ->
@@ -116,11 +115,11 @@ private fun calibrateLinearRgb(r: Float, g: Float, b: Float, out: FloatArray, ou
         out[outIdx + 2] = 0f
         return
     }
-    val darkGate = smoothstep(0.0012f, 0.012f, y)
+    val darkGate = smoothstep(0.0018f, 0.016f, y)
     val maxC = max(r, max(g, b))
     val minC = min(r, min(g, b))
     val sat = (maxC - minC) / max(maxC, 1e-4f)
-    val boost = 1f + 0.28f * smoothstep(0.03f, 0.22f, sat)
+    val boost = 1f + 0.18f * smoothstep(0.04f, 0.24f, sat)
 
     val dr = r - y
     val dg = g - y
@@ -135,7 +134,7 @@ private fun calibrateLinearRgb(r: Float, g: Float, b: Float, out: FloatArray, ou
             scale = min(scale, max(0f, (1f - y) / dc))
         }
     }
-    val lumaScale = (1f / (1f + 0.26f * y)) * darkGate
+    val lumaScale = (1f / (1f + 0.34f * y)) * darkGate
     out[outIdx] = ((y + dr * scale) * lumaScale).coerceIn(0f, 1f)
     out[outIdx + 1] = ((y + dg * scale) * lumaScale).coerceIn(0f, 1f)
     out[outIdx + 2] = ((y + db * scale) * lumaScale).coerceIn(0f, 1f)
@@ -317,30 +316,32 @@ fun sampleAmbientFogFromArgb(
         }
     }
 
-    // Light 3x3 separable smooth pass
+    // Two light 3x3 separable passes melt adjacent patches into one silky Apple studio wash.
     val tmp = FloatArray(AMBIENT_GRID_CELLS * 3)
-    for (y in 0 until AMBIENT_GRID_ROWS) {
-        for (x in 0 until AMBIENT_GRID_COLS) {
-            val xl = max(0, x - 1)
-            val xr = min(AMBIENT_GRID_COLS - 1, x + 1)
-            val dst = (y * AMBIENT_GRID_COLS + x) * 3
-            val iL = (y * AMBIENT_GRID_COLS + xl) * 3
-            val iR = (y * AMBIENT_GRID_COLS + xr) * 3
-            for (c in 0 until 3) {
-                tmp[dst + c] = 0.18f * rawGrid[iL + c] + 0.64f * rawGrid[dst + c] + 0.18f * rawGrid[iR + c]
+    val grid = rawGrid.copyOf()
+    repeat(2) {
+        for (y in 0 until AMBIENT_GRID_ROWS) {
+            for (x in 0 until AMBIENT_GRID_COLS) {
+                val xl = max(0, x - 1)
+                val xr = min(AMBIENT_GRID_COLS - 1, x + 1)
+                val dst = (y * AMBIENT_GRID_COLS + x) * 3
+                val iL = (y * AMBIENT_GRID_COLS + xl) * 3
+                val iR = (y * AMBIENT_GRID_COLS + xr) * 3
+                for (c in 0 until 3) {
+                    tmp[dst + c] = 0.16f * grid[iL + c] + 0.68f * grid[dst + c] + 0.16f * grid[iR + c]
+                }
             }
         }
-    }
-    val grid = FloatArray(AMBIENT_GRID_CELLS * 3)
-    for (y in 0 until AMBIENT_GRID_ROWS) {
-        val yt = max(0, y - 1)
-        val yb = min(AMBIENT_GRID_ROWS - 1, y + 1)
-        for (x in 0 until AMBIENT_GRID_COLS) {
-            val dst = (y * AMBIENT_GRID_COLS + x) * 3
-            val iT = (yt * AMBIENT_GRID_COLS + x) * 3
-            val iB = (yb * AMBIENT_GRID_COLS + x) * 3
-            for (c in 0 until 3) {
-                grid[dst + c] = 0.18f * tmp[iT + c] + 0.64f * tmp[dst + c] + 0.18f * tmp[iB + c]
+        for (y in 0 until AMBIENT_GRID_ROWS) {
+            val yt = max(0, y - 1)
+            val yb = min(AMBIENT_GRID_ROWS - 1, y + 1)
+            for (x in 0 until AMBIENT_GRID_COLS) {
+                val dst = (y * AMBIENT_GRID_COLS + x) * 3
+                val iT = (yt * AMBIENT_GRID_COLS + x) * 3
+                val iB = (yb * AMBIENT_GRID_COLS + x) * 3
+                for (c in 0 until 3) {
+                    grid[dst + c] = 0.16f * tmp[iT + c] + 0.68f * tmp[dst + c] + 0.16f * tmp[iB + c]
+                }
             }
         }
     }
@@ -549,15 +550,15 @@ private fun blurChannels(buf: FloatArray, tmp: FloatArray, w: Int, h: Int, chann
     }
 }
 
-private fun dualGaussianFalloff(dist: Float, spread: Float): Float {
+private fun appleGaussianFalloff(dist: Float, spread: Float): Float {
     val nd = dist / max(spread, 1f)
-    if (nd > 2.8f) return 0f
-    return 0.68f * exp(-3.4f * nd * nd) + 0.32f * exp(-1.15f * nd * nd)
+    if (nd > 3.0f) return 0f
+    return 0.56f * exp(-2.6f * nd * nd) + 0.44f * exp(-0.95f * nd * nd)
 }
 
 /**
  * Synthesizes opaque black-backed ARGB pixels (`0xFFRRGGBB`) for the Gaussian-diffused
- * behind-video light field (zero contour banding, zero polygon seams).
+ * behind-video background light field (zero foreground overlay on video, zero contour banding).
  */
 fun renderAmbientGlowArgb(
     canvasW: Float,
@@ -573,7 +574,7 @@ fun renderAmbientGlowArgb(
     if (canvasW < 4f || canvasH < 4f || videoRect.width < 2f || videoRect.height < 2f || vis <= 0.002f) {
         return null
     }
-    if (videoRect.left <= 0f && videoRect.top <= 0f && videoRect.right >= canvasW && videoRect.bottom >= canvasH) {
+    if (videoRect.left <= 0.5f && videoRect.top <= 0.5f && videoRect.right >= canvasW - 0.5f && videoRect.bottom >= canvasH - 0.5f) {
         return null
     }
     val (gw, gh) = lightmapDims(canvasW, canvasH)
@@ -582,20 +583,20 @@ fun renderAmbientGlowArgb(
     val active = insetRect(videoRect, insets)
     val aw = max(active.width, 1f)
     val ah = max(active.height, 1f)
-    val spread = (max(canvasW, canvasH) * 0.28f).coerceIn(150f, 440f)
-    val gain = 0.145f * vis.coerceIn(0f, 1f)
+    val spread = (max(canvasW, canvasH) * 0.32f).coerceIn(180f, 480f)
+    val gain = 0.120f * vis.coerceIn(0f, 1f)
     val rgb = FloatArray(3)
 
     linBuf.fill(0f, 0, gw * gh * 3)
     for (iy in 0 until gh) {
         val py = ((iy + 0.5f) / gh) * canvasH
-        val dy = max(0f, max(active.top - py, py - active.bottom))
+        val dy = max(0f, max(videoRect.top - py, py - videoRect.bottom))
         val v = ((py - active.top) / ah).coerceIn(0f, 1f)
         for (ix in 0 until gw) {
             val px = ((ix + 0.5f) / gw) * canvasW
-            val dx = max(0f, max(active.left - px, px - active.right))
+            val dx = max(0f, max(videoRect.left - px, px - videoRect.right))
             val dist = sqrt(dx * dx + dy * dy)
-            val falloff = dualGaussianFalloff(dist, spread)
+            val falloff = appleGaussianFalloff(dist, spread)
             if (falloff > 1e-4f) {
                 val u = ((px - active.left) / aw).coerceIn(0f, 1f)
                 sampleGridBilinear(grid, u, v, rgb)
@@ -608,7 +609,7 @@ fun renderAmbientGlowArgb(
         }
     }
 
-    blurChannels(linBuf, tmpBuf, gw, gh, 3, 2)
+    blurChannels(linBuf, tmpBuf, gw, gh, 3, 3)
 
     for (iy in 0 until gh) {
         for (ix in 0 until gw) {
@@ -629,140 +630,6 @@ fun renderAmbientGlowArgb(
         }
     }
     return gw to gh
-}
-
-/**
- * Synthesizes straight-ARGB (`0xAARRGGBB`) pixels for a slim bezel reflection only on edges
- * flush against the viewport border (`margin < 14px`) or inside detected baked-in black bars.
- * Returns `null` when margins exist and no baked bars are present (video stays 100% untouched).
- */
-fun renderAmbientRimArgb(
-    canvasW: Float,
-    canvasH: Float,
-    videoRect: Rect,
-    grid: FloatArray,
-    insets: FloatArray,
-    vis: Float,
-    outArgb: IntArray,
-    premulBuf: FloatArray,
-    tmpBuf: FloatArray
-): Triple<Rect, Int, Int>? {
-    val paintLeft = max(0f, videoRect.left)
-    val paintTop = max(0f, videoRect.top)
-    val paintRight = min(canvasW, videoRect.right)
-    val paintBottom = min(canvasH, videoRect.bottom)
-    val paintW = paintRight - paintLeft
-    val paintH = paintBottom - paintTop
-    if (paintW < 8f || paintH < 8f || vis <= 0.005f) return null
-
-    val mLeft = max(0f, videoRect.left)
-    val mRight = max(0f, canvasW - videoRect.right)
-    val mTop = max(0f, videoRect.top)
-    val mBottom = max(0f, canvasH - videoRect.bottom)
-
-    val flushL = mLeft < RIM_MARGIN_CUTOFF && insets[0] <= 0.03f
-    val flushR = mRight < RIM_MARGIN_CUTOFF && insets[2] <= 0.03f
-    val flushT = mTop < RIM_MARGIN_CUTOFF && insets[1] <= 0.03f
-    val flushB = mBottom < RIM_MARGIN_CUTOFF && insets[3] <= 0.03f
-    val hasBars = insets[0] > 0.03f || insets[1] > 0.03f || insets[2] > 0.03f || insets[3] > 0.03f
-    if (!flushL && !flushR && !flushT && !flushB && !hasBars) return null
-
-    val (rw, rh) = lightmapDims(paintW, paintH)
-    if (outArgb.size < rw * rh || premulBuf.size < rw * rh * 4 || tmpBuf.size < rw * rh * 4) return null
-
-    val active = insetRect(videoRect, insets)
-    val aw = max(active.width, 1f)
-    val ah = max(active.height, 1f)
-    val spread = (max(canvasW, canvasH) * 0.28f).coerceIn(150f, 440f)
-    val rimDepth = (min(canvasW, canvasH) * 0.044f).coerceIn(18f, 36f)
-
-    val sL = if (flushL) (1f - mLeft / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-    val sR = if (flushR) (1f - mRight / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-    val sT = if (flushT) (1f - mTop / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-    val sB = if (flushB) (1f - mBottom / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-
-    fun edgeW(dIn: Float, strength: Float): Float {
-        if (strength <= 0f || dIn >= rimDepth) return 0f
-        return (1f - dIn / rimDepth).pow(2.8f) * strength
-    }
-
-    premulBuf.fill(0f, 0, rw * rh * 4)
-    val rgb = FloatArray(3)
-    val vClamp = vis.coerceIn(0f, 1f)
-
-    for (iy in 0 until rh) {
-        val py = paintTop + ((iy + 0.5f) / rh) * paintH
-        val dyBar = max(0f, max(active.top - py, py - active.bottom))
-        val v = ((py - active.top) / ah).coerceIn(0f, 1f)
-        for (ix in 0 until rw) {
-            val px = paintLeft + ((ix + 0.5f) / rw) * paintW
-            val dxBar = max(0f, max(active.left - px, px - active.right))
-            val u = ((px - active.left) / aw).coerceIn(0f, 1f)
-
-            if (dxBar > 0f || dyBar > 0f) {
-                val dist = sqrt(dxBar * dxBar + dyBar * dyBar)
-                val falloff = dualGaussianFalloff(dist, spread)
-                if (falloff > 1e-4f) {
-                    sampleGridBilinear(grid, u, v, rgb)
-                    val lumGate = smoothstep(0.004f, 0.04f, linearLuma(rgb[0], rgb[1], rgb[2]))
-                    val s = falloff * 0.145f * vClamp * lumGate
-                    val pr = linearToSrgb((rgb[0] * s).coerceIn(0f, 1f))
-                    val pg = linearToSrgb((rgb[1] * s).coerceIn(0f, 1f))
-                    val pb = linearToSrgb((rgb[2] * s).coerceIn(0f, 1f))
-                    val a = max(pr, max(pg, pb)).coerceIn(0f, 1f)
-                    val bi = (iy * rw + ix) * 4
-                    premulBuf[bi] = pr
-                    premulBuf[bi + 1] = pg
-                    premulBuf[bi + 2] = pb
-                    premulBuf[bi + 3] = a
-                }
-            } else {
-                val wl = edgeW(max(0f, px - paintLeft), sL)
-                val wr = edgeW(max(0f, paintRight - px), sR)
-                val wt = edgeW(max(0f, py - paintTop), sT)
-                val wb = edgeW(max(0f, paintBottom - py), sB)
-                val bezel = 1f - (1f - wl) * (1f - wr) * (1f - wt) * (1f - wb)
-                if (bezel > 1e-3f) {
-                    sampleGridBilinear(grid, u, v, rgb)
-                    val lumGate = smoothstep(0.008f, 0.12f, linearLuma(rgb[0], rgb[1], rgb[2]))
-                    val a = (0.105f * bezel * vClamp * lumGate).coerceIn(0f, 0.13f)
-                    val sr = linearToSrgb(rgb[0])
-                    val sg = linearToSrgb(rgb[1])
-                    val sb = linearToSrgb(rgb[2])
-                    val bi = (iy * rw + ix) * 4
-                    premulBuf[bi] = sr * a
-                    premulBuf[bi + 1] = sg * a
-                    premulBuf[bi + 2] = sb * a
-                    premulBuf[bi + 3] = a
-                }
-            }
-        }
-    }
-
-    blurChannels(premulBuf, tmpBuf, rw, rh, 4, 1)
-
-    var anyVisible = false
-    for (iy in 0 until rh) {
-        for (ix in 0 until rw) {
-            val pIdx = iy * rw + ix
-            val bi = pIdx * 4
-            val pa = premulBuf[bi + 3]
-            val d = staticDither(ix, iy) * 0.75f
-            val a = (pa * 255f + d).roundToInt().coerceIn(0, 255)
-            if (a == 0 || pa <= 1e-5f) {
-                outArgb[pIdx] = 0
-            } else {
-                anyVisible = true
-                val invA = 1f / pa
-                val r = ((premulBuf[bi] * invA).coerceIn(0f, 1f) * 255f + d).roundToInt().coerceIn(0, 255)
-                val g = ((premulBuf[bi + 1] * invA).coerceIn(0f, 1f) * 255f + d).roundToInt().coerceIn(0, 255)
-                val b = ((premulBuf[bi + 2] * invA).coerceIn(0f, 1f) * 255f + d).roundToInt().coerceIn(0, 255)
-                outArgb[pIdx] = (a shl 24) or (r shl 16) or (g shl 8) or b
-            }
-        }
-    }
-
-    return if (anyVisible) Triple(Rect(paintLeft, paintTop, paintRight, paintBottom), rw, rh) else null
 }
 
 /**
@@ -795,14 +662,9 @@ class AmbientLightmapRenderer(
             Shader.TileMode.CLAMP
         )
         private val glowShader = RuntimeShader(GLOW_AGSL)
-        private val rimShader = RuntimeShader(RIM_AGSL)
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             isDither = true
             shader = glowShader
-        }
-        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            isDither = true
-            shader = rimShader
         }
         private var lastGridSig = Long.MIN_VALUE
 
@@ -838,19 +700,20 @@ class AmbientLightmapRenderer(
             if (cw < 4f || ch < 4f || videoRect.width < 2f || videoRect.height < 2f || vis <= 0.002f) {
                 return
             }
-            if (videoRect.left <= 0f && videoRect.top <= 0f && videoRect.right >= cw && videoRect.bottom >= ch) {
+            if (videoRect.left <= 0.5f && videoRect.top <= 0.5f && videoRect.right >= cw - 0.5f && videoRect.bottom >= ch - 0.5f) {
                 return
             }
             val (gw, gh) = lightmapDims(cw, ch)
             val active = insetRect(videoRect, insets)
             val aw = max(active.width, 1f)
             val ah = max(active.height, 1f)
-            val spread = (max(cw, ch) * 0.28f).coerceIn(150f, 440f)
-            val gain = 0.145f * vis.coerceIn(0f, 1f)
+            val spread = (max(cw, ch) * 0.32f).coerceIn(180f, 480f)
+            val gain = 0.120f * vis.coerceIn(0f, 1f)
 
             uploadGridIfNeeded(grid, gridSig)
             glowShader.setInputShader("uGrid", gridShader)
             glowShader.setFloatUniform("uCanvas", cw, ch)
+            glowShader.setFloatUniform("uVideo", videoRect.left, videoRect.top, videoRect.right, videoRect.bottom)
             glowShader.setFloatUniform("uActive", active.left, active.top, active.right, active.bottom)
             glowShader.setFloatUniform("uActiveSize", aw, ah)
             glowShader.setFloatUniform("uStep", cw / gw.toFloat(), ch / gh.toFloat())
@@ -860,64 +723,6 @@ class AmbientLightmapRenderer(
 
             scope.drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawRect(0f, 0f, cw, ch, glowPaint)
-            }
-        }
-
-        fun drawRim(
-            scope: DrawScope,
-            cw: Float,
-            ch: Float,
-            videoRect: Rect,
-            grid: FloatArray,
-            insets: FloatArray,
-            vis: Float,
-            gridSig: Long
-        ) {
-            val paintLeft = max(0f, videoRect.left)
-            val paintTop = max(0f, videoRect.top)
-            val paintRight = min(cw, videoRect.right)
-            val paintBottom = min(ch, videoRect.bottom)
-            val paintW = paintRight - paintLeft
-            val paintH = paintBottom - paintTop
-            if (paintW < 8f || paintH < 8f || vis <= 0.005f) return
-
-            val mLeft = max(0f, videoRect.left)
-            val mRight = max(0f, cw - videoRect.right)
-            val mTop = max(0f, videoRect.top)
-            val mBottom = max(0f, ch - videoRect.bottom)
-
-            val flushL = mLeft < RIM_MARGIN_CUTOFF && insets[0] <= 0.03f
-            val flushR = mRight < RIM_MARGIN_CUTOFF && insets[2] <= 0.03f
-            val flushT = mTop < RIM_MARGIN_CUTOFF && insets[1] <= 0.03f
-            val flushB = mBottom < RIM_MARGIN_CUTOFF && insets[3] <= 0.03f
-            val hasBars = insets[0] > 0.03f || insets[1] > 0.03f || insets[2] > 0.03f || insets[3] > 0.03f
-            if (!flushL && !flushR && !flushT && !flushB && !hasBars) return
-
-            val (rw, rh) = lightmapDims(paintW, paintH)
-            val active = insetRect(videoRect, insets)
-            val aw = max(active.width, 1f)
-            val ah = max(active.height, 1f)
-            val spread = (max(cw, ch) * 0.28f).coerceIn(150f, 440f)
-            val rimDepth = (min(cw, ch) * 0.044f).coerceIn(18f, 36f)
-            val sL = if (flushL) (1f - mLeft / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-            val sR = if (flushR) (1f - mRight / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-            val sT = if (flushT) (1f - mTop / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-            val sB = if (flushB) (1f - mBottom / RIM_MARGIN_CUTOFF).coerceIn(0f, 1f) else 0f
-
-            uploadGridIfNeeded(grid, gridSig)
-            rimShader.setInputShader("uGrid", gridShader)
-            rimShader.setFloatUniform("uPaint", paintLeft, paintTop, paintRight, paintBottom)
-            rimShader.setFloatUniform("uActive", active.left, active.top, active.right, active.bottom)
-            rimShader.setFloatUniform("uActiveSize", aw, ah)
-            rimShader.setFloatUniform("uStrength", sL, sR, sT, sB)
-            rimShader.setFloatUniform("uRimStep", paintW / rw.toFloat(), paintH / rh.toFloat())
-            rimShader.setFloatUniform("uSpread", spread)
-            rimShader.setFloatUniform("uRimDepth", rimDepth)
-            rimShader.setFloatUniform("uVisClamp", vis.coerceIn(0f, 1f))
-            rimPaint.shader = rimShader
-
-            scope.drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(paintLeft, paintTop, paintRight, paintBottom, rimPaint)
             }
         }
 
@@ -972,8 +777,6 @@ class AmbientLightmapRenderer(
     }
 
     private val glowLayer = LayerSlot()
-    private val rimLayer = LayerSlot()
-    private var lastRimRect: Rect? = null
 
     fun drawGlow(
         scope: DrawScope,
@@ -1019,63 +822,12 @@ class AmbientLightmapRenderer(
         )
     }
 
-    fun drawRim(
-        scope: DrawScope,
-        videoRect: Rect,
-        grid: FloatArray,
-        insets: FloatArray,
-        vis: Float,
-        tick: Int
-    ) {
-        val cw = scope.size.width
-        val ch = scope.size.height
-        val sig = layoutSig(cw, ch, videoRect, tick)
-        val gpu = agslPipeline
-        if (gpu != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gpu.drawRim(scope, cw, ch, videoRect, grid, insets, vis, sig)
-            return
-        }
-        if (rimLayer.lastSig != sig) {
-            val res = renderAmbientRimArgb(cw, ch, videoRect, grid, insets, vis, argbScratch, linScratch, tmpScratch)
-            rimLayer.lastSig = sig
-            if (res == null) {
-                lastRimRect = null
-                return
-            }
-            val (rect, rw, rh) = res
-            val (bmp, img) = rimLayer.acquire(rw, rh)
-            bmp.setPixels(argbScratch, 0, rw, 0, 0, rw, rh)
-            lastRimRect = rect
-            scope.drawImage(
-                image = img,
-                srcOffset = IntOffset.Zero,
-                srcSize = IntSize(rw, rh),
-                dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
-                dstSize = IntSize(rect.width.roundToInt(), rect.height.roundToInt()),
-                filterQuality = FilterQuality.High
-            )
-            return
-        }
-        val rect = lastRimRect ?: return
-        val img = rimLayer.current() ?: return
-        scope.drawImage(
-            image = img,
-            srcOffset = IntOffset.Zero,
-            srcSize = IntSize(rimLayer.w, rimLayer.h),
-            dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
-            dstSize = IntSize(rect.width.roundToInt(), rect.height.roundToInt()),
-            filterQuality = FilterQuality.High
-        )
-    }
-
     fun release() {
         glowLayer.recycle()
-        rimLayer.recycle()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             agslPipeline?.release()
         }
         agslPipeline = null
-        lastRimRect = null
     }
 
     private fun layoutSig(cw: Float, ch: Float, v: Rect, tick: Int): Long {
@@ -1124,10 +876,10 @@ class AmbientLightmapRenderer(
                 return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
             }
 
-            float dualGaussianFalloff(float dist, float spread) {
+            float appleGaussianFalloff(float dist, float spread) {
                 float nd = dist / max(spread, 1.0);
-                if (nd > 2.8) return 0.0;
-                return 0.68 * exp(-3.4 * nd * nd) + 0.32 * exp(-1.15 * nd * nd);
+                if (nd > 3.0) return 0.0;
+                return 0.56 * exp(-2.6 * nd * nd) + 0.44 * exp(-0.95 * nd * nd);
             }
 
             float staticDither(float2 p) {
@@ -1138,6 +890,7 @@ class AmbientLightmapRenderer(
 
         private const val GLOW_AGSL = SHARED_AGSL_HELPERS + """
             uniform float2 uCanvas;
+            uniform float4 uVideo;
             uniform float4 uActive;
             uniform float2 uActiveSize;
             uniform float2 uStep;
@@ -1146,9 +899,9 @@ class AmbientLightmapRenderer(
 
             float3 evalGlowLinear(float2 p) {
                 float2 clampedP = clamp(p, 0.5 * uStep, max(0.5 * uStep, uCanvas - 0.5 * uStep));
-                float dx = max(0.0, max(uActive.x - clampedP.x, clampedP.x - uActive.z));
-                float dy = max(0.0, max(uActive.y - clampedP.y, clampedP.y - uActive.w));
-                float falloff = dualGaussianFalloff(sqrt(dx * dx + dy * dy), uSpread);
+                float dx = max(0.0, max(uVideo.x - clampedP.x, clampedP.x - uVideo.z));
+                float dy = max(0.0, max(uVideo.y - clampedP.y, clampedP.y - uVideo.w));
+                float falloff = appleGaussianFalloff(sqrt(dx * dx + dy * dy), uSpread);
                 if (falloff <= 1e-4) return float3(0.0);
                 float u = clamp((clampedP.x - uActive.x) / uActiveSize.x, 0.0, 1.0);
                 float v = clamp((clampedP.y - uActive.y) / uActiveSize.y, 0.0, 1.0);
@@ -1159,10 +912,10 @@ class AmbientLightmapRenderer(
                 float3 acc = float3(0.0);
                 for (int iy = -2; iy <= 2; iy++) {
                     float wy = (iy == 0) ? 0.384 : ((iy == -1 || iy == 1) ? 0.242 : 0.066);
-                    float oy = float(iy) * 1.65 * uStep.y;
+                    float oy = float(iy) * 2.02 * uStep.y;
                     for (int ix = -2; ix <= 2; ix++) {
                         float wx = (ix == 0) ? 0.384 : ((ix == -1 || ix == 1) ? 0.242 : 0.066);
-                        float ox = float(ix) * 1.65 * uStep.x;
+                        float ox = float(ix) * 2.02 * uStep.x;
                         acc += evalGlowLinear(fragCoord + float2(ox, oy)) * (wx * wy);
                     }
                 }
@@ -1172,86 +925,6 @@ class AmbientLightmapRenderer(
                 float d = staticDither(fragCoord) * (1.15 / 255.0);
                 float3 srgb = clamp(linearToSrgb3(acc) + d, 0.0, 1.0);
                 return half4(srgb, 1.0);
-            }
-        """
-
-        private const val RIM_AGSL = SHARED_AGSL_HELPERS + """
-            uniform float4 uPaint;
-            uniform float4 uActive;
-            uniform float2 uActiveSize;
-            uniform float4 uStrength;
-            uniform float2 uRimStep;
-            uniform float uSpread;
-            uniform float uRimDepth;
-            uniform float uVisClamp;
-
-            float edgeWeight(float dIn, float strength) {
-                if (strength <= 0.0 || dIn >= uRimDepth) return 0.0;
-                return pow(1.0 - dIn / max(uRimDepth, 1.0), 2.8) * strength;
-            }
-
-            float4 evalRimPremul(float2 p) {
-                float2 clampedP = clamp(p, uPaint.xy + 0.5 * uRimStep, max(uPaint.xy + 0.5 * uRimStep, uPaint.zw - 0.5 * uRimStep));
-                float dxSigned = max(uActive.x - clampedP.x, clampedP.x - uActive.z);
-                float dySigned = max(uActive.y - clampedP.y, clampedP.y - uActive.w);
-                float dxBar = max(0.0, dxSigned);
-                float dyBar = max(0.0, dySigned);
-                float u = clamp((clampedP.x - uActive.x) / uActiveSize.x, 0.0, 1.0);
-                float v = clamp((clampedP.y - uActive.y) / uActiveSize.y, 0.0, 1.0);
-
-                float barStep = max(max(uRimStep.x, uRimStep.y), 1.0);
-                float barSigned = max(dxSigned, dySigned);
-                float barMask = smoothstep(-0.75 * barStep, 0.75 * barStep, barSigned);
-
-                float4 barCol = float4(0.0);
-                if (barMask > 1e-4) {
-                    float falloff = dualGaussianFalloff(sqrt(dxBar * dxBar + dyBar * dyBar), uSpread);
-                    if (falloff > 1e-4) {
-                        float3 lin = sampleGridBilinear(u, v);
-                        float luma = 0.2126 * lin.r + 0.7152 * lin.g + 0.0722 * lin.b;
-                        float lumGate = smoothstep(0.004, 0.04, luma);
-                        float s = falloff * 0.145 * uVisClamp * lumGate * barMask;
-                        float3 srgb = linearToSrgb3(clamp(lin * s, 0.0, 1.0));
-                        float a = clamp(max(srgb.r, max(srgb.g, srgb.b)), 0.0, 1.0);
-                        barCol = float4(srgb, a);
-                    }
-                }
-
-                float4 bezelCol = float4(0.0);
-                if (barMask < 0.999) {
-                    float wl = edgeWeight(max(0.0, clampedP.x - uPaint.x), uStrength.x);
-                    float wr = edgeWeight(max(0.0, uPaint.z - clampedP.x), uStrength.y);
-                    float wt = edgeWeight(max(0.0, clampedP.y - uPaint.y), uStrength.z);
-                    float wb = edgeWeight(max(0.0, uPaint.w - clampedP.y), uStrength.w);
-                    float bezel = (1.0 - (1.0 - wl) * (1.0 - wr) * (1.0 - wt) * (1.0 - wb)) * (1.0 - barMask);
-                    if (bezel > 1e-3) {
-                        float3 lin = sampleGridBilinear(u, v);
-                        float luma = 0.2126 * lin.r + 0.7152 * lin.g + 0.0722 * lin.b;
-                        float lumGate = smoothstep(0.008, 0.12, luma);
-                        float a = clamp(0.105 * bezel * uVisClamp * lumGate, 0.0, 0.13);
-                        float3 srgb = linearToSrgb3(lin);
-                        bezelCol = float4(srgb * a, a);
-                    }
-                }
-                return barCol + bezelCol;
-            }
-
-            half4 main(float2 fragCoord) {
-                float4 acc = float4(0.0);
-                for (int iy = -2; iy <= 2; iy++) {
-                    float wy = (iy == 0) ? 0.384 : ((iy == -1 || iy == 1) ? 0.242 : 0.066);
-                    float oy = float(iy) * 1.15 * uRimStep.y;
-                    for (int ix = -2; ix <= 2; ix++) {
-                        float wx = (ix == 0) ? 0.384 : ((ix == -1 || ix == 1) ? 0.242 : 0.066);
-                        float ox = float(ix) * 1.15 * uRimStep.x;
-                        acc += evalRimPremul(fragCoord + float2(ox, oy)) * (wx * wy);
-                    }
-                }
-                if (acc.a <= 1e-5) return half4(0.0);
-                float d = staticDither(fragCoord) * (0.75 / 255.0) * acc.a;
-                float a = clamp(acc.a + d, 0.0, 1.0);
-                float3 rgb = clamp(acc.rgb + d, 0.0, a);
-                return half4(rgb, a);
             }
         """
     }

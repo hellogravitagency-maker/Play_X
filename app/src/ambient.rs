@@ -11,8 +11,7 @@ pub const CELLS: usize = COLS * ROWS;
 const SAMPLE_W: usize = 24;
 const SAMPLE_H: usize = 16;
 const LIGHTMAP_MAX_SIDE: usize = 128;
-const LIGHTMAP_MIN_SIDE: usize = 40;
-const RIM_MARGIN_CUTOFF: f32 = 14.0;
+const LIGHTMAP_MIN_SIDE: usize = 48;
 const BLACK_BAR_PIXEL_MAX: f32 = 22.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -94,13 +93,13 @@ fn calibrate_linear_rgb(rgb: [f32; 3]) -> [f32; 3] {
     if y <= 1e-6 {
         return [0.0; 3];
     }
-    let dark_gate = smoothstep(0.0012, 0.012, y);
+    let dark_gate = smoothstep(0.0018, 0.016, y);
     let max_c = rgb[0].max(rgb[1]).max(rgb[2]);
     let min_c = rgb[0].min(rgb[1]).min(rgb[2]);
     let sat = (max_c - min_c) / max_c.max(1e-4);
 
-    // Keep grays/monochrome strictly neutral; enrich chromatic hues cleanly.
-    let boost = 1.0 + 0.28 * smoothstep(0.03, 0.22, sat);
+    // Keep grays/monochrome strictly neutral; gently refine chromatic hues like Apple TV ambient light.
+    let boost = 1.0 + 0.18 * smoothstep(0.04, 0.24, sat);
     let mut d = [rgb[0] - y, rgb[1] - y, rgb[2] - y];
     let mut scale = boost;
     for &dc in &d {
@@ -115,8 +114,8 @@ fn calibrate_linear_rgb(rgb: [f32; 3]) -> [f32; 3] {
         *c *= scale;
     }
 
-    // Gentle highlight shoulder compresses blinding pure-white into calm studio light.
-    let luma_scale = (1.0 / (1.0 + 0.26 * y)) * dark_gate;
+    // Velvety highlight shoulder softens glaring whites into serene studio bloom.
+    let luma_scale = (1.0 / (1.0 + 0.34 * y)) * dark_gate;
     [
         ((y + d[0]) * luma_scale).clamp(0.0, 1.0),
         ((y + d[1]) * luma_scale).clamp(0.0, 1.0),
@@ -264,27 +263,29 @@ pub fn sample_frame(w: usize, h: usize, rgba: &[u8]) -> AmbientSample {
         }
     }
 
-    // Light 3x3 separable spatial filter smooths single-pixel spikes before temporal easing.
+    // Two light 3x3 separable passes melt adjacent patches into one silky Apple studio wash.
     let mut tmp = [[0.0_f32; 3]; CELLS];
-    for y in 0..ROWS {
-        for x in 0..COLS {
-            let xl = x.saturating_sub(1);
-            let xr = (x + 1).min(COLS - 1);
-            for c in 0..3 {
-                tmp[y * COLS + x][c] = 0.18 * grid[y * COLS + xl][c]
-                    + 0.64 * grid[y * COLS + x][c]
-                    + 0.18 * grid[y * COLS + xr][c];
+    for _ in 0..2 {
+        for y in 0..ROWS {
+            for x in 0..COLS {
+                let xl = x.saturating_sub(1);
+                let xr = (x + 1).min(COLS - 1);
+                for c in 0..3 {
+                    tmp[y * COLS + x][c] = 0.16 * grid[y * COLS + xl][c]
+                        + 0.68 * grid[y * COLS + x][c]
+                        + 0.16 * grid[y * COLS + xr][c];
+                }
             }
         }
-    }
-    for y in 0..ROWS {
-        let yt = y.saturating_sub(1);
-        let yb = (y + 1).min(ROWS - 1);
-        for x in 0..COLS {
-            for c in 0..3 {
-                grid[y * COLS + x][c] = 0.18 * tmp[yt * COLS + x][c]
-                    + 0.64 * tmp[y * COLS + x][c]
-                    + 0.18 * tmp[yb * COLS + x][c];
+        for y in 0..ROWS {
+            let yt = y.saturating_sub(1);
+            let yb = (y + 1).min(ROWS - 1);
+            for x in 0..COLS {
+                for c in 0..3 {
+                    grid[y * COLS + x][c] = 0.16 * tmp[yt * COLS + x][c]
+                        + 0.68 * tmp[y * COLS + x][c]
+                        + 0.16 * tmp[yb * COLS + x][c];
+                }
             }
         }
     }
@@ -410,17 +411,17 @@ fn blur_rgba_or_rgb<const C: usize>(
 }
 
 #[inline]
-fn dual_gaussian_falloff(dist: f32, spread: f32) -> f32 {
+fn apple_gaussian_falloff(dist: f32, spread: f32) -> f32 {
     let nd = dist / spread.max(1.0);
-    if nd > 2.8 {
+    if nd > 3.0 {
         0.0
     } else {
-        0.68 * (-3.4 * nd * nd).exp() + 0.32 * (-1.15 * nd * nd).exp()
+        0.56 * (-2.6 * nd * nd).exp() + 0.44 * (-0.95 * nd * nd).exp()
     }
 }
 
-/// Builds the opaque black-backed GPU-interpolated lightmap behind the video frame (`paint_ambient`).
-/// Zero alpha premultiplication loss, zero Mach bands, and pure `#000000` outer fade.
+/// Builds the opaque black-backed GPU-interpolated lightmap strictly for the background behind the
+/// video frame (`paint_ambient`). Zero foreground overlay on video, zero Mach bands, and pure `#000000` fade.
 pub fn build_glow_image(
     canvas: Rect,
     video: Rect,
@@ -432,19 +433,19 @@ pub fn build_glow_image(
     let active = inset_rect(video, insets);
     let aw = active.width().max(1.0);
     let ah = active.height().max(1.0);
-    let spread = (canvas.width().max(canvas.height()) * 0.26).clamp(150.0, 360.0);
-    let gain = 0.145 * vis.clamp(0.0, 1.0);
+    let spread = (canvas.width().max(canvas.height()) * 0.32).clamp(180.0, 460.0);
+    let gain = 0.120 * vis.clamp(0.0, 1.0);
 
     let mut lin = vec![[0.0_f32; 3]; gw * gh];
     for iy in 0..gh {
         let py = canvas.top() + ((iy as f32 + 0.5) / gh as f32) * canvas.height();
-        let dy = (active.top() - py).max(py - active.bottom()).max(0.0);
+        let dy = (video.top() - py).max(py - video.bottom()).max(0.0);
         let v = ((py - active.top()) / ah).clamp(0.0, 1.0);
         for ix in 0..gw {
             let px = canvas.left() + ((ix as f32 + 0.5) / gw as f32) * canvas.width();
-            let dx = (active.left() - px).max(px - active.right()).max(0.0);
+            let dx = (video.left() - px).max(px - video.right()).max(0.0);
             let dist = (dx * dx + dy * dy).sqrt();
-            let falloff = dual_gaussian_falloff(dist, spread);
+            let falloff = apple_gaussian_falloff(dist, spread);
             if falloff > 1e-4 {
                 let u = ((px - active.left()) / aw).clamp(0.0, 1.0);
                 let c = sample_grid_bilinear(grid, u, v);
@@ -455,7 +456,7 @@ pub fn build_glow_image(
     }
 
     let mut tmp = Vec::new();
-    blur_rgba_or_rgb(&mut lin, &mut tmp, gw, gh, 2);
+    blur_rgba_or_rgb(&mut lin, &mut tmp, gw, gh, 3);
 
     let mut pixels = Vec::with_capacity(gw * gh);
     for iy in 0..gh {
@@ -473,145 +474,6 @@ pub fn build_glow_image(
         }
     }
     ColorImage::new([gw, gh], pixels)
-}
-
-/// Builds a whisper-clean, transparent-interior rim overlay ONLY for edges that sit flush against
-/// the viewport border (`margin < 14px`) or inside detected baked-in black letterbox/pillarbox bars.
-/// Returns `None` when the video has clean outer margins and no baked-in bars (keeping video 100% untouched).
-pub fn build_rim_image(
-    canvas: Rect,
-    video: Rect,
-    grid: &[[f32; 3]; CELLS],
-    insets: [f32; 4],
-    vis: f32,
-) -> Option<(Rect, ColorImage)> {
-    let paint_rect = canvas.intersect(video);
-    if paint_rect.width() < 8.0 || paint_rect.height() < 8.0 || vis <= 0.005 {
-        return None;
-    }
-
-    let m_left = (video.left() - canvas.left()).max(0.0);
-    let m_right = (canvas.right() - video.right()).max(0.0);
-    let m_top = (video.top() - canvas.top()).max(0.0);
-    let m_bottom = (canvas.bottom() - video.bottom()).max(0.0);
-
-    let flush_l = m_left < RIM_MARGIN_CUTOFF && insets[0] <= 0.03;
-    let flush_r = m_right < RIM_MARGIN_CUTOFF && insets[2] <= 0.03;
-    let flush_t = m_top < RIM_MARGIN_CUTOFF && insets[1] <= 0.03;
-    let flush_b = m_bottom < RIM_MARGIN_CUTOFF && insets[3] <= 0.03;
-    let has_bars = insets[0] > 0.03 || insets[1] > 0.03 || insets[2] > 0.03 || insets[3] > 0.03;
-
-    if !flush_l && !flush_r && !flush_t && !flush_b && !has_bars {
-        return None;
-    }
-
-    let (rw, rh) = lightmap_dims(paint_rect.size());
-    let active = inset_rect(video, insets);
-    let aw = active.width().max(1.0);
-    let ah = active.height().max(1.0);
-    let spread = (canvas.width().max(canvas.height()) * 0.26).clamp(150.0, 360.0);
-    let rim_depth = (canvas.width().min(canvas.height()) * 0.044).clamp(18.0, 34.0);
-
-    let s_l = if flush_l {
-        (1.0 - m_left / RIM_MARGIN_CUTOFF).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let s_r = if flush_r {
-        (1.0 - m_right / RIM_MARGIN_CUTOFF).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let s_t = if flush_t {
-        (1.0 - m_top / RIM_MARGIN_CUTOFF).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let s_b = if flush_b {
-        (1.0 - m_bottom / RIM_MARGIN_CUTOFF).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-
-    // Premultiplied sRGB channels + alpha `[pr, pg, pb, a]`
-    let mut premul = vec![[0.0_f32; 4]; rw * rh];
-
-    for iy in 0..rh {
-        let py = paint_rect.top() + ((iy as f32 + 0.5) / rh as f32) * paint_rect.height();
-        let dy_bar = (active.top() - py).max(py - active.bottom()).max(0.0);
-        let v = ((py - active.top()) / ah).clamp(0.0, 1.0);
-
-        for ix in 0..rw {
-            let px = paint_rect.left() + ((ix as f32 + 0.5) / rw as f32) * paint_rect.width();
-            let dx_bar = (active.left() - px).max(px - active.right()).max(0.0);
-            let u = ((px - active.left()) / aw).clamp(0.0, 1.0);
-
-            if dx_bar > 0.0 || dy_bar > 0.0 {
-                // Inside baked-in black bar: match `build_glow_image` intensity seamlessly across the video border.
-                let dist = (dx_bar * dx_bar + dy_bar * dy_bar).sqrt();
-                let falloff = dual_gaussian_falloff(dist, spread);
-                if falloff > 1e-4 {
-                    let c = sample_grid_bilinear(grid, u, v);
-                    let lum = linear_luma(c);
-                    let lum_gate = smoothstep(0.004, 0.04, lum);
-                    let s = falloff * 0.145 * vis.clamp(0.0, 1.0) * lum_gate;
-                    let pr = linear_to_srgb((c[0] * s).clamp(0.0, 1.0));
-                    let pg = linear_to_srgb((c[1] * s).clamp(0.0, 1.0));
-                    let pb = linear_to_srgb((c[2] * s).clamp(0.0, 1.0));
-                    let a = pr.max(pg).max(pb).clamp(0.0, 1.0);
-                    premul[iy * rw + ix] = [pr, pg, pb, a];
-                }
-            } else {
-                // Active movie edge: ultra-slim bezel reflection only on flush viewport edges.
-                let edge_w = |d_in: f32, strength: f32| -> f32 {
-                    if strength <= 0.0 || d_in >= rim_depth {
-                        0.0
-                    } else {
-                        (1.0 - d_in / rim_depth).powf(2.8) * strength
-                    }
-                };
-                let wl = edge_w((px - paint_rect.left()).max(0.0), s_l);
-                let wr = edge_w((paint_rect.right() - px).max(0.0), s_r);
-                let wt = edge_w((py - paint_rect.top()).max(0.0), s_t);
-                let wb = edge_w((paint_rect.bottom() - py).max(0.0), s_b);
-                let bezel = 1.0 - (1.0 - wl) * (1.0 - wr) * (1.0 - wt) * (1.0 - wb);
-                if bezel > 1e-3 {
-                    let c = sample_grid_bilinear(grid, u, v);
-                    let lum = linear_luma(c);
-                    let lum_gate = smoothstep(0.008, 0.12, lum);
-                    let a = (0.105 * bezel * vis * lum_gate).clamp(0.0, 0.13);
-                    let sr = linear_to_srgb(c[0].clamp(0.0, 1.0));
-                    let sg = linear_to_srgb(c[1].clamp(0.0, 1.0));
-                    let sb = linear_to_srgb(c[2].clamp(0.0, 1.0));
-                    premul[iy * rw + ix] = [sr * a, sg * a, sb * a, a];
-                }
-            }
-        }
-    }
-
-    let mut tmp = Vec::new();
-    blur_rgba_or_rgb(&mut premul, &mut tmp, rw, rh, 1);
-
-    let mut pixels = Vec::with_capacity(rw * rh);
-    let mut any_visible = false;
-    for iy in 0..rh {
-        for ix in 0..rw {
-            let p = premul[iy * rw + ix];
-            let d = static_dither(ix, iy) * 0.75;
-            let a = (p[3] * 255.0 + d).round().clamp(0.0, 255.0) as u8;
-            if a == 0 {
-                pixels.push(Color32::TRANSPARENT);
-            } else {
-                any_visible = true;
-                let pr = (p[0] * 255.0 + d).round().clamp(0.0, a as f32) as u8;
-                let pg = (p[1] * 255.0 + d).round().clamp(0.0, a as f32) as u8;
-                let pb = (p[2] * 255.0 + d).round().clamp(0.0, a as f32) as u8;
-                pixels.push(Color32::from_rgba_premultiplied(pr, pg, pb, a));
-            }
-        }
-    }
-
-    any_visible.then_some((paint_rect, ColorImage::new([rw, rh], pixels)))
 }
 
 /// Critically damped spring step (`damping_ratio = 1.0`, zero overshoot, continuous velocity).
@@ -677,12 +539,8 @@ pub struct AmbientLightState {
     vis: f32,
     vis_vel: f32,
     dirty_glow: bool,
-    dirty_rim: bool,
     last_glow_key: Option<LayoutKey>,
-    last_rim_key: Option<LayoutKey>,
     glow_tex: Option<TextureHandle>,
-    rim_tex: Option<TextureHandle>,
-    rim_rect: Option<Rect>,
 }
 
 impl Default for AmbientLightState {
@@ -703,12 +561,8 @@ impl AmbientLightState {
             vis: 0.0,
             vis_vel: 0.0,
             dirty_glow: true,
-            dirty_rim: true,
             last_glow_key: None,
-            last_rim_key: None,
             glow_tex: None,
-            rim_tex: None,
-            rim_rect: None,
         }
     }
 
@@ -718,7 +572,6 @@ impl AmbientLightState {
         self.vis = 0.0;
         self.vis_vel = 0.0;
         self.dirty_glow = true;
-        self.dirty_rim = true;
     }
 
     pub fn set_sample(&mut self, sample: AmbientSample) {
@@ -728,8 +581,8 @@ impl AmbientLightState {
         }
     }
 
-    /// Advances critically-damped ambient color & fade springs, returning whether the light
-    /// is visible (`vis > 0.002`). Requests repaint from `ctx` only while actively settling.
+    /// Advances critically-damped ambient color & fade springs, painting the smooth glow strictly
+    /// on the background canvas behind the video rectangle. Requests repaint while actively settling.
     #[allow(clippy::too_many_arguments)]
     pub fn step_and_paint_glow(
         &mut self,
@@ -744,21 +597,20 @@ impl AmbientLightState {
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
         let vis_target = if enabled { 1.0 } else { 0.0 };
         let vis_resp = if reduce_motion {
-            0.42
+            0.45
         } else if enabled {
-            0.34
+            0.40
         } else {
-            0.24
+            0.28
         };
         let mut moving =
             step_critically_damped(&mut self.vis, &mut self.vis_vel, vis_target, dt, vis_resp);
         if moving {
             self.dirty_glow = true;
-            self.dirty_rim = true;
         }
 
         if self.vis > 0.002 || enabled {
-            let color_resp = if reduce_motion { 1.15 } else { 0.48 };
+            let color_resp = if reduce_motion { 1.25 } else { 0.58 };
             let mut color_moving = false;
             for i in 0..CELLS {
                 for c in 0..3 {
@@ -782,7 +634,6 @@ impl AmbientLightState {
             }
             if color_moving {
                 self.dirty_glow = true;
-                self.dirty_rim = true;
                 moving = true;
             }
         }
@@ -799,7 +650,7 @@ impl AmbientLightState {
         {
             return;
         }
-        if video.contains_rect(canvas) {
+        if video.contains_rect(canvas.shrink(0.5)) {
             return;
         }
 
@@ -821,49 +672,6 @@ impl AmbientLightState {
             painter.image(
                 tex.id(),
                 canvas,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                tint,
-            );
-        }
-    }
-
-    pub fn paint_rim(
-        &mut self,
-        painter: &egui::Painter,
-        canvas: Rect,
-        video: Rect,
-        ctx: &egui::Context,
-        tint: Color32,
-        enabled: bool,
-    ) {
-        if !enabled || self.vis <= 0.002 {
-            return;
-        }
-        let key = LayoutKey::from_rects(canvas, video);
-        if self.dirty_rim || self.last_rim_key != Some(key) {
-            match build_rim_image(canvas, video, &self.current, self.insets, self.vis) {
-                Some((rect, img)) => {
-                    match &mut self.rim_tex {
-                        Some(t) => t.set(img, TextureOptions::LINEAR),
-                        None => {
-                            self.rim_tex =
-                                Some(ctx.load_texture("ambient-rim", img, TextureOptions::LINEAR))
-                        }
-                    }
-                    self.rim_rect = Some(rect);
-                }
-                None => {
-                    self.rim_rect = None;
-                }
-            }
-            self.dirty_rim = false;
-            self.last_rim_key = Some(key);
-        }
-
-        if let (Some(tex), Some(rect)) = (&self.rim_tex, self.rim_rect) {
-            painter.image(
-                tex.id(),
-                rect,
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                 tint,
             );
@@ -932,14 +740,11 @@ mod tests {
         let corner = img.pixels[0];
         assert!(corner.r() < near_left.r() && corner.b() < near_right.b());
         assert_eq!(corner.a(), 255);
-
-        // With generous outer margins and no baked bars, the video itself stays 100% untouched.
-        assert!(build_rim_image(canvas, video, &sample.grid, sample.insets, 1.0).is_none());
     }
 
     #[test]
-    fn baked_letterbox_detection_and_clean_fullscreen_rim_behave_properly() {
-        // 1. Baked-in black bars (including legal TV black RGB=16) do not muddy movie ambient color.
+    fn baked_letterbox_detection_feeds_background_glow_cleanly() {
+        // Baked-in black bars (including legal TV black RGB=16) do not muddy movie ambient color.
         let (w, h) = (32usize, 24usize);
         let mut rgba = vec![0u8; w * h * 4];
         for y in 0..h {
@@ -971,36 +776,12 @@ mod tests {
         );
 
         let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
-        // Fullscreen letterboxed movie: black bars glow cleanly while movie center stays transparent.
-        let (_, bar_rim) = build_rim_image(canvas, canvas, &sample.grid, sample.insets, 1.0)
-            .expect("letterboxed fullscreen emits rim");
-        let top_bar_px = bar_rim.pixels[bar_rim.size[0] / 2];
-        let center_px =
-            bar_rim.pixels[(bar_rim.size[1] / 2) * bar_rim.size[0] + bar_rim.size[0] / 2];
+        let video = Rect::from_min_size(pos2(240.0, 110.0), vec2(800.0, 500.0));
+        let glow = build_glow_image(canvas, video, &sample.grid, sample.insets, 1.0);
+        let left_margin = glow.pixels[(glow.size[1] / 2) * glow.size[0] + (glow.size[0] / 8)];
         assert!(
-            top_bar_px.a() > 20,
-            "baked black bar should receive ambient glow"
-        );
-        assert_eq!(
-            center_px,
-            Color32::TRANSPARENT,
-            "active movie center must stay 100% transparent"
-        );
-
-        // 2. True edge-to-edge fullscreen video keeps >= 90% of video completely transparent and bezel gentle.
-        let (_, fs_rim) = build_rim_image(canvas, canvas, &sample.grid, [0.0; 4], 1.0)
-            .expect("fullscreen emits subtle bezel rim");
-        let edge_px = fs_rim.pixels[(fs_rim.size[1] / 2) * fs_rim.size[0]];
-        let inner_px = fs_rim.pixels[(fs_rim.size[1] / 2) * fs_rim.size[0] + fs_rim.size[0] / 2];
-        assert!(
-            edge_px.a() > 0 && edge_px.a() <= 36,
-            "fullscreen bezel rim must stay subtle (<= 36): {:?}",
-            edge_px
-        );
-        assert_eq!(
-            inner_px,
-            Color32::TRANSPARENT,
-            "fullscreen interior must stay crystal clear"
+            left_margin.b() > left_margin.r() + 10,
+            "background margin should glow clean ocean blue even with baked bars: {left_margin:?}"
         );
     }
 

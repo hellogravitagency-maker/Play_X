@@ -614,8 +614,8 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         var lastNs = 0L
-        val colorResponse = if (reduceMotion) 1.15f else 0.48f
-        val visResponse = if (reduceMotion) 0.42f else if (activeTarget) 0.34f else 0.24f
+        val colorResponse = if (reduceMotion) 1.25f else 0.58f
+        val visResponse = if (reduceMotion) 0.45f else if (activeTarget) 0.40f else 0.28f
         while (true) {
             var settled = false
             withFrameNanos { now ->
@@ -807,31 +807,6 @@ fun PlayerScreen(
                             Spacer(Modifier.height(GxTokens.Spacing.s4))
                             Text("Audio only", style = GxType.Footnote, color = CinemaInkMuted)
                         }
-                    }
-                } else if (!isInPipMode && (settings.ambientGlowEnabled || ambientVis[0] > 0.002f)) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val tick = ambientDrawTick
-                        val visualRect = computeVisualVideoRect(
-                            containerW = size.width,
-                            containerH = size.height,
-                            boxW = animBoxW.toPx(),
-                            boxH = animBoxH.toPx(),
-                            videoWidth = videoWidth,
-                            videoHeight = videoHeight,
-                            unappliedRotationDeg = videoUnappliedRotationDeg,
-                            manualRotationDeg = videoRotationDeg,
-                            aspectMode = aspectMode,
-                            zoomScale = animatedZoomScale,
-                            panOffset = panOffset
-                        )
-                        ambientRenderer.drawRim(
-                            scope = this,
-                            videoRect = visualRect,
-                            grid = ambientGridSmoothed,
-                            insets = ambientInsetsSmoothed,
-                            vis = ambientVis[0],
-                            tick = tick
-                        )
                     }
                 }
             }

@@ -6,7 +6,6 @@ import com.playx.player.model.AspectMode
 import com.playx.player.ui.components.AMBIENT_FOG_ZONES
 import com.playx.player.ui.components.computeVisualVideoRect
 import com.playx.player.ui.components.renderAmbientGlowArgb
-import com.playx.player.ui.components.renderAmbientRimArgb
 import com.playx.player.ui.components.sampleAmbientFogFromArgb
 import com.playx.player.ui.components.stepCriticallyDamped
 import org.junit.Assert.assertEquals
@@ -90,7 +89,7 @@ class AmbientFogTest {
     }
 
     @Test
-    fun ambientGlow_and_rim_keepVideoClear_and_darkScenesObsidian() {
+    fun ambientGlow_rendersOnlyBehindVideo_and_darkScenesObsidian() {
         val w = 24
         val h = 16
         val pixels = IntArray(w * h) { idx ->
@@ -112,18 +111,9 @@ class AmbientFogTest {
         assertTrue(((leftHalo ushr 16) and 0xFF) > (leftHalo and 0xFF))
         assertTrue((rightHalo and 0xFF) > ((rightHalo ushr 16) and 0xFF))
 
-        // With generous outer margins and no baked bars, rim overlay is null (video stays 100% untouched).
-        assertNull(renderAmbientRimArgb(1280f, 720f, videoRect, sample.grid, sample.insets, 1f, out, lin, tmp))
-
-        // Fullscreen video emits subtle slim bezel rim while keeping interior transparent.
+        // Fullscreen video produces zero background glow layer (video stays 100% pure).
         val fsRect = Rect(0f, 0f, 1280f, 720f)
-        val rimRes = renderAmbientRimArgb(1280f, 720f, fsRect, sample.grid, FloatArray(4), 1f, out, lin, tmp)
-        assertNotNull(rimRes)
-        val (_, rw, rh) = rimRes!!
-        val edgeAlpha = (out[(rh / 2) * rw] ushr 24) and 0xFF
-        val centerAlpha = (out[(rh / 2) * rw + rw / 2] ushr 24) and 0xFF
-        assertTrue(edgeAlpha in 1..38)
-        assertEquals(0, centerAlpha)
+        assertNull(renderAmbientGlowArgb(1280f, 720f, fsRect, sample.grid, FloatArray(4), 1f, out, lin, tmp))
 
         // Critically damped spring converges monotonically without overshoot.
         val pos = floatArrayOf(0f)

@@ -5579,7 +5579,6 @@ impl PlayerApp {
             );
         } else if demo {
             demo::paint_tinted(&clipped, rect, pos, stage_tint);
-            self.paint_ambient_rim(&painter, canvas, rect, ui.ctx(), stage_tint);
         } else if self.using_mpv() {
             let ppp = ui.ctx().pixels_per_point();
             let target_px = (
@@ -5601,7 +5600,6 @@ impl PlayerApp {
             {
                 clipped.add(cb);
             }
-            self.paint_ambient_rim(&painter, canvas, rect, ui.ctx(), stage_tint);
         } else if let Some(tex) = &self.tex {
             clipped.image(
                 tex.id(),
@@ -5609,7 +5607,6 @@ impl PlayerApp {
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                 stage_tint,
             );
-            self.paint_ambient_rim(&painter, canvas, rect, ui.ctx(), stage_tint);
         }
 
         (self.sub_rect, self.sub_area_top) = if self.using_mpv() && !demo {
@@ -5657,19 +5654,6 @@ impl PlayerApp {
             enabled,
             self.s.reduce_motion,
         );
-    }
-
-    fn paint_ambient_rim(
-        &mut self,
-        painter: &egui::Painter,
-        canvas: Rect,
-        video: Rect,
-        ctx: &egui::Context,
-        tint: Color32,
-    ) {
-        let enabled = !self.video_off && (self.tex.is_some() || self.is_demo() || self.using_mpv());
-        self.ambient
-            .paint_rim(painter, canvas, video, ctx, tint, enabled);
     }
 
     fn video_rect(&self, canvas: Rect, w: f32, h: f32, ppp: f32) -> Rect {
@@ -8257,9 +8241,6 @@ mod tests {
             right_px.b() > right_px.r(),
             "right halo should lean cool cyan: {right_px:?}"
         );
-        assert!(
-            ambient::build_rim_image(canvas, video, &sample.grid, sample.insets, 1.0).is_none()
-        );
     }
 
     #[test]
@@ -8408,14 +8389,26 @@ mod tests {
             "expected ocean blue despite baked bars: {top_mid:?}"
         );
 
-        // 2. Fullscreen / Fill video filling entire canvas produces subtle bezel rim with transparent center.
+        // 2. Fullscreen video skips painting ambient glow altogether, keeping video pixels 100% pure.
+        let ctx = egui::Context::default();
         let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
-        let (_, rim) = ambient::build_rim_image(canvas, canvas, &sample.grid, [0.0; 4], 1.0)
-            .expect("fullscreen video should emit subtle bezel rim");
-        assert!(rim.pixels[(rim.size[1] / 2) * rim.size[0]].a() > 0);
-        assert_eq!(
-            rim.pixels[(rim.size[1] / 2) * rim.size[0] + rim.size[0] / 2],
-            Color32::TRANSPARENT
+        let mut amb = AmbientLightState::new();
+        amb.set_sample(sample);
+        let raw = egui::RawInput {
+            screen_rect: Some(canvas),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let p = ui.painter();
+            amb.step_and_paint_glow(p, canvas, canvas, ui.ctx(), Color32::WHITE, true, false);
+        });
+        let has_shapes = !out.shapes.is_empty();
+        let uploaded_ambient_tex = out.textures_delta.set.len() > 1;
+        out.textures_delta.clear();
+        assert!(!has_shapes, "fullscreen ambient must emit zero shapes");
+        assert!(
+            !uploaded_ambient_tex,
+            "fullscreen ambient must not upload any glow texture"
         );
     }
 
