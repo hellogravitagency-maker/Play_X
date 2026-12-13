@@ -502,6 +502,14 @@ fun SettingsScreen(
                             item(key = "section_sync_hdr") {
                                 SettingsSection(title = "Sync & display", surfaceColor = surfaceColor) {
                                     SettingsToggleRow(
+                                        title = "Continue watching on Home",
+                                        description = "Show the Continue watching video cards on Home",
+                                        checked = settings.showContinueWatching,
+                                        testTag = "settings_continue_watching_toggle",
+                                        onCheckedChange = { c -> onUpdateSettings { it.copy(showContinueWatching = c) } }
+                                    )
+                                    SettingsInsetDivider()
+                                    SettingsToggleRow(
                                         title = "Continue on another device",
                                         description = "Sync resume positions via encrypted mailbox",
                                         checked = settings.continueOnOtherDeviceEnabled,
@@ -807,6 +815,13 @@ private fun SettingsSubpageContent(
                             description = "Include dot-prefixed folders and files",
                             checked = settings.showHiddenFiles,
                             onCheckedChange = { c -> onUpdateSettings { it.copy(showHiddenFiles = c) } }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            title = "Continue watching on Home",
+                            description = "Show in-progress video cards on the Home page",
+                            checked = settings.showContinueWatching,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(showContinueWatching = c) } }
                         )
                     }
                 }

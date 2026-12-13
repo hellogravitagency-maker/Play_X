@@ -838,6 +838,7 @@ class MainActivity : FragmentActivity() {
                             recentStreams = settings.recentStreams,
                             httpUserAgent = settings.httpUserAgent,
                             isDarkTheme = isDark,
+                            showContinueWatching = settings.showContinueWatching,
                             profileDisplayName = settings.jamDisplayName,
                             profileAvatarStyle = settings.profileAvatarStyle,
                             profileColorArgb = settings.profileColorArgb,

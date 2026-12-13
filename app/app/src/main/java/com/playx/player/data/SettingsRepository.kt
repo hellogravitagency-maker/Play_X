@@ -170,6 +170,7 @@ class SettingsRepository(context: Context) {
             reduceMotion = prefs.getBoolean("reduce_motion", false),
             reduceTransparency = prefs.getBoolean("reduce_transparency", false),
             firstPlayGuideSeen = prefs.getBoolean("first_play_guide_seen", false),
+            showContinueWatching = prefs.getBoolean("show_continue_watching", true),
             ambientGlowEnabled = prefs.getBoolean("ambient_glow_enabled", true),
             autoRotateToVideo = prefs.getBoolean("auto_rotate_to_video", true),
             themeMode = AppThemeMode.entries.firstOrNull {
@@ -267,6 +268,7 @@ class SettingsRepository(context: Context) {
             putBoolean("reduce_motion", updated.reduceMotion)
             putBoolean("reduce_transparency", updated.reduceTransparency)
             putBoolean("first_play_guide_seen", updated.firstPlayGuideSeen)
+            putBoolean("show_continue_watching", updated.showContinueWatching)
             putBoolean("ambient_glow_enabled", updated.ambientGlowEnabled)
             putBoolean("auto_rotate_to_video", updated.autoRotateToVideo)
             putString("theme_mode", updated.themeMode.name)

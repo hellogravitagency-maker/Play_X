@@ -404,6 +404,7 @@ data class PlayerSettings(
     val whisperModel: WhisperModelOption = WhisperModelOption.TINY,
     val whisperTranslateToEnglish: Boolean = false,
     val firstPlayGuideSeen: Boolean = false,
+    val showContinueWatching: Boolean = true,
     val recycleBinEnabled: Boolean = true,
     val recycleBinRetentionDays: Int = 30,
     val excludedFolderPaths: Set<String> = emptySet(),

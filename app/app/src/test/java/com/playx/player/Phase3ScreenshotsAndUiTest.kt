@@ -28,6 +28,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,6 +43,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.media3.common.AudioAttributes
@@ -405,20 +407,23 @@ class Phase3ScreenshotsAndUiTest {
             assertTrue(fetchSemanticsNodes().isNotEmpty())
         }
 
-        // Switch to Library tab and open Filter sheet
-        composeRule.onNodeWithTag("tab_library").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("library_segmented_control").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_filter_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("library_filter_sheet").assertIsDisplayed()
-
-        // Switch to Together tab
+        // Switch to Together screen via top-bar icon
         composeRule.onNodeWithTag("tab_together").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("together_start_button").assertIsDisplayed()
         composeRule.onNodeWithTag("together_join_button").assertIsDisplayed()
         composeRule.onNodeWithTag("together_scan_qr_button").assertIsDisplayed()
+
+        // Switch to Folders tab & Videos tab via 3-tab docked bottom nav, and open Filter sheet
+        composeRule.onNodeWithTag("tab_folders").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_select_folders_button").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("tab_videos").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_filter_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_filter_sheet").assertIsDisplayed()
     }
 
     @Test
@@ -1332,11 +1337,11 @@ class Phase3ScreenshotsAndUiTest {
         renderLibraryHost(initialOpenVideosTab = false)
         // Smart playlists removed from Home and moved to Library
         assertEquals(0, composeRule.onAllNodesWithTag("smart_playlist_unfinished").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("tab_library").performClick()
+        composeRule.onNodeWithTag("tab_videos").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("smart_playlist_unfinished").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Unfinished", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Unfinished", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Blade Runner 2049", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Cosmos: Episode 1", useUnmergedTree = true).assertDoesNotExist()
     }
@@ -1399,10 +1404,10 @@ class Phase3ScreenshotsAndUiTest {
     @Test
     fun ui_network_shares_add_server_flow_opens_and_saves_server() {
         renderLibraryHost(initialOpenVideosTab = false)
-        composeRule.onNodeWithTag("tab_library").performClick()
+        composeRule.onNodeWithTag("open_media_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("library_list")
-            .performScrollToNode(hasTestTag("add_server_button"))
+        composeRule.onNodeWithTag("open_network_shares_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("add_server_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("add_server_sheet").assertIsDisplayed()
@@ -1415,9 +1420,59 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
+    fun ui_clean_home_and_library_headings_and_hidden_continue_watching() {
+        renderLibraryHost(showContinueWatching = false)
+        assertTrue(composeRule.onAllNodesWithText("Continue watching").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Recently added").fetchSemanticsNodes().isEmpty())
+
+        // No standalone "Home" large title above Home page (only bottom nav Home label remains)
+        assertEquals(1, composeRule.onAllNodesWithText("Home").fetchSemanticsNodes().size)
+
+        // Swipe horizontally from Home -> Videos, then tap Folders
+        composeRule.onNodeWithTag("library_list").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals(1, composeRule.onAllNodesWithText("Videos").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("smart_playlist_unfinished").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("library_list").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals(1, composeRule.onAllNodesWithText("Folders").fetchSemanticsNodes().size)
+        assertTrue(composeRule.onAllNodesWithTag("network_shares_section").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun ui_settings_continue_watching_toggle_updates_setting() {
+        var latestSettings = PlayerSettings(showContinueWatching = true)
+        composeRule.setContent {
+            var state by remember { mutableStateOf(PlayerSettings(showContinueWatching = true)) }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                SettingsScreen(
+                    settings = state,
+                    volumes = emptyList(),
+                    totalVideos = 3,
+                    onBack = {},
+                    onRefreshLibrary = {},
+                    onClearRecentStreams = {},
+                    onToggleGestureFlag = {},
+                    onUpdateSettings = { reducer ->
+                        state = reducer(state)
+                        latestSettings = state
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_continue_watching_toggle"))
+        composeRule.onNodeWithTag("settings_continue_watching_toggle").performClick()
+        composeRule.waitForIdle()
+        assertEquals(false, latestSettings.showContinueWatching)
+    }
+
+    @Test
     fun ui_private_folder_gates_behind_unlock_and_unlocks() {
         renderLibraryHost(initialOpenVideosTab = false)
-        composeRule.onNodeWithTag("tab_library").performClick()
+        composeRule.onNodeWithTag("tab_folders").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_filter_button").performClick()
         composeRule.waitForIdle()
@@ -1818,6 +1873,9 @@ class Phase3ScreenshotsAndUiTest {
             }
         }
         composeRule.waitForIdle()
+        // Center 10s rewind/forward buttons removed for clean MX-style player HUD
+        assertEquals(0, composeRule.onAllNodesWithTag("player_rw10_button").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("player_ff10_button").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("player_prev_button").performClick()
         composeRule.onNodeWithTag("player_next_button").performClick()
         composeRule.onNodeWithTag("player_subs_button").performClick()
@@ -1960,7 +2018,9 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.waitForIdle()
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tab_library").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithTag("tab_videos").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_folders").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_together").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
@@ -1975,7 +2035,8 @@ class Phase3ScreenshotsAndUiTest {
 
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
-        initialViewMode: LibraryViewMode = LibraryViewMode.LIST
+        initialViewMode: LibraryViewMode = LibraryViewMode.LIST,
+        showContinueWatching: Boolean = true
     ) {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
@@ -1990,6 +2051,7 @@ class Phase3ScreenshotsAndUiTest {
                     isLoading = false,
                     viewMode = viewMode,
                     displayMode = LibraryDisplayMode.STANDARD,
+                    showContinueWatching = showContinueWatching,
                     favoriteUris = setOf(sampleVideos.first().uri.toString()),
                     lastPlayedUri = sampleVideos.first().uri.toString(),
                     jamAvailable = true,

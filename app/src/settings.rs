@@ -355,6 +355,8 @@ pub struct Settings {
     pub whisper_model: crate::whisper_subtitles::WhisperModelSize,
     #[serde(default)]
     pub whisper_translate_english: bool,
+    #[serde(default = "default_true")]
+    pub show_continue_watching: bool,
     pub theme_mode: ThemeMode,
     #[serde(default)]
     pub jam_relay_only: bool,
@@ -482,6 +484,7 @@ impl Default for Settings {
             hdr_mode: crate::hdr::HdrMode::Auto,
             whisper_model: crate::whisper_subtitles::WhisperModelSize::Small,
             whisper_translate_english: false,
+            show_continue_watching: true,
             theme_mode: ThemeMode::Dark,
             jam_relay_only: false,
             jam_host_stream: true,

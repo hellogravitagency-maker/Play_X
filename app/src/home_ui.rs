@@ -1664,9 +1664,7 @@ impl PlayerApp {
                             };
                             (name, meta)
                         } else {
-                            let loc_w = if drives.len() == 1 { "location" } else { "locations" };
-                            let vid_w = if total_videos == 1 { "video" } else { "videos" };
-                            ("Home".to_string(), format!("{} {loc_w}  ·  {total_videos} {vid_w}", drives.len()))
+                            (String::new(), String::new())
                         }
                     }
                     HomeViewTab::Folders => {
@@ -1685,7 +1683,7 @@ impl PlayerApp {
                             let cnt = self.items.iter().filter(|it| &it.folder == f).count();
                             (fname, format!("{cnt} {}", if cnt == 1 { "video" } else { "videos" }))
                         } else {
-                            ("Folders".to_string(), String::new())
+                            (String::new(), String::new())
                         }
                     }
                     HomeViewTab::Recent => ("Recent".to_string(), "Latest additions".to_string()),
@@ -1887,7 +1885,7 @@ impl PlayerApp {
                             ui.add_space(12.0);
                         }
                     }
-                    if self.search.is_empty() && (at_videos_home || at_explorer_home) {
+                    if self.s.show_continue_watching && self.search.is_empty() && (at_videos_home || at_explorer_home) {
                         let cw: Vec<usize> = (0..self.items.len())
                             .filter(|&i| self.s.resume.get(&self.items[i].key).copied().unwrap_or(0.0) > 1.0)
                             .take(8)
@@ -1895,8 +1893,8 @@ impl PlayerApp {
                         if !cw.is_empty() {
                             k::section_row_colored(ui, "Continue Watching", &format!("{} in progress", cw.len()), None);
                             let gap = 12.0;
-                            let cw_cols = grid_cols(content_w, 194.0, gap, 5);
-                            let cw_w = ((content_w - gap * (cw_cols - 1) as f32) / cw_cols as f32).clamp(182.0, 240.0).floor();
+                            let cw_cols = grid_cols(content_w, 166.0, gap, 6);
+                            let cw_w = ((content_w - gap * (cw_cols - 1) as f32) / cw_cols as f32).clamp(152.0, 192.0).floor();
                             if cw.len() <= cw_cols {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = gap;
@@ -2083,56 +2081,6 @@ impl PlayerApp {
                                     }
                                 }
                             } else {
-                                if self.search.is_empty() && !self.items.is_empty() {
-                                    let mut recent_idx: Vec<usize> = (0..self.items.len()).collect();
-                                    recent_idx.sort_by(|&a, &b| {
-                                        self.items[b]
-                                            .modified
-                                            .cmp(&self.items[a].modified)
-                                            .then_with(|| media::natural_cmp(&self.items[a].key, &self.items[b].key))
-                                    });
-                                    recent_idx.truncate(10);
-                                    k::section_row_colored(ui, "Recently Added", &format!("{} latest", recent_idx.len()), None);
-                                    let recent_cols = grid_cols(content_w, 194.0, 12.0, 5);
-                                    let card_w = ((content_w - 12.0 * (recent_cols - 1) as f32) / recent_cols as f32)
-                                        .clamp(182.0, 240.0)
-                                        .floor();
-                                    egui::ScrollArea::horizontal()
-                                        .id_salt("mx-recent-strip")
-                                        .max_height(142.0)
-                                        .auto_shrink([false, true])
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 12.0;
-                                                for idx in recent_idx {
-                                                    let (key, name, resp) = {
-                                                        let it = &self.items[idx];
-                                                        let dur = it.info.as_ref().map_or(0.0, |i| i.duration);
-                                                        let meta = if dur > 0.0 {
-                                                            format!("{}  ·  {}", k::fmt_time(dur), k::fmt_size(it.size))
-                                                        } else {
-                                                            k::fmt_size(it.size)
-                                                        };
-                                                        let progress = self.s.resume.get(&it.key).map_or(0.0, |p| if dur > 0.0 { (p / dur) as f32 } else { 0.0 });
-                                                        let resp = ui
-                                                            .push_id(&it.key, |ui| {
-                                                                continue_card(ui, card_w, &it.name, &meta, it.thumb.as_ref(), progress)
-                                                            })
-                                                            .inner;
-                                                        (it.key.clone(), it.name.clone(), resp)
-                                                    };
-                                                    if ui.is_rect_visible(resp.rect.expand(160.0)) {
-                                                        self.request_item_meta(idx);
-                                                    }
-                                                    if resp.clicked() {
-                                                        open = Some((key, name, false));
-                                                    }
-                                                }
-                                            });
-                                        });
-                                    ui.add_space(10.0);
-                                }
-
                                 if self.search.is_empty() {
                                     let fav_idx: Vec<usize> = (0..self.items.len())
                                         .filter(|&i| self.s.favorites.contains(&self.items[i].key))
@@ -2265,32 +2213,6 @@ impl PlayerApp {
                                                 self.show_url = true;
                                             }
                                         });
-                                    }
-                                }
-
-                                let quick = self.quick_access_dirs();
-                                if !quick.is_empty() && self.search.is_empty() {
-                                    ui.add_space(8.0);
-                                    k::section(ui, "QUICK LIBRARY FOLDERS");
-                                    let gap = 12.0;
-                                    let cols = grid_cols(content_w, 220.0, gap, 4);
-                                    let card_w = ((content_w - gap * (cols - 1) as f32) / cols as f32).floor();
-                                    for chunk in quick.chunks(cols) {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = gap;
-                                            for (name, path, count) in chunk {
-                                                let meta = format!("{count} video{}", if *count == 1 { "" } else { "s" });
-                                                let pstr = if self.showcase {
-                                                    "Studio Library".to_string()
-                                                } else {
-                                                    path.to_string_lossy().to_string()
-                                                };
-                                                if folder_grid_card(ui, card_w, name, &meta, &pstr, false).clicked() {
-                                                    self.explorer_dir = Some(path.clone());
-                                                }
-                                            }
-                                        });
-                                        ui.add_space(10.0);
                                     }
                                 }
 
@@ -4562,7 +4484,7 @@ impl PlayerApp {
                         ui.add_space(10.0);
 
                         match self.settings_page {
-                            SettingsPage::Overview => self.settings_overview_ui(ui),
+                            SettingsPage::Overview => save |= self.settings_overview_ui(ui),
                             SettingsPage::Appearance => save |= self.settings_appearance_page(ui),
                             SettingsPage::Playback => save |= self.settings_playback_page(ui),
                             SettingsPage::AudioSubs => save |= self.settings_audio_subs_page(ui),
@@ -4581,7 +4503,8 @@ impl PlayerApp {
         }
     }
 
-    fn settings_overview_ui(&mut self, ui: &mut Ui) {
+    fn settings_overview_ui(&mut self, ui: &mut Ui) -> bool {
+        let mut save = false;
         let active_gestures = m::GESTURES
             .iter()
             .filter(|(bit, _, _)| self.s.gestures & bit != 0)
@@ -4702,6 +4625,15 @@ impl PlayerApp {
             {
                 self.settings_page = SettingsPage::Gestures;
             }
+            k::bento_divider(ui);
+            save |= k::switch_colored(
+                ui,
+                &mut self.s.show_continue_watching,
+                "Continue Watching on Home",
+                Some(Icon::Play),
+                k::text(),
+            )
+            .changed();
         });
 
         ui.add_space(14.0);
@@ -4896,6 +4828,7 @@ impl PlayerApp {
                 self.settings_page = SettingsPage::About;
             }
         });
+        save
     }
 
     fn settings_appearance_page(&mut self, ui: &mut Ui) -> bool {
@@ -4993,6 +4926,14 @@ impl PlayerApp {
         );
         ui.add_space(6.0);
         k::bento_frame().show(ui, |ui| {
+            save |= k::switch_colored(
+                ui,
+                &mut self.s.show_continue_watching,
+                "Continue Watching on Home",
+                Some(Icon::Play),
+                k::text(),
+            )
+            .changed();
             save |= k::switch_colored(
                 ui,
                 &mut self.s.ambient_light,
@@ -6962,6 +6903,7 @@ fn folder_list_row_selectable(
     resp
 }
 
+#[allow(dead_code)]
 fn folder_grid_card(
     ui: &mut Ui,
     width: f32,
@@ -7216,7 +7158,7 @@ fn continue_card(
     thumb: Option<&TextureHandle>,
     progress: f32,
 ) -> egui::Response {
-    let th_h = 96.0;
+    let th_h = if width < 200.0 { 82.0 } else { 96.0 };
     let (slot, resp) = ui.allocate_exact_size(vec2(width, th_h + 42.0), Sense::click());
     let hover = k::spring_bool(
         ui.ctx(),
