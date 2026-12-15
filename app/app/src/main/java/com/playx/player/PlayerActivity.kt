@@ -176,6 +176,8 @@ class PlayerActivity : ComponentActivity() {
             ?: initialUri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
             ?: "Video"
         val initialSubUri = intent.getStringExtra(EXTRA_SUB_URI)?.let { Uri.parse(it) }
+        val initialAudioUri = intent.getStringExtra(EXTRA_AUDIO_URI)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        val initialHttpHeaders = parseHeaderList(intent.getStringArrayListExtra(EXTRA_HTTP_HEADERS))
         val startIndexArg = intent.getIntExtra(EXTRA_START_INDEX, 0)
         val initialStartPosMs = intent.getLongExtra(EXTRA_START_POSITION_MS, -1L)
         val playlistPayload = PlaylistHolder.getOrFallback(
@@ -203,6 +205,9 @@ class PlayerActivity : ComponentActivity() {
             var currentTitle by remember { mutableStateOf(playlistTitles.getOrElse(currentIndex) { initialTitle }) }
             val latestNewIntent = incomingIntentState
             var pendingStartPosMs by remember { mutableStateOf(initialStartPosMs) }
+            var streamHttpHeaders by remember { mutableStateOf(initialHttpHeaders) }
+            var externalAudioUri by remember { mutableStateOf<Uri?>(initialAudioUri) }
+            var externalAudioName by remember { mutableStateOf<String?>(initialAudioUri?.let { "Stream Audio" }) }
             LaunchedEffect(latestNewIntent) {
                 val ni = latestNewIntent ?: return@LaunchedEffect
                 val nUri = ni.data ?: ni.getStringExtra(EXTRA_URI)?.let { Uri.parse(it) } ?: return@LaunchedEffect
@@ -211,6 +216,10 @@ class PlayerActivity : ComponentActivity() {
                     ?: "Video"
                 val nStartIdx = ni.getIntExtra(EXTRA_START_INDEX, 0)
                 pendingStartPosMs = ni.getLongExtra(EXTRA_START_POSITION_MS, -1L)
+                val nAudioUri = ni.getStringExtra(EXTRA_AUDIO_URI)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                externalAudioUri = nAudioUri
+                externalAudioName = nAudioUri?.let { "Stream Audio" }
+                streamHttpHeaders = parseHeaderList(ni.getStringArrayListExtra(EXTRA_HTTP_HEADERS))
                 val nPayload = PlaylistHolder.getOrFallback(
                     intentUris = ni.getStringArrayListExtra(EXTRA_PLAYLIST_URIS),
                     intentTitles = ni.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES),
@@ -307,8 +316,6 @@ class PlayerActivity : ComponentActivity() {
                 var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
                 var embeddedSubTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
                 var videoTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
-                var externalAudioUri by remember { mutableStateOf<Uri?>(null) }
-                var externalAudioName by remember { mutableStateOf<String?>(null) }
                 var audioDelayMs by remember { mutableLongStateOf(0L) }
                 var muted by remember { mutableStateOf(false) }
 
@@ -347,25 +354,6 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 var sidePanelTab by remember { mutableStateOf<PlayerSideTab?>(null) }
-                var pendingMicGrantAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-                val recordAudioPermLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission()
-                ) { granted ->
-                    if (granted) {
-                        pendingMicGrantAction?.invoke()
-                    } else {
-                        Toast.makeText(this, "Microphone permission is needed for voice chat", Toast.LENGTH_SHORT).show()
-                    }
-                    pendingMicGrantAction = null
-                }
-                fun ensureRecordAudioPermission(onGranted: () -> Unit) {
-                    if (ContextCompat.checkSelfPermission(this@PlayerActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        onGranted()
-                    } else {
-                        pendingMicGrantAction = onGranted
-                        recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                }
 
                 val subPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) {
@@ -439,6 +427,8 @@ class PlayerActivity : ComponentActivity() {
                         if (newUri != currentUri) {
                             currentUri = newUri
                             currentTitle = newTitle
+                            externalAudioUri = null
+                            streamHttpHeaders = emptyMap()
                             externalCues = emptyList()
                         } else if (newTitle.isNotBlank()) {
                             currentTitle = newTitle
@@ -446,6 +436,22 @@ class PlayerActivity : ComponentActivity() {
                         Toast.makeText(
                             this@PlayerActivity,
                             "Jam video changed: $newTitle",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                LaunchedEffect(jamCoordinator) {
+                    val coord = jamCoordinator ?: return@LaunchedEffect
+                    coord.incomingLinkSwitch.collect { target ->
+                        currentUri = target.streamUri
+                        currentTitle = target.title
+                        externalAudioUri = target.audioUri
+                        streamHttpHeaders = target.httpHeaders
+                        externalCues = emptyList()
+                        Toast.makeText(
+                            this@PlayerActivity,
+                            "Jam · ${target.platformLabel}: ${target.title}",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -474,7 +480,7 @@ class PlayerActivity : ComponentActivity() {
                     currentTitle = nextTitle
                     if (jamSessionState.active && jamSessionState.canChangeVideo) {
                         if (nextUri.scheme == "http" || nextUri.scheme == "https") {
-                            jamCoordinator?.changeVirtualVideo(nextTitle, 0L)
+                            jamCoordinator?.changeLinkVideo(nextUri.toString())
                         } else {
                             jamCoordinator?.changeVideo(nextUri, nextTitle)
                         }
@@ -503,8 +509,8 @@ class PlayerActivity : ComponentActivity() {
                 var lastPreparedKey by remember { mutableStateOf<Triple<Uri, Uri?, String>?>(null) }
 
                 // Load initial or switched video + optional external audio track
-                LaunchedEffect(player, currentUri, externalAudioUri, settings.httpUserAgent) {
-                    val prepKey = Triple(currentUri, externalAudioUri, settings.httpUserAgent)
+                LaunchedEffect(player, currentUri, externalAudioUri, settings.httpUserAgent, streamHttpHeaders) {
+                    val prepKey = Triple(currentUri, externalAudioUri, "${settings.httpUserAgent}|${streamHttpHeaders.size}")
                     if (jamSessionState.active && lastPreparedKey == prepKey && player.currentMediaItem != null) {
                         return@LaunchedEffect
                     }
@@ -538,13 +544,26 @@ class PlayerActivity : ComponentActivity() {
                         )
                         .build()
                     val extAudio = externalAudioUri
-                    if (extAudio != null) {
-                        val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(settings.httpUserAgent)
+                    if (extAudio != null || streamHttpHeaders.isNotEmpty()) {
+                        val effectiveUa = streamHttpHeaders.entries
+                            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+                            ?: settings.httpUserAgent
+                        val cleanProps = streamHttpHeaders.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                        val httpFactory = DefaultHttpDataSource.Factory()
+                            .setUserAgent(effectiveUa)
+                            .setAllowCrossProtocolRedirects(true)
+                            .apply {
+                                if (cleanProps.isNotEmpty()) setDefaultRequestProperties(cleanProps)
+                            }
                         val dsFactory = DefaultDataSource.Factory(this@PlayerActivity, httpFactory)
                         val msFactory = DefaultMediaSourceFactory(dsFactory)
                         val videoSource = msFactory.createMediaSource(mediaItem)
-                        val audioSource = msFactory.createMediaSource(MediaItem.fromUri(extAudio))
-                        player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+                        if (extAudio != null) {
+                            val audioSource = msFactory.createMediaSource(MediaItem.fromUri(extAudio))
+                            player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+                        } else {
+                            player.setMediaSource(videoSource)
+                        }
                     } else if (currentUri.scheme == "gxstream") {
                         val modeBFactory = jamCoordinator?.createModeBDataSourceFactory()
                         if (modeBFactory != null) {
@@ -637,13 +656,6 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 var playWhenReadyState by remember(player) { mutableStateOf(player.playWhenReady) }
-                var jamDrawModeActive by remember { mutableStateOf(false) }
-                var jamDrawColorIdx by remember { mutableIntStateOf(0) }
-                LaunchedEffect(jamSessionState.roomPlaying, jamSessionState.isHost, jamSessionState.active) {
-                    if (jamSessionState.roomPlaying || !jamSessionState.isHost || !jamSessionState.active) {
-                        jamDrawModeActive = false
-                    }
-                }
 
                 // Debounced Jam buffering reporter: only mark peer stalled after >= 450 ms while playWhenReady is true,
                 // preventing seeks, paused prepares, and transient rebuffers from pausing the whole room.
@@ -1278,22 +1290,13 @@ class PlayerActivity : ComponentActivity() {
                     onSaveJamFriend = { peerId -> jamCoordinator?.requestSaveFriend(peerId) },
                     onIgnoreJamFriend = { peerId -> jamCoordinator?.ignoreFriendRequest(peerId) },
                     onForceJamResync = { jamCoordinator?.forceResync() },
-                    onRespondJamReadyCheck = { ready -> jamCoordinator?.respondReadyCheck(ready) },
-                    onForceJamReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() },
                     onReplayJamPinnedReaction = { reactionId -> jamCoordinator?.replayPinnedReaction(reactionId) },
-                    jamDrawModeActive = jamDrawModeActive,
-                    jamDrawColorIdx = jamDrawColorIdx,
-                    onToggleJamDrawMode = { jamDrawModeActive = !jamDrawModeActive },
-                    onSendJamDrawStroke = { sid, colorIdx, pts ->
-                        jamCoordinator?.sendDrawStroke(sid, colorIdx, pts)
-                    },
-                    onSetJamVoiceTalking = { speaking ->
-                        if (speaking) {
-                            ensureRecordAudioPermission {
-                                jamCoordinator?.setVoiceTalking(true)
-                            }
-                        } else {
-                            jamCoordinator?.setVoiceTalking(false)
+                    onWatchChatLink = { url ->
+                        if (jamSessionState.canChangeVideo) {
+                            jamCoordinator?.changeLinkVideo(url)
+                        } else if (jamSessionState.localCanAddQueue) {
+                            jamCoordinator?.addLinkToQueue(url)
+                            Toast.makeText(this@PlayerActivity, "Added link to Jam queue", Toast.LENGTH_SHORT).show()
                         }
                     },
                     castUiState = castUiState,
@@ -1337,14 +1340,29 @@ class PlayerActivity : ComponentActivity() {
                                     movieTitle = currentTitle,
                                     friends = jamFriends,
                                     onStartWithCode = { makeLighter ->
-                                        jamCoordinator?.startHostingWithOptionalLighterCopy(
+                                        if (currentUri.scheme == "http" || currentUri.scheme == "https") {
+                                            jamCoordinator?.startHostingLink(
+                                                displayName = settings.jamDisplayName,
+                                                rawUrl = jamSessionState.activeLinkUrl.ifBlank { currentUri.toString() },
+                                                relayOnly = settings.jamRelayOnly
+                                            )
+                                        } else {
+                                            jamCoordinator?.startHostingWithOptionalLighterCopy(
+                                                displayName = settings.jamDisplayName,
+                                                videoUri = currentUri,
+                                                videoTitle = currentTitle,
+                                                durationHintMs = durationState.longValue,
+                                                relayOnly = settings.jamRelayOnly,
+                                                hostStreamEnabled = settings.jamHostStreamEnabled,
+                                                makeLighterCopy = makeLighter
+                                            )
+                                        }
+                                    },
+                                    onStartWithLink = { linkUrl ->
+                                        jamCoordinator?.startHostingLink(
                                             displayName = settings.jamDisplayName,
-                                            videoUri = currentUri,
-                                            videoTitle = currentTitle,
-                                            durationHintMs = durationState.longValue,
-                                            relayOnly = settings.jamRelayOnly,
-                                            hostStreamEnabled = settings.jamHostStreamEnabled,
-                                            makeLighterCopy = makeLighter
+                                            rawUrl = linkUrl,
+                                            relayOnly = settings.jamRelayOnly
                                         )
                                     },
                                     onInviteFriends = { selected, makeLighter ->
@@ -1485,6 +1503,7 @@ class PlayerActivity : ComponentActivity() {
                                         showJamSheet = false
                                         jamChangeVideoPicker.launch(arrayOf("video/*"))
                                     },
+                                    onChangeLinkVideo = { url -> jamCoordinator?.changeLinkVideo(url) },
                                     onForceResync = { jamCoordinator?.forceResync() },
                                     onTogglePauseOnBuffer = { enabled -> jamCoordinator?.setPauseOnBuffer(enabled) },
                                     onTogglePlayPause = {
@@ -1505,8 +1524,6 @@ class PlayerActivity : ComponentActivity() {
                                         subPicker.launch(arrayOf("*/*"))
                                     },
                                     onKickPeer = { peerId -> jamCoordinator?.kickPeer(peerId) },
-                                    onRespondReadyCheck = { ready -> jamCoordinator?.respondReadyCheck(ready) },
-                                    onForceReadyCheckStart = { jamCoordinator?.forceReadyCheckStart() },
                                     onApplySharedSubtitle = { sharedSub ->
                                         externalCues = SubtitleParser.parseText(sharedSub.content, sharedSub.fileName)
                                         subVisible = true
@@ -1523,25 +1540,19 @@ class PlayerActivity : ComponentActivity() {
                                         pendingQueueAddMode = mode
                                         jamQueueAddPicker.launch(arrayOf("video/*"))
                                     },
+                                    onAddQueueLink = { url -> jamCoordinator?.addLinkToQueue(url) },
                                     onUpvoteQueueItem = { itemId -> jamCoordinator?.upvoteQueueItem(itemId) },
                                     onRemoveQueueItem = { itemId -> jamCoordinator?.removeQueueItem(itemId) },
                                     onSetQueueItemMode = { itemId, mode -> jamCoordinator?.setQueueItemMode(itemId, mode) },
                                     onSetQueueAllowMembers = { allowed -> jamCoordinator?.setQueueAllowMembers(allowed) },
                                     onStartNextQueueItem = { mode -> jamCoordinator?.startNextQueueItem(mode) },
-                                    drawColorIdx = jamDrawColorIdx,
-                                    onSelectDrawColor = { idx -> jamDrawColorIdx = idx.coerceIn(0, 2) },
-                                    onClearDrawStrokes = { jamCoordinator?.clearDrawStrokes() },
-                                    onSetVoiceOpenMic = { openMic ->
-                                        if (openMic) {
-                                            ensureRecordAudioPermission {
-                                                jamCoordinator?.setVoiceOpenMic(true)
-                                            }
-                                        } else {
-                                            jamCoordinator?.setVoiceOpenMic(false)
+                                    onWatchChatLink = { url ->
+                                        if (jamSessionState.canChangeVideo) {
+                                            jamCoordinator?.changeLinkVideo(url)
+                                        } else if (jamSessionState.localCanAddQueue) {
+                                            jamCoordinator?.addLinkToQueue(url)
+                                            Toast.makeText(this@PlayerActivity, "Added link to Jam queue", Toast.LENGTH_SHORT).show()
                                         }
-                                    },
-                                    onSetPeerVoiceMuted = { peerId, isMuted ->
-                                        jamCoordinator?.setPeerVoiceMuted(peerId, isMuted)
                                     }
                                 )
                             }
@@ -1985,10 +1996,26 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_URI = "extra_uri"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUB_URI = "extra_sub_uri"
+        const val EXTRA_AUDIO_URI = "extra_audio_uri"
+        const val EXTRA_HTTP_HEADERS = "extra_http_headers"
         const val EXTRA_PLAYLIST_URIS = "extra_playlist_uris"
         const val EXTRA_PLAYLIST_TITLES = "extra_playlist_titles"
         const val EXTRA_START_INDEX = "extra_start_index"
         const val EXTRA_START_POSITION_MS = "extra_start_position_ms"
+
+        private fun parseHeaderList(raw: List<String>?): Map<String, String> {
+            if (raw.isNullOrEmpty()) return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            for (line in raw) {
+                val idx = line.indexOf(':')
+                if (idx > 0) {
+                    val k = line.substring(0, idx).trim()
+                    val v = line.substring(idx + 1).trim()
+                    if (k.isNotEmpty()) out[k] = v
+                }
+            }
+            return out
+        }
 
         fun createIntent(
             context: Context,
@@ -1998,12 +2025,21 @@ class PlayerActivity : ComponentActivity() {
             playlistUris: ArrayList<String>? = null,
             playlistTitles: ArrayList<String>? = null,
             startIndex: Int = 0,
-            startPositionMs: Long = -1L
+            startPositionMs: Long = -1L,
+            audioUri: Uri? = null,
+            httpHeaders: Map<String, String> = emptyMap()
         ): Intent {
             return Intent(context, PlayerActivity::class.java).apply {
                 putExtra(EXTRA_URI, uri.toString())
                 putExtra(EXTRA_TITLE, title)
                 subtitleUri?.let { putExtra(EXTRA_SUB_URI, it.toString()) }
+                audioUri?.let { putExtra(EXTRA_AUDIO_URI, it.toString()) }
+                if (httpHeaders.isNotEmpty()) {
+                    putStringArrayListExtra(
+                        EXTRA_HTTP_HEADERS,
+                        ArrayList(httpHeaders.entries.map { "${it.key}: ${it.value}" })
+                    )
+                }
                 playlistUris?.let { putStringArrayListExtra(EXTRA_PLAYLIST_URIS, it) }
                 playlistTitles?.let { putStringArrayListExtra(EXTRA_PLAYLIST_TITLES, it) }
                 putExtra(EXTRA_START_INDEX, startIndex)

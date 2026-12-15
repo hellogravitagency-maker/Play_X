@@ -9,9 +9,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.IBinder
 import android.provider.MediaStore
+import android.provider.Settings
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -53,6 +56,7 @@ import com.playx.player.data.PrivateFolderVault
 import com.playx.player.data.PrivateVaultEntry
 import com.playx.player.data.RecycleBinRepository
 import com.playx.player.data.StatusSaverRepository
+import com.playx.player.download.DownloadRequestOptions
 import com.playx.player.download.LinkDownloadManager
 import com.playx.player.download.PlaylistLinkDetector
 import com.playx.player.download.UrlInspectionResult
@@ -87,7 +91,9 @@ import com.playx.player.jam.ui.JamSecurityDetailsContent
 import com.playx.player.jam.ui.JamTranscodingProgressContent
 import com.playx.player.jam.ui.extractJamCodeFromDeepLinkOrText
 import com.playx.player.model.AppThemeMode
-import com.playx.player.model.LibraryDisplayMode
+import com.playx.player.model.DeviceStorageVolume
+import com.playx.player.model.ExplorerFileItem
+import com.playx.player.model.ExplorerFileKind
 import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.SortOrder
 import com.playx.player.model.VideoItem
@@ -291,6 +297,11 @@ class MainActivity : FragmentActivity() {
                         ContextCompat.checkSelfPermission(this, requiredPermission) == PackageManager.PERMISSION_GRANTED
                     )
                 }
+                var hasAllFilesAccess by remember {
+                    mutableStateOf(
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+                    )
+                }
                 var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
                 var isLoading by remember { mutableStateOf(true) }
                 var libraryErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -355,7 +366,6 @@ class MainActivity : FragmentActivity() {
                 var showJoinSheet by remember { mutableStateOf(false) }
                 var showScanQrSheet by remember { mutableStateOf(false) }
                 var showFriendsSheet by remember { mutableStateOf(false) }
-                var showSchedulePartySheet by remember { mutableStateOf(false) }
                 var showActiveSessionSheet by remember { mutableStateOf(false) }
                 var invitingFriend by remember { mutableStateOf<FriendEntity?>(null) }
                 var pendingSystemFileInviteFriend by remember { mutableStateOf<FriendEntity?>(null) }
@@ -527,6 +537,42 @@ class MainActivity : FragmentActivity() {
                     refreshLibrary()
                 }
 
+                val allFilesAccessLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.StartActivityForResult()
+                ) {
+                    val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+                    hasAllFilesAccess = granted
+                    if (granted) {
+                        Toast.makeText(this, "All files access enabled", Toast.LENGTH_SHORT).show()
+                    }
+                    refreshLibrary()
+                }
+
+                fun requestAllFilesAccess() {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        permissionLauncher.launch(requiredPermission)
+                        return
+                    }
+                    val appIntent = Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    val launched = runCatching {
+                        allFilesAccessLauncher.launch(appIntent)
+                    }.isSuccess
+                    if (!launched) {
+                        runCatching {
+                            allFilesAccessLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }.onFailure {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Open Android Settings > Apps > GX Player > Permissions to allow all files",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+
                 val statusFolderTreeLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocumentTree()
                 ) { treeUri ->
@@ -642,6 +688,20 @@ class MainActivity : FragmentActivity() {
                 DisposableEffect(this@MainActivity) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
+                            val permNow = ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                requiredPermission
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (permNow != hasPermission) {
+                                hasPermission = permNow
+                                refreshLibrary()
+                            }
+                            val allFilesNow = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+                            if (allFilesNow != hasAllFilesAccess) {
+                                hasAllFilesAccess = allFilesNow
+                                refreshLibrary()
+                            }
+                            settingsRepository.syncLastPlayedFromPreferences()
                             if (videos.isNotEmpty()) {
                                 val currentVideos = videos
                                 scope.launch(Dispatchers.IO) {
@@ -727,13 +787,17 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 var volumes by remember { mutableStateOf<List<com.playx.player.model.StorageVolumeSummary>>(emptyList()) }
-                LaunchedEffect(videos) {
+                var deviceVolumes by remember { mutableStateOf<List<DeviceStorageVolume>>(emptyList()) }
+                LaunchedEffect(videos, hasAllFilesAccess) {
                     volumes = if (videos.size <= 80) {
                         mediaRepository.groupIntoVolumes(videos)
                     } else {
                         withContext(Dispatchers.Default) {
                             mediaRepository.groupIntoVolumes(videos)
                         }
+                    }
+                    deviceVolumes = withContext(Dispatchers.IO) {
+                        mediaRepository.loadDeviceStorageVolumes(videos)
                     }
                 }
 
@@ -824,7 +888,9 @@ class MainActivity : FragmentActivity() {
                             videos = videos,
                             folders = folders,
                             volumes = volumes,
+                            deviceVolumes = deviceVolumes,
                             hasStoragePermission = hasPermission,
+                            hasAllFilesAccess = hasAllFilesAccess,
                             initialOpenVideosTab = BuildConfig.ENABLE_BENCHMARK_HOOKS && benchmarkOpenVideosTab,
                             sortOrder = settings.sortOrder,
                             sortReversed = settings.sortReversed,
@@ -832,13 +898,13 @@ class MainActivity : FragmentActivity() {
                             isLoading = isLoading,
                             libraryErrorMessage = libraryErrorMessage,
                             viewMode = settings.libraryViewMode,
-                            displayMode = settings.displayMode,
                             favoriteUris = settings.favoriteUris,
                             lastPlayedUri = settings.lastPlayedUri,
                             recentStreams = settings.recentStreams,
                             httpUserAgent = settings.httpUserAgent,
                             isDarkTheme = isDark,
                             showContinueWatching = settings.showContinueWatching,
+                            showHiddenFiles = settings.showHiddenFiles,
                             profileDisplayName = settings.jamDisplayName,
                             profileAvatarStyle = settings.profileAvatarStyle,
                             profileColorArgb = settings.profileColorArgb,
@@ -851,6 +917,7 @@ class MainActivity : FragmentActivity() {
                                 settingsRepository.updateSettings { it.copy(themeMode = next) }
                             },
                             onRequestPermission = { permissionLauncher.launch(requiredPermission) },
+                            onRequestAllFilesAccess = { requestAllFilesAccess() },
                             onRefresh = { refreshLibrary() },
                             onChangeSort = { order ->
                                 settingsRepository.updateSettings { it.copy(sortOrder = order) }
@@ -864,11 +931,133 @@ class MainActivity : FragmentActivity() {
                             onExplorerChildren = { dirPath ->
                                 mediaRepository.explorerChildren(videos, dirPath, settings.sortOrder, settings.sortReversed, settings.customFolders)
                             },
+                            onBrowseStorageDirectory = { dirPath, showHidden ->
+                                mediaRepository.browseStorageDirectory(
+                                    dirPath = dirPath,
+                                    videos = videos,
+                                    showHiddenFiles = showHidden,
+                                    sortOrder = settings.sortOrder,
+                                    sortReversed = settings.sortReversed
+                                )
+                            },
+                            onOpenExplorerFile = { item: ExplorerFileItem, folderVideos: List<VideoItem> ->
+                                val targetFile = java.io.File(item.path)
+                                when (item.kind) {
+                                    ExplorerFileKind.VIDEO -> {
+                                        val matched = item.matchedVideo
+                                        val playUri = matched?.uri ?: Uri.fromFile(targetFile)
+                                        val title = matched?.title ?: item.name.substringBeforeLast('.').ifBlank { item.name }
+                                        val subUri = matched?.subtitleUri ?: mediaRepository.findMatchingSubtitleForFile(item.path)
+                                        val playlistSource = if (folderVideos.isNotEmpty()) folderVideos else listOfNotNull(matched)
+                                        val uris = playlistSource.map { it.uri.toString() }
+                                        val titles = playlistSource.map { it.title }
+                                        val startIdx = uris.indexOf(playUri.toString()).coerceAtLeast(0)
+                                        if (uris.isNotEmpty()) {
+                                            PlaylistHolder.set(uris, titles, startIdx)
+                                        }
+                                        if (jamSession?.active == true && jamSession.canChangeVideo) {
+                                            jamCoordinator?.changeVideo(playUri, title, matched?.durationMs ?: 0L)
+                                            jamCoordinator?.enterPlayerInSession()
+                                        }
+                                        PerfTrace.beginTapToFirstFrame()
+                                        startActivity(
+                                            PlayerActivity.createIntent(
+                                                context = this@MainActivity,
+                                                uri = playUri,
+                                                title = title,
+                                                subtitleUri = subUri,
+                                                playlistUris = if (uris.size in 1..100) ArrayList(uris) else null,
+                                                playlistTitles = if (titles.size in 1..100) ArrayList(titles) else null,
+                                                startIndex = startIdx
+                                            )
+                                        )
+                                    }
+                                    ExplorerFileKind.AUDIO -> {
+                                        val audioUri = Uri.fromFile(targetFile)
+                                        val title = item.name.substringBeforeLast('.').ifBlank { item.name }
+                                        PerfTrace.beginTapToFirstFrame()
+                                        startActivity(
+                                            PlayerActivity.createIntent(
+                                                context = this@MainActivity,
+                                                uri = audioUri,
+                                                title = title
+                                            )
+                                        )
+                                    }
+                                    else -> {
+                                        runCatching {
+                                            val contentUri = FileProvider.getUriForFile(
+                                                this@MainActivity,
+                                                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                                                targetFile
+                                            )
+                                            val mime = mediaRepository.mimeTypeForExplorerFile(item)
+                                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(contentUri, mime)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            startActivity(Intent.createChooser(viewIntent, "Open ${item.name}"))
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                err.localizedMessage ?: "No app found to open ${item.name}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            },
+                            onShareExplorerFile = { item: ExplorerFileItem ->
+                                runCatching {
+                                    val targetFile = java.io.File(item.path)
+                                    val contentUri = item.matchedVideo?.uri?.takeIf { it.scheme == "content" }
+                                        ?: FileProvider.getUriForFile(
+                                            this@MainActivity,
+                                            "${BuildConfig.APPLICATION_ID}.fileprovider",
+                                            targetFile
+                                        )
+                                    val mime = mediaRepository.mimeTypeForExplorerFile(item)
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = mime
+                                        putExtra(Intent.EXTRA_STREAM, contentUri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    startActivity(Intent.createChooser(shareIntent, "Share ${item.name}"))
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        err.localizedMessage ?: "Cannot share ${item.name}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onDeleteExplorerFile = { item: ExplorerFileItem ->
+                                val matched = item.matchedVideo
+                                if (matched != null && settings.recycleBinEnabled) {
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            RecycleBinRepository.moveVideoToBin(applicationContext, matched)
+                                        }
+                                        res.onSuccess {
+                                            recycleBinEntries = RecycleBinRepository.loadEntries(RecycleBinRepository.binRoot(applicationContext))
+                                            Toast.makeText(this@MainActivity, "Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                            refreshLibrary()
+                                        }.onFailure { err ->
+                                            Toast.makeText(this@MainActivity, err.localizedMessage ?: "Failed to move file", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                } else {
+                                    val deleted = runCatching { java.io.File(item.path).delete() }.getOrDefault(false)
+                                    if (deleted) {
+                                        Toast.makeText(this@MainActivity, "Deleted ${item.name}", Toast.LENGTH_SHORT).show()
+                                        refreshLibrary()
+                                    } else {
+                                        Toast.makeText(this@MainActivity, "Grant All Files Access or permission to delete", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
                             onChangeViewMode = { mode: LibraryViewMode ->
                                 settingsRepository.updateSettings { it.copy(libraryViewMode = mode) }
-                            },
-                            onChangeDisplayMode = { mode: LibraryDisplayMode ->
-                                settingsRepository.updateSettings { it.copy(displayMode = mode) }
                             },
                             onCreateFolder = { parentPath, folderName ->
                                 mediaRepository.createLibraryFolder(parentPath, folderName).onSuccess { created ->
@@ -974,7 +1163,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
                             },
-                            onOpenSystemFile = { filePickerLauncher.launch(arrayOf("video/*")) },
+                            onOpenSystemFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                             onOpenStreamUrl = { url ->
                                 settingsRepository.addRecentStream(url)
                                 val uri = Uri.parse(url)
@@ -1226,6 +1415,42 @@ class MainActivity : FragmentActivity() {
                                     }
                                 )
                             },
+                            onEnqueueLinkDownloadWithOptions = { opts: DownloadRequestOptions ->
+                                linkDownloadManager.enqueueDownload(
+                                    options = opts,
+                                    userAgent = settings.httpUserAgent,
+                                    onCompleted = {
+                                        val label = if (opts.mode == com.playx.player.download.DownloadMode.AUDIO_ONLY) {
+                                            "Audio download saved to Music/GX-Downloads"
+                                        } else {
+                                            "Video download completed"
+                                        }
+                                        Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
+                                        refreshLibrary()
+                                    }
+                                )
+                            },
+                            onOpenStreamWithOptions = { streamUrl, streamTitle, audioUrl, headers, startPosMs ->
+                                settingsRepository.addRecentStream(streamUrl)
+                                val uri = Uri.parse(streamUrl)
+                                val resolvedTitle = streamTitle.ifBlank {
+                                    uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "Network Stream"
+                                }
+                                if (jamSession?.active == true && jamSession.isHost) {
+                                    jamCoordinator?.changeVirtualVideo(resolvedTitle, 0L)
+                                    jamCoordinator?.enterPlayerInSession()
+                                }
+                                startActivity(
+                                    PlayerActivity.createIntent(
+                                        context = this@MainActivity,
+                                        uri = uri,
+                                        title = resolvedTitle,
+                                        startPositionMs = startPosMs,
+                                        audioUri = audioUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                                        httpHeaders = headers
+                                    )
+                                )
+                            },
                             onPlayDownloadedUri = { uri, title ->
                                 startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
                             },
@@ -1256,6 +1481,21 @@ class MainActivity : FragmentActivity() {
                                     showHostPickerSheet = true
                                 }
                             },
+                            onStartJamLink = if (jamAvailable) { rawUrl ->
+                                maybeRequestJamNotifications()
+                                if (jamPhase == JamUiPhase.InSession) {
+                                    jamCoordinator?.changeLinkVideo(rawUrl)
+                                } else {
+                                    jamCoordinator?.startHostingLink(
+                                        displayName = settings.jamDisplayName,
+                                        rawUrl = rawUrl,
+                                        relayOnly = settings.jamRelayOnly
+                                    )
+                                    if (settings.jamDefaultHostOnly) {
+                                        jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                    }
+                                }
+                            } else null,
                             onJoinJam = {
                                 maybeRequestJamNotifications()
                                 if (jamPhase == JamUiPhase.InSession) {
@@ -1334,6 +1574,17 @@ class MainActivity : FragmentActivity() {
                                 showHostPickerSheet = false
                                 jamSystemFilePicker.launch(arrayOf("video/*"))
                             },
+                            onStartWithLink = { rawUrl ->
+                                showHostPickerSheet = false
+                                jamCoordinator?.startHostingLink(
+                                    displayName = settings.jamDisplayName,
+                                    rawUrl = rawUrl,
+                                    relayOnly = settings.jamRelayOnly
+                                )
+                                if (settings.jamDefaultHostOnly) {
+                                    jamCoordinator?.setControlMode(JamControlMode.HOST_ONLY)
+                                }
+                            },
                             onCancel = { showHostPickerSheet = false }
                         )
                     }
@@ -1410,12 +1661,9 @@ class MainActivity : FragmentActivity() {
                     val myVerifyQr = remember(myIdentity, repo) {
                         if (myIdentity == null || repo == null) "" else runCatching { repo.buildVerificationQrPayload() }.getOrDefault("")
                     }
-                    val scheduledParties = remember(showFriendsSheet, showSchedulePartySheet) {
-                        com.playx.player.jam.net.ScheduledWatchPartyManager.listScheduledParties(applicationContext)
-                    }
                     JamModalSheet(
                         title = "Friends",
-                        subtitle = "End-to-end encrypted Noise KK Jam invites",
+                        subtitle = "End-to-end encrypted direct Jam invites",
                         onDismiss = { showFriendsSheet = false }
                     ) {
                         JamFriendsSheetContent(
@@ -1476,42 +1724,7 @@ class MainActivity : FragmentActivity() {
                                     invitingFriend = friend
                                 }
                             },
-                            scheduledParties = scheduledParties,
-                            onlineFriendIds = onlineFriendIds,
-                            onOpenScheduleSheet = {
-                                showFriendsSheet = false
-                                showSchedulePartySheet = true
-                            },
                             onClose = { showFriendsSheet = false }
-                        )
-                    }
-                }
-
-                if (showSchedulePartySheet && jamAvailable) {
-                    JamModalSheet(
-                        title = "Schedule watch party",
-                        subtitle = "E2EE invite with a 10-minute reminder",
-                        onDismiss = { showSchedulePartySheet = false }
-                    ) {
-                        com.playx.player.jam.ui.JamScheduleWatchPartyContent(
-                            friends = mainFriendsList,
-                            initialTitle = videos.firstOrNull()?.title.orEmpty(),
-                            onSchedule = { chosenFriends, title, epochMs ->
-                                jamCoordinator?.scheduleWatchParty(
-                                    friends = chosenFriends,
-                                    videoTitle = title,
-                                    scheduledStartEpochMs = epochMs,
-                                    displayName = settings.jamDisplayName
-                                ) {
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Watch party scheduled with reminder 10 min before",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                                showSchedulePartySheet = false
-                            },
-                            onCancel = { showSchedulePartySheet = false }
                         )
                     }
                 }
@@ -1520,7 +1733,7 @@ class MainActivity : FragmentActivity() {
                 if (targetFriend != null && jamPhase == JamUiPhase.Idle) {
                     JamModalSheet(
                         title = "Invite ${targetFriend.displayName}",
-                        subtitle = "Pick a video to start a Noise KK Jam",
+                        subtitle = "Pick a video to start a Watch Party",
                         onDismiss = { invitingFriend = null }
                     ) {
                         JamGuestVideoPickerContent(
@@ -1602,7 +1815,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     is JamUiPhase.Connecting -> {
-                        JamModalSheet(title = "Joining Jam", subtitle = "Running SPAKE2 encrypted handshake", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
+                        JamModalSheet(title = "Joining Jam", subtitle = "Setting up encrypted connection", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
                             JamProgressContent("Authenticating code & opening peer channel…") {
                                 jamCoordinator?.leaveOrEndSession()
                             }
@@ -1620,9 +1833,22 @@ class MainActivity : FragmentActivity() {
                                 phase = jp,
                                 sessionState = jamSession ?: com.playx.player.jam.domain.JamSessionState(),
                                 onStartWatching = {
-                                    val pair = jamCoordinator?.enterPlayerInSession()
-                                    if (pair != null) {
-                                        startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                    val linkTarget = jamCoordinator?.enterPlayerLinkTarget()
+                                    if (linkTarget != null) {
+                                        startActivity(
+                                            PlayerActivity.createIntent(
+                                                this@MainActivity,
+                                                linkTarget.streamUri,
+                                                linkTarget.title,
+                                                audioUri = linkTarget.audioUri,
+                                                httpHeaders = linkTarget.httpHeaders
+                                            )
+                                        )
+                                    } else {
+                                        val pair = jamCoordinator?.enterPlayerInSession()
+                                        if (pair != null) {
+                                            startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                        }
                                     }
                                 },
                                 onEndJam = { jamCoordinator?.leaveOrEndSession() },
@@ -1631,19 +1857,48 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     is JamUiPhase.JoiningPreview -> {
-                        val autoLocal = jp.matchedLocalUri != null
-                        val autoStream = jp.matchedLocalUri == null && jp.streamSupported && !jp.streamLimitReached
-                        LaunchedEffect(jp, autoLocal, autoStream) {
-                            val pair = when {
-                                autoLocal -> jamCoordinator?.selectMatchedLocalCopyAndWatch()
-                                autoStream -> jamCoordinator?.startModeBStream()
-                                else -> null
-                            }
-                            if (pair != null) {
-                                startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                        val isWebLink = jp.externalUrl.isNotBlank()
+                        val autoLocal = !isWebLink && jp.matchedLocalUri != null
+                        val autoStream = !isWebLink && jp.matchedLocalUri == null && jp.streamSupported && !jp.streamLimitReached
+                        LaunchedEffect(jp, isWebLink, autoLocal, autoStream) {
+                            when {
+                                isWebLink -> {
+                                    val target = jamCoordinator?.resolveGuestLinkAndEnterSession()
+                                    if (target != null) {
+                                        startActivity(
+                                            PlayerActivity.createIntent(
+                                                this@MainActivity,
+                                                target.streamUri,
+                                                target.title,
+                                                audioUri = target.audioUri,
+                                                httpHeaders = target.httpHeaders
+                                            )
+                                        )
+                                    }
+                                }
+                                autoLocal -> {
+                                    jamCoordinator?.selectMatchedLocalCopyAndWatch()?.let { pair ->
+                                        startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                    }
+                                }
+                                autoStream -> {
+                                    jamCoordinator?.startModeBStream()?.let { pair ->
+                                        startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                    }
+                                }
                             }
                         }
-                        if (!autoLocal && !autoStream) {
+                        if (isWebLink) {
+                            JamModalSheet(
+                                title = "Joining ${jp.hostName}'s jam",
+                                subtitle = jp.platformLabel.ifBlank { "Web Link" },
+                                onDismiss = { jamCoordinator?.leaveOrEndSession() }
+                            ) {
+                                JamProgressContent("Loading ${jp.movieTitle}…") {
+                                    jamCoordinator?.leaveOrEndSession()
+                                }
+                            }
+                        } else if (!autoLocal && !autoStream) {
                             JamModalSheet(
                                 title = "Joining ${jp.hostName}'s jam",
                                 subtitle = "End-to-end encrypted session",
@@ -1699,7 +1954,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     is JamUiPhase.FileCheckReady -> {
-                        JamModalSheet(title = "File Verification", subtitle = "Header/middle/tail SHA-256 fingerprint check", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
+                        JamModalSheet(title = "Video Sync Ready", subtitle = "Playback fingerprint verified", onDismiss = { jamCoordinator?.leaveOrEndSession() }) {
                             JamFileCheckContent(
                                 phase = jp,
                                 onContinuePlayback = {
@@ -1739,9 +1994,22 @@ class MainActivity : FragmentActivity() {
                                     text = "Resume Player",
                                     onClick = {
                                         showActiveSessionSheet = false
-                                        val pair = jamCoordinator?.enterPlayerInSession()
-                                        if (pair != null) {
-                                            startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                        val linkTarget = jamCoordinator?.enterPlayerLinkTarget()
+                                        if (linkTarget != null) {
+                                            startActivity(
+                                                PlayerActivity.createIntent(
+                                                    this@MainActivity,
+                                                    linkTarget.streamUri,
+                                                    linkTarget.title,
+                                                    audioUri = linkTarget.audioUri,
+                                                    httpHeaders = linkTarget.httpHeaders
+                                                )
+                                            )
+                                        } else {
+                                            val pair = jamCoordinator?.enterPlayerInSession()
+                                            if (pair != null) {
+                                                startActivity(PlayerActivity.createIntent(this@MainActivity, pair.first, pair.second))
+                                            }
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth()

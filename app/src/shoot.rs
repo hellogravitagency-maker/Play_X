@@ -425,10 +425,10 @@ impl PlayerApp {
             self.s.set_view_mode(VideoViewMode::Grid);
         }
         if t >= 13.0 && advance(3) {
-            self.s.set_view_mode(VideoViewMode::Flex);
+            self.s.set_view_mode(VideoViewMode::Grid);
         }
         if t >= 15.2 && advance(4) {
-            self.s.set_view_mode(VideoViewMode::Details);
+            self.s.set_view_mode(VideoViewMode::List);
         }
         if t >= 17.8 && advance(5) {
             self.s.theme_mode = ThemeMode::White;

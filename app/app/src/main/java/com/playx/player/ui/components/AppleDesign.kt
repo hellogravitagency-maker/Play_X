@@ -84,6 +84,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -526,7 +530,8 @@ fun GravitSegmentedPill(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    icons: List<ImageVector>? = null
+    icons: List<ImageVector>? = null,
+    iconsOnly: Boolean = false
 ) {
     val reduceMotion = rememberReduceMotion()
     val trackBg = if (GravitIsDark) GravitTitanium else GravitElevated
@@ -568,6 +573,11 @@ fun GravitSegmentedPill(
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(CircleShape)
+                            .semantics {
+                                this.selected = selected
+                                role = Role.Button
+                                contentDescription = label
+                            }
                             .clickable { onSelect(idx) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -577,19 +587,25 @@ fun GravitSegmentedPill(
                                 imageVector = tabIcon,
                                 contentDescription = null,
                                 tint = if (selected) GravitTextPrimary else GravitTextSecondaryAccessible,
-                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                                modifier = Modifier.size(
+                                    if (iconsOnly) GxTokens.Size.iconStandard else GxTokens.Size.iconSmall
+                                )
                             )
-                            Spacer(Modifier.width(GxTokens.Spacing.s4))
+                            if (!iconsOnly) {
+                                Spacer(Modifier.width(GxTokens.Spacing.s4))
+                            }
                         }
-                        Text(
-                            text = label,
-                            style = GxType.Footnote.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) GravitTextPrimary else GravitTextSecondaryAccessible
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (!iconsOnly || tabIcon == null) {
+                            Text(
+                                text = label,
+                                style = GxType.Footnote.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) GravitTextPrimary else GravitTextSecondaryAccessible
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

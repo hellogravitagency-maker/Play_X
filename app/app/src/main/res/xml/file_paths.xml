@@ -3,4 +3,13 @@
     <cache-path
         name="apk_updates"
         path="updates/" />
+    <cache-path
+        name="app_cache"
+        path="." />
+    <files-path
+        name="app_files"
+        path="." />
+    <external-path
+        name="external_storage"
+        path="." />
 </paths>

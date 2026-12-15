@@ -12,7 +12,6 @@ import com.playx.player.model.LoopMode
 import com.playx.player.model.PlayerSettings
 import com.playx.player.model.ProfileAvatarStyle
 import com.playx.player.model.ReverbPreset
-import com.playx.player.model.LibraryDisplayMode
 import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.SortOrder
 import com.playx.player.model.StereoMode
@@ -154,14 +153,14 @@ class SettingsRepository(context: Context) {
                 null -> if (prefs.getBoolean("list_grid", false)) LibraryViewMode.GRID else LibraryViewMode.LIST
                 else -> LibraryViewMode.entries.firstOrNull { it.name == raw } ?: LibraryViewMode.LIST
             },
-            displayMode = LibraryDisplayMode.entries.firstOrNull {
-                it.name == prefs.getString("display_mode", LibraryDisplayMode.STANDARD.name)
-            } ?: LibraryDisplayMode.STANDARD,
             customFolders = prefs.getStringSet("custom_folders", emptySet())?.toSet() ?: emptySet(),
             showHiddenFiles = prefs.getBoolean("show_hidden_files", false),
-            sortOrder = SortOrder.entries.firstOrNull {
-                it.name == prefs.getString("sort_order", SortOrder.DATE.name)
-            } ?: SortOrder.DATE,
+            sortOrder = when (prefs.getString("sort_order", SortOrder.DATE.name)) {
+                "TITLE", "TYPE", "DRIVE_PATH" -> SortOrder.TITLE
+                "SIZE", "RESOLUTION" -> SortOrder.SIZE
+                "DURATION", "COUNT" -> SortOrder.DURATION
+                else -> SortOrder.DATE
+            },
             sortReversed = prefs.getBoolean("sort_reversed", false),
             foldersFirst = prefs.getBoolean("folders_first", true),
             recentStreams = streams,
@@ -255,7 +254,6 @@ class SettingsRepository(context: Context) {
             putInt("stereo_mode", updated.stereoMode.code)
             putString("http_user_agent", updated.httpUserAgent)
             putString("library_view_mode", updated.libraryViewMode.name)
-            putString("display_mode", updated.displayMode.name)
             putStringSet("custom_folders", updated.customFolders)
             putBoolean("list_grid", updated.libraryViewMode == LibraryViewMode.GRID)
             putBoolean("show_hidden_files", updated.showHiddenFiles)
@@ -361,6 +359,13 @@ class SettingsRepository(context: Context) {
         if (uriKey.isBlank()) return
         if (_settings.value.lastPlayedUri == uriKey) return
         updateSettings { it.copy(lastPlayedUri = uriKey) }
+    }
+
+    fun syncLastPlayedFromPreferences() {
+        val latest = prefs.getString("last_played_uri", null)
+        if (_settings.value.lastPlayedUri != latest) {
+            _settings.value = _settings.value.copy(lastPlayedUri = latest)
+        }
     }
 
     fun saveResumePosition(uriKey: String, positionMs: Long, durationMs: Long, title: String? = null) {

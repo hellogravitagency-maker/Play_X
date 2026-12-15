@@ -4,9 +4,15 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import android.util.JsonReader
 import android.util.JsonWriter
+import com.playx.player.model.DeviceStorageVolume
+import com.playx.player.model.ExplorerDirectorySnapshot
+import com.playx.player.model.ExplorerFileItem
+import com.playx.player.model.ExplorerFileKind
 import com.playx.player.model.ExplorerSubfolder
 import com.playx.player.model.SortOrder
 import com.playx.player.model.StorageVolumeSummary
@@ -38,6 +44,19 @@ class MediaRepository(
         "mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp", "ts", "m2ts",
         "flv", "wmv", "mpg", "mpeg", "ogv", "rmvb", "divx", "f4v", "vob"
     )
+    private val audioExtensions = setOf(
+        "mp3", "flac", "aac", "wav", "m4a", "ogg", "opus", "wma", "alac", "aiff", "mid", "midi"
+    )
+    private val imageExtensions = setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "svg"
+    )
+    private val documentExtensions = setOf(
+        "pdf", "txt", "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "json", "xml", "html", "htm", "log", "ini", "conf"
+    )
+    private val archiveExtensions = setOf(
+        "zip", "rar", "7z", "tar", "gz", "bz2", "xz"
+    )
+    private val apkExtensions = setOf("apk", "apks", "xapk")
     private val snapshotFile: File
         get() = File(context.cacheDir, "library_cache_v1.json")
     @Volatile
@@ -327,34 +346,11 @@ class MediaRepository(
         sortOrder: SortOrder,
         sortReversed: Boolean
     ): List<VideoItem> {
-        val folderCounts = if (sortOrder == SortOrder.COUNT) {
-            items.groupingBy { it.folderPath.ifBlank { it.folderName } }.eachCount()
-        } else {
-            emptyMap()
-        }
         val comparator = when (sortOrder) {
             SortOrder.TITLE -> Comparator<VideoItem> { a, b -> naturalCompare(a.title, b.title) }
             SortOrder.DATE -> Comparator { a, b -> b.dateModifiedSec.compareTo(a.dateModifiedSec) }
             SortOrder.DURATION -> Comparator { a, b -> b.durationMs.compareTo(a.durationMs) }
             SortOrder.SIZE -> Comparator { a, b -> b.sizeBytes.compareTo(a.sizeBytes) }
-            SortOrder.TYPE -> Comparator { a, b ->
-                val extA = a.displayName.substringAfterLast('.', "").lowercase()
-                val extB = b.displayName.substringAfterLast('.', "").lowercase()
-                extA.compareTo(extB).takeIf { it != 0 } ?: naturalCompare(a.title, b.title)
-            }
-            SortOrder.RESOLUTION -> Comparator { a, b ->
-                val pxA = a.width.toLong() * a.height.toLong()
-                val pxB = b.width.toLong() * b.height.toLong()
-                pxB.compareTo(pxA).takeIf { it != 0 } ?: b.sizeBytes.compareTo(a.sizeBytes)
-            }
-            SortOrder.DRIVE_PATH -> Comparator { a, b ->
-                naturalCompare("${a.folderPath}/${a.displayName}", "${b.folderPath}/${b.displayName}")
-            }
-            SortOrder.COUNT -> Comparator { a, b ->
-                val ca = folderCounts[a.folderPath.ifBlank { a.folderName }] ?: 0
-                val cb = folderCounts[b.folderPath.ifBlank { b.folderName }] ?: 0
-                cb.compareTo(ca).takeIf { it != 0 } ?: naturalCompare(a.title, b.title)
-            }
         }
         val effective = if (sortReversed) comparator.reversed() else comparator
         return items.sortedWith(effective)
@@ -549,13 +545,12 @@ class MediaRepository(
             )
         }
         val comparator = when (sortOrder) {
-            SortOrder.TITLE, SortOrder.TYPE -> Comparator<VideoFolder> { a, b -> naturalCompare(a.name, b.name) }
+            SortOrder.TITLE -> Comparator<VideoFolder> { a, b -> naturalCompare(a.name, b.name) }
             SortOrder.DATE -> Comparator { a, b -> b.latestModifiedSec.compareTo(a.latestModifiedSec) }
-            SortOrder.DURATION, SortOrder.COUNT -> Comparator { a, b ->
+            SortOrder.DURATION -> Comparator { a, b ->
                 b.videos.size.compareTo(a.videos.size).takeIf { it != 0 } ?: b.totalSizeBytes.compareTo(a.totalSizeBytes)
             }
-            SortOrder.SIZE, SortOrder.RESOLUTION -> Comparator { a, b -> b.totalSizeBytes.compareTo(a.totalSizeBytes) }
-            SortOrder.DRIVE_PATH -> Comparator { a, b -> naturalCompare(a.path, b.path) }
+            SortOrder.SIZE -> Comparator { a, b -> b.totalSizeBytes.compareTo(a.totalSizeBytes) }
         }
         val effective = if (sortReversed) comparator.reversed() else comparator
         return folders.sortedWith(effective)
@@ -633,13 +628,12 @@ class MediaRepository(
         }
 
         val subComp = when (sortOrder) {
-            SortOrder.TITLE, SortOrder.TYPE -> Comparator<ExplorerSubfolder> { a, b -> naturalCompare(a.name, b.name) }
+            SortOrder.TITLE -> Comparator<ExplorerSubfolder> { a, b -> naturalCompare(a.name, b.name) }
             SortOrder.DATE -> Comparator { a, b -> b.latestModifiedSec.compareTo(a.latestModifiedSec) }
-            SortOrder.SIZE, SortOrder.RESOLUTION -> Comparator { a, b -> b.totalSizeBytes.compareTo(a.totalSizeBytes) }
-            SortOrder.DURATION, SortOrder.COUNT -> Comparator { a, b ->
+            SortOrder.SIZE -> Comparator { a, b -> b.totalSizeBytes.compareTo(a.totalSizeBytes) }
+            SortOrder.DURATION -> Comparator { a, b ->
                 b.videoCount.compareTo(a.videoCount).takeIf { it != 0 } ?: b.totalSizeBytes.compareTo(a.totalSizeBytes)
             }
-            SortOrder.DRIVE_PATH -> Comparator { a, b -> naturalCompare(a.path, b.path) }
         }
         val effective = if (sortReversed) subComp.reversed() else subComp
         return subfolders.sortedWith(effective) to directVideos
@@ -657,6 +651,239 @@ class MediaRepository(
             check(target.mkdirs()) { "Unable to create folder here" }
         }
         target
+    }
+
+    fun loadDeviceStorageVolumes(videos: List<VideoItem>): List<DeviceStorageVolume> {
+        val roots = linkedMapOf<String, Pair<String, Boolean>>()
+        val primaryRoot = runCatching { Environment.getExternalStorageDirectory()?.absolutePath }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: "/storage/emulated/0"
+        roots[primaryRoot.trimEnd('/')] = "Internal Storage" to true
+
+        runCatching { context.getExternalFilesDirs(null) }.getOrNull()?.forEach { extDir ->
+            val path = extDir?.absolutePath ?: return@forEach
+            val idx = path.indexOf("${File.separator}Android${File.separator}")
+            if (idx > 0) {
+                val volRoot = path.substring(0, idx).trimEnd('/')
+                if (volRoot.isNotBlank() && volRoot !in roots) {
+                    val label = if (volRoot == "/storage/emulated/0") {
+                        "Internal Storage"
+                    } else {
+                        "SD Card (${volRoot.substringAfterLast('/')})"
+                    }
+                    roots[volRoot] = label to (volRoot == "/storage/emulated/0")
+                }
+            }
+        }
+
+        val groupedVideos = videos.groupBy { storageVolumeRoot(it.folderPath).trimEnd('/') }
+        return roots.map { (rootPath, meta) ->
+            val (label, isInternal) = meta
+            val stat = runCatching {
+                val dir = File(rootPath)
+                if (dir.exists()) StatFs(dir.absolutePath) else null
+            }.getOrNull()
+            val totalBytes = stat?.totalBytes?.coerceAtLeast(0L) ?: 0L
+            val freeBytes = stat?.availableBytes?.coerceAtLeast(0L) ?: 0L
+            val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+            val volVideos = groupedVideos[rootPath].orEmpty()
+            DeviceStorageVolume(
+                rootPath = rootPath,
+                label = label,
+                isInternal = isInternal,
+                totalBytes = totalBytes,
+                freeBytes = freeBytes,
+                usedBytes = usedBytes,
+                videoCount = volVideos.size,
+                folderCount = volVideos.mapTo(HashSet()) { it.folderPath }.size
+            )
+        }
+    }
+
+    fun browseStorageDirectory(
+        dirPath: String,
+        videos: List<VideoItem>,
+        showHiddenFiles: Boolean,
+        sortOrder: SortOrder = SortOrder.TITLE,
+        sortReversed: Boolean = false
+    ): ExplorerDirectorySnapshot {
+        val cleanDir = dirPath.trimEnd('/').ifBlank { "/" }
+        val dir = File(cleanDir)
+        val rawChildren = runCatching { dir.listFiles() }.getOrNull()
+        val isReadable = dir.exists() && dir.isDirectory && dir.canRead() && rawChildren != null
+
+        val videoByFullPath = HashMap<String, VideoItem>(videos.size)
+        for (v in videos) {
+            if (v.folderPath.isNotBlank() && v.displayName.isNotBlank()) {
+                videoByFullPath["${v.folderPath.trimEnd('/')}/${v.displayName}"] = v
+            }
+        }
+
+        if (rawChildren == null) {
+            val (virtualFolders, virtualVideos) = explorerChildren(videos, cleanDir, sortOrder, sortReversed)
+            val virtualFiles = virtualVideos.map { v ->
+                val ext = v.displayName.substringAfterLast('.', "").lowercase()
+                ExplorerFileItem(
+                    path = "${v.folderPath.trimEnd('/')}/${v.displayName}",
+                    name = v.displayName,
+                    extension = ext,
+                    sizeBytes = v.sizeBytes,
+                    lastModifiedSec = v.dateModifiedSec,
+                    kind = ExplorerFileKind.VIDEO,
+                    isHidden = v.displayName.startsWith('.'),
+                    matchedVideo = v
+                )
+            }
+            return ExplorerDirectorySnapshot(
+                dirPath = cleanDir,
+                subfolders = virtualFolders,
+                files = virtualFiles,
+                isReadable = isReadable,
+                totalEntries = virtualFolders.size + virtualFiles.size
+            )
+        }
+
+        val nowSec = System.currentTimeMillis() / 1000L
+        val subfolders = ArrayList<ExplorerSubfolder>()
+        val files = ArrayList<ExplorerFileItem>()
+        val prefix = "$cleanDir/"
+
+        for (child in rawChildren) {
+            val name = child.name
+            val hidden = name.startsWith('.') || child.isHidden
+            if (!showHiddenFiles && hidden) continue
+
+            if (child.isDirectory) {
+                val childPath = child.absolutePath.trimEnd('/')
+                val nestedEntries = runCatching { child.listFiles() }.getOrNull()
+                val visibleChildCount = nestedEntries?.count { showHiddenFiles || !it.name.startsWith('.') } ?: 0
+                val matchingVideos = videos.filter { v ->
+                    val fp = v.folderPath.trimEnd('/')
+                    fp == childPath || fp.startsWith("$childPath/")
+                }
+                subfolders += ExplorerSubfolder(
+                    path = childPath,
+                    name = name,
+                    nestedFolderCount = nestedEntries?.count { it.isDirectory && (showHiddenFiles || !it.name.startsWith('.')) } ?: 0,
+                    videoCount = matchingVideos.size,
+                    totalSizeBytes = matchingVideos.sumOf { it.sizeBytes },
+                    latestModifiedSec = (child.lastModified() / 1000L).coerceAtLeast(0L),
+                    hasNew = matchingVideos.any { it.resumePositionMs <= 1000L && (nowSec - it.dateModifiedSec) in 0L..(7L * 86_400L) },
+                    childCount = visibleChildCount,
+                    isHidden = hidden
+                )
+            } else if (child.isFile) {
+                val ext = name.substringAfterLast('.', "").lowercase()
+                val kind = classifyExplorerFile(ext)
+                val fullPath = child.absolutePath
+                val matched = if (kind == ExplorerFileKind.VIDEO) {
+                    videoByFullPath[fullPath] ?: videos.firstOrNull {
+                        it.folderPath.trimEnd('/') == cleanDir && it.displayName.equals(name, ignoreCase = true)
+                    }
+                } else null
+                files += ExplorerFileItem(
+                    path = fullPath,
+                    name = name,
+                    extension = ext,
+                    sizeBytes = child.length().coerceAtLeast(0L),
+                    lastModifiedSec = (child.lastModified() / 1000L).coerceAtLeast(0L),
+                    kind = kind,
+                    isHidden = hidden,
+                    matchedVideo = matched
+                )
+            }
+        }
+
+        // Merge any MediaStore-only virtual subfolders if present under prefix and not already listed
+        val seenSubPaths = subfolders.mapTo(HashSet()) { it.path }
+        val (virtualSubs, virtualDirectVideos) = explorerChildren(videos, cleanDir, sortOrder, sortReversed)
+        for (vs in virtualSubs) {
+            if (vs.path.startsWith(prefix) && vs.path !in seenSubPaths) {
+                subfolders += vs
+            }
+        }
+        val seenFilePaths = files.mapTo(HashSet()) { it.path }
+        for (vv in virtualDirectVideos) {
+            val vPath = "${vv.folderPath.trimEnd('/')}/${vv.displayName}"
+            if (vPath !in seenFilePaths) {
+                val ext = vv.displayName.substringAfterLast('.', "").lowercase()
+                files += ExplorerFileItem(
+                    path = vPath,
+                    name = vv.displayName,
+                    extension = ext,
+                    sizeBytes = vv.sizeBytes,
+                    lastModifiedSec = vv.dateModifiedSec,
+                    kind = ExplorerFileKind.VIDEO,
+                    isHidden = vv.displayName.startsWith('.'),
+                    matchedVideo = vv
+                )
+            }
+        }
+
+        val subComp = when (sortOrder) {
+            SortOrder.DATE -> Comparator<ExplorerSubfolder> { a, b -> b.latestModifiedSec.compareTo(a.latestModifiedSec) }
+            SortOrder.SIZE -> Comparator { a, b -> b.totalSizeBytes.compareTo(a.totalSizeBytes) }
+            SortOrder.DURATION -> Comparator { a, b -> b.childCount.compareTo(a.childCount) }
+            SortOrder.TITLE -> Comparator { a, b -> naturalCompare(a.name, b.name) }
+        }
+        val fileComp = when (sortOrder) {
+            SortOrder.DATE -> Comparator<ExplorerFileItem> { a, b -> b.lastModifiedSec.compareTo(a.lastModifiedSec) }
+            SortOrder.SIZE -> Comparator { a, b -> b.sizeBytes.compareTo(a.sizeBytes) }
+            SortOrder.TITLE, SortOrder.DURATION -> Comparator { a, b -> naturalCompare(a.name, b.name) }
+        }
+
+        val sortedSubs = subfolders.sortedWith(if (sortReversed) subComp.reversed() else subComp)
+        val sortedFiles = files.sortedWith(if (sortReversed) fileComp.reversed() else fileComp)
+        return ExplorerDirectorySnapshot(
+            dirPath = cleanDir,
+            subfolders = sortedSubs,
+            files = sortedFiles,
+            isReadable = isReadable,
+            totalEntries = sortedSubs.size + sortedFiles.size
+        )
+    }
+
+    fun classifyExplorerFile(extension: String): ExplorerFileKind {
+        val ext = extension.lowercase()
+        return when {
+            ext in videoExtensions -> ExplorerFileKind.VIDEO
+            ext in audioExtensions -> ExplorerFileKind.AUDIO
+            ext in imageExtensions -> ExplorerFileKind.IMAGE
+            ext in subtitleExtensionSet -> ExplorerFileKind.SUBTITLE
+            ext in documentExtensions -> ExplorerFileKind.DOCUMENT
+            ext in archiveExtensions -> ExplorerFileKind.ARCHIVE
+            ext in apkExtensions -> ExplorerFileKind.APK
+            else -> ExplorerFileKind.OTHER
+        }
+    }
+
+    fun findMatchingSubtitleForFile(filePath: String): Uri? {
+        val file = File(filePath)
+        val parent = file.parentFile ?: return null
+        val children = runCatching { parent.listFiles() }.getOrNull() ?: return null
+        val subMap = buildSubtitleMap(children)
+        if (subMap.isEmpty()) return null
+        val name = file.name
+        val dotIdx = name.lastIndexOf('.')
+        val base = if (dotIdx > 0) name.substring(0, dotIdx) else name
+        return subMap[base]
+    }
+
+    fun mimeTypeForExplorerFile(item: ExplorerFileItem): String {
+        item.matchedVideo?.mimeType?.takeIf { it.isNotBlank() }?.let { return it }
+        val ext = item.extension.lowercase()
+        if (ext.isNotEmpty()) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
+        }
+        return when (item.kind) {
+            ExplorerFileKind.VIDEO -> "video/*"
+            ExplorerFileKind.AUDIO -> "audio/*"
+            ExplorerFileKind.IMAGE -> "image/*"
+            ExplorerFileKind.SUBTITLE, ExplorerFileKind.DOCUMENT -> "text/plain"
+            ExplorerFileKind.ARCHIVE -> "application/zip"
+            ExplorerFileKind.APK -> "application/vnd.android.package-archive"
+            ExplorerFileKind.OTHER -> "*/*"
+        }
     }
 
     private fun storageVolumeRoot(folderPath: String): String {

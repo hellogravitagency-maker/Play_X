@@ -185,7 +185,7 @@ impl PlayerApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(
-                            RichText::new(format!("NOISE KK INVITE  ·  {rem}s"))
+                            RichText::new(format!("FRIEND INVITE  ·  {rem}s"))
                                 .size(10.0)
                                 .monospace()
                                 .color(k::text3()),
@@ -442,39 +442,12 @@ impl PlayerApp {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            let title_resp = ui.add(
-                                egui::Label::new(
-                                    RichText::new("Watch Together")
-                                        .size(15.5)
-                                        .family(k::semibold())
-                                        .color(k::text()),
-                                )
-                                .sense(Sense::click()),
+                            ui.label(
+                                RichText::new("Watch Together")
+                                    .size(15.5)
+                                    .family(k::semibold())
+                                    .color(k::text()),
                             );
-                            if title_resp.clicked() {
-                                let clicks_id = egui::Id::new("jam-diag-clicks");
-                                let open_id = egui::Id::new("jam-diag-open");
-                                ui.ctx().data_mut(|d| {
-                                    let n =
-                                        d.get_temp::<u8>(clicks_id).unwrap_or(0).saturating_add(1);
-                                    if n >= 5 {
-                                        let cur = d.get_temp::<bool>(open_id).unwrap_or(false);
-                                        d.insert_temp(open_id, !cur);
-                                        d.insert_temp(clicks_id, 0_u8);
-                                    } else {
-                                        d.insert_temp(clicks_id, n);
-                                    }
-                                });
-                            }
-                            if cfg!(debug_assertions) {
-                                let open_id = egui::Id::new("jam-diag-open");
-                                let diag_on = ui
-                                    .ctx()
-                                    .data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-                                if k::chip(ui, "Diag", diag_on).clicked() {
-                                    ui.ctx().data_mut(|d| d.insert_temp(open_id, !diag_on));
-                                }
-                            }
                             if let Some((badge_txt, prom)) = header_badge {
                                 role_badge(ui, badge_txt, prom);
                             }
@@ -510,6 +483,11 @@ impl PlayerApp {
                 } else {
                     "Friends".to_string()
                 };
+                let queue_lbl = if snap_ref.queue.is_empty() {
+                    "Queue".to_string()
+                } else {
+                    format!("Queue ({})", snap_ref.queue.len())
+                };
                 if let Some(next_tab) = k::segmented_tabs_with_icons(
                     ui,
                     tabs_id,
@@ -517,6 +495,7 @@ impl PlayerApp {
                     &[
                         (0_usize, Icon::Link, "Session"),
                         (1_usize, Icon::Sparkles, chat_lbl.as_str()),
+                        (3_usize, Icon::Play, queue_lbl.as_str()),
                         (2_usize, Icon::Groups, friends_lbl.as_str()),
                     ],
                     34.0,
@@ -537,54 +516,6 @@ impl PlayerApp {
                                 .family(k::semibold())
                                 .color(k::text()),
                         );
-                    });
-                    ui.add_space(8.0);
-                }
-                let diag_open = ui.ctx().data(|d| {
-                    d.get_temp::<bool>(egui::Id::new("jam-diag-open"))
-                        .unwrap_or(false)
-                });
-                if diag_open && snap_ref.active {
-                    flat_section_frame().show(ui, |ui| {
-                        ui.label(
-                            RichText::new("JAM DIAGNOSTICS")
-                                .size(10.0)
-                                .monospace()
-                                .color(k::text3()),
-                        );
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!(
-                                "Path: {}  ·  RTT: {} ms  ·  Offset: {:+} ms",
-                                snap_ref.path_type, snap_ref.rtt_ms, snap_ref.clock_offset_ms
-                            ))
-                            .size(11.0)
-                            .monospace()
-                            .color(k::text2()),
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "Drift: {:+} ms  ·  In: {} B  ·  Out: {} B",
-                                snap_ref.drift_ms, snap_ref.bytes_in, snap_ref.bytes_out
-                            ))
-                            .size(11.0)
-                            .monospace()
-                            .color(k::text2()),
-                        );
-                        if !snap_ref.last_corrections.is_empty() {
-                            ui.add_space(4.0);
-                            for c in snap_ref.last_corrections.iter().rev().take(10) {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} ({:+} ms): {}",
-                                        c.kind, c.drift_ms, c.detail
-                                    ))
-                                    .size(10.0)
-                                    .monospace()
-                                    .color(k::text3()),
-                                );
-                            }
-                        }
                     });
                     ui.add_space(8.0);
                 }
@@ -815,6 +746,9 @@ impl PlayerApp {
                     });
 
                     ui.add_space(8.0);
+                    self.jam_watch_link_card_ui(ui, "jam-idle-link-v", w, false);
+
+                    ui.add_space(8.0);
                     let join_open_id = egui::Id::new("jam-idle-join-expanded");
                     let mut show_join = ui
                         .ctx()
@@ -955,6 +889,8 @@ impl PlayerApp {
                         }
                     });
                     ui.add_space(8.0);
+                    self.jam_watch_link_card_ui(ui, "jam-idle-link", w, false);
+                    ui.add_space(8.0);
                     flat_section_frame().show(ui, |ui| {
                         ui.label(
                             RichText::new("JOIN BY CODE")
@@ -1074,6 +1010,23 @@ impl PlayerApp {
                                     .family(k::semibold())
                                     .color(k::text()),
                             );
+                            if let Some(link_url) = &snap.active_link_url {
+                                let plat = snap
+                                    .active_link_platform
+                                    .as_deref()
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("Web Link");
+                                ui.horizontal(|ui| {
+                                    role_badge(ui, plat, false);
+                                    let short = if link_url.chars().count() > 42 {
+                                        let cut: String = link_url.chars().take(42).collect();
+                                        format!("{cut}…")
+                                    } else {
+                                        link_url.clone()
+                                    };
+                                    ui.label(RichText::new(short).size(11.0).color(k::text3()));
+                                });
+                            }
                             let time_s = k::fmt_time((snap.room_pos_ms as f64) / 1000.0);
                             let dur_s = if snap.room_duration_ms > 0 {
                                 format!(
@@ -1202,65 +1155,7 @@ impl PlayerApp {
                             }
                         });
                     }
-                    if snap.is_host && !snap.room_playing {
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Draw on pause").size(12.0).color(k::text2()));
-                            for (idx, lbl) in [(0u8, "Red"), (1u8, "Blue"), (2u8, "Green")] {
-                                if k::chip(ui, lbl, self.jam_draw_color_idx == idx).clicked() {
-                                    self.jam_draw_color_idx = idx;
-                                }
-                            }
-                            if !snap.draw_strokes.is_empty()
-                                && k::chip(ui, "Clear", false).clicked()
-                            {
-                                self.jam.send(JamCmd::ClearDrawStrokes);
-                            }
-                        });
-                    }
                 });
-
-                ui.add_space(8.0);
-                if let Some(rc) = &snap.ready_check {
-                    flat_section_frame().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Ready? ({}/{})",
-                                        rc.ready_count, rc.total_count
-                                    ))
-                                    .size(14.0)
-                                    .strong()
-                                    .color(k::text()),
-                                );
-                                let hint = if rc.can_force_start {
-                                    "You can start playback now.".to_string()
-                                } else {
-                                    format!("Start available in {} s", rc.remaining_wait_sec)
-                                };
-                                ui.label(RichText::new(hint).size(11.5).color(k::text2()));
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if snap.is_host {
-                                    ui.add_enabled_ui(rc.can_force_start, |ui| {
-                                        if k::pill_button(ui, None, "Start", true).clicked() {
-                                            self.jam.send(JamCmd::ForceReadyCheckStart);
-                                        }
-                                    });
-                                } else {
-                                    let btn_lbl =
-                                        if rc.local_ready { "Ready ✓" } else { "Ready" };
-                                    if k::pill_button(ui, None, btn_lbl, !rc.local_ready).clicked()
-                                    {
-                                        self.jam.send(JamCmd::RespondReadyCheck(!rc.local_ready));
-                                    }
-                                }
-                            });
-                        });
-                    });
-                    ui.add_space(8.0);
-                }
 
                 // Compact Invite Code & Toggleable QR Card
                 let qr_open_id = egui::Id::new("jam-qr-expanded");
@@ -1429,26 +1324,6 @@ impl PlayerApp {
 
                 ui.add_space(8.0);
                 flat_section_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("VOICE CHAT")
-                                .size(10.0)
-                                .monospace()
-                                .color(k::text3()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if k::chip(ui, "Open mic", snap.voice_open_mic).clicked() {
-                                self.jam.send(JamCmd::SetVoiceOpenMic(true));
-                            }
-                            if k::chip(ui, "Push-to-talk", !snap.voice_open_mic).clicked() {
-                                self.jam.send(JamCmd::SetVoiceOpenMic(false));
-                            }
-                        });
-                    });
-                });
-
-                ui.add_space(8.0);
-                flat_section_frame().show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
                             "PARTICIPANTS ({}/{})",
@@ -1478,28 +1353,7 @@ impl PlayerApp {
                             if p.catching_up {
                                 role_badge(ui, "Catching up", false);
                             }
-                            let is_speaking = (snap.speaking_peer_ids.contains(&p.id)
-                                || (p.id == snap.local_uid && snap.local_voice_speaking))
-                                && !snap.muted_voice_peer_ids.contains(&p.id);
-                            if is_speaking {
-                                role_badge(ui, "Speaking", false);
-                            }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let is_remote = if !snap.local_uid.is_empty() {
-                                    p.id != snap.local_uid
-                                } else {
-                                    p.is_host != snap.is_host
-                                };
-                                if is_remote {
-                                    let is_voice_muted = snap.muted_voice_peer_ids.contains(&p.id);
-                                    let mute_lbl = if is_voice_muted { "Unmute" } else { "Mute" };
-                                    if k::chip(ui, mute_lbl, is_voice_muted).clicked() {
-                                        self.jam.send(JamCmd::SetPeerVoiceMuted {
-                                            peer_id: p.id.clone(),
-                                            muted: !is_voice_muted,
-                                        });
-                                    }
-                                }
                                 if snap.is_host
                                     && !p.is_host
                                     && k::icon_button(
@@ -1598,7 +1452,10 @@ impl PlayerApp {
                             self.open_path(&p);
                         }
                     }
-                    if !snap.is_host && k::chip(ui, "Local File", false).clicked() {
+                    if !snap.is_host
+                        && snap.active_link_url.is_none()
+                        && k::chip(ui, "Local File", false).clicked()
+                    {
                         if let Some(p) = rfd::FileDialog::new()
                             .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
                             .pick_file()
@@ -1633,6 +1490,15 @@ impl PlayerApp {
                         self.jam.send(JamCmd::Leave);
                     }
                 });
+                if snap.can_change_video {
+                    ui.add_space(8.0);
+                    self.jam_watch_link_card_ui(
+                        ui,
+                        "jam-active-switch-link",
+                        ui.available_width(),
+                        true,
+                    );
+                }
             }
             JamPhaseView::NeedsVideo => {
                 k::bento_frame().show(ui, |ui| {
@@ -1677,7 +1543,7 @@ impl PlayerApp {
                             )
                         }
                         FileMatchResult::MismatchBlocked => {
-                            "File mismatch — pick another copy or use Mode B stream.".to_string()
+                            "File mismatch — pick another copy or stream from host.".to_string()
                         }
                     };
                     ui.label(RichText::new(msg).size(13.5).color(k::text()));
@@ -1759,58 +1625,530 @@ impl PlayerApp {
         }
     }
 
-    fn jam_chat_tab_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+    fn extract_first_http_url(text: &str) -> Option<String> {
+        text.split_whitespace().find_map(|tok| {
+            let trimmed = tok.trim_matches(|c: char| {
+                matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | '.')
+            });
+            if crate::link_downloader::looks_like_http_url(trimmed) {
+                crate::link_downloader::normalize_input_url(trimmed)
+                    .or_else(|| Some(trimmed.to_string()))
+            } else {
+                None
+            }
+        })
+    }
+
+    fn fmt_chat_time(ms: i64) -> String {
+        if ms <= 0 {
+            return String::new();
+        }
+        let secs = (ms / 1000).rem_euclid(86_400);
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        format!("{h:02}:{m:02}")
+    }
+
+    fn jam_watch_link_card_ui(
+        &mut self,
+        ui: &mut Ui,
+        id_salt: &str,
+        w: f32,
+        active_room: bool,
+    ) {
+        let resolving_link = self.jam.snap.resolving_link;
+        flat_section_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                role_badge(
+                    ui,
+                    if active_room {
+                        "SWITCH TO LINK"
+                    } else {
+                        "WATCH A LINK"
+                    },
+                    false,
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("YouTube · Instagram · HLS · MP4")
+                            .size(10.0)
+                            .color(k::text3()),
+                    );
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let btn_w = if active_room { 82.0 } else { 96.0 };
+                let input_w = (w - btn_w - 40.0).max(140.0);
+                let resp = ui.add_sized(
+                    vec2(input_w, 34.0),
+                    egui::TextEdit::singleline(&mut self.jam.link_input)
+                        .id_salt((id_salt, "url"))
+                        .hint_text("Paste video link (YouTube, Vimeo, .m3u8, .mp4)…"),
+                );
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let has_url = crate::link_downloader::looks_like_http_url(&self.jam.link_input);
+                let trigger_lbl = if resolving_link {
+                    "Loading…"
+                } else if active_room {
+                    "Switch"
+                } else {
+                    "Watch"
+                };
+                if ui
+                    .add_enabled(
+                        has_url && !resolving_link,
+                        egui::Button::new(
+                            RichText::new(trigger_lbl)
+                                .size(12.5)
+                                .family(k::semibold())
+                                .color(k::pill_text()),
+                        )
+                        .fill(k::pill_fill())
+                        .corner_radius(crate::gx_tokens::radius::PILL)
+                        .min_size(vec2(btn_w, 34.0)),
+                    )
+                    .clicked()
+                    || (enter && has_url && !resolving_link)
+                {
+                    let url = crate::link_downloader::normalize_input_url(&self.jam.link_input)
+                        .unwrap_or_else(|| self.jam.link_input.trim().to_string());
+                    let ua = if self.s.http_user_agent.trim().is_empty() {
+                        "GXPlayer (Windows)".to_string()
+                    } else {
+                        self.s.http_user_agent.clone()
+                    };
+                    if active_room {
+                        self.jam.send(JamCmd::ChangeLinkVideo {
+                            url,
+                            user_agent: ua,
+                            from_local_open: true,
+                        });
+                    } else {
+                        self.jam.send(JamCmd::StartHostLink {
+                            url,
+                            user_agent: ua,
+                            display_name: self.jam.display_name_input.clone(),
+                            relay_only: self.s.jam_relay_only,
+                        });
+                        if self.s.jam_default_host_only {
+                            self.jam
+                                .send(JamCmd::SetControlMode(JamControlMode::HOST_ONLY));
+                        }
+                    }
+                }
+            });
+            if resolving_link {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(13.0));
+                    ui.label(
+                        RichText::new("Resolving stream URL…")
+                            .size(11.5)
+                            .color(k::text2()),
+                    );
+                });
+            } else if let Some(err) = &self.jam.link_error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(err).size(11.5).color(k::sys_red()));
+            }
+        });
+    }
+
+    fn jam_chat_panel_ui(&mut self, ui: &mut Ui, id_salt: &str, max_h: f32, dark_glass: bool) {
+        let can_change_video = self.jam.snap.can_change_video;
+        let can_queue = self.jam.snap.local_can_add_queue;
+        let mut pending_watch_url: Option<String> = None;
+        let mut pending_queue_url: Option<String> = None;
+
+        let scroll_h = (max_h - 86.0).max(120.0);
+        egui::ScrollArea::vertical()
+            .id_salt((id_salt, "chat-scroll"))
+            .max_height(scroll_h)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if self.jam.chat.is_empty() {
+                    ui.add_space(18.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Room Chat")
+                                .size(13.5)
+                                .family(k::semibold())
+                                .color(if dark_glass { k::CINEMA_INK } else { k::text() }),
+                        );
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new(
+                                "End-to-end encrypted messages vanish when Watch Together ends.",
+                            )
+                            .size(11.5)
+                            .color(if dark_glass {
+                                k::CINEMA_INK2
+                            } else {
+                                k::text3()
+                            }),
+                        );
+                    });
+                    ui.add_space(18.0);
+                    return;
+                }
+
+                let len = self.jam.chat.len();
+                let msgs = &self.jam.chat;
+                for i in 0..len {
+                    let msg = &msgs[i];
+                    let prev_same = i > 0
+                        && msgs[i - 1].is_local == msg.is_local
+                        && if !msg.sender_id.is_empty() && !msgs[i - 1].sender_id.is_empty() {
+                            msgs[i - 1].sender_id == msg.sender_id
+                        } else {
+                            msgs[i - 1].sender_name == msg.sender_name
+                        }
+                        && (msg.sent_at_ms - msgs[i - 1].sent_at_ms).abs() < 120_000;
+                    let next_same = i + 1 < len
+                        && msgs[i + 1].is_local == msg.is_local
+                        && if !msg.sender_id.is_empty() && !msgs[i + 1].sender_id.is_empty() {
+                            msgs[i + 1].sender_id == msg.sender_id
+                        } else {
+                            msgs[i + 1].sender_name == msg.sender_name
+                        }
+                        && (msgs[i + 1].sent_at_ms - msg.sent_at_ms).abs() < 120_000;
+
+                    if i > 0 {
+                        ui.add_space(if prev_same { 2.5 } else { 10.0 });
+                    }
+
+                    let max_bubble_w = (ui.available_width() * 0.78).clamp(130.0, 290.0);
+                    let ink = if dark_glass { k::CINEMA_INK } else { k::text() };
+                    let sub_ink = if dark_glass { k::CINEMA_INK2 } else { k::text3() };
+                    let link_url = Self::extract_first_http_url(&msg.text);
+                    let time_str = if !next_same {
+                        Self::fmt_chat_time(msg.sent_at_ms)
+                    } else {
+                        String::new()
+                    };
+
+                    if msg.is_local {
+                        let fill = if dark_glass {
+                            Color32::WHITE
+                        } else {
+                            k::pill_fill()
+                        };
+                        let fg = if dark_glass {
+                            Color32::BLACK
+                        } else {
+                            k::pill_text()
+                        };
+                        let corner = egui::CornerRadius {
+                            nw: 14,
+                            sw: 14,
+                            ne: if prev_same { 5 } else { 14 },
+                            se: if next_same { 5 } else { 4 },
+                        };
+                        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_max_width(max_bubble_w);
+                                egui::Frame::new()
+                                    .fill(fill)
+                                    .corner_radius(corner)
+                                    .inner_margin(egui::Margin::symmetric(12, 7))
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&msg.text).size(12.5).color(fg),
+                                            )
+                                            .wrap(),
+                                        );
+                                    });
+                                if let Some(u) = &link_url {
+                                    ui.add_space(3.0);
+                                    ui.horizontal(|ui| {
+                                        if (can_change_video || can_queue)
+                                            && k::chip_icon(
+                                                ui,
+                                                Icon::Play,
+                                                if can_change_video {
+                                                    "Watch Link"
+                                                } else {
+                                                    "Queue Link"
+                                                },
+                                                false,
+                                                ink,
+                                            )
+                                            .clicked()
+                                        {
+                                            if can_change_video {
+                                                pending_watch_url = Some(u.clone());
+                                            } else {
+                                                pending_queue_url = Some(u.clone());
+                                            }
+                                        }
+                                    });
+                                }
+                                if !time_str.is_empty() {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(&time_str).size(9.5).color(sub_ink),
+                                        );
+                                    });
+                                }
+                            });
+                        });
+                    } else {
+                        let bubble_fill = if dark_glass {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+                        } else {
+                            k::card_hi()
+                        };
+                        let bubble_stroke = if dark_glass {
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))
+                        } else {
+                            Stroke::new(1.0, k::border())
+                        };
+                        let corner = egui::CornerRadius {
+                            ne: 14,
+                            se: 14,
+                            nw: if prev_same { 5 } else { 14 },
+                            sw: if next_same { 5 } else { 4 },
+                        };
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            let av_sz = 22.0;
+                            if !prev_same {
+                                let (av_r, _) =
+                                    ui.allocate_exact_size(vec2(av_sz, av_sz), Sense::hover());
+                                ui.painter().circle_filled(
+                                    av_r.center(),
+                                    av_sz * 0.5,
+                                    if dark_glass {
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 34)
+                                    } else {
+                                        k::card_hi()
+                                    },
+                                );
+                                let init: String = msg
+                                    .sender_name
+                                    .trim()
+                                    .chars()
+                                    .next()
+                                    .map(|c| c.to_ascii_uppercase().to_string())
+                                    .unwrap_or_else(|| "?".into());
+                                ui.painter().text(
+                                    av_r.center(),
+                                    Align2::CENTER_CENTER,
+                                    init,
+                                    FontId::new(10.5, k::semibold()),
+                                    ink,
+                                );
+                            } else {
+                                ui.add_space(av_sz + 7.0);
+                            }
+                            ui.vertical(|ui| {
+                                ui.set_max_width(max_bubble_w);
+                                if !prev_same {
+                                    ui.label(
+                                        RichText::new(&msg.sender_name)
+                                            .size(10.5)
+                                            .family(k::semibold())
+                                            .color(sub_ink),
+                                    );
+                                    ui.add_space(2.0);
+                                }
+                                egui::Frame::new()
+                                    .fill(bubble_fill)
+                                    .stroke(bubble_stroke)
+                                    .corner_radius(corner)
+                                    .inner_margin(egui::Margin::symmetric(12, 7))
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&msg.text).size(12.5).color(ink),
+                                            )
+                                            .wrap(),
+                                        );
+                                    });
+                                if let Some(u) = &link_url {
+                                    ui.add_space(3.0);
+                                    if (can_change_video || can_queue)
+                                        && k::chip_icon(
+                                            ui,
+                                            Icon::Play,
+                                            if can_change_video {
+                                                "Watch Link"
+                                            } else {
+                                                "Queue Link"
+                                            },
+                                            false,
+                                            ink,
+                                        )
+                                        .clicked()
+                                    {
+                                        if can_change_video {
+                                            pending_watch_url = Some(u.clone());
+                                        } else {
+                                            pending_queue_url = Some(u.clone());
+                                        }
+                                    }
+                                }
+                                if !time_str.is_empty() {
+                                    ui.label(RichText::new(&time_str).size(9.5).color(sub_ink));
+                                }
+                            });
+                        });
+                    }
+                }
+            });
+
+        if let Some(u) = pending_watch_url {
+            let ua = if self.s.http_user_agent.trim().is_empty() {
+                "GXPlayer (Windows)".to_string()
+            } else {
+                self.s.http_user_agent.clone()
+            };
+            self.jam.send(JamCmd::ChangeLinkVideo {
+                url: u,
+                user_agent: ua,
+                from_local_open: true,
+            });
+        } else if let Some(u) = pending_queue_url {
+            let title = format!("{} Video", crate::link_downloader::classify_url(&u).label());
+            self.jam.send(JamCmd::AddQueueItem {
+                item_id: crate::jam::encode_queue_link_item_id(&u),
+                path: None,
+                title,
+                duration_ms: 0,
+                playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
+            });
+        }
+
+        ui.add_space(6.0);
+        // Compact quick-reaction strip
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
             for sym in QUICK_REACTIONS {
                 if k::chip(ui, sym, false).clicked() {
                     self.jam.send(JamCmd::SendReaction(sym.into()));
                 }
             }
         });
-        ui.add_space(8.0);
-        egui::ScrollArea::vertical()
-            .max_height(320.0)
-            .stick_to_bottom(true)
+        ui.add_space(6.0);
+        // Capsule composer bar
+        let cap_fill = if dark_glass {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        } else {
+            k::card_hi()
+        };
+        let cap_stroke = if dark_glass {
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 34))
+        } else {
+            Stroke::new(1.0, k::border())
+        };
+        egui::Frame::new()
+            .fill(cap_fill)
+            .stroke(cap_stroke)
+            .corner_radius(egui::CornerRadius::same(18))
+            .inner_margin(egui::Margin::symmetric(10, 4))
             .show(ui, |ui| {
-                if self.jam.chat.is_empty() {
-                    ui.label(
-                        RichText::new("Ephemeral E2EE chat cleared when Jam ends.")
-                            .size(12.0)
-                            .color(k::text3()),
+                ui.horizontal(|ui| {
+                    let edit_w = (ui.available_width() - 62.0).max(110.0);
+                    let resp = ui.add_sized(
+                        vec2(edit_w, 28.0),
+                        egui::TextEdit::singleline(&mut self.jam.chat_draft)
+                            .id_salt((id_salt, "draft"))
+                            .frame(egui::Frame::NONE)
+                            .hint_text("Message room…"),
                     );
-                }
-                for msg in &self.jam.chat {
-                    ui.horizontal(|ui| {
-                        if msg.is_local {
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                k::chip(ui, &msg.text, true);
-                            });
-                        } else {
-                            ui.label(
-                                RichText::new(format!("{}: {}", msg.sender_name, msg.text))
-                                    .size(12.5)
-                                    .color(k::text()),
-                            );
-                        }
-                    });
-                }
+                    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let can_send = !self.jam.chat_draft.trim().is_empty();
+                    let send_clicked = ui
+                        .add_enabled(
+                            can_send,
+                            egui::Button::new(
+                                RichText::new("Send")
+                                    .size(12.0)
+                                    .family(k::semibold())
+                                    .color(if dark_glass {
+                                        Color32::BLACK
+                                    } else {
+                                        k::pill_text()
+                                    }),
+                            )
+                            .fill(if dark_glass {
+                                Color32::WHITE
+                            } else {
+                                k::pill_fill()
+                            })
+                            .corner_radius(egui::CornerRadius::same(14))
+                            .min_size(vec2(54.0, 26.0)),
+                        )
+                        .clicked();
+                    if (send_clicked || enter) && can_send {
+                        let text = std::mem::take(&mut self.jam.chat_draft);
+                        self.jam.send(JamCmd::SendChat(text));
+                        resp.request_focus();
+                    }
+                });
             });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.jam.chat_draft)
-                    .hint_text("Message room…")
-                    .desired_width((ui.available_width() - 68.0).max(120.0)),
-            );
-            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (k::pill_button(ui, None, "Send", true).clicked() || enter)
-                && !self.jam.chat_draft.trim().is_empty()
-            {
-                let text = std::mem::take(&mut self.jam.chat_draft);
-                self.jam.send(JamCmd::SendChat(text));
-            }
-        });
+    }
+
+    pub(crate) fn player_jam_chat_drawer_ui(&mut self, ctx: &egui::Context, cv: Rect) {
+        if !self.in_player
+            || !self.jam.snap.active
+            || !self.jam.show_chat_drawer
+            || self.show_player_jam_popup
+        {
+            return;
+        }
+        self.jam.unread_chat = 0;
+        let drawer_w = 324.0_f32.min((cv.width() - 32.0).max(240.0));
+        let top_y = cv.top() + if self.hud_visible { 70.0 } else { 16.0 };
+        let bot_y = cv.bottom() - if self.hud_visible { 112.0 } else { 20.0 };
+        let drawer_h = (bot_y - top_y).clamp(240.0, 480.0);
+        let drawer_pos = pos2(cv.right() - drawer_w - 16.0, bot_y - drawer_h);
+
+        egui::Area::new(egui::Id::new("player-jam-chat-drawer"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(drawer_pos)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(15, 16, 20, 232))
+                    .stroke(Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                    ))
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(drawer_w - 24.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Room Chat")
+                                    .size(13.5)
+                                    .family(k::semibold())
+                                    .color(k::CINEMA_INK),
+                            );
+                            ui.label(
+                                RichText::new(format!("· {}", self.jam.snap.participants.len()))
+                                    .size(11.5)
+                                    .color(k::CINEMA_INK2),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if k::icon_button(ui, Icon::Close, 24.0, false, "Close chat")
+                                    .clicked()
+                                {
+                                    self.jam.show_chat_drawer = false;
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        self.jam_chat_panel_ui(ui, "player-drawer", drawer_h - 46.0, true);
+                    });
+            });
+    }
+
+    fn jam_chat_tab_ui(&mut self, ui: &mut Ui) {
+        self.jam_chat_panel_ui(ui, "jam-tab", 410.0, false);
     }
 
     fn jam_queue_tab_ui(&mut self, ui: &mut Ui) {
@@ -1831,38 +2169,69 @@ impl PlayerApp {
                 .send(JamCmd::SetQueueAllowMembers(!snap.queue_allow_members));
         }
         ui.add_space(6.0);
-        if snap.local_can_add_queue
-            && k::pill_button(ui, Some(Icon::Folder), "Add video to queue", true).clicked()
-        {
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
-                .pick_file()
-            {
-                let title = p
-                    .file_stem()
-                    .or_else(|| p.file_name())
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "Queued Video".into());
-                let item_id = format!(
-                    "q-{}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0)
+        if snap.local_can_add_queue {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                if k::pill_button(ui, Some(Icon::Folder), "Add video", true).clicked() {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
+                        .pick_file()
+                    {
+                        let title = p
+                            .file_stem()
+                            .or_else(|| p.file_name())
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "Queued Video".into());
+                        let item_id = format!(
+                            "q-{}",
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis())
+                                .unwrap_or(0)
+                        );
+                        self.jam.send(JamCmd::AddQueueItem {
+                            item_id,
+                            path: Some(p),
+                            title,
+                            duration_ms: 0,
+                            playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
+                        });
+                    }
+                }
+                let qlink_w = (ui.available_width() - 100.0).clamp(110.0, 220.0);
+                let q_resp = ui.add_sized(
+                    vec2(qlink_w, 30.0),
+                    egui::TextEdit::singleline(&mut self.jam.link_input)
+                        .id_salt("jam-queue-link")
+                        .hint_text("Or paste video link…"),
                 );
-                self.jam.send(JamCmd::AddQueueItem {
-                    item_id,
-                    path: Some(p),
-                    title,
-                    duration_ms: 0,
-                    playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
-                });
-            }
+                let has_link = crate::link_downloader::looks_like_http_url(&self.jam.link_input);
+                let q_enter = q_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (k::chip_icon(ui, Icon::Link, "Add Link", has_link, k::text()).clicked()
+                    || q_enter)
+                    && has_link
+                {
+                    let url = crate::link_downloader::normalize_input_url(&self.jam.link_input)
+                        .unwrap_or_else(|| self.jam.link_input.trim().to_string());
+                    let title = format!(
+                        "{} Video",
+                        crate::link_downloader::classify_url(&url).label()
+                    );
+                    self.jam.send(JamCmd::AddQueueItem {
+                        item_id: crate::jam::encode_queue_link_item_id(&url),
+                        path: None,
+                        title,
+                        duration_ms: 0,
+                        playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
+                    });
+                    self.jam.link_input.clear();
+                }
+            });
         }
         ui.add_space(8.0);
         if snap.queue.is_empty() {
             ui.label(
-                RichText::new("Queue is empty. Add videos and upvote what plays next.")
+                RichText::new("Queue is empty. Add videos or links and upvote what plays next.")
                     .size(12.0)
                     .color(k::text3()),
             );
@@ -1870,6 +2239,8 @@ impl PlayerApp {
         }
         for (idx, item) in snap.queue.iter().enumerate() {
             let voted = !snap.local_uid.is_empty() && item.voter_ids.contains(&snap.local_uid);
+            let is_link = !item.external_url.trim().is_empty()
+                || crate::jam::decode_queue_link_item_id(&item.item_id).is_some();
             k::bento_frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
@@ -1879,12 +2250,13 @@ impl PlayerApp {
                                 .size(13.5)
                                 .color(k::text()),
                         );
-                        let mode_lbl =
-                            if item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B {
-                                "Mode B"
-                            } else {
-                                "Mode A"
-                            };
+                        let mode_lbl = if is_link {
+                            "Web Link"
+                        } else if item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B {
+                            "Host Stream"
+                        } else {
+                            "Local Copy"
+                        };
                         ui.label(
                             RichText::new(format!("Added by {} · {mode_lbl}", item.added_by_name))
                                 .size(11.0)
@@ -1900,29 +2272,31 @@ impl PlayerApp {
                 if snap.is_host || snap.local_can_add_queue {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if k::chip(
-                            ui,
-                            "Mode A",
-                            item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_A,
-                        )
-                        .clicked()
-                        {
-                            self.jam.send(JamCmd::SetQueueItemMode {
-                                item_id: item.item_id.clone(),
-                                playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
-                            });
-                        }
-                        if k::chip(
-                            ui,
-                            "Mode B",
-                            item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B,
-                        )
-                        .clicked()
-                        {
-                            self.jam.send(JamCmd::SetQueueItemMode {
-                                item_id: item.item_id.clone(),
-                                playback_mode: crate::jam::JamQueuePlaybackMode::MODE_B,
-                            });
+                        if !is_link {
+                            if k::chip(
+                                ui,
+                                "Local Copy",
+                                item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_A,
+                            )
+                            .clicked()
+                            {
+                                self.jam.send(JamCmd::SetQueueItemMode {
+                                    item_id: item.item_id.clone(),
+                                    playback_mode: crate::jam::JamQueuePlaybackMode::MODE_A,
+                                });
+                            }
+                            if k::chip(
+                                ui,
+                                "Host Stream",
+                                item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B,
+                            )
+                            .clicked()
+                            {
+                                self.jam.send(JamCmd::SetQueueItemMode {
+                                    item_id: item.item_id.clone(),
+                                    playback_mode: crate::jam::JamQueuePlaybackMode::MODE_B,
+                                });
+                            }
                         }
                         if snap.is_host
                             && idx == 0
@@ -2119,77 +2493,12 @@ impl PlayerApp {
         if self.jam.friends.is_empty() {
             ui.label(
                 RichText::new(
-                    "Save a peer inside an active Jam session to invite them via Noise KK.",
+                    "Save a peer inside an active Jam session to invite them directly.",
                 )
                 .size(12.5)
                 .color(k::text2()),
             );
         } else {
-            let active_friends: Vec<_> = self
-                .jam
-                .friends
-                .iter()
-                .filter(|f| !f.blocked)
-                .cloned()
-                .collect();
-            if !active_friends.is_empty() {
-                k::bento_frame().show(ui, |ui| {
-                    ui.label(
-                        RichText::new("SCHEDULE WATCH PARTY")
-                            .size(10.5)
-                            .monospace()
-                            .color(k::text3()),
-                    );
-                    ui.add_space(4.0);
-                    let title_hint = self
-                        .current
-                        .as_ref()
-                        .map(|c| c.title.clone())
-                        .unwrap_or_else(|| "Watch party".into());
-                    ui.horizontal(|ui| {
-                        if k::chip(ui, "In 1 hour", false).clicked() {
-                            let start_ms = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0)
-                                + 3_600_000;
-                            self.jam.send(JamCmd::ScheduleWatchParty {
-                                friends: active_friends.clone(),
-                                display_name: self.jam.display_name_input.clone(),
-                                video_title: title_hint.clone(),
-                                scheduled_start_epoch_ms: start_ms,
-                            });
-                        }
-                        if k::chip(ui, "Tomorrow", false).clicked() {
-                            let start_ms = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0)
-                                + 86_400_000;
-                            self.jam.send(JamCmd::ScheduleWatchParty {
-                                friends: active_friends,
-                                display_name: self.jam.display_name_input.clone(),
-                                video_title: title_hint,
-                                scheduled_start_epoch_ms: start_ms,
-                            });
-                        }
-                    });
-                    if !self.jam.scheduled_parties.is_empty() {
-                        ui.add_space(6.0);
-                        for sp in self.jam.scheduled_parties.iter().take(4) {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · host {}",
-                                    sp.video_title, sp.host_name
-                                ))
-                                .size(11.5)
-                                .color(k::text2()),
-                            );
-                        }
-                    }
-                });
-                ui.add_space(8.0);
-            }
             let friends = self.jam.friends.clone();
             for f in friends {
                 k::bento_frame().show(ui, |ui| {
@@ -2392,197 +2701,55 @@ impl PlayerApp {
                 }
             }
         }
-        if self.jam.snap.is_host && !self.jam.snap.room_playing {
-            let draw_x = hud_pos.x;
-            let draw_y = if self.s.jam_show_hud_chip {
+        // Clean HUD action pills: Chat drawer toggle (with unread count) + React strip
+        if self.hud_visible || self.jam.unread_chat > 0 {
+            let row_y = if self.s.jam_show_hud_chip {
                 hud_pos.y + 38.0
             } else {
                 hud_pos.y
             };
-            let draw_rect = Rect::from_min_size(pos2(draw_x, draw_y), vec2(74.0, 28.0));
-            let draw_resp = ui.interact(
-                draw_rect,
-                egui::Id::new("player-jam-hud-draw"),
+            let chat_lbl = if self.jam.unread_chat > 0 {
+                format!("Chat · {}", self.jam.unread_chat)
+            } else if self.jam.show_chat_drawer {
+                "Chat ✓".to_string()
+            } else {
+                "Chat".to_string()
+            };
+            let chat_w = if self.jam.unread_chat > 0 { 86.0 } else { 70.0 };
+            let chat_rect = Rect::from_min_size(pos2(hud_pos.x, row_y), vec2(chat_w, 28.0));
+            let chat_resp = ui.interact(
+                chat_rect,
+                egui::Id::new("player-jam-hud-chat"),
                 Sense::click(),
             );
-            let dp = ui.painter();
-            dp.rect_filled(
-                draw_rect,
+            let cp = ui.painter();
+            cp.rect_filled(
+                chat_rect,
                 14.0,
-                if self.jam_draw_active {
+                if self.jam.show_chat_drawer {
                     Color32::WHITE
                 } else {
                     Color32::from_black_alpha(208)
                 },
             );
-            dp.text(
-                draw_rect.center(),
+            cp.text(
+                chat_rect.center(),
                 Align2::CENTER_CENTER,
-                if self.jam_draw_active {
-                    "Draw ✓"
-                } else {
-                    "Draw"
-                },
+                chat_lbl,
                 FontId::proportional(11.5),
-                if self.jam_draw_active {
+                if self.jam.show_chat_drawer {
                     Color32::BLACK
                 } else {
                     k::CINEMA_INK
                 },
             );
-            if draw_resp.on_hover_text("Draw on paused frame").clicked() {
-                self.jam_draw_active = !self.jam_draw_active;
-                if !self.jam_draw_active {
-                    self.jam_draw_points.clear();
+            if chat_resp.on_hover_text("Toggle Room Chat drawer").clicked() {
+                self.jam.show_chat_drawer = !self.jam.show_chat_drawer;
+                if self.jam.show_chat_drawer {
+                    self.jam.unread_chat = 0;
+                    self.show_player_jam_popup = false;
                 }
             }
-        }
-
-        let draw_shown = self.jam.snap.is_host && !self.jam.snap.room_playing;
-        let talk_x = hud_pos.x + if draw_shown { 82.0 } else { 0.0 };
-        let talk_y = if self.s.jam_show_hud_chip {
-            hud_pos.y + 38.0
-        } else {
-            hud_pos.y
-        };
-        let talk_rect = Rect::from_min_size(pos2(talk_x, talk_y), vec2(76.0, 28.0));
-        let talk_resp = ui.interact(
-            talk_rect,
-            egui::Id::new("player-jam-hud-talk"),
-            Sense::click_and_drag(),
-        );
-        let anyone_speaking = self.jam.snap.local_voice_speaking
-            || self
-                .jam
-                .snap
-                .speaking_peer_ids
-                .iter()
-                .any(|id| !self.jam.snap.muted_voice_peer_ids.contains(id));
-        let talk_active = self.jam.snap.local_voice_speaking;
-        let tp = ui.painter();
-        tp.rect_filled(
-            talk_rect,
-            14.0,
-            if talk_active {
-                Color32::WHITE
-            } else {
-                Color32::from_black_alpha(208)
-            },
-        );
-        if anyone_speaking {
-            tp.circle_filled(
-                pos2(talk_rect.left() + 12.0, talk_rect.center().y),
-                3.0,
-                k::sys_green(),
-            );
-        }
-        tp.text(
-            talk_rect.center(),
-            Align2::CENTER_CENTER,
-            if talk_active { "Talk ✓" } else { "Talk" },
-            FontId::proportional(11.5),
-            if talk_active {
-                Color32::BLACK
-            } else {
-                k::CINEMA_INK
-            },
-        );
-        if self.jam.snap.voice_open_mic {
-            if talk_resp.on_hover_text("Toggle voice chat mic").clicked() {
-                self.jam.send(JamCmd::SetVoiceTalking(!talk_active));
-            }
-        } else {
-            let held = talk_resp.is_pointer_button_down_on();
-            if held != talk_active {
-                self.jam.send(JamCmd::SetVoiceTalking(held));
-            }
-            let _ = talk_resp.on_hover_text("Hold to talk");
-        }
-
-        let p = ui.painter();
-        if let Some(rc) = self.jam.snap.ready_check.clone() {
-            let prompt_txt = if let Some(sec) = self.jam.snap.countdown_sec {
-                format!("Starting in {sec}")
-            } else {
-                format!("Ready? ({}/{})", rc.ready_count, rc.total_count)
-            };
-            let btn_lbl = if self.jam.snap.is_host {
-                if rc.can_force_start {
-                    "Start"
-                } else {
-                    "Ready"
-                }
-            } else if rc.local_ready {
-                "Ready ✓"
-            } else {
-                "Ready"
-            };
-            let rc_rect =
-                Rect::from_center_size(pos2(rect.center().x, hud_pos.y + 54.0), vec2(240.0, 36.0));
-            p.rect_filled(rc_rect, 18.0, Color32::from_black_alpha(216));
-            p.text(
-                pos2(rc_rect.left() + 16.0, rc_rect.center().y),
-                Align2::LEFT_CENTER,
-                prompt_txt,
-                FontId::proportional(13.0),
-                k::CINEMA_INK,
-            );
-            let btn_rect = Rect::from_min_size(
-                pos2(rc_rect.right() - 84.0, rc_rect.top() + 4.0),
-                vec2(78.0, 28.0),
-            );
-            let btn_enabled = if self.jam.snap.is_host {
-                rc.can_force_start
-            } else {
-                true
-            };
-            let btn_resp = ui.interact(
-                btn_rect,
-                egui::Id::new("player-jam-hud-ready-btn"),
-                if btn_enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
-            let bp = ui.painter();
-            let btn_fill = if !btn_enabled || (!self.jam.snap.is_host && rc.local_ready) {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 42)
-            } else {
-                Color32::WHITE
-            };
-            let btn_fg = if !btn_enabled || (!self.jam.snap.is_host && rc.local_ready) {
-                k::CINEMA_INK
-            } else {
-                Color32::BLACK
-            };
-            bp.rect_filled(btn_rect, 14.0, btn_fill);
-            bp.text(
-                btn_rect.center(),
-                Align2::CENTER_CENTER,
-                btn_lbl,
-                FontId::proportional(12.0),
-                btn_fg,
-            );
-            if btn_enabled && btn_resp.clicked() {
-                if self.jam.snap.is_host {
-                    self.jam.send(JamCmd::ForceReadyCheckStart);
-                } else {
-                    self.jam.send(JamCmd::RespondReadyCheck(!rc.local_ready));
-                }
-            }
-        }
-
-        if let Some(sec) = self.jam.snap.countdown_sec {
-            let circle_center = pos2(rect.center().x, rect.center().y - 24.0);
-            p.circle_filled(circle_center, 38.0, Color32::from_black_alpha(205));
-            p.text(
-                circle_center,
-                Align2::CENTER_CENTER,
-                sec.to_string(),
-                FontId::proportional(32.0),
-                Color32::WHITE,
-            );
         }
 
         let p = ui.painter();
@@ -2627,8 +2794,8 @@ impl PlayerApp {
             }
         }
 
-        // Bottom-left fading chat bubbles; clicking opens the full Chat sheet.
-        if !self.jam.chat.is_empty() {
+        // Bottom-left fading chat bubbles; clicking toggles the in-player Chat drawer.
+        if !self.jam.chat.is_empty() && !self.jam.show_chat_drawer {
             let chat_top = rect.bottom() - if self.hud_visible { 148.0 } else { 32.0 };
             let mut y = chat_top;
             let latest: Vec<_> = self.jam.chat.iter().rev().take(3).collect();
@@ -2653,9 +2820,9 @@ impl PlayerApp {
                     .rect_filled(bubble_r, crate::gx_tokens::radius::CARD, bg);
                 ui.painter()
                     .galley(bubble_r.min + vec2(9.0, 5.0), galley, k::CINEMA_INK);
-                if resp.on_hover_text("Open Watch Together chat").clicked() {
-                    self.jam.active_tab = 1;
-                    self.sheet = Some(Sheet::Jam);
+                if resp.on_hover_text("Open Room Chat").clicked() {
+                    self.jam.show_chat_drawer = true;
+                    self.jam.unread_chat = 0;
                 }
                 y -= 6.0;
             }
@@ -3009,7 +3176,7 @@ impl PlayerApp {
                                             snap.connection_label, snap.drift_ms, snap.rtt_ms
                                         )
                                     } else if configured {
-                                        "SPAKE2 + Noise KK End-to-End Encrypted · Up to 8 viewers"
+                                        "End-to-End Encrypted · Up to 8 viewers"
                                             .to_string()
                                     } else {
                                         "Supabase relay credentials not configured in this build"
@@ -3154,6 +3321,11 @@ impl PlayerApp {
             } else {
                 "Chat".to_string()
             };
+            let queue_lbl = if self.jam.snap.queue.is_empty() {
+                "Queue".to_string()
+            } else {
+                format!("Queue ({})", self.jam.snap.queue.len())
+            };
             if let Some(next_tab) = k::segmented_tabs_with_icons(
                 ui,
                 egui::Id::new("page-jam-tabs"),
@@ -3161,6 +3333,7 @@ impl PlayerApp {
                 &[
                     (0_usize, Icon::Link, "Session"),
                     (1_usize, Icon::Sparkles, chat_lbl.as_str()),
+                    (3_usize, Icon::Play, queue_lbl.as_str()),
                     (2_usize, Icon::Groups, "Friends"),
                 ],
                 34.0,
@@ -3175,5 +3348,124 @@ impl PlayerApp {
             ui.add_space(10.0);
             self.jam_panel_contents(ui);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::PlayerApp;
+    use eframe::egui;
+
+    fn collect_texts(shapes: &[eframe::epaint::ClippedShape], out: &mut Vec<String>) {
+        for cs in shapes {
+            collect_shape_texts(&cs.shape, out);
+        }
+    }
+
+    fn collect_shape_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    collect_shape_texts(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn jam_chat_grouping_watch_link_and_clean_panel_render() {
+        let ctx = egui::Context::default();
+        let mut app = PlayerApp::new_for_test(&ctx);
+        app.jam.snap.active = true;
+        app.jam.snap.is_host = true;
+        app.jam.snap.can_change_video = true;
+        app.jam.snap.local_can_add_queue = true;
+        app.jam.snap.phase = JamPhaseView::InSession;
+        app.jam.snap.video_title = "Live Stream".into();
+        app.jam.snap.active_link_url = Some("https://youtu.be/ls-YUemzov8".into());
+        app.jam.snap.active_link_platform = Some("YouTube".into());
+        app.jam.chat.push(crate::jam::JamChatItem {
+            id: "1".into(),
+            sender_id: "peer-1".into(),
+            sender_name: "Aria".into(),
+            text: "Hey, check this out".into(),
+            is_local: false,
+            sent_at_ms: 60_000,
+        });
+        app.jam.chat.push(crate::jam::JamChatItem {
+            id: "2".into(),
+            sender_id: "peer-1".into(),
+            sender_name: "Aria".into(),
+            text: "https://youtu.be/ls-YUemzov8".into(),
+            is_local: false,
+            sent_at_ms: 65_000,
+        });
+        app.jam.chat.push(crate::jam::JamChatItem {
+            id: "3".into(),
+            sender_id: "local".into(),
+            sender_name: "Host".into(),
+            text: "Opening now".into(),
+            is_local: true,
+            sent_at_ms: 70_000,
+        });
+        app.jam.show_chat_drawer = true;
+        app.in_player = true;
+
+        // 1. Verify Session tab renders link card & omits removed bloat
+        app.jam.active_tab = 0;
+        let mut out_session = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0))),
+                ..Default::default()
+            },
+            |ui| {
+                app.jam_inspector_ui(ui);
+            },
+        );
+        out_session.textures_delta.clear();
+        let mut texts = Vec::new();
+        collect_texts(&out_session.shapes, &mut texts);
+        assert!(texts.iter().any(|t| t.contains("SWITCH TO LINK")));
+        assert!(texts.iter().any(|t| t.contains("YouTube")));
+        assert!(!texts.iter().any(|t| t.contains("VOICE CHAT")));
+        assert!(!texts.iter().any(|t| t.contains("Draw on pause")));
+        assert!(!texts.iter().any(|t| t.contains("SCHEDULE WATCH PARTY")));
+
+        // 2. Verify in-player chat drawer renders grouped messages & inline "Watch Link" pill
+        let mut out_drawer = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0))),
+                ..Default::default()
+            },
+            |ui| {
+                app.player_jam_chat_drawer_ui(
+                    ui.ctx(),
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0)),
+                );
+            },
+        );
+        out_drawer.textures_delta.clear();
+        let mut out_drawer = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0))),
+                ..Default::default()
+            },
+            |ui| {
+                app.player_jam_chat_drawer_ui(
+                    ui.ctx(),
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0)),
+                );
+            },
+        );
+        out_drawer.textures_delta.clear();
+        let mut drawer_texts = Vec::new();
+        collect_texts(&out_drawer.shapes, &mut drawer_texts);
+        assert!(drawer_texts.iter().any(|t| t == "Room Chat"), "drawer_texts={drawer_texts:?}");
+        assert!(drawer_texts.iter().any(|t| t == "Aria"), "drawer_texts={drawer_texts:?}");
+        assert!(drawer_texts.iter().any(|t| t == "Watch Link"), "drawer_texts={drawer_texts:?}");
+        assert!(drawer_texts.iter().any(|t| t.contains("00:01")), "drawer_texts={drawer_texts:?}");
     }
 }

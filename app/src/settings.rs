@@ -31,41 +31,41 @@ impl LoopMode {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SortMode {
     #[default]
     Name,
     Date,
     Size,
     Length,
-    Type,
-    Resolution,
-    DrivePath,
-    Count,
+}
+
+impl<'de> Deserialize<'de> for SortMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "Name" | "Type" | "DrivePath" => SortMode::Name,
+            "Size" | "Resolution" => SortMode::Size,
+            "Length" | "Count" => SortMode::Length,
+            _ => SortMode::Date,
+        })
+    }
 }
 
 impl SortMode {
-    pub const ALL: [SortMode; 8] = [
+    pub const ALL: [SortMode; 4] = [
         SortMode::Name,
         SortMode::Date,
         SortMode::Size,
         SortMode::Length,
-        SortMode::Type,
-        SortMode::Resolution,
-        SortMode::DrivePath,
-        SortMode::Count,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             SortMode::Name => "Name",
-            SortMode::Date => "Date Modified",
+            SortMode::Date => "Date",
             SortMode::Size => "Size",
             SortMode::Length => "Duration",
-            SortMode::Type => "File Type",
-            SortMode::Resolution => "Resolution",
-            SortMode::DrivePath => "Drive / Path",
-            SortMode::Count => "Folder Count",
         }
     }
 
@@ -75,10 +75,6 @@ impl SortMode {
             SortMode::Date => ("Newest", "Oldest"),
             SortMode::Size => ("Largest", "Smallest"),
             SortMode::Length => ("Longest", "Shortest"),
-            SortMode::Type => ("A → Z", "Z → A"),
-            SortMode::Resolution => ("Highest", "Lowest"),
-            SortMode::DrivePath => ("A → Z", "Z → A"),
-            SortMode::Count => ("Most Items", "Fewest"),
         }
     }
 
@@ -89,58 +85,35 @@ impl SortMode {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum VideoViewMode {
     #[default]
     List,
-    Details,
     Grid,
-    Flex,
+}
+
+impl<'de> Deserialize<'de> for VideoViewMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "Grid" | "Flex" => VideoViewMode::Grid,
+            _ => VideoViewMode::List,
+        })
+    }
 }
 
 impl VideoViewMode {
-    pub const ALL: [VideoViewMode; 4] = [
-        VideoViewMode::List,
-        VideoViewMode::Details,
-        VideoViewMode::Grid,
-        VideoViewMode::Flex,
-    ];
+    pub const ALL: [VideoViewMode; 2] = [VideoViewMode::List, VideoViewMode::Grid];
 
     pub fn label(self) -> &'static str {
         match self {
             VideoViewMode::List => "List",
-            VideoViewMode::Details => "Details",
             VideoViewMode::Grid => "Grid",
-            VideoViewMode::Flex => "Flex",
         }
     }
 
     pub fn is_card_layout(self) -> bool {
-        matches!(self, VideoViewMode::Grid | VideoViewMode::Flex)
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum VideoDisplayMode {
-    #[default]
-    Standard,
-    Compact,
-    Clean,
-}
-
-impl VideoDisplayMode {
-    pub const ALL: [VideoDisplayMode; 3] = [
-        VideoDisplayMode::Standard,
-        VideoDisplayMode::Compact,
-        VideoDisplayMode::Clean,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            VideoDisplayMode::Standard => "Standard",
-            VideoDisplayMode::Compact => "Compact",
-            VideoDisplayMode::Clean => "Clean",
-        }
+        matches!(self, VideoViewMode::Grid)
     }
 }
 
@@ -156,6 +129,7 @@ pub enum HomeViewTab {
     NetworkShares,
     PrivateVault,
     RecycleBin,
+    StatusSaver,
     HiddenStatus,
     Downloader,
     Settings,
@@ -166,68 +140,21 @@ pub enum LibraryCategory {
     #[default]
     All,
     Watching,
-    Recent,
     Favorites,
-    Hd4k,
-    Subtitled,
-    LongForm,
 }
 
 impl LibraryCategory {
-    pub const ALL: [LibraryCategory; 7] = [
+    pub const ALL: [LibraryCategory; 3] = [
         LibraryCategory::All,
         LibraryCategory::Watching,
-        LibraryCategory::Recent,
         LibraryCategory::Favorites,
-        LibraryCategory::Hd4k,
-        LibraryCategory::Subtitled,
-        LibraryCategory::LongForm,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             LibraryCategory::All => "All",
             LibraryCategory::Watching => "Watching",
-            LibraryCategory::Recent => "Recent",
             LibraryCategory::Favorites => "Favorites",
-            LibraryCategory::Hd4k => "4K / HD",
-            LibraryCategory::Subtitled => "Subtitles",
-            LibraryCategory::LongForm => "10m+",
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SmartPlaylist {
-    Unfinished,
-    AddedThisWeek,
-    Short,
-    LongForm,
-}
-
-impl SmartPlaylist {
-    pub const ALL: [SmartPlaylist; 4] = [
-        SmartPlaylist::Unfinished,
-        SmartPlaylist::AddedThisWeek,
-        SmartPlaylist::Short,
-        SmartPlaylist::LongForm,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            SmartPlaylist::Unfinished => "Unfinished",
-            SmartPlaylist::AddedThisWeek => "Added this week",
-            SmartPlaylist::Short => "Short",
-            SmartPlaylist::LongForm => "Long-form",
-        }
-    }
-
-    pub fn subtitle(self) -> &'static str {
-        match self {
-            SmartPlaylist::Unfinished => "In progress",
-            SmartPlaylist::AddedThisWeek => "Last 7 days",
-            SmartPlaylist::Short => "Under 10 min",
-            SmartPlaylist::LongForm => "Over 60 min",
         }
     }
 }
@@ -340,8 +267,6 @@ pub struct Settings {
     pub home_grid_view: bool,
     #[serde(default)]
     pub home_view_mode: Option<VideoViewMode>,
-    #[serde(default)]
-    pub home_display_mode: VideoDisplayMode,
     pub home_folders_first: bool,
     #[serde(default)]
     pub home_view: HomeViewTab,
@@ -476,7 +401,6 @@ impl Default for Settings {
             scan_custom_only: false,
             home_grid_view: false,
             home_view_mode: Some(VideoViewMode::List),
-            home_display_mode: VideoDisplayMode::Standard,
             home_folders_first: true,
             home_view: HomeViewTab::Explorer,
             home_rail_collapsed: false,
@@ -529,26 +453,16 @@ fn file() -> PathBuf {
 
 impl Settings {
     pub fn view_mode(&self) -> VideoViewMode {
-        let mode = self.home_view_mode.unwrap_or(if self.home_grid_view {
+        self.home_view_mode.unwrap_or(if self.home_grid_view {
             VideoViewMode::Grid
         } else {
             VideoViewMode::List
-        });
-        match mode {
-            VideoViewMode::Details => VideoViewMode::List,
-            VideoViewMode::Flex => VideoViewMode::Grid,
-            other => other,
-        }
+        })
     }
 
     pub fn set_view_mode(&mut self, mode: VideoViewMode) {
-        let normalized = match mode {
-            VideoViewMode::Details => VideoViewMode::List,
-            VideoViewMode::Flex => VideoViewMode::Grid,
-            other => other,
-        };
-        self.home_view_mode = Some(normalized);
-        self.home_grid_view = normalized.is_card_layout();
+        self.home_view_mode = Some(mode);
+        self.home_grid_view = mode.is_card_layout();
     }
 
     pub fn load() -> Self {
@@ -556,18 +470,6 @@ impl Settings {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        if let Some(m) = s.home_view_mode {
-            let migrated = match m {
-                VideoViewMode::Details => Some(VideoViewMode::List),
-                VideoViewMode::Flex => Some(VideoViewMode::Grid),
-                _ => None,
-            };
-            if let Some(new_m) = migrated {
-                s.home_view_mode = Some(new_m);
-                s.home_grid_view = new_m.is_card_layout();
-                s.save();
-            }
-        }
         if !s.sub_borderless_v1 {
             s.sub_background = false;
             s.sub_borderless_v1 = true;
@@ -632,7 +534,9 @@ mod tests {
         assert!(s.sub_fade_out);
         assert!(!s.show_remaining_time);
         assert!(!s.http_user_agent.trim().is_empty());
-        assert_eq!(LibraryCategory::ALL.len(), 7);
+        assert_eq!(LibraryCategory::ALL.len(), 3);
+        assert_eq!(SortMode::ALL.len(), 4);
+        assert_eq!(VideoViewMode::ALL.len(), 2);
         assert_eq!(s.jam_display_name, "Desktop");
         assert!(s.jam_pause_on_buffer);
         assert!(!s.jam_tight_sync);

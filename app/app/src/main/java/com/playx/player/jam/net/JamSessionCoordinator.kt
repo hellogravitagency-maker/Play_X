@@ -11,6 +11,9 @@ import android.os.SystemClock
 import android.util.Base64
 import androidx.media3.datasource.DataSource
 import com.playx.player.data.SettingsRepository
+import com.playx.player.download.DownloadQuality
+import com.playx.player.download.LinkDownloadManager
+import com.playx.player.download.PlaylistLinkDetector
 import com.playx.player.jam.crypto.CryptoException
 import com.playx.player.jam.crypto.JamCrypto
 import com.playx.player.jam.crypto.JamRole
@@ -35,6 +38,7 @@ import com.playx.player.jam.domain.JamFloatingReaction
 import com.playx.player.jam.domain.JamFrame
 import com.playx.player.jam.domain.JamFrameType
 import com.playx.player.jam.domain.JamInviteCodeInfo
+import com.playx.player.jam.domain.JamLinkCodec
 import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamPlaybackPort
 import com.playx.player.jam.domain.JamQueuePlaybackMode
@@ -83,6 +87,16 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
+data class JamLinkTarget(
+    val streamUri: Uri,
+    val canonicalUrl: String,
+    val title: String,
+    val platformLabel: String,
+    val audioUri: Uri? = null,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val durationMs: Long = 0L
+)
+
 sealed class JamUiPhase {
     data object Idle : JamUiPhase()
     data class TranscodingLighterCopy(
@@ -112,7 +126,9 @@ sealed class JamUiPhase {
         val streamBlockedReason: String? = null,
         val streamLimitReached: Boolean = false,
         val isOnWifi: Boolean = false,
-        val autoStreamOnWifi: Boolean = false
+        val autoStreamOnWifi: Boolean = false,
+        val externalUrl: String = "",
+        val platformLabel: String = ""
     ) : JamUiPhase()
     data object NeedsVideoSelection : JamUiPhase()
     data class FileCheckReady(
@@ -195,6 +211,9 @@ class JamSessionCoordinator(
     private val _incomingStreamSwitch = MutableSharedFlow<Pair<Uri, String>>(extraBufferCapacity = 4)
     val incomingStreamSwitch: SharedFlow<Pair<Uri, String>> = _incomingStreamSwitch.asSharedFlow()
 
+    private val _incomingLinkSwitch = MutableSharedFlow<JamLinkTarget>(extraBufferCapacity = 4)
+    val incomingLinkSwitch: SharedFlow<JamLinkTarget> = _incomingLinkSwitch.asSharedFlow()
+
     private var localUid: String = ""
     private var localDisplayName: String = "You"
     private var localAvatarColor: Int = 0
@@ -253,6 +272,8 @@ class JamSessionCoordinator(
     private val proxiedStreamRequesters = ConcurrentHashMap<Long, ConcurrentHashMap.KeySetView<String, Boolean>>()
     private val queueLocalUris = ConcurrentHashMap<String, Uri>()
     private val settingsRepo by lazy { SettingsRepository(appContext) }
+    private val linkDownloadManager by lazy { LinkDownloadManager(appContext) }
+    private var activeLinkTarget: JamLinkTarget? = null
     private var hostServingLocksActive = false
     private var guestReadySent = false
     private var guestPendingHostName: String = "Host"
@@ -722,6 +743,293 @@ class JamSessionCoordinator(
         return uri to selectedVideoTitle
     }
 
+    fun enterPlayerLinkTarget(): JamLinkTarget? {
+        val target = activeLinkTarget ?: return null
+        if (selectedVideoUri != target.streamUri) return null
+        _phase.value = JamUiPhase.InSession
+        onNotificationUpdate?.invoke(_sessionState.value.participants.size.coerceAtLeast(1))
+        return target
+    }
+
+    private suspend fun resolveLinkForJam(rawUrl: String): JamLinkTarget {
+        val clean = PlaylistLinkDetector.normalizeInputUrl(rawUrl) ?: rawUrl.trim()
+        require(clean.startsWith("http://") || clean.startsWith("https://")) {
+            "Enter a valid http:// or https:// video link"
+        }
+        val platformLabel = PlaylistLinkDetector.classifyUrl(clean).label
+        val userAgent = settingsRepo.settings.value.httpUserAgent.ifBlank { "GXPlayer (Android)" }
+        val inspected = linkDownloadManager.inspectUrl(clean, userAgent).getOrNull()
+        if (inspected != null) {
+            val picked = inspected.videoQualities
+                .filter { (it.height ?: 0) <= (DownloadQuality.P1080.maxHeight ?: 1080) }
+                .maxByOrNull { it.height ?: 0 }
+                ?: inspected.videoQualities.firstOrNull()
+            val resolvedUrl = picked?.streamUrl
+                ?: inspected.directMediaUrl
+                ?: clean
+            val audioUrl = picked?.audioStreamUrl ?: inspected.previewAudioUrl
+            val headers = picked?.httpHeaders?.takeIf { it.isNotEmpty() } ?: inspected.httpHeaders
+            val durMs = ((inspected.durationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            return JamLinkTarget(
+                streamUri = Uri.parse(resolvedUrl),
+                canonicalUrl = inspected.sourceUrl.ifBlank { clean },
+                title = inspected.title.ifBlank { "$platformLabel Video" },
+                platformLabel = inspected.platform.label.ifBlank { platformLabel },
+                audioUri = audioUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                httpHeaders = headers,
+                durationMs = durMs
+            )
+        }
+        return JamLinkTarget(
+            streamUri = Uri.parse(clean),
+            canonicalUrl = clean,
+            title = clean.substringAfterLast('/').substringBefore('?').ifBlank { "$platformLabel Video" },
+            platformLabel = platformLabel,
+            durationMs = 0L
+        )
+    }
+
+    fun startHostingLink(
+        displayName: String,
+        rawUrl: String,
+        relayOnly: Boolean = false
+    ) {
+        if (!JamCrypto.isAvailable) {
+            _phase.value = JamUiPhase.Error(JamErrorKind.CRYPTO_UNAVAILABLE, "Secure crypto library unavailable on this device.")
+            return
+        }
+        if (!signaling.isConfigured) {
+            _phase.value = JamUiPhase.Error(JamErrorKind.BACKEND_UNCONFIGURED, "Supabase signaling is not configured in local.properties.")
+            return
+        }
+        if (!hasInternet()) {
+            _phase.value = JamUiPhase.Error(JamErrorKind.NO_INTERNET, "No internet connection.")
+            return
+        }
+
+        endSessionInternal(sendBye = false)
+        isHostRole = true
+        activeRelayOnly = relayOnly
+        activeHostStreamEnabled = false
+        localDisplayName = displayName.ifBlank { "Host" }
+        localAvatarColor = resolveLocalAvatarColor()
+        _phase.value = JamUiPhase.CreatingRoom
+        _sessionState.value = _sessionState.value.copy(isResolvingLink = true)
+
+        scope.launch {
+            runCatching {
+                val target = resolveLinkForJam(rawUrl)
+                activeLinkTarget = target
+                selectedVideoUri = target.streamUri
+                selectedVideoTitle = target.title
+                val computedFp = JamLinkCodec.linkFingerprint(target.canonicalUrl, target.durationMs)
+                localFingerprint = computedFp
+                streamGeneration++
+                localUid = signaling.ensureSignedIn()
+                hostUid = localUid
+                activeSourcePeerId = localUid
+                localStreamMeta = StreamMetaPayload(
+                    streamId = "",
+                    fileSizeBytes = 0L,
+                    chunkSizeBytes = HostStreamChunkStore.FAST_STREAM_CHUNK_BYTES,
+                    mimeType = "video/mp4",
+                    durationMs = target.durationMs,
+                    titleHint = target.title,
+                    resolutionLabel = target.platformLabel,
+                    sourcePeerId = localUid,
+                    externalUrl = target.canonicalUrl,
+                    platformLabel = target.platformLabel
+                )
+                val alloc = signaling.allocateNameplate()
+                activeNameplate = alloc.nameplate
+                activeSecret = JamCrypto.newCodeSecret()
+                channelSecretsByNameplate[activeNameplate] = activeSecret
+                val formatted = "${activeNameplate} · ${activeSecret.substring(0, 4)} · ${activeSecret.substring(4, 8)}"
+                val deepLink = "gxplayer://jam#$activeNameplate-${activeSecret.substring(0, 4)}-${activeSecret.substring(4, 8)}"
+                val turnServers = runCatching { signaling.fetchTurnCredentials().iceServers }.getOrDefault(emptyList())
+                cachedTurnServers = turnServers
+                val channel = signaling.openRoomChannel(activeNameplate)
+                activeRoom = channel
+                activeRooms.add(channel)
+
+                setupEngine(isHost = true)
+                sessionEngine?.setLocalVideoFingerprint(computedFp)
+                val initialControl = if (settingsRepo.settings.value.jamDefaultHostOnly) {
+                    JamControlMode.HOST_ONLY
+                } else {
+                    JamControlMode.EVERYONE
+                }
+                val inviteInfo = JamInviteCodeInfo(
+                    nameplate = activeNameplate,
+                    formattedCode = formatted,
+                    deepLinkUri = deepLink,
+                    remainingSec = alloc.ttlSeconds
+                )
+                _sessionState.value = JamSessionState(
+                    active = true,
+                    isHost = true,
+                    hostDisplayName = localDisplayName,
+                    nameplate = activeNameplate,
+                    fullCode = "$activeNameplate-${activeSecret.substring(0, 4)}-${activeSecret.substring(4, 8)}",
+                    connectionKind = if (relayOnly) JamConnectionKind.TURN else JamConnectionKind.DIRECT,
+                    relayOnly = relayOnly,
+                    controlMode = initialControl,
+                    fileMatch = JamFileMatchResult.MATCH_EXACT,
+                    videoDurationMs = target.durationMs,
+                    videoTitle = target.title,
+                    participants = listOf(
+                        JamParticipant(localUid, localDisplayName, localAvatarColor, isHost = true, fileMatched = true)
+                    ),
+                    activeInvite = inviteInfo,
+                    canControlPlayback = true,
+                    canChangeVideo = true,
+                    activeSourcePeerId = localUid,
+                    activeLinkUrl = target.canonicalUrl,
+                    activeLinkPlatform = target.platformLabel,
+                    isResolvingLink = false
+                )
+
+                listenHostChannel(channel, activeNameplate, turnServers, relayOnly)
+                channel.subscribe()
+
+                _phase.value = JamUiPhase.HostingLobby(
+                    nameplate = activeNameplate,
+                    secret = activeSecret,
+                    formattedCode = formatted,
+                    deepLinkUri = deepLink,
+                    remainingSec = alloc.ttlSeconds
+                )
+                refreshConnectionStatus()
+                onNotificationUpdate?.invoke(1)
+                startCountdown(alloc.ttlSeconds)
+            }.onFailure { err ->
+                _sessionState.value = _sessionState.value.copy(isResolvingLink = false)
+                _phase.value = JamUiPhase.Error(JamErrorKind.CONNECTION_LOST, err.message ?: "Unable to stream link in Jam.")
+            }
+        }
+    }
+
+    suspend fun resolveGuestLinkAndEnterSession(): JamLinkTarget? {
+        val meta = remoteHostStreamMeta ?: return null
+        val rawUrl = meta.externalUrl.takeIf { it.isNotBlank() } ?: return null
+        _sessionState.value = _sessionState.value.copy(isResolvingLink = true)
+        return runCatching {
+            val target = resolveLinkForJam(rawUrl)
+            activeLinkTarget = target
+            selectedVideoUri = target.streamUri
+            selectedVideoTitle = target.title
+            val fp = JamLinkCodec.linkFingerprint(target.canonicalUrl, target.durationMs)
+            localFingerprint = fp
+            sessionEngine?.setLocalVideoFingerprint(fp)
+            sendFrameToHost(JamFrameType.FILE_FP, JamCborCodec.encodePayload(fp))
+            guestReadySent = true
+            sendFrameToHost(
+                JamFrameType.STREAM_READY,
+                JamCborCodec.encodePayload(
+                    StreamReadyPayload(
+                        streamId = meta.streamId,
+                        bufferedBytes = 0L,
+                        bufferedMs = 0L,
+                        ready = true
+                    )
+                )
+            )
+            _sessionState.value = _sessionState.value.copy(
+                fileMatch = JamFileMatchResult.MATCH_EXACT,
+                modeBStreamActive = false,
+                streamBlockedReason = null,
+                videoTitle = target.title,
+                videoDurationMs = target.durationMs.takeIf { it > 0L } ?: meta.durationMs,
+                activeLinkUrl = target.canonicalUrl,
+                activeLinkPlatform = target.platformLabel,
+                isResolvingLink = false,
+                readinessLabel = ""
+            )
+            _phase.value = JamUiPhase.InSession
+            onNotificationUpdate?.invoke(_sessionState.value.participants.size.coerceAtLeast(1))
+            target
+        }.onFailure { err ->
+            _sessionState.value = _sessionState.value.copy(isResolvingLink = false)
+            _phase.value = JamUiPhase.Error(JamErrorKind.CONNECTION_LOST, err.message ?: "Couldn't open shared link.")
+        }.getOrNull()
+    }
+
+    fun changeLinkVideo(rawUrl: String) {
+        if (!_sessionState.value.active) return
+        val engine = sessionEngine ?: return
+        if (!engine.isLocalAuthorizedForVideoChange()) return
+        _sessionState.value = _sessionState.value.copy(isResolvingLink = true)
+        scope.launch {
+            runCatching {
+                val target = resolveLinkForJam(rawUrl)
+                activeLinkTarget = target
+                selectedVideoUri = target.streamUri
+                selectedVideoTitle = target.title
+                val computedFp = JamLinkCodec.linkFingerprint(target.canonicalUrl, target.durationMs)
+                localFingerprint = computedFp
+                engine.setLocalVideoFingerprint(computedFp)
+                val meta = StreamMetaPayload(
+                    streamId = "",
+                    fileSizeBytes = 0L,
+                    chunkSizeBytes = HostStreamChunkStore.FAST_STREAM_CHUNK_BYTES,
+                    mimeType = "video/mp4",
+                    durationMs = target.durationMs,
+                    titleHint = target.title,
+                    resolutionLabel = target.platformLabel,
+                    sourcePeerId = localUid,
+                    externalUrl = target.canonicalUrl,
+                    platformLabel = target.platformLabel
+                )
+                localStreamMeta = meta
+                activeHostStreamEnabled = false
+                activeHostStreamId = ""
+                activeSourcePeerId = localUid
+                remoteHostStreamMeta = null
+                guestStreamStore?.close()
+                guestStreamStore = null
+                guestReadySent = false
+                streamingGuestIds.clear()
+                readyStreamingGuestIds.clear()
+                proxiedStreamRequesters.clear()
+                fileServer.clear()
+
+                val fpBytes = JamCborCodec.encodePayload(computedFp)
+                val metaBytes = JamCborCodec.encodePayload(meta)
+                if (isHostRole) {
+                    engine.resetForMediaSwitch(localUid)
+                    for (pid in peerCryptos.keys) {
+                        sendEncryptedFrame(pid, JamFrame(seq = 0L, type = JamFrameType.FILE_FP, sentAt = elapsedClock.elapsedRealtimeMs(), payload = fpBytes))
+                        sendEncryptedFrame(pid, JamFrame(seq = 0L, type = JamFrameType.STREAM_META, sentAt = elapsedClock.elapsedRealtimeMs(), payload = metaBytes))
+                    }
+                } else {
+                    sendFrameToHost(JamFrameType.FILE_FP, fpBytes)
+                    sendFrameToHost(JamFrameType.REQ_CHANGE_VIDEO, metaBytes)
+                }
+
+                _sessionState.value = _sessionState.value.copy(
+                    fileMatch = JamFileMatchResult.MATCH_EXACT,
+                    modeBStreamActive = false,
+                    streamProgressBytes = 0L,
+                    videoDurationMs = target.durationMs,
+                    videoTitle = target.title,
+                    activeSourcePeerId = localUid,
+                    activeLinkUrl = target.canonicalUrl,
+                    activeLinkPlatform = target.platformLabel,
+                    isResolvingLink = false,
+                    readinessLabel = "Switched to ${target.platformLabel}: ${target.title}"
+                )
+                if (_phase.value is JamUiPhase.InSession) {
+                    _incomingLinkSwitch.tryEmit(target)
+                }
+            }.onFailure { err ->
+                _sessionState.value = _sessionState.value.copy(
+                    isResolvingLink = false,
+                    readinessLabel = err.message ?: "Link resolution failed"
+                )
+            }
+        }
+    }
+
     fun requestManualFilePicker() {
         _phase.value = JamUiPhase.NeedsVideoSelection
     }
@@ -788,7 +1096,7 @@ class JamSessionCoordinator(
             guestStreamStore?.close()
             guestStreamStore = null
         }
-        val nextBlockedReason = if (hostRelayedOnly) AEAD_RELAY_STREAM_BLOCKED_MESSAGE else null
+        val nextBlockedReason = if (hostRelayedOnly && _sessionState.value.activeLinkUrl.isBlank()) AEAD_RELAY_STREAM_BLOCKED_MESSAGE else null
         _sessionState.value = _sessionState.value.copy(
             connectionKind = kind,
             connectionLabel = label,
@@ -1055,6 +1363,7 @@ class JamSessionCoordinator(
         activeHostStreamId = ""
         activeSourcePeerId = localUid
         remoteHostStreamMeta = null
+        activeLinkTarget = null
         guestStreamStore?.close()
         guestStreamStore = null
         guestReadySent = false
@@ -1134,6 +1443,7 @@ class JamSessionCoordinator(
                 )
                 selectedVideoUri = videoUri
                 selectedVideoTitle = videoTitle
+                activeLinkTarget = null
                 localStreamMeta = meta
                 activeHostStreamEnabled = streamToGuests
                 activeHostStreamId = streamId
@@ -1173,6 +1483,9 @@ class JamSessionCoordinator(
                     videoDurationMs = computedFp.durationMs,
                     videoTitle = videoTitle,
                     activeSourcePeerId = localUid,
+                    activeLinkUrl = "",
+                    activeLinkPlatform = "",
+                    isResolvingLink = false,
                     readinessLabel = if (isHostRole) "Switched video: $videoTitle" else "Sharing your video to room"
                 )
                 if (_phase.value is JamUiPhase.InSession) {
@@ -1207,6 +1520,14 @@ class JamSessionCoordinator(
             queueLocalUris[itemId] = uri
         }
         sessionEngine?.addQueueItem(itemId, title, durationMs, playbackMode)
+    }
+
+    fun addLinkToQueue(rawUrl: String) {
+        val clean = PlaylistLinkDetector.normalizeInputUrl(rawUrl) ?: return
+        val label = PlaylistLinkDetector.classifyUrl(clean).label
+        val title = "$label Video"
+        val itemId = JamLinkCodec.encodeQueueLinkItemId(clean)
+        sessionEngine?.addQueueItem(itemId, title, 0L, JamQueuePlaybackMode.MODE_A)
     }
 
     fun upvoteQueueItem(itemId: String) {
@@ -1850,9 +2171,13 @@ class JamSessionCoordinator(
                 _phase.value = JamUiPhase.Error(JamErrorKind.PEER_LEFT, message)
             },
             onQueueItemStarted = { item ->
+                val linkUrl = item.externalUrl.takeIf { it.isNotBlank() }
+                    ?: JamLinkCodec.decodeQueueLinkItemId(item.itemId)
                 val uri = queueLocalUris.remove(item.itemId)
                 val streamToGuests = item.playbackMode == JamQueuePlaybackMode.MODE_B
-                if (uri != null) {
+                if (linkUrl != null) {
+                    changeLinkVideo(linkUrl)
+                } else if (uri != null) {
                     changeVideo(uri, item.title, item.durationMs, streamToGuests = streamToGuests)
                 } else if (isHostRole) {
                     changeVirtualVideo(item.title, item.durationMs)
@@ -2449,6 +2774,7 @@ class JamSessionCoordinator(
                 val sourceId = meta.sourcePeerId.ifBlank { hostUid }
                 if (sourceId == localUid) return
                 val prevStreamId = remoteHostStreamMeta?.streamId
+                val prevLinkUrl = remoteHostStreamMeta?.externalUrl.orEmpty()
                 activeHostStreamEnabled = false
                 activeHostStreamId = ""
                 streamingGuestIds.clear()
@@ -2456,14 +2782,38 @@ class JamSessionCoordinator(
                 fileServer.clear()
                 activeSourcePeerId = sourceId
                 remoteHostStreamMeta = meta
+                if (meta.externalUrl.isBlank()) {
+                    activeLinkTarget = null
+                }
                 _sessionState.value = _sessionState.value.copy(
                     remoteStreamMeta = meta,
                     videoDurationMs = meta.durationMs.takeIf { it > 0L } ?: _sessionState.value.videoDurationMs,
                     videoTitle = meta.titleHint.ifBlank { selectedVideoTitle },
-                    activeSourcePeerId = sourceId
+                    activeSourcePeerId = sourceId,
+                    activeLinkUrl = meta.externalUrl,
+                    activeLinkPlatform = meta.platformLabel
                 )
                 if (_phase.value is JamUiPhase.InSession || _sessionState.value.modeBStreamActive || _phase.value is JamUiPhase.FileCheckReady) {
-                    if (meta.streamId.isNotBlank() && meta.streamId != prevStreamId) {
+                    if (meta.externalUrl.isNotBlank() && meta.externalUrl != prevLinkUrl) {
+                        sessionEngine?.resetFollowerDriftForSwitch()
+                        _sessionState.value = _sessionState.value.copy(isResolvingLink = true)
+                        scope.launch {
+                            runCatching {
+                                val resolved = resolveLinkForJam(meta.externalUrl)
+                                activeLinkTarget = resolved
+                                selectedVideoUri = resolved.streamUri
+                                selectedVideoTitle = resolved.title
+                                _sessionState.value = _sessionState.value.copy(
+                                    isResolvingLink = false,
+                                    videoTitle = resolved.title,
+                                    videoDurationMs = resolved.durationMs.takeIf { it > 0L } ?: meta.durationMs
+                                )
+                                _incomingLinkSwitch.tryEmit(resolved)
+                            }.onFailure {
+                                _sessionState.value = _sessionState.value.copy(isResolvingLink = false)
+                            }
+                        }
+                    } else if (meta.streamId.isNotBlank() && meta.streamId != prevStreamId) {
                         sessionEngine?.resetFollowerDriftForSwitch()
                         prepareStreamReceiverStore(meta)?.let { target ->
                             _incomingStreamSwitch.tryEmit(target)
@@ -2479,7 +2829,7 @@ class JamSessionCoordinator(
                 if (!engine.isPeerAuthorizedForVideoChange(peerId)) return
                 val rawMeta = runCatching { JamCborCodec.decodePayload<StreamMetaPayload>(frame.payload) }.getOrNull() ?: return
                 val normalized = rawMeta.copy(sourcePeerId = peerId)
-                if (normalized.streamId.isBlank()) return
+                if (normalized.streamId.isBlank() && normalized.externalUrl.isBlank()) return
                 activeHostStreamEnabled = false
                 activeHostStreamId = ""
                 activeSourcePeerId = peerId
@@ -2502,11 +2852,27 @@ class JamSessionCoordinator(
                 _sessionState.value = _sessionState.value.copy(
                     remoteStreamMeta = normalized,
                     videoTitle = normalized.titleHint,
-                    activeSourcePeerId = peerId
+                    activeSourcePeerId = peerId,
+                    activeLinkUrl = normalized.externalUrl,
+                    activeLinkPlatform = normalized.platformLabel
                 )
-                prepareStreamReceiverStore(normalized)?.let { target ->
-                    if (_phase.value is JamUiPhase.InSession) {
-                        _incomingStreamSwitch.tryEmit(target)
+                if (normalized.externalUrl.isNotBlank()) {
+                    scope.launch {
+                        runCatching {
+                            val resolved = resolveLinkForJam(normalized.externalUrl)
+                            activeLinkTarget = resolved
+                            selectedVideoUri = resolved.streamUri
+                            selectedVideoTitle = resolved.title
+                            if (_phase.value is JamUiPhase.InSession) {
+                                _incomingLinkSwitch.tryEmit(resolved)
+                            }
+                        }
+                    }
+                } else {
+                    prepareStreamReceiverStore(normalized)?.let { target ->
+                        if (_phase.value is JamUiPhase.InSession) {
+                            _incomingStreamSwitch.tryEmit(target)
+                        }
                     }
                 }
             }
@@ -2790,10 +3156,12 @@ class JamSessionCoordinator(
                 matchedLocalUri = match?.first,
                 matchedLocalTitle = match?.second,
                 streamSupported = streamSupported,
-                streamBlockedReason = if (hasStreamMeta && relayBlocked) AEAD_RELAY_STREAM_BLOCKED_MESSAGE else null,
+                streamBlockedReason = if (hasStreamMeta && relayBlocked && latestMeta?.externalUrl.isNullOrBlank()) AEAD_RELAY_STREAM_BLOCKED_MESSAGE else null,
                 streamLimitReached = latestMeta?.streamLimitReached == true,
                 isOnWifi = hasWifiConnection(),
-                autoStreamOnWifi = settings.jamAutoStreamOnWifi
+                autoStreamOnWifi = settings.jamAutoStreamOnWifi,
+                externalUrl = latestMeta?.externalUrl.orEmpty(),
+                platformLabel = latestMeta?.platformLabel.orEmpty()
             )
             _phase.value = preview
         }
@@ -3055,6 +3423,7 @@ class JamSessionCoordinator(
         activeSourcePeerId = ""
         localStreamMeta = null
         remoteHostStreamMeta = null
+        activeLinkTarget = null
         guestStreamStore?.close()
         guestStreamStore = null
         cacheManager.releaseAndWipe()

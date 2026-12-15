@@ -243,7 +243,9 @@ data class StreamMetaPayload(
     val bitrateBps: Long = 0L,
     val posterWebpB64: String = "",
     val streamLimitReached: Boolean = false,
-    val sourcePeerId: String = ""
+    val sourcePeerId: String = "",
+    val externalUrl: String = "",
+    val platformLabel: String = ""
 )
 
 @Serializable
@@ -317,7 +319,8 @@ data class SharedQueueItem(
     val addedByName: String = "",
     val playbackMode: JamQueuePlaybackMode = JamQueuePlaybackMode.MODE_A,
     val voterIds: List<String> = emptyList(),
-    val addedSeq: Long = 0L
+    val addedSeq: Long = 0L,
+    val externalUrl: String = ""
 )
 
 @Serializable
@@ -344,7 +347,8 @@ data class QueueOpPayload(
     val title: String = "",
     val durationMs: Long = 0L,
     val playbackMode: JamQueuePlaybackMode = JamQueuePlaybackMode.MODE_A,
-    val canMembersAdd: Boolean = false
+    val canMembersAdd: Boolean = false,
+    val externalUrl: String = ""
 )
 
 @Serializable
@@ -563,5 +567,39 @@ object JamCborCodec {
     inline fun <reified T> decodePayload(bytes: ByteArray): T {
         validateCborLimits(bytes)
         return cbor.decodeFromByteArray(bytes)
+    }
+}
+
+object JamLinkCodec {
+    const val QUEUE_LINK_PREFIX = "qlink_"
+
+    fun encodeQueueLinkItemId(rawUrl: String): String {
+        val clean = rawUrl.trim()
+        val b64 = java.util.Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(clean.toByteArray(Charsets.UTF_8))
+        return "$QUEUE_LINK_PREFIX$b64"
+    }
+
+    fun decodeQueueLinkItemId(itemId: String): String? {
+        if (!itemId.startsWith(QUEUE_LINK_PREFIX)) return null
+        val encoded = itemId.removePrefix(QUEUE_LINK_PREFIX)
+        if (encoded.isEmpty()) return null
+        return runCatching {
+            val bytes = java.util.Base64.getUrlDecoder().decode(encoded)
+            val url = String(bytes, Charsets.UTF_8).trim()
+            url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        }.getOrNull()
+    }
+
+    fun linkFingerprint(canonicalUrl: String, durationMs: Long): FileFingerprintPayload {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("gxjam-link:$canonicalUrl".toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return FileFingerprintPayload(
+            sha256Hex = hex,
+            sizeBytes = 0L,
+            durationMs = durationMs.coerceAtLeast(0L)
+        )
     }
 }

@@ -6,6 +6,7 @@ import com.playx.player.model.GestureFlags
 import com.playx.player.model.LibraryCategory
 import com.playx.player.model.PlayerSettings
 import com.playx.player.model.ProfileAvatarStyle
+import com.playx.player.model.SortOrder
 import com.playx.player.ui.theme.GravitProfileColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,7 +21,14 @@ class SettingsAndModelParityTest {
         val s = PlayerSettings()
         assertEquals(AppThemeMode.DARK, s.themeMode)
         assertEquals("Black", AppThemeMode.DARK.label)
-        assertEquals("4K / HD", LibraryCategory.UHD_HD.label)
+        assertEquals(
+            listOf(LibraryCategory.ALL, LibraryCategory.WATCHING, LibraryCategory.FAVORITES),
+            LibraryCategory.entries
+        )
+        assertEquals(
+            listOf(SortOrder.TITLE, SortOrder.DATE, SortOrder.SIZE, SortOrder.DURATION),
+            SortOrder.entries
+        )
         assertTrue(s.resumeEnabled)
         assertEquals(100, s.softwareBoostPercent)
         assertFalse(s.nightModeEnabled)

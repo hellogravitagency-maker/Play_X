@@ -218,7 +218,7 @@ object StatusSaverRepository {
             } else {
                 "${Environment.DIRECTORY_PICTURES}/GX-Statuses"
             }
-            val mime = if (item.isVideo) "video/mp4" else "image/jpeg"
+            val mime = mimeTypeForStatus(item.name, item.isVideo)
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
@@ -269,6 +269,23 @@ object StatusSaverRepository {
         return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
     }
 
+    private fun mimeTypeForStatus(name: String, isVideo: Boolean): String {
+        return when (name.substringAfterLast('.', "").lowercase()) {
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "jpg", "jpeg" -> "image/jpeg"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "3gp" -> "video/3gpp"
+            "ts" -> "video/mp2t"
+            "avi" -> "video/x-msvideo"
+            "m4v", "mp4" -> "video/mp4"
+            else -> if (isVideo) "video/mp4" else "image/jpeg"
+        }
+    }
+
     private fun collectSavedStatusNames(context: Context): Set<String> {
         val names = hashSetOf<String>()
         runCatching {
@@ -278,6 +295,26 @@ object StatusSaverRepository {
         runCatching {
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "GX-Statuses")
             dir.listFiles()?.forEach { names += it.name }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val projection = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)
+            val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf("%GX-Statuses%")
+            for (uri in listOf(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            )) {
+                runCatching {
+                    context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
+                        val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        while (cursor.moveToNext()) {
+                            if (idx >= 0) {
+                                cursor.getString(idx)?.let { names += it }
+                            }
+                        }
+                    }
+                }
+            }
         }
         return names
     }

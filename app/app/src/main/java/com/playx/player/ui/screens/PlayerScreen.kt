@@ -161,8 +161,6 @@ import com.playx.player.jam.ui.JamFloatingReactionsOverlay
 import com.playx.player.jam.ui.JamLandscapeChatDrawer
 import com.playx.player.jam.ui.JamModalSheet
 import com.playx.player.jam.ui.JamPlayerOverlayHud
-import com.playx.player.jam.domain.DrawPoint
-import com.playx.player.jam.ui.JamDrawOnPauseOverlay
 import com.playx.player.jam.ui.JamReadyCountdownOverlay
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AspectMode
@@ -325,15 +323,9 @@ fun PlayerScreen(
     onSaveJamFriend: (String) -> Unit = {},
     onIgnoreJamFriend: (String) -> Unit = {},
     onForceJamResync: () -> Unit = {},
-    onRespondJamReadyCheck: (Boolean) -> Unit = {},
-    onForceJamReadyCheckStart: () -> Unit = {},
     onReplayJamPinnedReaction: (Long) -> Unit = {},
     onOpenJamQueue: () -> Unit = onOpenJamSheet,
-    jamDrawModeActive: Boolean = false,
-    jamDrawColorIdx: Int = 0,
-    onToggleJamDrawMode: () -> Unit = {},
-    onSendJamDrawStroke: (String, Int, List<DrawPoint>) -> Unit = { _, _, _ -> },
-    onSetJamVoiceTalking: (Boolean) -> Unit = {},
+    onWatchChatLink: (String) -> Unit = {},
     castUiState: com.playx.player.cast.CastSessionUiState = com.playx.player.cast.CastSessionUiState(),
     onRefreshCastRoutes: () -> Unit = {},
     onSelectCastRoute: (String) -> Unit = {},
@@ -1137,18 +1129,6 @@ fun PlayerScreen(
             )
         }
 
-        // 3b. Draw-on-pause vector canvas
-        if (jamSessionState.active && !isInPipMode) {
-            JamDrawOnPauseOverlay(
-                strokes = jamSessionState.drawStrokes,
-                roomPlaying = jamSessionState.roomPlaying,
-                canDraw = jamSessionState.isHost && !isLocked,
-                drawModeActive = jamDrawModeActive,
-                selectedColorIdx = jamDrawColorIdx,
-                onCommitStroke = onSendJamDrawStroke
-            )
-        }
-
         // 4. Subtitle Overlay (borderless by default; supports scroll, move, pinch resize)
         val effectiveBottomPadding by animateDpAsState(
             targetValue = when {
@@ -1493,12 +1473,7 @@ fun PlayerScreen(
                 onSaveFriend = onSaveJamFriend,
                 onIgnoreFriend = onIgnoreJamFriend,
                 onForceResync = onForceJamResync,
-                onRespondReadyCheck = onRespondJamReadyCheck,
-                onForceReadyCheckStart = onForceJamReadyCheckStart,
                 onOpenQueue = onOpenJamQueue,
-                drawModeActive = jamDrawModeActive,
-                onToggleDrawMode = onToggleJamDrawMode,
-                onSetVoiceTalking = onSetJamVoiceTalking,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
@@ -2077,6 +2052,8 @@ fun PlayerScreen(
                     reduceMotion = reduceMotion,
                     onSendMessage = onSendJamChat,
                     onSendReaction = onSendJamReaction,
+                    onWatchLink = if (jamSessionState.canChangeVideo || jamSessionState.localCanAddQueue) onWatchChatLink else null,
+                    canSwitchVideo = jamSessionState.canChangeVideo,
                     onClose = { showJamChat = false },
                     modifier = Modifier.align(Alignment.CenterEnd)
                 )
@@ -2090,7 +2067,9 @@ fun PlayerScreen(
                         participantCount = jamSessionState.participants.size,
                         messages = jamChatMessages,
                         onSendMessage = onSendJamChat,
-                        onSendReaction = onSendJamReaction
+                        onSendReaction = onSendJamReaction,
+                        onWatchLink = if (jamSessionState.canChangeVideo || jamSessionState.localCanAddQueue) onWatchChatLink else null,
+                        canSwitchVideo = jamSessionState.canChangeVideo
                     )
                 }
             }

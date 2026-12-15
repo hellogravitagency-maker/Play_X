@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,7 +82,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.playx.player.jam.domain.DrawPoint
 import com.playx.player.jam.domain.DrawStrokePayload
 import com.playx.player.jam.domain.JamChatMessage
@@ -143,12 +146,7 @@ fun JamPlayerOverlayHud(
     onSaveFriend: (peerId: String) -> Unit,
     onIgnoreFriend: (peerId: String) -> Unit,
     onForceResync: () -> Unit,
-    onRespondReadyCheck: (Boolean) -> Unit = {},
-    onForceReadyCheckStart: () -> Unit = {},
     onOpenQueue: () -> Unit = onOpenSecuritySheet,
-    drawModeActive: Boolean = false,
-    onToggleDrawMode: () -> Unit = {},
-    onSetVoiceTalking: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!sessionState.active) return
@@ -285,66 +283,8 @@ fun JamPlayerOverlayHud(
             }
         }
 
-        val rc = sessionState.readyCheck
-        if (rc != null) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(GxTokens.Radius.dock))
-                    .background(hudFill)
-                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
-                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
-                    .testTag("jam_ready_check_hud"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-            ) {
-                Text(
-                    text = "Ready? (${rc.readyCount}/${rc.totalCount})",
-                    style = GxType.Caption,
-                    color = GxTokens.Colors.VideoHud.text
-                )
-                val btnEnabled = if (sessionState.isHost) rc.canForceStart else true
-                val btnLabel = when {
-                    sessionState.isHost -> "Start"
-                    rc.localReady -> "Ready ✓"
-                    else -> "Ready"
-                }
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
-                        .clip(RoundedCornerShape(GxTokens.Radius.dock))
-                        .background(
-                            if (btnEnabled && !(!sessionState.isHost && rc.localReady)) {
-                                GxTokens.Colors.VideoHud.text
-                            } else {
-                                GxTokens.Colors.VideoHud.border
-                            }
-                        )
-                        .clickable(enabled = btnEnabled) {
-                            if (sessionState.isHost) {
-                                onForceReadyCheckStart()
-                            } else {
-                                onRespondReadyCheck(!rc.localReady)
-                            }
-                        }
-                        .padding(horizontal = GxTokens.Spacing.s12)
-                        .testTag("jam_ready_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = btnLabel,
-                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (btnEnabled && !(!sessionState.isHost && rc.localReady)) {
-                            GxTokens.Colors.VideoHud.solidFallback
-                        } else {
-                            GxTokens.Colors.VideoHud.text
-                        }
-                    )
-                }
-            }
-        }
-
         val upNext = sessionState.upNextItem
-        if (upNext != null && rc == null) {
+        if (upNext != null) {
             Row(
                 modifier = Modifier
                     .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
@@ -365,89 +305,6 @@ fun JamPlayerOverlayHud(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-
-        if (sessionState.isHost && !sessionState.roomPlaying) {
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                    .clip(RoundedCornerShape(GxTokens.Radius.dock))
-                    .background(if (drawModeActive) GxTokens.Colors.VideoHud.text else hudFill)
-                    .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
-                    .clickable(onClick = onToggleDrawMode)
-                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
-                    .testTag("jam_draw_hud_pill"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (drawModeActive) "Draw ✓" else "Draw",
-                    style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (drawModeActive) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.text
-                )
-            }
-        }
-
-        val currentOpenMic by rememberUpdatedState(sessionState.voiceOpenMic)
-        val currentLocalSpeaking by rememberUpdatedState(sessionState.localVoiceSpeaking)
-        val currentOnSetVoiceTalking by rememberUpdatedState(onSetVoiceTalking)
-        val anyoneSpeaking = sessionState.localVoiceSpeaking || sessionState.speakingPeerIds.any { it !in sessionState.mutedVoicePeerIds }
-        val talkActive = sessionState.localVoiceSpeaking
-        val talkMod = Modifier
-            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-            .clip(RoundedCornerShape(GxTokens.Radius.dock))
-            .background(if (talkActive) GxTokens.Colors.VideoHud.text else hudFill)
-            .border(Dp.Hairline, GxTokens.Colors.VideoHud.border, RoundedCornerShape(GxTokens.Radius.dock))
-            .let { base ->
-                if (sessionState.voiceOpenMic) {
-                    base.clickable { currentOnSetVoiceTalking(!currentLocalSpeaking) }
-                } else {
-                    base
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onPress = {
-                                    if (!currentOpenMic) {
-                                        currentOnSetVoiceTalking(true)
-                                        try {
-                                            tryAwaitRelease()
-                                        } finally {
-                                            currentOnSetVoiceTalking(false)
-                                        }
-                                    } else {
-                                        tryAwaitRelease()
-                                        currentOnSetVoiceTalking(!currentLocalSpeaking)
-                                    }
-                                }
-                            )
-                        }
-                        .semantics {
-                            contentDescription = "Talk"
-                            onClick {
-                                currentOnSetVoiceTalking(!currentLocalSpeaking)
-                                true
-                            }
-                        }
-                }
-            }
-            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
-            .testTag("jam_talk_hud_pill")
-        Row(
-            modifier = talkMod,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
-        ) {
-            if (anyoneSpeaking) {
-                Box(
-                    modifier = Modifier
-                        .size(GxTokens.Size.syncDot)
-                        .clip(CircleShape)
-                        .background(GxTokens.Colors.Dark.green)
-                )
-            }
-            Text(
-                text = if (talkActive) "Talk ✓" else "Talk",
-                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                color = if (talkActive) GxTokens.Colors.VideoHud.solidFallback else GxTokens.Colors.VideoHud.text
-            )
         }
 
         val banner = sessionState.statusBanner
@@ -665,6 +522,8 @@ fun JamLandscapeChatDrawer(
     reduceMotion: Boolean,
     onSendMessage: (String) -> Unit,
     onSendReaction: (String) -> Unit,
+    onWatchLink: ((String) -> Unit)? = null,
+    canSwitchVideo: Boolean = false,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -688,6 +547,8 @@ fun JamLandscapeChatDrawer(
                 messages = messages,
                 onSendMessage = onSendMessage,
                 onSendReaction = onSendReaction,
+                onWatchLink = onWatchLink,
+                canSwitchVideo = canSwitchVideo,
                 onClose = onClose,
                 modifier = Modifier
                     .fillMaxSize()
@@ -698,18 +559,35 @@ fun JamLandscapeChatDrawer(
     }
 }
 
+private fun jamFormatChatTime(sentAtMs: Long): String {
+    if (sentAtMs <= 0L) return ""
+    val secs = ((sentAtMs / 1000L) % 86400L + 86400L) % 86400L
+    val h = secs / 3600L
+    val m = (secs % 3600L) / 60L
+    return String.format(java.util.Locale.US, "%02d:%02d", h, m)
+}
+
 @Composable
 fun JamChatPanelContent(
     participantCount: Int,
     messages: List<JamChatMessage>,
     onSendMessage: (String) -> Unit,
     onSendReaction: (String) -> Unit,
+    onWatchLink: ((String) -> Unit)? = null,
+    canSwitchVideo: Boolean = false,
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val effectiveReduceMotion = rememberReduceMotion()
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+    val isAtBottom by androidx.compose.runtime.remember(listState, messages.size) {
+        androidx.compose.runtime.derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            messages.isEmpty() || lastVisible >= messages.lastIndex - 1
+        }
+    }
 
     LaunchedEffect(messages.size, effectiveReduceMotion) {
         if (messages.isNotEmpty()) {
@@ -729,18 +607,22 @@ fun JamChatPanelContent(
         }
     }
 
-    Column(modifier = modifier) {
+    Column(modifier = modifier.testTag("jam_chat_panel")) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("Watch together", style = GxType.Caption, color = GravitTextSecondaryAccessible)
+            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)) {
                 Text(
-                    "$participantCount watching · encrypted",
+                    text = "Room Chat",
                     style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
                     color = GravitTextPrimary
+                )
+                Text(
+                    text = "$participantCount watching · encrypted",
+                    style = GxType.Caption,
+                    color = GravitTextSecondaryAccessible
                 )
             }
             if (onClose != null) {
@@ -758,92 +640,268 @@ fun JamChatPanelContent(
 
         Spacer(Modifier.height(GxTokens.Spacing.s8))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-        ) {
-            JAM_QUICK_REACTIONS.forEach { sym ->
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = GxTokens.Size.touchTargetAndroid,
-                            minHeight = GxTokens.Size.touchTargetAndroid
-                        )
-                        .clip(CircleShape)
-                        .background(GravitTitanium)
-                        .clickable { onSendReaction(sym) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(sym, style = GxType.Headline, color = GravitTextPrimary)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(GxTokens.Spacing.s8))
-
-        LazyColumn(
-            state = listState,
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(vertical = GxTokens.Spacing.s4),
-            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                .fillMaxWidth()
         ) {
-            if (messages.isEmpty()) {
-                item {
-                    Text(
-                        "Messages are end-to-end encrypted.",
-                        style = GxType.Footnote,
-                        color = GravitTextSecondaryAccessible,
-                        modifier = Modifier.padding(vertical = GxTokens.Spacing.s16)
-                    )
-                }
-            } else {
-                items(messages, key = { it.id }) { msg ->
-                    val bg = if (msg.isLocal) GravitPillFill else GravitTitanium
-                    val fg = if (msg.isLocal) GravitPillText else GravitTextPrimary
-                    Column(
-                        horizontalAlignment = if (msg.isLocal) Alignment.End else Alignment.Start,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (!msg.isLocal) {
-                            Text(
-                                msg.senderName,
-                                style = GxType.Caption,
-                                color = GravitTextSecondaryAccessible,
-                                modifier = Modifier.padding(start = GxTokens.Spacing.s8, bottom = GxTokens.Spacing.s4)
-                            )
-                        }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = GxTokens.Spacing.s4),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
+            ) {
+                if (messages.isEmpty()) {
+                    item {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                .background(bg)
-                                .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8)
+                                .fillParentMaxWidth()
+                                .padding(vertical = GxTokens.Spacing.s24),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(msg.text, style = GxType.Footnote, color = fg)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                            ) {
+                                Text(
+                                    text = "Room Chat",
+                                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                                    color = GravitTextPrimary
+                                )
+                                Text(
+                                    text = "Messages are end-to-end encrypted and clear when Watch Together ends.",
+                                    style = GxType.Footnote,
+                                    color = GravitTextSecondaryAccessible,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(messages.size, key = { idx -> messages[idx].id }) { idx ->
+                        val msg = messages[idx]
+                        val prevSame = idx > 0 &&
+                            messages[idx - 1].isLocal == msg.isLocal &&
+                            (if (msg.senderId.isNotBlank() && messages[idx - 1].senderId.isNotBlank()) {
+                                messages[idx - 1].senderId == msg.senderId
+                            } else {
+                                messages[idx - 1].senderName == msg.senderName
+                            }) &&
+                            kotlin.math.abs(msg.sentAtMs - messages[idx - 1].sentAtMs) < 120_000L
+                        val nextSame = idx + 1 < messages.size &&
+                            messages[idx + 1].isLocal == msg.isLocal &&
+                            (if (msg.senderId.isNotBlank() && messages[idx + 1].senderId.isNotBlank()) {
+                                messages[idx + 1].senderId == msg.senderId
+                            } else {
+                                messages[idx + 1].senderName == msg.senderName
+                            }) &&
+                            kotlin.math.abs(messages[idx + 1].sentAtMs - msg.sentAtMs) < 120_000L
+
+                        val topPad = if (idx == 0) GxTokens.Spacing.s2 else if (prevSame) GxTokens.Spacing.s2 else GxTokens.Spacing.s10
+                        val bg = if (msg.isLocal) GravitPillFill else GravitTitanium
+                        val fg = if (msg.isLocal) GravitPillText else GravitTextPrimary
+                        val bubbleShape = if (msg.isLocal) {
+                            RoundedCornerShape(
+                                topStart = 16.dp,
+                                bottomStart = 16.dp,
+                                topEnd = if (prevSame) 6.dp else 16.dp,
+                                bottomEnd = if (nextSame) 6.dp else 4.dp
+                            )
+                        } else {
+                            RoundedCornerShape(
+                                topEnd = 16.dp,
+                                bottomEnd = 16.dp,
+                                topStart = if (prevSame) 6.dp else 16.dp,
+                                bottomStart = if (nextSame) 6.dp else 4.dp
+                            )
+                        }
+                        val detectedLink = com.playx.player.download.PlaylistLinkDetector.extractFirstHttpUrl(msg.text)
+                        val timeText = if (!nextSame) jamFormatChatTime(msg.sentAtMs) else ""
+
+                        if (msg.isLocal) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = topPad)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(bubbleShape)
+                                        .background(bg)
+                                        .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8)
+                                ) {
+                                    Text(msg.text, style = GxType.Footnote, color = fg)
+                                }
+                                if (detectedLink != null && onWatchLink != null) {
+                                    Spacer(Modifier.height(GxTokens.Spacing.s4))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(GxTokens.Radius.pill))
+                                            .background(GravitTitanium)
+                                            .clickable { onWatchLink(detectedLink) }
+                                            .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s4)
+                                            .testTag("jam_chat_link_action")
+                                    ) {
+                                        Text(
+                                            text = if (canSwitchVideo) "Watch link" else "Queue link",
+                                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                            color = GravitTextPrimary
+                                        )
+                                    }
+                                }
+                                if (timeText.isNotEmpty()) {
+                                    Text(
+                                        text = timeText,
+                                        style = GxType.Caption,
+                                        color = GravitTextSecondaryAccessible,
+                                        modifier = Modifier.padding(top = GxTokens.Spacing.s2, end = GxTokens.Spacing.s4)
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = topPad),
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                if (!prevSame) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(GravitTitanium),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = msg.senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                            style = GxType.Caption.copy(fontWeight = FontWeight.Bold),
+                                            color = GravitTextPrimary
+                                        )
+                                    }
+                                } else {
+                                    Spacer(Modifier.width(26.dp))
+                                }
+                                Column(horizontalAlignment = Alignment.Start) {
+                                    if (!prevSame) {
+                                        Text(
+                                            text = msg.senderName,
+                                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                            color = GravitTextSecondaryAccessible,
+                                            modifier = Modifier.padding(start = GxTokens.Spacing.s4, bottom = GxTokens.Spacing.s2)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(bubbleShape)
+                                            .background(bg)
+                                            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8)
+                                    ) {
+                                        Text(msg.text, style = GxType.Footnote, color = fg)
+                                    }
+                                    if (detectedLink != null && onWatchLink != null) {
+                                        Spacer(Modifier.height(GxTokens.Spacing.s4))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(GxTokens.Radius.pill))
+                                                .background(GravitTitanium)
+                                                .clickable { onWatchLink(detectedLink) }
+                                                .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s4)
+                                                .testTag("jam_chat_link_action")
+                                        ) {
+                                            Text(
+                                                text = if (canSwitchVideo) "Watch link" else "Queue link",
+                                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                                color = GravitTextPrimary
+                                            )
+                                        }
+                                    }
+                                    if (timeText.isNotEmpty()) {
+                                        Text(
+                                            text = timeText,
+                                            style = GxType.Caption,
+                                            color = GravitTextSecondaryAccessible,
+                                            modifier = Modifier.padding(top = GxTokens.Spacing.s2, start = GxTokens.Spacing.s4)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            if (!isAtBottom && messages.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = GxTokens.Spacing.s6)
+                        .clip(RoundedCornerShape(GxTokens.Radius.pill))
+                        .background(GravitPillFill)
+                        .clickable {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(messages.lastIndex)
+                            }
+                        }
+                        .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s4)
+                ) {
+                    Text(
+                        text = "Latest",
+                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = GravitPillText
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(GxTokens.Spacing.s8))
 
+        // Compact bottom reaction bar right above the capsule composer
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+        ) {
+            JAM_QUICK_REACTIONS.forEach { sym ->
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 36.dp, minHeight = 32.dp)
+                        .clip(RoundedCornerShape(GxTokens.Radius.pill))
+                        .background(GravitTitanium)
+                        .clickable { onSendReaction(sym) }
+                        .padding(horizontal = GxTokens.Spacing.s10),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(sym, style = GxType.Subhead, color = GravitTextPrimary)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(GxTokens.Spacing.s8))
+
+        // Unified capsule composer bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(GxTokens.Radius.pill))
+                .background(GravitTitanium)
+                .padding(start = GxTokens.Spacing.s6, end = GxTokens.Spacing.s4, top = GxTokens.Spacing.s2, bottom = GxTokens.Spacing.s2),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
         ) {
             GravitTextField(
                 value = draft,
                 onValueChange = { draft = it.take(500) },
-                placeholder = "Message...",
-                fillColor = GravitTitanium,
+                placeholder = "Message room…",
+                fillColor = Color.Transparent,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { submit() }),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("jam_chat_composer")
             )
             IconButton(
                 onClick = { submit() },
@@ -854,7 +912,8 @@ fun JamChatPanelContent(
                         minHeight = GxTokens.Size.touchTargetAndroid
                     )
                     .clip(CircleShape)
-                    .background(if (draft.isNotBlank()) GravitPillFill else GravitTitanium)
+                    .background(if (draft.isNotBlank()) GravitPillFill else Color.Transparent)
+                    .testTag("jam_chat_send_button")
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.Send,
@@ -862,110 +921,6 @@ fun JamChatPanelContent(
                     tint = if (draft.isNotBlank()) GravitPillText else GravitTextSecondaryAccessible
                 )
             }
-        }
-    }
-}
-
-val JAM_DRAW_COLORS: List<Color> = listOf(
-    GxTokens.Colors.Light.red,
-    GxTokens.Colors.Dark.blue,
-    GxTokens.Colors.Dark.green
-)
-
-@Composable
-fun JamDrawOnPauseOverlay(
-    strokes: List<DrawStrokePayload>,
-    roomPlaying: Boolean,
-    canDraw: Boolean,
-    drawModeActive: Boolean,
-    selectedColorIdx: Int,
-    onCommitStroke: (strokeId: String, colorIdx: Int, points: List<DrawPoint>) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (roomPlaying) return
-    val activePoints = remember { mutableStateListOf<DrawPoint>() }
-    var strokeSeq by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
-
-    val interactive = canDraw && drawModeActive
-    val pointerMod = if (interactive) {
-        Modifier.pointerInput(selectedColorIdx, canDraw, drawModeActive) {
-            detectDragGestures(
-                onDragStart = { offset ->
-                    activePoints.clear()
-                    val w = size.width.coerceAtLeast(1).toFloat()
-                    val h = size.height.coerceAtLeast(1).toFloat()
-                    activePoints += DrawPoint(
-                        x = (offset.x / w).coerceIn(0f, 1f),
-                        y = (offset.y / h).coerceIn(0f, 1f)
-                    )
-                },
-                onDrag = { change, _ ->
-                    change.consume()
-                    val w = size.width.coerceAtLeast(1).toFloat()
-                    val h = size.height.coerceAtLeast(1).toFloat()
-                    if (activePoints.size < 256) {
-                        activePoints += DrawPoint(
-                            x = (change.position.x / w).coerceIn(0f, 1f),
-                            y = (change.position.y / h).coerceIn(0f, 1f)
-                        )
-                    }
-                },
-                onDragEnd = {
-                    if (activePoints.isNotEmpty()) {
-                        strokeSeq++
-                        onCommitStroke(
-                            "d-${System.currentTimeMillis()}-$strokeSeq",
-                            selectedColorIdx.coerceIn(0, 2),
-                            activePoints.toList()
-                        )
-                    }
-                    activePoints.clear()
-                },
-                onDragCancel = {
-                    activePoints.clear()
-                }
-            )
-        }
-    } else {
-        Modifier
-    }
-
-    if (strokes.isEmpty() && !interactive) return
-
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .then(pointerMod)
-            .testTag("jam_draw_canvas")
-    ) {
-        val strokePx = with(density) { GxTokens.Spacing.s4.toPx() }
-        fun paintPoints(pts: List<DrawPoint>, cIdx: Int) {
-            if (pts.isEmpty()) return
-            val color = JAM_DRAW_COLORS.getOrElse(cIdx.coerceIn(0, 2)) { JAM_DRAW_COLORS[0] }
-            if (pts.size == 1) {
-                drawCircle(
-                    color = color,
-                    radius = strokePx * 0.5f,
-                    center = androidx.compose.ui.geometry.Offset(pts[0].x * size.width, pts[0].y * size.height)
-                )
-                return
-            }
-            val path = Path().apply {
-                moveTo(pts[0].x * size.width, pts[0].y * size.height)
-                for (i in 1 until pts.size) {
-                    lineTo(pts[i].x * size.width, pts[i].y * size.height)
-                }
-            }
-            drawPath(
-                path = path,
-                color = color,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        }
-        strokes.forEach { s -> paintPoints(s.points, s.colorIdx) }
-        if (activePoints.isNotEmpty()) {
-            paintPoints(activePoints, selectedColorIdx)
         }
     }
 }

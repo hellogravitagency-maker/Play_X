@@ -236,6 +236,8 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                     poster_webp_b64: "UklGRg==".into(),
                     stream_limit_reached: false,
                     source_peer_id: "host-01".into(),
+                    external_url: String::new(),
+                    platform_label: String::new(),
                 })
                 .unwrap(),
             ),
@@ -429,8 +431,10 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                         playback_mode: JamQueuePlaybackMode::MODE_A,
                         voter_ids: vec!["host-01".into(), "guest-01".into()],
                         added_seq: 1,
+                        external_url: String::new(),
                     }],
                     can_members_add: true,
+                    external_url: String::new(),
                 })
                 .unwrap(),
             ),
@@ -448,6 +452,7 @@ fn build_all_canonical_vectors() -> Vec<VectorSpec> {
                     duration_ms: 0,
                     playback_mode: JamQueuePlaybackMode::MODE_B,
                     can_members_add: false,
+                    external_url: String::new(),
                 })
                 .unwrap(),
             ),
@@ -658,6 +663,8 @@ fn golden_jam_wire_vectors_decode_and_reencode_byte_for_byte() {
         poster_webp_b64: String::new(),
         stream_limit_reached: false,
         source_peer_id: String::new(),
+        external_url: String::new(),
+        platform_label: String::new(),
     };
     let dec: StreamMetaPayload = decode_cbor(&encode_cbor(&default_meta).unwrap()).unwrap();
     assert_eq!(dec.mime_type, "");

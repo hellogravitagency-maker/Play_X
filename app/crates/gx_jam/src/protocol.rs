@@ -298,6 +298,8 @@ pub struct SharedQueueItem {
     pub voter_ids: Vec<String>,
     #[serde(default)]
     pub added_seq: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub external_url: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -309,6 +311,8 @@ pub struct QueueStatePayload {
     pub items: Vec<SharedQueueItem>,
     #[serde(default)]
     pub can_members_add: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub external_url: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, uniffi::Enum)]
@@ -337,6 +341,8 @@ pub struct QueueOpPayload {
     pub playback_mode: JamQueuePlaybackMode,
     #[serde(default)]
     pub can_members_add: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub external_url: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -483,6 +489,10 @@ pub struct StreamMetaPayload {
     pub stream_limit_reached: bool,
     #[serde(default)]
     pub source_peer_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub external_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub platform_label: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

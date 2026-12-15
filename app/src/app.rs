@@ -14,7 +14,7 @@ use crate::player::{
     SubtitleRenderConfig, VideoTransformConfig,
 };
 use crate::settings::{
-    Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SmartPlaylist, SortMode, ThemeMode,
+    Bookmark, HomeViewTab, LibraryCategory, LoopMode, Settings, SortMode, ThemeMode,
 };
 use crate::shoot::ShootController;
 use crate::subtitles::{self, Cue};
@@ -326,7 +326,6 @@ pub struct PlayerApp {
     pub(crate) explorer_dir: Option<PathBuf>,
     pub(crate) drive_filter: Option<PathBuf>,
     pub(crate) home_category: LibraryCategory,
-    pub(crate) smart_playlist: Option<SmartPlaylist>,
     pub(crate) settings_page: SettingsPage,
     pub(crate) show_sort_menu: bool,
     pub(crate) show_actions_menu: bool,
@@ -425,10 +424,7 @@ pub struct PlayerApp {
     pub(crate) show_home_jam_sheet: bool,
     pub(crate) show_player_jam_popup: bool,
     pub(crate) jam_shared_subtitle: Option<(String, String)>,
-    pub(crate) jam_draw_active: bool,
-    pub(crate) jam_draw_color_idx: u8,
-    pub(crate) jam_draw_points: Vec<crate::jam::DrawPoint>,
-    pub(crate) jam_draw_stroke_seq: i64,
+    pub(crate) jam_opening_resolved_link: bool,
     // GitHub OTA Updates
     pub(crate) update_rx: Option<Receiver<UpdateEvent>>,
     pub(crate) update_checking: bool,
@@ -473,7 +469,13 @@ pub struct PlayerApp {
     pub(crate) show_selection_properties: bool,
     // Playlist Link Detection & Universal Link Downloader (Phase 8-3 & 8-5)
     pub(crate) downloader_url_input: String,
+    pub(crate) downloader_mode: crate::link_downloader::DownloadMode,
     pub(crate) downloader_quality: crate::link_downloader::DownloadQuality,
+    pub(crate) downloader_selected_video_idx: usize,
+    pub(crate) downloader_audio_preset: crate::link_downloader::AudioQualityPreset,
+    pub(crate) downloader_selected_audio_idx: usize,
+    pub(crate) downloader_audio_format: crate::link_downloader::AudioOutputFormat,
+    pub(crate) downloader_video_format: crate::link_downloader::VideoOutputFormat,
     pub(crate) downloader_inspecting: bool,
     pub(crate) downloader_inspect_rx:
         Option<Receiver<Result<crate::link_downloader::UrlInspectionResult, String>>>,
@@ -483,6 +485,24 @@ pub struct PlayerApp {
     pub(crate) download_event_rx: Option<Receiver<crate::link_downloader::DownloadEvent>>,
     pub(crate) download_event_tx: Option<mpsc::Sender<crate::link_downloader::DownloadEvent>>,
     pub(crate) yt_dlp_available: bool,
+    pub(crate) downloader_last_auto_url: String,
+    pub(crate) downloader_input_changed_at: Option<Instant>,
+    pub(crate) downloader_clip_candidate: Option<String>,
+    pub(crate) downloader_clip_dismissed: Option<String>,
+    pub(crate) downloader_last_clip_check: Option<Instant>,
+    pub(crate) downloader_auto_clipboard_enabled: bool,
+    pub(crate) downloader_thumb: Option<TextureHandle>,
+    pub(crate) downloader_thumb_rx: Option<Receiver<Option<Vec<u8>>>>,
+    pub(crate) downloader_preview_active: bool,
+    pub(crate) downloader_preview_source: Option<String>,
+    pub(crate) downloader_preview_decoder: Option<VideoDecoder>,
+    pub(crate) downloader_preview_pending: Option<VideoFrame>,
+    pub(crate) downloader_preview_tex: Option<TextureHandle>,
+    pub(crate) downloader_preview_started_at: Option<Instant>,
+    pub(crate) downloader_preview_muted: bool,
+    pub(crate) downloader_preview_audio: Option<AudioOut>,
+    pub(crate) downloader_preview_audio_started: bool,
+    pub(crate) pending_external_audio: Option<String>,
     // Hidden Media & Status Savers (Phase 8-4)
     pub(crate) hidden_media_items: Vec<crate::hidden_status::HiddenMediaItem>,
     pub(crate) status_items: Vec<crate::hidden_status::StatusItem>,
@@ -607,7 +627,6 @@ impl PlayerApp {
             explorer_dir: None,
             drive_filter: None,
             home_category: LibraryCategory::All,
-            smart_playlist: None,
             settings_page: SettingsPage::Overview,
             show_sort_menu: false,
             show_actions_menu: false,
@@ -710,10 +729,7 @@ impl PlayerApp {
             show_home_jam_sheet: false,
             show_player_jam_popup: false,
             jam_shared_subtitle: None,
-            jam_draw_active: false,
-            jam_draw_color_idx: 0,
-            jam_draw_points: Vec::new(),
-            jam_draw_stroke_seq: 0,
+            jam_opening_resolved_link: false,
             update_rx: None,
             update_checking: false,
             update_downloading: false,
@@ -748,7 +764,13 @@ impl PlayerApp {
             selected_videos: std::collections::BTreeSet::new(),
             show_selection_properties: false,
             downloader_url_input: String::new(),
+            downloader_mode: crate::link_downloader::DownloadMode::Video,
             downloader_quality: crate::link_downloader::DownloadQuality::Best,
+            downloader_selected_video_idx: 0,
+            downloader_audio_preset: crate::link_downloader::AudioQualityPreset::Best,
+            downloader_selected_audio_idx: 0,
+            downloader_audio_format: crate::link_downloader::AudioOutputFormat::M4a,
+            downloader_video_format: crate::link_downloader::VideoOutputFormat::Mp4,
             downloader_inspecting: false,
             downloader_inspect_rx: None,
             detected_playlist: None,
@@ -757,6 +779,24 @@ impl PlayerApp {
             download_event_rx: None,
             download_event_tx: None,
             yt_dlp_available: false,
+            downloader_last_auto_url: String::new(),
+            downloader_input_changed_at: None,
+            downloader_clip_candidate: None,
+            downloader_clip_dismissed: None,
+            downloader_last_clip_check: None,
+            downloader_auto_clipboard_enabled: false,
+            downloader_thumb: None,
+            downloader_thumb_rx: None,
+            downloader_preview_active: false,
+            downloader_preview_source: None,
+            downloader_preview_decoder: None,
+            downloader_preview_pending: None,
+            downloader_preview_tex: None,
+            downloader_preview_started_at: None,
+            downloader_preview_muted: false,
+            downloader_preview_audio: None,
+            downloader_preview_audio_started: false,
+            pending_external_audio: None,
             hidden_media_items: Vec::new(),
             status_items: Vec::new(),
             status_dirs: Vec::new(),
@@ -896,7 +936,6 @@ impl PlayerApp {
             explorer_dir: None,
             drive_filter: None,
             home_category: LibraryCategory::All,
-            smart_playlist: None,
             settings_page: SettingsPage::Overview,
             show_sort_menu: false,
             show_actions_menu: false,
@@ -999,10 +1038,7 @@ impl PlayerApp {
             show_home_jam_sheet: false,
             show_player_jam_popup: false,
             jam_shared_subtitle: None,
-            jam_draw_active: false,
-            jam_draw_color_idx: 0,
-            jam_draw_points: Vec::new(),
-            jam_draw_stroke_seq: 0,
+            jam_opening_resolved_link: false,
             update_rx: None,
             update_checking: false,
             update_downloading: false,
@@ -1049,7 +1085,13 @@ impl PlayerApp {
             selected_videos: std::collections::BTreeSet::new(),
             show_selection_properties: false,
             downloader_url_input: String::new(),
+            downloader_mode: crate::link_downloader::DownloadMode::Video,
             downloader_quality: crate::link_downloader::DownloadQuality::Best,
+            downloader_selected_video_idx: 0,
+            downloader_audio_preset: crate::link_downloader::AudioQualityPreset::Best,
+            downloader_selected_audio_idx: 0,
+            downloader_audio_format: crate::link_downloader::AudioOutputFormat::M4a,
+            downloader_video_format: crate::link_downloader::VideoOutputFormat::Mp4,
             downloader_inspecting: false,
             downloader_inspect_rx: None,
             detected_playlist: None,
@@ -1058,6 +1100,24 @@ impl PlayerApp {
             download_event_rx: None,
             download_event_tx: None,
             yt_dlp_available: crate::link_downloader::find_yt_dlp().is_some(),
+            downloader_last_auto_url: String::new(),
+            downloader_input_changed_at: None,
+            downloader_clip_candidate: None,
+            downloader_clip_dismissed: None,
+            downloader_last_clip_check: None,
+            downloader_auto_clipboard_enabled: true,
+            downloader_thumb: None,
+            downloader_thumb_rx: None,
+            downloader_preview_active: false,
+            downloader_preview_source: None,
+            downloader_preview_decoder: None,
+            downloader_preview_pending: None,
+            downloader_preview_tex: None,
+            downloader_preview_started_at: None,
+            downloader_preview_muted: false,
+            downloader_preview_audio: None,
+            downloader_preview_audio_started: false,
+            pending_external_audio: None,
             hidden_media_items: Vec::new(),
             status_items: Vec::new(),
             status_dirs: Vec::new(),
@@ -1115,15 +1175,6 @@ impl PlayerApp {
     fn sort_items(&mut self) {
         let desc = self.s.sort_desc;
         let mode = self.s.sort;
-        let folder_counts: HashMap<PathBuf, usize> = if mode == SortMode::Count {
-            let mut m = HashMap::new();
-            for it in &self.items {
-                *m.entry(it.folder.clone()).or_insert(0) += 1;
-            }
-            m
-        } else {
-            HashMap::new()
-        };
         self.items.sort_by(|a, b| {
             let ord = match mode {
                 SortMode::Name => media::natural_cmp(&a.name, &b.name),
@@ -1132,41 +1183,6 @@ impl PlayerApp {
                 SortMode::Length => {
                     let d = |i: &MediaItem| i.info.as_ref().map_or(0.0, |x| x.duration);
                     d(b).partial_cmp(&d(a)).unwrap_or(std::cmp::Ordering::Equal)
-                }
-                SortMode::Type => {
-                    let ext = |i: &MediaItem| {
-                        i.path
-                            .extension()
-                            .map(|e| e.to_string_lossy().to_lowercase())
-                            .unwrap_or_default()
-                    };
-                    ext(a)
-                        .cmp(&ext(b))
-                        .then_with(|| media::natural_cmp(&a.name, &b.name))
-                }
-                SortMode::Resolution => {
-                    let px = |i: &MediaItem| {
-                        i.info
-                            .as_ref()
-                            .map_or(0u64, |x| x.width as u64 * x.height as u64)
-                    };
-                    px(b)
-                        .cmp(&px(a))
-                        .then_with(|| b.size.cmp(&a.size))
-                        .then_with(|| media::natural_cmp(&a.name, &b.name))
-                }
-                SortMode::DrivePath => media::natural_cmp(&a.key, &b.key),
-                SortMode::Count => {
-                    let ca = folder_counts.get(&a.folder).copied().unwrap_or(0);
-                    let cb = folder_counts.get(&b.folder).copied().unwrap_or(0);
-                    cb.cmp(&ca)
-                        .then_with(|| {
-                            media::natural_cmp(
-                                &a.folder.to_string_lossy(),
-                                &b.folder.to_string_lossy(),
-                            )
-                        })
-                        .then_with(|| media::natural_cmp(&a.name, &b.name))
                 }
             }
             .then_with(|| media::natural_cmp(&a.key, &b.key));
@@ -1293,7 +1309,7 @@ impl PlayerApp {
         self.poll_net_shares();
         self.poll_private_vault(ctx);
         self.poll_ai_subtitles(ctx);
-        self.poll_link_downloader();
+        self.poll_link_downloader(ctx);
         self.poll_hidden_status();
     }
 
@@ -1768,14 +1784,192 @@ impl PlayerApp {
         self.toast(format!("Excluded {added} folder(s) from library"));
     }
 
-    pub(crate) fn inspect_link_or_playlist(&mut self, url: &str, ctx: &egui::Context) {
-        let clean = url.trim().to_string();
-        if !crate::link_downloader::looks_like_http_url(&clean) {
-            self.downloader_error = Some("Enter a valid http:// or https:// link".into());
+    pub(crate) fn on_downloader_input_changed(&mut self, new_raw: String) {
+        let trimmed = new_raw.trim().to_string();
+        if let Some(extracted) = crate::link_downloader::extract_first_http_url(&trimmed) {
+            let final_val = if trimmed.contains(char::is_whitespace)
+                || trimmed.len() > extracted.len() + 10
+            {
+                extracted
+            } else {
+                new_raw
+            };
+            self.downloader_url_input = final_val;
+            self.downloader_input_changed_at = Some(Instant::now());
+        } else {
+            self.downloader_url_input = new_raw;
+            self.downloader_input_changed_at = None;
+        }
+    }
+
+    pub(crate) fn start_downloader_preview(
+        &mut self,
+        stream_url: &str,
+        audio_url: Option<&str>,
+        ctx: &egui::Context,
+    ) {
+        self.stop_downloader_preview();
+        let Some(tools) = self.tools.clone() else {
+            self.toast("Install FFmpeg for inline video preview, or click Watch in Player".into());
+            return;
+        };
+        let preview_ua = self
+            .detected_playlist
+            .as_ref()
+            .and_then(|d| {
+                d.http_headers.iter().find_map(|h| {
+                    let (k, v) = h.split_once(':')?;
+                    if k.trim().eq_ignore_ascii_case("user-agent") {
+                        Some(v.trim().to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.s.http_user_agent.clone());
+        let params = VideoParams {
+            source: stream_url.to_string(),
+            start: 0.0,
+            width: 640,
+            height: 360,
+            fps: 24.0,
+            hw: self.s.hw_decode,
+            filters: String::new(),
+            hq: false,
+            user_agent: Some(preview_ua.clone()),
+        };
+        let Some(dec) = VideoDecoder::start(&tools, &params) else {
+            self.toast("Could not start inline preview — use Watch in Player".into());
+            return;
+        };
+        let audio_src = audio_url.unwrap_or(stream_url);
+        let mut audio_out = self
+            .downloader_preview_audio
+            .take()
+            .or_else(AudioOut::new);
+        if let Some(a) = &mut audio_out {
+            let ap = AudioParams {
+                source: audio_src.to_string(),
+                start: 0.0,
+                speed: 1.0,
+                track: 0,
+                eq: None,
+                bass: 0.0,
+                night: false,
+                pad: 0.0,
+                fade_in: false,
+                dialogue: false,
+                spatial: false,
+                mono: false,
+                reverse_stereo: false,
+                reverb: 0,
+                normalize: false,
+                user_agent: Some(preview_ua),
+            };
+            a.set_volume(if self.downloader_preview_muted { 0.0 } else { 0.85 });
+            a.start(&tools, &ap);
+        }
+        self.downloader_preview_decoder = Some(dec);
+        self.downloader_preview_audio = audio_out;
+        self.downloader_preview_audio_started = false;
+        self.downloader_preview_source = Some(stream_url.to_string());
+        self.downloader_preview_started_at = Some(Instant::now());
+        self.downloader_preview_active = true;
+        ctx.request_repaint_after(ms(16));
+    }
+
+    pub(crate) fn stop_downloader_preview(&mut self) {
+        self.downloader_preview_active = false;
+        self.downloader_preview_decoder = None;
+        self.downloader_preview_pending = None;
+        self.downloader_preview_tex = None;
+        self.downloader_preview_started_at = None;
+        self.downloader_preview_source = None;
+        self.downloader_preview_audio_started = false;
+        if let Some(a) = &mut self.downloader_preview_audio {
+            a.stop();
+        }
+    }
+
+    pub(crate) fn toggle_downloader_preview_mute(&mut self) {
+        self.downloader_preview_muted = !self.downloader_preview_muted;
+        if let Some(a) = &mut self.downloader_preview_audio {
+            a.set_volume(if self.downloader_preview_muted { 0.0 } else { 0.85 });
+        }
+    }
+
+    fn pump_downloader_preview(&mut self, ctx: &egui::Context) {
+        if !self.downloader_preview_active {
             return;
         }
+        if let Some(a) = &mut self.downloader_preview_audio {
+            if !self.downloader_preview_audio_started && a.ready() {
+                a.set_volume(if self.downloader_preview_muted { 0.0 } else { 0.85 });
+                a.play();
+                self.downloader_preview_audio_started = true;
+            }
+        }
+        let elapsed = self
+            .downloader_preview_started_at
+            .map(|t| t.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+        let mut eof = false;
+        let mut latest: Option<VideoFrame> = None;
+        if let Some(dec) = &self.downloader_preview_decoder {
+            loop {
+                if self.downloader_preview_pending.is_none() {
+                    match dec.rx.try_recv() {
+                        Ok(f) => self.downloader_preview_pending = Some(f),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            eof = true;
+                            break;
+                        }
+                    }
+                }
+                match &self.downloader_preview_pending {
+                    Some(f) if f.pts <= elapsed + 0.02 => {
+                        latest = self.downloader_preview_pending.take();
+                    }
+                    _ => break,
+                }
+            }
+        }
+        if let Some(f) = latest {
+            let img = ColorImage::from_rgba_unmultiplied([f.w, f.h], &f.rgba);
+            match &mut self.downloader_preview_tex {
+                Some(t) => t.set(img, TextureOptions::LINEAR),
+                None => {
+                    self.downloader_preview_tex = Some(ctx.load_texture(
+                        "downloader-preview",
+                        img,
+                        TextureOptions::LINEAR,
+                    ));
+                }
+            }
+        }
+        if eof && self.downloader_preview_pending.is_none() {
+            if !self.downloader_preview_audio.as_ref().is_some_and(|a| a.busy()) {
+                self.stop_downloader_preview();
+                return;
+            }
+        }
+        ctx.request_repaint_after(ms(16));
+    }
+
+    pub(crate) fn inspect_link_or_playlist(&mut self, url: &str, ctx: &egui::Context) {
+        let Some(clean) = crate::link_downloader::normalize_input_url(url) else {
+            self.downloader_error = Some("Enter a valid http:// or https:// link".into());
+            return;
+        };
+        self.stop_downloader_preview();
+        self.downloader_last_auto_url = clean.clone();
+        self.downloader_input_changed_at = None;
         self.downloader_inspecting = true;
         self.downloader_error = None;
+        self.downloader_thumb = None;
+        self.downloader_thumb_rx = None;
         let (tx, rx) = mpsc::channel();
         self.downloader_inspect_rx = Some(rx);
         let ua = self.s.http_user_agent.clone();
@@ -1794,11 +1988,57 @@ impl PlayerApp {
         quality: crate::link_downloader::DownloadQuality,
         ctx: &egui::Context,
     ) {
-        let clean = url.trim().to_string();
-        if !crate::link_downloader::looks_like_http_url(&clean) {
+        let selected_video = self
+            .detected_playlist
+            .as_ref()
+            .filter(|d| d.source_url == url.trim() || d.direct_media_url.as_deref() == Some(url.trim()))
+            .and_then(|d| d.video_qualities.get(self.downloader_selected_video_idx))
+            .cloned();
+        let selected_audio = self
+            .detected_playlist
+            .as_ref()
+            .filter(|d| d.source_url == url.trim() || d.direct_media_url.as_deref() == Some(url.trim()))
+            .and_then(|d| d.audio_qualities.get(self.downloader_selected_audio_idx))
+            .cloned();
+        let headers = self
+            .detected_playlist
+            .as_ref()
+            .map(|d| d.http_headers.clone())
+            .unwrap_or_default();
+        self.enqueue_link_download_with_options(
+            url,
+            title_hint,
+            self.downloader_mode,
+            quality,
+            selected_video,
+            self.downloader_audio_preset,
+            selected_audio,
+            self.downloader_audio_format,
+            self.downloader_video_format,
+            headers,
+            ctx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enqueue_link_download_with_options(
+        &mut self,
+        url: &str,
+        title_hint: &str,
+        mode: crate::link_downloader::DownloadMode,
+        quality: crate::link_downloader::DownloadQuality,
+        selected_video: Option<crate::link_downloader::VideoQualityOption>,
+        audio_preset: crate::link_downloader::AudioQualityPreset,
+        selected_audio: Option<crate::link_downloader::AudioQualityOption>,
+        audio_format: crate::link_downloader::AudioOutputFormat,
+        video_format: crate::link_downloader::VideoOutputFormat,
+        http_headers: Vec<String>,
+        ctx: &egui::Context,
+    ) {
+        let Some(clean) = crate::link_downloader::normalize_input_url(url) else {
             self.toast("Enter a valid http:// or https:// link".into());
             return;
-        }
+        };
         if self.download_event_tx.is_none() {
             let (tx, rx) = mpsc::channel();
             self.download_event_tx = Some(tx);
@@ -1820,6 +2060,28 @@ impl PlayerApp {
         } else {
             title_hint.to_string()
         };
+        let is_audio = mode == crate::link_downloader::DownloadMode::AudioOnly
+            || quality == crate::link_downloader::DownloadQuality::AudioOnly;
+        let quality_summary = if is_audio {
+            format!(
+                "{} {} ({})",
+                audio_format.label(),
+                selected_audio
+                    .as_ref()
+                    .map(|a| a.label.as_str())
+                    .unwrap_or_else(|| audio_preset.short_label()),
+                audio_preset.short_label()
+            )
+        } else {
+            format!(
+                "{} · {}",
+                selected_video
+                    .as_ref()
+                    .map(|v| v.label.as_str())
+                    .unwrap_or_else(|| quality.label()),
+                video_format.label()
+            )
+        };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let job = crate::link_downloader::DownloadJob {
             id: id.clone(),
@@ -1832,6 +2094,9 @@ impl PlayerApp {
             speed_text: "Starting…".into(),
             output_path: None,
             cancel: cancel.clone(),
+            mode,
+            quality_summary: quality_summary.clone(),
+            is_audio,
         };
         self.download_jobs.insert(0, job);
         let out_dir = self
@@ -1848,7 +2113,14 @@ impl PlayerApp {
                     job_id: &id,
                     url: &clean,
                     title_hint: &title,
+                    mode,
                     quality,
+                    selected_video,
+                    audio_preset,
+                    selected_audio,
+                    audio_format,
+                    video_format,
+                    http_headers: &http_headers,
                     output_dir: &out_dir,
                     user_agent: &ua,
                     tools: tools.as_ref(),
@@ -1858,10 +2130,10 @@ impl PlayerApp {
             let _ = tx.send(crate::link_downloader::DownloadEvent::Finished { id, result: res });
             ctx_c.request_repaint();
         });
-        self.toast(format!("Downloading from {}", platform.label()));
+        self.toast(format!("Downloading ({}) from {}", quality_summary, platform.label()));
     }
 
-    fn poll_link_downloader(&mut self) {
+    fn poll_link_downloader(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.downloader_inspect_rx {
             if let Ok(res) = rx.try_recv() {
                 self.downloader_inspecting = false;
@@ -1869,6 +2141,22 @@ impl PlayerApp {
                 match res {
                     Ok(info) => {
                         self.downloader_error = None;
+                        self.downloader_selected_video_idx = 0;
+                        self.downloader_selected_audio_idx = 0;
+                        if let Some(t_url) = info.thumbnail_url.clone() {
+                            let (tx, rx_thumb) = mpsc::channel();
+                            self.downloader_thumb_rx = Some(rx_thumb);
+                            let ua = self.s.http_user_agent.clone();
+                            let headers = info.http_headers.clone();
+                            let ctx_c = ctx.clone();
+                            std::thread::spawn(move || {
+                                let bytes = crate::link_downloader::fetch_thumbnail_bytes(
+                                    &t_url, &ua, &headers,
+                                );
+                                let _ = tx.send(bytes);
+                                ctx_c.request_repaint();
+                            });
+                        }
                         self.detected_playlist = Some(info);
                     }
                     Err(e) => {
@@ -1877,6 +2165,87 @@ impl PlayerApp {
                 }
             }
         }
+        if let Some(rx) = &self.downloader_thumb_rx {
+            if let Ok(maybe_bytes) = rx.try_recv() {
+                self.downloader_thumb_rx = None;
+                if let Some(bytes) = maybe_bytes {
+                    if let Ok(dyn_img) = image::load_from_memory(&bytes) {
+                        let rgba = dyn_img.to_rgba8();
+                        let size = [rgba.width() as usize, rgba.height() as usize];
+                        let color_img = ColorImage::from_rgba_unmultiplied(size, &rgba);
+                        self.downloader_thumb = Some(ctx.load_texture(
+                            "downloader-thumb",
+                            color_img,
+                            TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Debounced auto-inspection when typing/pasting a link inside Downloader or Explorer
+        if !self.in_player
+            && matches!(self.s.home_view, HomeViewTab::Downloader | HomeViewTab::Explorer)
+            && !self.downloader_inspecting
+        {
+            if let Some(changed_at) = self.downloader_input_changed_at {
+                if changed_at.elapsed() >= ms(450) {
+                    self.downloader_input_changed_at = None;
+                    if let Some(norm) =
+                        crate::link_downloader::normalize_input_url(&self.downloader_url_input)
+                    {
+                        let already_loaded = self
+                            .detected_playlist
+                            .as_ref()
+                            .is_some_and(|d| d.source_url == norm);
+                        if norm != self.downloader_last_auto_url && !already_loaded {
+                            self.inspect_link_or_playlist(&norm, ctx);
+                        }
+                    }
+                } else {
+                    ctx.request_repaint_after(ms(100));
+                }
+            }
+        }
+
+        // Clipboard URL auto-detection in Downloader / Explorer / URL dialog
+        if self.downloader_auto_clipboard_enabled
+            && !self.in_player
+            && (self.show_url
+                || matches!(self.s.home_view, HomeViewTab::Downloader | HomeViewTab::Explorer))
+        {
+            let due = self
+                .downloader_last_clip_check
+                .is_none_or(|t| t.elapsed() >= ms(1200));
+            if due {
+                self.downloader_last_clip_check = Some(Instant::now());
+                if let Some(clip) = crate::link_downloader::read_clipboard_text() {
+                    if let Some(url) = crate::link_downloader::extract_first_http_url(&clip) {
+                        let same_as_input = url == self.downloader_url_input.trim()
+                            || (self.show_url && url == self.url.trim());
+                        let dismissed = self
+                            .downloader_clip_dismissed
+                            .as_deref()
+                            .is_some_and(|d| d == url);
+                        if !same_as_input && !dismissed {
+                            self.downloader_clip_candidate = Some(url.clone());
+                            // Auto-fill if Downloader input is blank
+                            if self.s.home_view == HomeViewTab::Downloader
+                                && self.downloader_url_input.trim().is_empty()
+                                && self.detected_playlist.is_none()
+                                && !self.downloader_inspecting
+                            {
+                                self.downloader_url_input = url.clone();
+                                self.inspect_link_or_playlist(&url, ctx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.pump_downloader_preview(ctx);
+
         let mut completed_any = false;
         if let Some(rx) = &self.download_event_rx {
             while let Ok(ev) = rx.try_recv() {
@@ -2271,13 +2640,46 @@ impl PlayerApp {
                     self.in_player = true;
                     self.toast("Streaming encrypted video from host".into());
                 }
+                JamEvent::LinkStreamReady(resolved) => {
+                    self.jam_opening_resolved_link = true;
+                    self.open_media_with_options(
+                        resolved.stream_url,
+                        resolved.title.clone(),
+                        resolved.http_headers,
+                        resolved.audio_url,
+                    );
+                    self.jam.send(JamCmd::EnterPlayer);
+                    self.show_home_jam_sheet = false;
+                    self.show_player_jam_popup = false;
+                    self.in_player = true;
+                    self.toast(format!("Watching {} · {}", resolved.platform_label, resolved.title));
+                }
+                JamEvent::LinkResolveFailed(msg) => {
+                    self.toast(format!("Link playback failed: {msg}"));
+                }
                 JamEvent::SubtitleReceived { file_name, content } => {
                     // Subtitles stay per-person in Jam; store shared files as an opt-in offer.
                     self.jam_shared_subtitle = Some((file_name.clone(), content));
                     self.toast(format!("Shared subtitle available: {file_name}"));
                 }
                 JamEvent::QueueItemStarted { item, local_path } => {
-                    if let Some(p) = local_path {
+                    let link_url = if !item.external_url.trim().is_empty() {
+                        Some(item.external_url.clone())
+                    } else {
+                        crate::jam::decode_queue_link_item_id(&item.item_id)
+                    };
+                    if let Some(url) = link_url {
+                        let ua = if self.s.http_user_agent.trim().is_empty() {
+                            "GXPlayer (Windows)".to_string()
+                        } else {
+                            self.s.http_user_agent.clone()
+                        };
+                        self.jam.send(JamCmd::ChangeLinkVideo {
+                            url,
+                            user_agent: ua,
+                            from_local_open: false,
+                        });
+                    } else if let Some(p) = local_path {
                         self.open_path(&p);
                         if item.playback_mode == crate::jam::JamQueuePlaybackMode::MODE_B {
                             let dur = (self.duration() * 1000.0) as i64;
@@ -2360,47 +2762,6 @@ impl PlayerApp {
                 };
             ctx.request_repaint_after(Duration::from_millis(repaint_ms));
         }
-    }
-
-    pub(crate) fn item_matches_smart_playlist(
-        &self,
-        item: &MediaItem,
-        sp: SmartPlaylist,
-        now: SystemTime,
-    ) -> bool {
-        match sp {
-            SmartPlaylist::Unfinished => {
-                let resume = self.s.resume.get(&item.key).copied().unwrap_or(0.0);
-                let dur = item.info.as_ref().map_or(0.0, |i| i.duration);
-                resume > 1.0 && (dur <= 0.0 || resume < dur * 0.95)
-            }
-            SmartPlaylist::AddedThisWeek => now
-                .duration_since(item.modified)
-                .is_ok_and(|d| d.as_secs() <= 7 * 86_400),
-            SmartPlaylist::Short => {
-                let dur = item.info.as_ref().map_or(0.0, |i| i.duration);
-                dur > 0.0 && dur < 600.0
-            }
-            SmartPlaylist::LongForm => {
-                let dur = item.info.as_ref().map_or(0.0, |i| i.duration);
-                dur > 3600.0
-            }
-        }
-    }
-
-    pub(crate) fn smart_playlist_indices(&self, sp: SmartPlaylist, now: SystemTime) -> Vec<usize> {
-        let mut out: Vec<usize> = (0..self.items.len())
-            .filter(|&i| self.item_matches_smart_playlist(&self.items[i], sp, now))
-            .collect();
-        if sp == SmartPlaylist::AddedThisWeek {
-            out.sort_by(|&a, &b| {
-                self.items[b]
-                    .modified
-                    .cmp(&self.items[a].modified)
-                    .then_with(|| media::natural_cmp(&self.items[a].key, &self.items[b].key))
-            });
-        }
-        out
     }
 
     pub(crate) fn visible_items(&self) -> Vec<usize> {
@@ -2528,16 +2889,13 @@ impl PlayerApp {
         let mode = self.s.sort;
         out.sort_by(|a, b| {
             let ord = match mode {
-                SortMode::Name | SortMode::Type => media::natural_cmp(&a.name, &b.name),
+                SortMode::Name => media::natural_cmp(&a.name, &b.name),
                 SortMode::Date => b.latest_modified.cmp(&a.latest_modified),
-                SortMode::Size | SortMode::Resolution => b.total_size.cmp(&a.total_size),
-                SortMode::Length | SortMode::Count => b
+                SortMode::Size => b.total_size.cmp(&a.total_size),
+                SortMode::Length => b
                     .count
                     .cmp(&a.count)
                     .then_with(|| b.total_size.cmp(&a.total_size)),
-                SortMode::DrivePath => {
-                    media::natural_cmp(&a.path.to_string_lossy(), &b.path.to_string_lossy())
-                }
             }
             .then_with(|| media::natural_cmp(&a.name, &b.name))
             .then_with(|| a.path.cmp(&b.path));
@@ -2698,16 +3056,13 @@ impl PlayerApp {
         let mode = self.s.sort;
         subfolders.sort_by(|a, b| {
             let ord = match mode {
-                SortMode::Name | SortMode::Type => media::natural_cmp(&a.name, &b.name),
+                SortMode::Name => media::natural_cmp(&a.name, &b.name),
                 SortMode::Date => b.latest_modified.cmp(&a.latest_modified),
-                SortMode::Size | SortMode::Resolution => b.total_size.cmp(&a.total_size),
-                SortMode::Count | SortMode::Length => b
+                SortMode::Size => b.total_size.cmp(&a.total_size),
+                SortMode::Length => b
                     .video_count
                     .cmp(&a.video_count)
                     .then_with(|| b.total_size.cmp(&a.total_size)),
-                SortMode::DrivePath => {
-                    media::natural_cmp(&a.path.to_string_lossy(), &b.path.to_string_lossy())
-                }
             }
             .then_with(|| media::natural_cmp(&a.name, &b.name))
             .then_with(|| a.path.cmp(&b.path));
@@ -2868,13 +3223,39 @@ impl PlayerApp {
         self.open_media(source, title);
     }
 
+    pub(crate) fn open_media_with_options(
+        &mut self,
+        source: String,
+        title: String,
+        headers: Vec<String>,
+        external_audio: Option<String>,
+    ) {
+        self.pending_http_headers = Some(headers);
+        self.pending_external_audio = external_audio;
+        self.open_media(source, title);
+    }
+
     pub(crate) fn open_media(&mut self, source: String, title: String) {
         let cached = self
             .items
             .iter()
             .find(|i| i.key == source)
             .and_then(|i| i.info.clone());
-        let ua = self.s.http_user_agent.clone();
+        let ua = self
+            .pending_http_headers
+            .as_ref()
+            .and_then(|hdrs| {
+                hdrs.iter().find_map(|h| {
+                    let (k, v) = h.split_once(':')?;
+                    if k.trim().eq_ignore_ascii_case("user-agent") {
+                        Some(v.trim().to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.s.http_user_agent.clone());
         if self.using_mpv() {
             let info = cached
                 .or_else(|| mpv::probe_with_mpv(&source, Some(&ua)))
@@ -2891,6 +3272,7 @@ impl PlayerApp {
             return;
         };
         let Some(info) = cached.or_else(|| media::probe_with_ua(&tools, &source, Some(&ua))) else {
+            self.jam_opening_resolved_link = false;
             self.toast(format!("Couldn't open \"{title}\""));
             return;
         };
@@ -2899,6 +3281,7 @@ impl PlayerApp {
 
     fn open_source(&mut self, source: String, title: String, info: Option<MediaInfo>, demo: bool) {
         self.save_resume();
+        self.stop_downloader_preview();
         self.video = None;
         if let Some(a) = &mut self.audio {
             a.stop();
@@ -2914,13 +3297,14 @@ impl PlayerApp {
         self.sub_speed = 1.0;
         self.ab = (None, None);
         self.audio_track = 0;
-        self.external_audio = None;
+        self.external_audio = self.pending_external_audio.take();
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
         self.tex = None;
         self.shown = None;
         self.ambient.reset();
         let jam_active = self.jam.snap.active;
+        let opening_resolved_jam_link = std::mem::take(&mut self.jam_opening_resolved_link);
         let is_http = source.starts_with("http://") || source.starts_with("https://");
         let is_jam_loopback = source.starts_with("http://127.0.0.1:");
         if demo {
@@ -3002,12 +3386,24 @@ impl PlayerApp {
         if resume > 1.0 {
             self.toast(format!("Resumed at {}", k::fmt_time(resume)));
         }
-        if jam_active && !is_jam_loopback && self.jam.snap.can_change_video {
+        if jam_active && !is_jam_loopback && !opening_resolved_jam_link && self.jam.snap.can_change_video {
             let p = Path::new(&source_for_jam);
             if !demo && !is_http && p.is_file() {
                 self.jam.send(JamCmd::ChangeVideo {
                     path: p.to_path_buf(),
                     duration_ms: dur_ms,
+                    from_local_open: true,
+                });
+                self.jam.send(JamCmd::EnterPlayer);
+            } else if is_http {
+                let ua = if self.s.http_user_agent.trim().is_empty() {
+                    "GXPlayer (Windows)".to_string()
+                } else {
+                    self.s.http_user_agent.clone()
+                };
+                self.jam.send(JamCmd::ChangeLinkVideo {
+                    url: source_for_jam,
+                    user_agent: ua,
                     from_local_open: true,
                 });
                 self.jam.send(JamCmd::EnterPlayer);
@@ -4741,10 +5137,6 @@ impl PlayerApp {
                 i.pointer.primary_down(),
             )
         });
-        if self.playing || !self.jam.snap.active || !self.jam.snap.is_host {
-            self.jam_draw_active = false;
-            self.jam_draw_points.clear();
-        }
         if resp.hovered() && moved.length_sq() > 0.5 {
             self.wake();
         }
@@ -4755,38 +5147,6 @@ impl PlayerApp {
             if resp.clicked() {
                 self.hud_visible = !self.hud_visible;
                 self.last_activity = now;
-            }
-            return;
-        }
-        if self.jam_draw_active
-            && self.jam.snap.active
-            && self.jam.snap.is_host
-            && !self.playing
-            && !self.jam.snap.room_playing
-        {
-            if let Some(pos) = hover.filter(|_| primary_down) {
-                let w = canvas.width().max(1.0);
-                let h = canvas.height().max(1.0);
-                let pt = crate::jam::DrawPoint {
-                    x: ((pos.x - canvas.left()) / w).clamp(0.0, 1.0),
-                    y: ((pos.y - canvas.top()) / h).clamp(0.0, 1.0),
-                };
-                if self.jam_draw_points.len() < crate::jam::DRAW_MAX_POINTS_PER_STROKE {
-                    let push = self.jam_draw_points.last().is_none_or(|prev| {
-                        (prev.x - pt.x).abs() > 0.002 || (prev.y - pt.y).abs() > 0.002
-                    });
-                    if push {
-                        self.jam_draw_points.push(pt);
-                    }
-                }
-            } else if !primary_down && !self.jam_draw_points.is_empty() {
-                self.jam_draw_stroke_seq += 1;
-                let pts = std::mem::take(&mut self.jam_draw_points);
-                self.jam.send(JamCmd::SendDrawStroke {
-                    stroke_id: format!("win-d-{}", self.jam_draw_stroke_seq),
-                    color_idx: self.jam_draw_color_idx.min(2),
-                    points: pts,
-                });
             }
             return;
         }
@@ -5151,19 +5511,53 @@ impl PlayerApp {
         }
         k::bento_frame().show(ui, |ui| {
             ui.label(
-                RichText::new("Network Stream")
+                RichText::new("Universal Stream & Link")
                     .size(15.0)
                     .family(k::semibold())
                     .color(k::text()),
             );
             ui.label(
-                RichText::new("Enter an MP4, MKV, HLS (.m3u8), or DASH (.mpd) link.")
+                RichText::new("Paste a direct stream (.m3u8, .mpd, .mp4) or YouTube, Instagram, TikTok, Pinterest, Reddit, X, Vimeo link.")
                     .size(12.0)
                     .color(k::text2()),
             );
             ui.add_space(6.0);
             let w = ui.available_width();
             let edit = k::text_input_box(ui, &mut self.url, "https://example.com/video.m3u8", w);
+            if edit.changed() {
+                if let Some(extracted) = crate::link_downloader::extract_first_http_url(&self.url) {
+                    if self.url.contains(char::is_whitespace) || self.url.len() > extracted.len() + 10 {
+                        self.url = extracted;
+                    }
+                }
+            }
+            if let Some(clip) = self.downloader_clip_candidate.clone() {
+                if clip != self.url.trim() {
+                    ui.add_space(6.0);
+                    let plat = crate::link_downloader::classify_url(&clip);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Clipboard ({})", plat.label()))
+                                .size(11.5)
+                                .family(k::semibold())
+                                .color(k::text2()),
+                        );
+                        if k::chip(ui, "Use Clipboard Link", false).clicked() {
+                            self.url = clip.clone();
+                        }
+                    });
+                }
+            }
+            if let Some(norm) = crate::link_downloader::normalize_input_url(&self.url) {
+                let kind = crate::link_downloader::classify_url(&norm);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("Auto-detected: {}", kind.label()))
+                        .size(11.5)
+                        .family(k::semibold())
+                        .color(k::text()),
+                );
+            }
             ui.add_space(6.0);
             ui.label(RichText::new("User-Agent").size(11.5).color(k::text2()));
             ui.add_space(3.0);
@@ -5197,7 +5591,8 @@ impl PlayerApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 if (k::chip(ui, "Play", true).clicked() || enter) && !self.url.trim().is_empty() {
-                    let u = self.url.trim().to_string();
+                    let u = crate::link_downloader::normalize_input_url(&self.url)
+                        .unwrap_or_else(|| self.url.trim().to_string());
                     if self.s.http_user_agent.trim().is_empty() {
                         self.s.http_user_agent = crate::settings::default_user_agent();
                     }
@@ -5211,14 +5606,14 @@ impl PlayerApp {
                 }
                 if k::chip(
                     ui,
-                    "Detect Playlist",
+                    "Preview & Qualities",
                     !self.downloader_inspecting
                         && crate::link_downloader::looks_like_http_url(&self.url),
                 )
                 .clicked()
                 {
                     let u = self.url.clone();
-                    self.downloader_url_input = u.clone();
+                    self.on_downloader_input_changed(u.clone());
                     self.inspect_link_or_playlist(&u, ui.ctx());
                     self.show_url = false;
                     self.switch_home_view(HomeViewTab::Downloader);
@@ -5229,6 +5624,34 @@ impl PlayerApp {
                     self.enqueue_link_download(&u, "", self.downloader_quality, ui.ctx());
                     self.show_url = false;
                     self.switch_home_view(HomeViewTab::Downloader);
+                }
+                if crate::jam::DesktopJamController::is_configured()
+                    && crate::link_downloader::looks_like_http_url(&self.url)
+                    && k::chip_icon(ui, Icon::Groups, "Watch Together", false, k::text()).clicked()
+                {
+                    let u = crate::link_downloader::normalize_input_url(&self.url)
+                        .unwrap_or_else(|| self.url.trim().to_string());
+                    let ua = if self.s.http_user_agent.trim().is_empty() {
+                        "GXPlayer (Windows)".to_string()
+                    } else {
+                        self.s.http_user_agent.clone()
+                    };
+                    if self.jam.snap.active {
+                        self.jam.send(JamCmd::ChangeLinkVideo {
+                            url: u,
+                            user_agent: ua,
+                            from_local_open: true,
+                        });
+                    } else {
+                        self.jam.send(JamCmd::StartHostLink {
+                            url: u,
+                            user_agent: ua,
+                            display_name: self.jam.display_name_input.clone(),
+                            relay_only: self.s.jam_relay_only,
+                        });
+                        self.show_home_jam_sheet = true;
+                    }
+                    self.show_url = false;
                 }
                 if k::chip(ui, "Cancel", false).clicked() {
                     self.show_url = false;
@@ -5261,6 +5684,9 @@ impl PlayerApp {
     pub(crate) fn switch_home_view(&mut self, view: HomeViewTab) {
         if self.s.home_view == HomeViewTab::PrivateVault && view != HomeViewTab::PrivateVault {
             self.lock_private_vault();
+        }
+        if self.s.home_view == HomeViewTab::Downloader && view != HomeViewTab::Downloader {
+            self.stop_downloader_preview();
         }
         self.s.home_view = view;
         if view == HomeViewTab::Settings {
@@ -5627,7 +6053,6 @@ impl PlayerApp {
             self.paint_subtitles(&painter, canvas, pos, stage_tint)
         };
         self.paint_badges(&painter, canvas);
-        self.paint_jam_draw_strokes(&painter, canvas);
         self.paint_player_jam_overlay(ui);
 
         if self.waiting_since.is_some_and(|t| t.elapsed() > ms(350)) {
@@ -5792,49 +6217,6 @@ impl PlayerApp {
             painter.galley(top_left, g, color);
         }
         (Some(text_rect), Some(text_rect.top().min(empty_top)))
-    }
-
-    fn paint_jam_draw_strokes(&self, painter: &egui::Painter, canvas: Rect) {
-        if !self.jam.snap.active || self.playing || self.jam.snap.room_playing {
-            return;
-        }
-        let to_c = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
-        let palette = [
-            to_c(crate::gx_tokens::colors::light::RED),
-            to_c(crate::gx_tokens::colors::dark::BLUE),
-            to_c(crate::gx_tokens::colors::dark::GREEN),
-        ];
-        let stroke_w = crate::jam::DRAW_STROKE_DP;
-        let paint_pts = |pts: &[crate::jam::DrawPoint], color_idx: u8| {
-            if pts.is_empty() {
-                return;
-            }
-            let col = palette[(color_idx as usize).min(2)];
-            if pts.len() == 1 {
-                let pt = pos2(
-                    canvas.left() + pts[0].x * canvas.width(),
-                    canvas.top() + pts[0].y * canvas.height(),
-                );
-                painter.circle_filled(pt, stroke_w * 0.5, col);
-                return;
-            }
-            let screen_pts: Vec<Pos2> = pts
-                .iter()
-                .map(|p| {
-                    pos2(
-                        canvas.left() + p.x * canvas.width(),
-                        canvas.top() + p.y * canvas.height(),
-                    )
-                })
-                .collect();
-            painter.add(egui::Shape::line(screen_pts, Stroke::new(stroke_w, col)));
-        };
-        for s in &self.jam.snap.draw_strokes {
-            paint_pts(&s.points, s.color_idx);
-        }
-        if !self.jam_draw_points.is_empty() {
-            paint_pts(&self.jam_draw_points, self.jam_draw_color_idx);
-        }
     }
 
     fn paint_badges(&self, painter: &egui::Painter, canvas: Rect) {
@@ -6050,6 +6432,7 @@ impl PlayerApp {
                 });
         }
         self.player_jam_modal_ui(ctx);
+        self.player_jam_chat_drawer_ui(ctx, cv);
         if !self.locked {
             let bri_dragging = self.gesture.mode == GMode::Brightness;
             let bri_active = bri_dragging
@@ -7755,7 +8138,6 @@ impl PlayerApp {
     pub fn seed_snapshot_items_for_test(&mut self) {
         self.showcase = true;
         self.s.reduce_motion = true;
-        self.s.home_display_mode = crate::settings::VideoDisplayMode::Standard;
         self.jam.display_name_input = "Viewer".into();
         self.jam.identity.ed_pub_hex = "11".repeat(32);
         self.jam.identity.x_pub_hex = "22".repeat(32);
@@ -8553,55 +8935,5 @@ mod tests {
         });
         assert!(!out.shapes.is_empty());
         out.textures_delta.clear();
-    }
-
-    #[test]
-    fn smart_playlists_filter_unfinished_week_short_and_long_form() {
-        let ctx = egui::Context::default();
-        let mut app = PlayerApp::new_for_test(&ctx);
-        let now = SystemTime::now();
-        let two_days_ago = now - Duration::from_secs(2 * 86_400);
-        let month_ago = now - Duration::from_secs(30 * 86_400);
-
-        let make_item = |key: &str, dur: f64, modified: SystemTime| MediaItem {
-            path: PathBuf::from(key),
-            key: key.into(),
-            name: key.into(),
-            folder: PathBuf::from("C:\\Videos"),
-            size: 1024,
-            modified,
-            has_subs: false,
-            info: Some(media::MediaInfo {
-                duration: dur,
-                width: 1920,
-                height: 1080,
-                fps: 30.0,
-                video_codec: "h264".into(),
-                container: "mp4".into(),
-                bit_rate: 2_000_000,
-                audio: vec![],
-                subtitles: vec![],
-                chapters: vec![],
-            }),
-            thumb: None,
-            requested: true,
-        };
-        app.items = vec![
-            make_item("short_new.mp4", 300.0, two_days_ago),
-            make_item("unfinished_mid.mp4", 1800.0, month_ago),
-            make_item("long_epic.mkv", 4200.0, month_ago),
-            make_item("finished_movie.mkv", 2400.0, month_ago),
-        ];
-        app.s.resume.insert("unfinished_mid.mp4".into(), 600.0);
-        app.s.resume.insert("finished_movie.mkv".into(), 2350.0);
-
-        let unf = app.smart_playlist_indices(SmartPlaylist::Unfinished, now);
-        assert_eq!(unf, vec![1]);
-        let week = app.smart_playlist_indices(SmartPlaylist::AddedThisWeek, now);
-        assert_eq!(week, vec![0]);
-        let short = app.smart_playlist_indices(SmartPlaylist::Short, now);
-        assert_eq!(short, vec![0]);
-        let long = app.smart_playlist_indices(SmartPlaylist::LongForm, now);
-        assert_eq!(long, vec![2]);
     }
 }

@@ -97,12 +97,11 @@ import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GxTokens
 import com.playx.player.ui.theme.GxType
-import com.playx.player.BuildConfig
 import com.playx.player.jam.domain.FriendSaveState
 import com.playx.player.jam.domain.JamConnectionKind
 import com.playx.player.jam.domain.JamControlMode
-import com.playx.player.jam.domain.JamDiagnosticsUi
 import com.playx.player.jam.domain.JamFileMatchResult
+import com.playx.player.jam.domain.JamLinkCodec
 import com.playx.player.jam.domain.JamParticipant
 import com.playx.player.jam.domain.JamQueuePlaybackMode
 import com.playx.player.jam.domain.JamSessionState
@@ -924,9 +923,11 @@ fun JamGuestVideoPickerContent(
     streamBlockedReason: String? = null,
     showLighterCopyOption: Boolean = false,
     onPickVideoWithOptions: ((VideoItem, Boolean) -> Unit)? = null,
+    onStartWithLink: ((String) -> Unit)? = null,
     onCancel: () -> Unit
 ) {
     var makeLighterCopy by remember { mutableStateOf(false) }
+    var hostLinkDraft by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (showLighterCopyOption) {
@@ -977,6 +978,39 @@ fun JamGuestVideoPickerContent(
             onClick = onPickSystemFile,
             modifier = Modifier.fillMaxWidth()
         )
+        if (onStartWithLink != null) {
+            Spacer(Modifier.height(GxTokens.Spacing.s10))
+            val trimmedUrl = hostLinkDraft.trim()
+            val validUrl = trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(GxTokens.Spacing.s12), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    Text(
+                        text = "Or watch a web link together",
+                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = GravitTextSecondaryAccessible
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GravitTextField(
+                            value = hostLinkDraft,
+                            onValueChange = { hostLinkDraft = it },
+                            placeholder = "Paste YouTube, Instagram, or video URL…",
+                            fillColor = GravitTitanium,
+                            modifier = Modifier.weight(1f).testTag("jam_picker_link_field")
+                        )
+                        GravitPillButton(
+                            text = "Watch",
+                            primary = validUrl,
+                            onClick = { if (validUrl) onStartWithLink(trimmedUrl) },
+                            modifier = Modifier.alpha(if (validUrl) 1f else 0.45f).testTag("jam_picker_link_watch_button")
+                        )
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(GxTokens.Spacing.s12))
         Text("Library videos", style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold), color = GravitTextSecondaryAccessible)
         Spacer(Modifier.height(GxTokens.Spacing.s8))
@@ -1080,6 +1114,7 @@ fun JamSecurityDetailsContent(
     onSetPeerControl: (peerId: String, allowed: Boolean) -> Unit = { _, _ -> },
     onToggleViewerVideoChange: (Boolean) -> Unit = {},
     onChangeVideo: (() -> Unit)? = null,
+    onChangeLinkVideo: ((String) -> Unit)? = null,
     onForceResync: () -> Unit = {},
     onTogglePauseOnBuffer: (Boolean) -> Unit = {},
     onTogglePlayPause: (() -> Unit)? = null,
@@ -1087,29 +1122,23 @@ fun JamSecurityDetailsContent(
     onChangeSpeed: ((Float) -> Unit)? = null,
     onShareSubtitles: (() -> Unit)? = null,
     onKickPeer: (peerId: String) -> Unit = {},
-    onRespondReadyCheck: (Boolean) -> Unit = {},
-    onForceReadyCheckStart: () -> Unit = {},
     onApplySharedSubtitle: ((com.playx.player.jam.domain.SubtitleSharePayload) -> Unit)? = null,
     onDismissSharedSubtitle: () -> Unit = {},
     initialTab: Int = 0,
     onAddQueueVideo: ((JamQueuePlaybackMode) -> Unit)? = null,
+    onAddQueueLink: ((String) -> Unit)? = null,
     onUpvoteQueueItem: (String) -> Unit = {},
     onRemoveQueueItem: (String) -> Unit = {},
     onSetQueueItemMode: (String, JamQueuePlaybackMode) -> Unit = { _, _ -> },
     onSetQueueAllowMembers: (Boolean) -> Unit = {},
     onStartNextQueueItem: (JamQueuePlaybackMode?) -> Unit = {},
-    drawColorIdx: Int = 0,
-    onSelectDrawColor: (Int) -> Unit = {},
-    onClearDrawStrokes: () -> Unit = {},
-    onSetVoiceOpenMic: (Boolean) -> Unit = {},
-    onSetPeerVoiceMuted: (String, Boolean) -> Unit = { _, _ -> }
+    onWatchChatLink: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var nextQueueMode by remember { mutableStateOf(JamQueuePlaybackMode.MODE_A) }
     var showInviteCard by remember { mutableStateOf(false) }
-    var roomTitleTaps by remember { mutableIntStateOf(0) }
-    var showDiagnostics by remember { mutableStateOf(BuildConfig.DEBUG) }
+    var switchLinkDraft by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)) {
         Row(
@@ -1136,6 +1165,7 @@ fun JamSecurityDetailsContent(
                 nextQueueMode = nextQueueMode,
                 onSelectNextQueueMode = { nextQueueMode = it },
                 onAddQueueVideo = onAddQueueVideo,
+                onAddQueueLink = onAddQueueLink,
                 onUpvoteQueueItem = onUpvoteQueueItem,
                 onRemoveQueueItem = onRemoveQueueItem,
                 onSetQueueItemMode = onSetQueueItemMode,
@@ -1197,18 +1227,17 @@ fun JamSecurityDetailsContent(
                             style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
                             color = GravitTextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                roomTitleTaps++
-                                if (roomTitleTaps >= 5) {
-                                    roomTitleTaps = 0
-                                    showDiagnostics = !showDiagnostics
-                                }
-                            }
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (state.activeLinkUrl.isNotBlank()) {
+                            Text(
+                                text = "${state.activeLinkPlatform.ifBlank { "Web Link" }} · ${state.activeLinkUrl}",
+                                style = GxType.Caption,
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         val stateWord = when {
                             !state.waitingForName.isNullOrBlank() -> "Buffering"
                             state.roomPlaying -> "Playing"
@@ -1277,67 +1306,20 @@ fun JamSecurityDetailsContent(
                         }
                     }
                 }
-                if (state.isHost && !state.roomPlaying) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("jam_sheet_draw_controls"),
-                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Draw on pause",
-                            style = GxType.Footnote,
-                            color = GravitTextSecondaryAccessible,
-                            modifier = Modifier.weight(1f)
-                        )
-                        listOf("Red", "Blue", "Green").forEachIndexed { idx, label ->
-                            val swatch = JAM_DRAW_COLORS[idx]
-                            val selected = drawColorIdx == idx
-                            Box(
-                                modifier = Modifier
-                                    .size(GxTokens.Size.touchTargetAndroid)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = if (selected) GxTokens.Spacing.s2 else GxTokens.Spacing.hairline,
-                                        color = if (selected) GravitTextPrimary else swatch.copy(alpha = 0.6f),
-                                        shape = CircleShape
-                                    )
-                                    .padding(GxTokens.Spacing.s8)
-                                    .clip(CircleShape)
-                                    .background(swatch)
-                                    .clickable { onSelectDrawColor(idx) }
-                                    .testTag("jam_draw_color_$idx")
-                            ) {
-                                Spacer(Modifier.size(GxTokens.Spacing.none))
-                            }
-                        }
-                        if (state.drawStrokes.isNotEmpty()) {
-                            GravitPillButton(
-                                text = "Clear",
-                                primary = false,
-                                onClick = onClearDrawStrokes,
-                                modifier = Modifier.testTag("jam_draw_clear_button")
-                            )
-                        }
-                    }
-                }
             }
         }
 
         GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
-                Text("Verified connection", style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold), color = GravitTextSecondaryAccessible)
-                val connLabel = state.connectionLabel.ifBlank {
-                    when (state.connectionKind) {
-                        JamConnectionKind.DIRECT -> "Direct Peer-to-Peer (XChaCha20-Poly1305)"
-                        JamConnectionKind.TURN -> if (state.relayOnly) {
-                            "Your connection is relayed (Hide my IP)"
-                        } else {
-                            "Your connection is relayed (XChaCha20-Poly1305)"
-                        }
-                        JamConnectionKind.RELAY -> "Your connection is relayed (XChaCha20-Poly1305)"
+                Text("Encrypted Connection", style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold), color = GravitTextSecondaryAccessible)
+                val connLabel = when (state.connectionKind) {
+                    JamConnectionKind.DIRECT -> "Direct Peer-to-Peer · Encrypted"
+                    JamConnectionKind.TURN -> if (state.relayOnly) {
+                        "Encrypted Relay (Hide My IP)"
+                    } else {
+                        "Encrypted Relay"
                     }
+                    JamConnectionKind.RELAY -> "Encrypted Cloud Relay"
                 }
                 Text(connLabel, style = GxType.Footnote.copy(fontWeight = FontWeight.Medium), color = GravitTextPrimary)
                 if (state.safetyWords.isNotEmpty()) {
@@ -1479,46 +1461,6 @@ fun JamSecurityDetailsContent(
             }
         }
 
-        val rc = state.readyCheck
-        if (rc != null) {
-            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().testTag("jam_ready_check_sheet_card")) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(GxTokens.Spacing.s16),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)) {
-                        Text(
-                            text = "Ready? (${rc.readyCount}/${rc.totalCount})",
-                            style = GxType.Headline,
-                            color = GravitTextPrimary
-                        )
-                        val hint = if (rc.canForceStart) {
-                            "You can start playback now."
-                        } else {
-                            "Force start in ${rc.remainingWaitSec} s"
-                        }
-                        Text(hint, style = GxType.Footnote, color = GravitTextSecondaryAccessible)
-                    }
-                    Spacer(Modifier.width(GxTokens.Spacing.s8))
-                    if (state.isHost) {
-                        GravitPillButton(
-                            text = "Start",
-                            primary = rc.canForceStart,
-                            onClick = { if (rc.canForceStart) onForceReadyCheckStart() },
-                            modifier = if (rc.canForceStart) Modifier else Modifier.alpha(0.5f)
-                        )
-                    } else {
-                        GravitPillButton(
-                            text = if (rc.localReady) "Ready ✓" else "Ready",
-                            primary = !rc.localReady,
-                            onClick = { onRespondReadyCheck(!rc.localReady) }
-                        )
-                    }
-                }
-            }
-        }
-
         val sharedSub = state.sharedSubtitleOffer
         if (sharedSub != null && onApplySharedSubtitle != null) {
             GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().testTag("jam_shared_subtitle_offer")) {
@@ -1557,35 +1499,6 @@ fun JamSecurityDetailsContent(
             }
         }
 
-        val diag = state.diagnostics
-        if (showDiagnostics && diag != null) {
-            JamDiagnosticsCard(diagnostics = diag)
-        }
-
-        GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth().testTag("jam_voice_card")) {
-            Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
-                Text(
-                    text = "Voice chat",
-                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                    color = GravitTextSecondaryAccessible
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
-                    GravitPillButton(
-                        text = "Push-to-talk",
-                        primary = !state.voiceOpenMic,
-                        onClick = { onSetVoiceOpenMic(false) },
-                        modifier = Modifier.weight(1f).testTag("jam_voice_ptt_button")
-                    )
-                    GravitPillButton(
-                        text = "Open mic",
-                        primary = state.voiceOpenMic,
-                        onClick = { onSetVoiceOpenMic(true) },
-                        modifier = Modifier.weight(1f).testTag("jam_voice_open_mic_button")
-                    )
-                }
-            }
-        }
-
         GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(GxTokens.Spacing.s16)) {
                 Text("Participants (${state.participants.size}/8)", style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold), color = GravitTextSecondaryAccessible)
@@ -1608,10 +1521,6 @@ fun JamSecurityDetailsContent(
                                     JamRolePill(text = "HOST", prominent = true)
                                 } else if (p.catchingUp) {
                                     JamRolePill(text = "Catching up", prominent = false)
-                                }
-                                val isPeerSpeaking = p.id in state.speakingPeerIds || (p.id == state.localUid && state.localVoiceSpeaking)
-                                if (isPeerSpeaking && p.id !in state.mutedVoicePeerIds) {
-                                    JamRolePill(text = "Speaking", prominent = false)
                                 }
                             }
                             Text(
@@ -1640,15 +1549,6 @@ fun JamSecurityDetailsContent(
                                 )
                             }
                             val isRemote = if (state.localUid.isNotBlank()) p.id != state.localUid else p.isHost != state.isHost
-                            if (isRemote) {
-                                val isVoiceMuted = p.id in state.mutedVoicePeerIds
-                                GravitPillButton(
-                                    text = if (isVoiceMuted) "Unmute" else "Mute",
-                                    primary = isVoiceMuted,
-                                    onClick = { onSetPeerVoiceMuted(p.id, !isVoiceMuted) },
-                                    modifier = Modifier.testTag("jam_peer_mute_${p.id}")
-                                )
-                            }
                             if (isRemote && p.edPubHex.isNotBlank()) {
                                 when (p.friendSaveState) {
                                     FriendSaveState.NONE -> {
@@ -1713,6 +1613,56 @@ fun JamSecurityDetailsContent(
             }
         }
 
+        if (state.canChangeVideo && onChangeLinkVideo != null) {
+            val trimmed = switchLinkDraft.trim()
+            val validLink = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    Text(
+                        text = if (state.activeLinkUrl.isNotBlank()) {
+                            "Active Link · ${state.activeLinkPlatform.ifBlank { "Web" }}"
+                        } else {
+                            "Switch to web link"
+                        },
+                        style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                        color = GravitTextSecondaryAccessible
+                    )
+                    if (state.activeLinkUrl.isNotBlank()) {
+                        Text(
+                            text = state.activeLinkUrl,
+                            style = GxType.Caption,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GravitTextField(
+                            value = switchLinkDraft,
+                            onValueChange = { switchLinkDraft = it },
+                            placeholder = "Paste YouTube, Instagram, or video URL…",
+                            fillColor = GravitTitanium,
+                            modifier = Modifier.weight(1f).testTag("jam_switch_link_field")
+                        )
+                        GravitPillButton(
+                            text = if (state.isResolvingLink) "Loading…" else "Switch",
+                            primary = validLink && !state.isResolvingLink,
+                            onClick = {
+                                if (validLink && !state.isResolvingLink) {
+                                    switchLinkDraft = ""
+                                    onChangeLinkVideo(trimmed)
+                                }
+                            },
+                            modifier = Modifier.alpha(if (validLink && !state.isResolvingLink) 1f else 0.45f).testTag("jam_switch_link_button")
+                        )
+                    }
+                }
+            }
+        }
         if ((state.canChangeVideo && onChangeVideo != null) || onShareSubtitles != null) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                 if (state.canChangeVideo && onChangeVideo != null) {
@@ -1747,12 +1697,14 @@ private fun JamRoomQueueTabContent(
     nextQueueMode: JamQueuePlaybackMode,
     onSelectNextQueueMode: (JamQueuePlaybackMode) -> Unit,
     onAddQueueVideo: ((JamQueuePlaybackMode) -> Unit)?,
+    onAddQueueLink: ((String) -> Unit)? = null,
     onUpvoteQueueItem: (String) -> Unit,
     onRemoveQueueItem: (String) -> Unit,
     onSetQueueItemMode: (String, JamQueuePlaybackMode) -> Unit,
     onSetQueueAllowMembers: (Boolean) -> Unit,
     onStartNextQueueItem: (JamQueuePlaybackMode?) -> Unit
 ) {
+    var queueLinkDraft by remember { mutableStateOf("") }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1782,35 +1734,65 @@ private fun JamRoomQueueTabContent(
             }
         }
 
-        if (state.localCanAddQueue && onAddQueueVideo != null) {
+        if (state.localCanAddQueue && (onAddQueueVideo != null || onAddQueueLink != null)) {
             GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(GxTokens.Spacing.s16),
                     verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-                    ) {
+                    if (onAddQueueVideo != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                        ) {
+                            GravitPillButton(
+                                text = "Local Copy",
+                                primary = nextQueueMode == JamQueuePlaybackMode.MODE_A,
+                                onClick = { onSelectNextQueueMode(JamQueuePlaybackMode.MODE_A) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GravitPillButton(
+                                text = "Host Stream",
+                                primary = nextQueueMode == JamQueuePlaybackMode.MODE_B,
+                                onClick = { onSelectNextQueueMode(JamQueuePlaybackMode.MODE_B) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         GravitPillButton(
-                            text = "Mode A (Local)",
-                            primary = nextQueueMode == JamQueuePlaybackMode.MODE_A,
-                            onClick = { onSelectNextQueueMode(JamQueuePlaybackMode.MODE_A) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        GravitPillButton(
-                            text = "Mode B (Stream)",
-                            primary = nextQueueMode == JamQueuePlaybackMode.MODE_B,
-                            onClick = { onSelectNextQueueMode(JamQueuePlaybackMode.MODE_B) },
-                            modifier = Modifier.weight(1f)
+                            text = "Add video to queue",
+                            primary = true,
+                            onClick = { onAddQueueVideo(nextQueueMode) },
+                            modifier = Modifier.fillMaxWidth().testTag("jam_queue_add_button")
                         )
                     }
-                    GravitPillButton(
-                        text = "Add video to queue",
-                        primary = true,
-                        onClick = { onAddQueueVideo(nextQueueMode) },
-                        modifier = Modifier.fillMaxWidth().testTag("jam_queue_add_button")
-                    )
+                    if (onAddQueueLink != null) {
+                        val trimmed = queueLinkDraft.trim()
+                        val validUrl = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GravitTextField(
+                                value = queueLinkDraft,
+                                onValueChange = { queueLinkDraft = it },
+                                placeholder = "Or paste video link…",
+                                fillColor = GravitTitanium,
+                                modifier = Modifier.weight(1f).testTag("jam_queue_link_field")
+                            )
+                            GravitPillButton(
+                                text = "Add Link",
+                                primary = validUrl,
+                                onClick = {
+                                    if (validUrl) {
+                                        queueLinkDraft = ""
+                                        onAddQueueLink(trimmed)
+                                    }
+                                },
+                                modifier = Modifier.alpha(if (validUrl) 1f else 0.45f).testTag("jam_queue_add_link_button")
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1819,7 +1801,7 @@ private fun JamRoomQueueTabContent(
             GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = if (state.localCanAddQueue) {
-                        "Queue is empty. Add a video or let friends upvote what plays next."
+                        "Queue is empty. Add videos or links and upvote what plays next."
                     } else {
                         "Queue is empty. You can upvote videos once added."
                     },
@@ -1831,6 +1813,7 @@ private fun JamRoomQueueTabContent(
         } else {
             state.queue.forEachIndexed { idx, item: SharedQueueItem ->
                 val hasVoted = state.localUid.isNotBlank() && item.voterIds.contains(state.localUid)
+                val isLink = item.externalUrl.isNotBlank() || JamLinkCodec.decodeQueueLinkItemId(item.itemId) != null
                 GravitBentoCard(
                     fillColor = if (idx == 0) GravitElevated else gravitSheetCardFill(),
                     modifier = Modifier.fillMaxWidth().testTag("jam_queue_item_${item.itemId}")
@@ -1852,8 +1835,13 @@ private fun JamRoomQueueTabContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val modeTag = when {
+                                    isLink -> "Web Link"
+                                    item.playbackMode == JamQueuePlaybackMode.MODE_B -> "Host Stream"
+                                    else -> "Local Copy"
+                                }
                                 Text(
-                                    text = "Added by ${item.addedByName.ifBlank { "Member" }} · ${if (item.playbackMode == JamQueuePlaybackMode.MODE_B) "Mode B" else "Mode A"}",
+                                    text = "Added by ${item.addedByName.ifBlank { "Member" }} · $modeTag",
                                     style = GxType.Footnote,
                                     color = GravitTextSecondaryAccessible
                                 )
@@ -1871,18 +1859,20 @@ private fun JamRoomQueueTabContent(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                             ) {
-                                GravitPillButton(
-                                    text = "Mode A",
-                                    primary = item.playbackMode == JamQueuePlaybackMode.MODE_A,
-                                    onClick = { onSetQueueItemMode(item.itemId, JamQueuePlaybackMode.MODE_A) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                GravitPillButton(
-                                    text = "Mode B",
-                                    primary = item.playbackMode == JamQueuePlaybackMode.MODE_B,
-                                    onClick = { onSetQueueItemMode(item.itemId, JamQueuePlaybackMode.MODE_B) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                if (!isLink) {
+                                    GravitPillButton(
+                                        text = "Local Copy",
+                                        primary = item.playbackMode == JamQueuePlaybackMode.MODE_A,
+                                        onClick = { onSetQueueItemMode(item.itemId, JamQueuePlaybackMode.MODE_A) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    GravitPillButton(
+                                        text = "Host Stream",
+                                        primary = item.playbackMode == JamQueuePlaybackMode.MODE_B,
+                                        onClick = { onSetQueueItemMode(item.itemId, JamQueuePlaybackMode.MODE_B) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                                 if (state.isHost && idx == 0) {
                                     GravitPillButton(
                                         text = "Play",
@@ -1901,72 +1891,6 @@ private fun JamRoomQueueTabContent(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun JamDiagnosticsCard(
-    diagnostics: JamDiagnosticsUi,
-    modifier: Modifier = Modifier
-) {
-    GravitBentoCard(
-        fillColor = gravitSheetCardFill(),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("jam_diagnostics_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(GxTokens.Spacing.s16),
-            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
-        ) {
-            Text(
-                text = "Diagnostics",
-                style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                color = GravitTextPrimary
-            )
-            Text(
-                text = "Path: ${diagnostics.pathType} · RTT: ${diagnostics.rttMs} ms",
-                style = GravitMonoStyle,
-                fontSize = 11.5.sp,
-                color = GravitTextSecondaryAccessible
-            )
-            Text(
-                text = "Clock offset: ${diagnostics.clockOffsetMs} ms · Drift: ${diagnostics.currentDriftMs} ms",
-                style = GravitMonoStyle,
-                fontSize = 11.5.sp,
-                color = GravitTextSecondaryAccessible
-            )
-            Text(
-                text = "Bytes in: ${diagnostics.bytesIn} · Bytes out: ${diagnostics.bytesOut}",
-                style = GravitMonoStyle,
-                fontSize = 11.5.sp,
-                color = GravitTextSecondaryAccessible
-            )
-            Text(
-                text = "Last corrections:",
-                style = GxType.Caption.copy(fontWeight = FontWeight.Medium),
-                color = GravitTextPrimary,
-                modifier = Modifier.padding(top = GxTokens.Spacing.s4)
-            )
-            val entries = diagnostics.lastCorrections.takeLast(10)
-            if (entries.isEmpty()) {
-                Text(
-                    text = "None yet",
-                    style = GravitMonoStyle,
-                    fontSize = 11.sp,
-                    color = GravitTextSecondaryAccessible
-                )
-            } else {
-                entries.forEach { entry ->
-                    Text(
-                        text = entry,
-                        style = GravitMonoStyle,
-                        fontSize = 11.sp,
-                        color = GravitTextSecondaryAccessible
-                    )
                 }
             }
         }
@@ -2028,6 +1952,7 @@ fun JamStartFromMovieSheetContent(
     movieTitle: String,
     friends: List<FriendEntity>,
     onStartWithCode: (makeLighterCopy: Boolean) -> Unit,
+    onStartWithLink: ((String) -> Unit)? = null,
     onInviteFriends: (List<FriendEntity>, makeLighterCopy: Boolean) -> Unit,
     onCancel: () -> Unit,
     movieDurationMs: Long = 0L,
@@ -2042,6 +1967,7 @@ fun JamStartFromMovieSheetContent(
     var makeLighterCopy by remember { mutableStateOf(false) }
     var showJoinBox by remember { mutableStateOf(false) }
     var joinCode by remember { mutableStateOf("") }
+    var hostLinkDraft by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)) {
         // Highlighted Host Hero Card
@@ -2104,6 +2030,39 @@ fun JamStartFromMovieSheetContent(
                     onClick = { onStartWithCode(makeLighterCopy) },
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+        }
+
+        if (onStartWithLink != null) {
+            val trimmed = hostLinkDraft.trim()
+            val valid = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+            GravitBentoCard(fillColor = gravitSheetCardFill(), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(GxTokens.Spacing.s16), verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                    Text(
+                        text = "Or watch a web link together",
+                        style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                        color = GravitTextSecondaryAccessible
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GravitTextField(
+                            value = hostLinkDraft,
+                            onValueChange = { hostLinkDraft = it },
+                            placeholder = "Paste YouTube, Instagram, or video URL…",
+                            fillColor = GravitTitanium,
+                            modifier = Modifier.weight(1f).testTag("jam_start_link_field")
+                        )
+                        GravitPillButton(
+                            text = "Watch",
+                            primary = valid,
+                            onClick = { if (valid) onStartWithLink(trimmed) },
+                            modifier = Modifier.alpha(if (valid) 1f else 0.45f).testTag("jam_start_link_watch_button")
+                        )
+                    }
+                }
             }
         }
 

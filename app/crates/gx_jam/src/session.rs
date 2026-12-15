@@ -1897,6 +1897,7 @@ impl SansIoJamSession {
                 queue_seq: self.queue_seq,
                 items: self.queue_items.clone(),
                 can_members_add: self.queue_allow_members,
+                external_url: String::new(),
             }) {
                 let qframe = self.next_frame(JamFrameType::QUEUE_STATE, qpayload, now_ms);
                 out.push(JamOutput::BroadcastFrame { frame: qframe });
@@ -1940,6 +1941,7 @@ impl SansIoJamSession {
                     duration_ms: duration_ms.max(0),
                     playback_mode,
                     can_members_add: self.queue_allow_members,
+                    external_url: String::new(),
                 },
                 now_ms,
                 &mut out,
@@ -1951,6 +1953,7 @@ impl SansIoJamSession {
             duration_ms: duration_ms.max(0),
             playback_mode,
             can_members_add: self.queue_allow_members,
+            external_url: String::new(),
         }) {
             let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
             let host = self.cfg.host_uid.clone();
@@ -1980,6 +1983,7 @@ impl SansIoJamSession {
                     duration_ms: 0,
                     playback_mode: JamQueuePlaybackMode::MODE_A,
                     can_members_add: self.queue_allow_members,
+                    external_url: String::new(),
                 },
                 now_ms,
                 &mut out,
@@ -1991,6 +1995,7 @@ impl SansIoJamSession {
             duration_ms: 0,
             playback_mode: JamQueuePlaybackMode::MODE_A,
             can_members_add: self.queue_allow_members,
+            external_url: String::new(),
         }) {
             let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
             let host = self.cfg.host_uid.clone();
@@ -2020,6 +2025,7 @@ impl SansIoJamSession {
                     duration_ms: 0,
                     playback_mode: JamQueuePlaybackMode::MODE_A,
                     can_members_add: self.queue_allow_members,
+                    external_url: String::new(),
                 },
                 now_ms,
                 &mut out,
@@ -2031,6 +2037,7 @@ impl SansIoJamSession {
             duration_ms: 0,
             playback_mode: JamQueuePlaybackMode::MODE_A,
             can_members_add: self.queue_allow_members,
+            external_url: String::new(),
         }) {
             let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
             let host = self.cfg.host_uid.clone();
@@ -2065,6 +2072,7 @@ impl SansIoJamSession {
                     duration_ms: 0,
                     playback_mode: mode,
                     can_members_add: self.queue_allow_members,
+                    external_url: String::new(),
                 },
                 now_ms,
                 &mut out,
@@ -2077,6 +2085,7 @@ impl SansIoJamSession {
                 duration_ms: 0,
                 playback_mode: mode,
                 can_members_add: self.queue_allow_members,
+                external_url: String::new(),
             }) {
                 let frame = self.next_frame(JamFrameType::QUEUE_OP, payload, now_ms);
                 let host = self.cfg.host_uid.clone();
@@ -2228,6 +2237,7 @@ impl SansIoJamSession {
                 duration_ms: 0,
                 playback_mode: JamQueuePlaybackMode::MODE_A,
                 can_members_add: allowed,
+                external_url: String::new(),
             },
             now_ms,
             &mut out,
@@ -2272,6 +2282,7 @@ impl SansIoJamSession {
             queue_seq: self.queue_seq,
             items: self.queue_items.clone(),
             can_members_add: self.queue_allow_members,
+            external_url: String::new(),
         }) {
             let frame = self.next_frame(JamFrameType::QUEUE_STATE, payload, now_ms);
             out.push(JamOutput::BroadcastFrame { frame });
@@ -2322,6 +2333,7 @@ impl SansIoJamSession {
                         playback_mode: op.playback_mode,
                         voter_ids: vec![actor_id.to_string()],
                         added_seq: seq,
+                        external_url: op.external_url.clone(),
                     });
                 }
                 self.sort_queue_items();

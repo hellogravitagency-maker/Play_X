@@ -15,6 +15,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,8 +59,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -65,39 +71,83 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Hd
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.HourglassBottom
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.SortByAlpha
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Timelapse
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material.icons.outlined.ViewHeadline
+import androidx.compose.material.icons.outlined.ViewStream
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -112,7 +162,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -127,6 +179,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -146,21 +199,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
 import com.playx.player.BuildConfig
 import com.playx.player.jam.friends.FriendEntity
+import com.playx.player.model.DeviceStorageVolume
+import com.playx.player.model.ExplorerDirectorySnapshot
+import com.playx.player.model.ExplorerFileItem
+import com.playx.player.model.ExplorerFileKind
 import com.playx.player.model.ExplorerSubfolder
 import com.playx.player.model.LibraryCategory
-import com.playx.player.model.LibraryDisplayMode
 import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.ProfileAvatarStyle
-import com.playx.player.model.SmartPlaylist
 import com.playx.player.model.SortOrder
 import com.playx.player.model.StorageVolumeSummary
 import com.playx.player.model.VideoFolder
 import com.playx.player.model.VideoItem
-import com.playx.player.model.filterSmartPlaylist
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import com.playx.player.data.HiddenAndStatusSnapshot
@@ -169,9 +224,14 @@ import com.playx.player.data.PrivateVaultEntry
 import com.playx.player.data.RecycleBinEntry
 import com.playx.player.data.StatusMediaItem
 import com.playx.player.download.DownloadQuality
+import com.playx.player.download.DownloadRequestOptions
 import com.playx.player.download.LinkDownloadJob
+import com.playx.player.download.LinkDownloadStatus
+import com.playx.player.download.PlaylistLinkDetector
 import com.playx.player.download.UrlInspectionResult
 import com.playx.player.ui.components.LinkDownloaderSheet
+import com.playx.player.ui.components.UniversalLinkDownloaderPanel
+import com.playx.player.ui.components.StatusSaverPageContent
 import com.playx.player.ui.components.StatusSaverSheet
 import com.playx.player.subtitles.TranscriptHit
 import com.playx.player.network.DiscoveredServer
@@ -203,16 +263,20 @@ import com.playx.player.ui.components.gravitPressScale
 import com.playx.player.ui.components.gravitSheetCardFill
 import com.playx.player.ui.components.gravitThemedIcon
 import com.playx.player.ui.components.gxDpadFocusable
+import com.playx.player.ui.components.gxFloatingElevation
 import com.playx.player.ui.components.rememberReduceMotion
+import com.playx.player.ui.components.rememberReduceTransparency
 import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
+import com.playx.player.ui.theme.GravitGlass
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitIsDark
+import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
 import com.playx.player.ui.theme.GravitScrim
-import com.playx.player.ui.theme.GravitSidebar
+import com.playx.player.ui.theme.GravitSpecularRim
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GravitTitanium
@@ -220,8 +284,13 @@ import com.playx.player.ui.theme.GravitVoid
 import com.playx.player.ui.theme.GxTokens
 import com.playx.player.ui.theme.GxType
 import com.playx.player.ui.theme.LocalGravitColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -230,10 +299,12 @@ private enum class LibraryRootTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    VIDEOS("Videos", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
     FOLDERS("Folders", Icons.Rounded.Folder, Icons.Outlined.Folder),
-    TOGETHER("Together", Icons.Rounded.Group, Icons.Outlined.Group)
+    VIDEOS("Videos", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
+    EXPLORE("Explore", Icons.Rounded.Explore, Icons.Outlined.Explore),
+    TOGETHER("Together", Icons.Rounded.Group, Icons.Outlined.Group),
+    DOWNLOADER("Downloader", Icons.Rounded.Download, Icons.Outlined.Download),
+    STATUS_SAVER("Status Saver", Icons.Rounded.Visibility, Icons.Outlined.Visibility)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -242,7 +313,9 @@ fun LibraryScreen(
     videos: List<VideoItem>,
     folders: List<VideoFolder>,
     volumes: List<StorageVolumeSummary> = emptyList(),
+    deviceVolumes: List<DeviceStorageVolume> = emptyList(),
     hasStoragePermission: Boolean,
+    hasAllFilesAccess: Boolean = hasStoragePermission,
     initialOpenVideosTab: Boolean = false,
     sortOrder: SortOrder,
     sortReversed: Boolean = false,
@@ -250,13 +323,13 @@ fun LibraryScreen(
     isLoading: Boolean,
     libraryErrorMessage: String? = null,
     viewMode: LibraryViewMode = LibraryViewMode.LIST,
-    displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
     favoriteUris: Set<String> = emptySet(),
     lastPlayedUri: String? = null,
     recentStreams: List<String> = emptyList(),
     httpUserAgent: String = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
     isDarkTheme: Boolean = true,
     showContinueWatching: Boolean = true,
+    showHiddenFiles: Boolean = false,
     profileDisplayName: String = "Android",
     profileAvatarStyle: ProfileAvatarStyle = ProfileAvatarStyle.INITIALS,
     profileColorArgb: Long = 0L,
@@ -264,13 +337,35 @@ fun LibraryScreen(
     onOpenAvailableUpdate: () -> Unit = {},
     onToggleTheme: () -> Unit = {},
     onRequestPermission: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit = onRequestPermission,
     onRefresh: () -> Unit,
     onChangeSort: (SortOrder) -> Unit,
     onToggleSortDirection: () -> Unit = {},
     onToggleFoldersFirst: () -> Unit = {},
     onExplorerChildren: (String) -> Pair<List<ExplorerSubfolder>, List<VideoItem>> = { emptyList<ExplorerSubfolder>() to emptyList() },
+    onBrowseStorageDirectory: (String, Boolean) -> ExplorerDirectorySnapshot = { dirPath, _ ->
+        val (subs, vids) = onExplorerChildren(dirPath)
+        val fileItems = vids.map { v ->
+            ExplorerFileItem(
+                path = "${v.folderPath.trimEnd('/')}/${v.displayName}",
+                name = v.displayName,
+                extension = v.displayName.substringAfterLast('.', "").lowercase(),
+                sizeBytes = v.sizeBytes,
+                lastModifiedSec = v.dateModifiedSec,
+                kind = ExplorerFileKind.VIDEO,
+                isHidden = v.displayName.startsWith('.'),
+                matchedVideo = v
+            )
+        }
+        ExplorerDirectorySnapshot(
+            dirPath = dirPath,
+            subfolders = subs,
+            files = fileItems,
+            isReadable = true,
+            totalEntries = subs.size + fileItems.size
+        )
+    },
     onChangeViewMode: (LibraryViewMode) -> Unit = {},
-    onChangeDisplayMode: (LibraryDisplayMode) -> Unit = {},
     onCreateFolder: (String?, String) -> Unit = { _, _ -> },
     onToggleFavorite: (VideoItem) -> Unit = {},
     onUpdateHttpUserAgent: (String) -> Unit = {},
@@ -278,6 +373,15 @@ fun LibraryScreen(
     onDeleteVideo: (VideoItem) -> Unit = {},
     onShowVideoInfo: (VideoItem) -> Unit = {},
     onPlayVideo: (VideoItem) -> Unit,
+    onOpenExplorerFile: (ExplorerFileItem, List<VideoItem>) -> Unit = { item, _ ->
+        item.matchedVideo?.let(onPlayVideo)
+    },
+    onShareExplorerFile: (ExplorerFileItem) -> Unit = { item ->
+        item.matchedVideo?.let(onShareVideo)
+    },
+    onDeleteExplorerFile: (ExplorerFileItem) -> Unit = { item ->
+        item.matchedVideo?.let(onDeleteVideo)
+    },
     onPlayFolder: (List<VideoItem>) -> Unit = {},
     onPlayDemoReel: () -> Unit = {},
     onOpenSystemFile: () -> Unit,
@@ -288,6 +392,7 @@ fun LibraryScreen(
     jamIsHost: Boolean = false,
     jamFriends: List<FriendEntity> = emptyList(),
     onStartJam: () -> Unit = {},
+    onStartJamLink: ((String) -> Unit)? = null,
     onJoinJam: () -> Unit = {},
     onScanJamQr: () -> Unit = {},
     onInviteJamFriend: (FriendEntity) -> Unit = {},
@@ -336,6 +441,12 @@ fun LibraryScreen(
     onInspectDownloadLink: (String) -> Unit = {},
     onDismissInspection: () -> Unit = {},
     onEnqueueLinkDownload: (String, String, DownloadQuality) -> Unit = { _, _, _ -> },
+    onEnqueueLinkDownloadWithOptions: (DownloadRequestOptions) -> Unit = { opts ->
+        onEnqueueLinkDownload(opts.url, opts.titleHint, opts.quality)
+    },
+    onOpenStreamWithOptions: (url: String, title: String, audioUrl: String?, headers: Map<String, String>, startPosMs: Long) -> Unit = { u, _, _, _, _ ->
+        onOpenStreamUrl(u)
+    },
     onPlayDownloadedUri: (Uri, String) -> Unit = { _, _ -> },
     onCancelDownloadJob: (String) -> Unit = {},
     onRemoveDownloadJob: (String) -> Unit = {},
@@ -354,19 +465,16 @@ fun LibraryScreen(
         return
     }
 
-    val bottomTabs = remember { listOf(LibraryRootTab.HOME, LibraryRootTab.VIDEOS, LibraryRootTab.FOLDERS) }
+    val bottomTabs = remember { listOf(LibraryRootTab.FOLDERS, LibraryRootTab.VIDEOS, LibraryRootTab.EXPLORE) }
     val pagerState = rememberPagerState(
         initialPage = if (initialOpenVideosTab) 1 else 0,
         pageCount = { bottomTabs.size }
     )
-    var isTogetherOpen by remember { mutableStateOf(false) }
-    val selectedRootTab = if (isTogetherOpen) {
-        LibraryRootTab.TOGETHER
-    } else {
-        bottomTabs.getOrElse(pagerState.currentPage) { LibraryRootTab.HOME }
-    }
+    var activeStandaloneTab by remember { mutableStateOf<LibraryRootTab?>(null) }
+    val isTogetherOpen = activeStandaloneTab == LibraryRootTab.TOGETHER
+    val selectedRootTab = activeStandaloneTab
+        ?: bottomTabs.getOrElse(pagerState.currentPage) { LibraryRootTab.FOLDERS }
     var selectedCategory by remember { mutableStateOf(LibraryCategory.ALL) }
-    var selectedSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
     var selectedVolumeRoot by remember { mutableStateOf<String?>(null) }
     var showAddNetworkServerSheet by remember { mutableStateOf(false) }
     var browsingNetworkServer by remember { mutableStateOf<NetworkServerConfig?>(null) }
@@ -382,12 +490,16 @@ fun LibraryScreen(
     var showStatusSaverSheet by remember { mutableStateOf(false) }
     var showDownloaderSheet by remember { mutableStateOf(false) }
     var downloaderInitialUrl by remember { mutableStateOf("") }
+    var explorerStartPath by remember { mutableStateOf<String?>(null) }
+    var explorerVolumeRoot by remember { mutableStateOf("/storage/emulated/0") }
+    var explorerVolumeLabel by remember { mutableStateOf("Internal Storage") }
 
     LaunchedEffect(sharedLinkUrl) {
         val u = sharedLinkUrl?.trim()
         if (!u.isNullOrBlank()) {
             downloaderInitialUrl = u
-            showDownloaderSheet = true
+            activeStandaloneTab = LibraryRootTab.DOWNLOADER
+            showDownloaderSheet = false
             onInspectDownloadLink(u)
             onConsumeSharedLinkUrl()
         }
@@ -405,15 +517,19 @@ fun LibraryScreen(
     val reduceMotion = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val homeListState = rememberLazyListState()
-    val videosListState = rememberLazyListState()
     val foldersListState = rememberLazyListState()
+    val videosListState = rememberLazyListState()
+    val exploreListState = rememberLazyListState()
     val togetherListState = rememberLazyListState()
+    val downloaderListState = rememberLazyListState()
+    val statusSaverListState = rememberLazyListState()
     val activeListState = when (selectedRootTab) {
-        LibraryRootTab.HOME -> homeListState
-        LibraryRootTab.VIDEOS -> videosListState
         LibraryRootTab.FOLDERS -> foldersListState
+        LibraryRootTab.VIDEOS -> videosListState
+        LibraryRootTab.EXPLORE -> exploreListState
         LibraryRootTab.TOGETHER -> togetherListState
+        LibraryRootTab.DOWNLOADER -> downloaderListState
+        LibraryRootTab.STATUS_SAVER -> statusSaverListState
     }
     val scope = rememberCoroutineScope()
     var showSkeleton by remember { mutableStateOf(false) }
@@ -427,8 +543,8 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, isTogetherOpen) {
-        val currentBottomTab = bottomTabs.getOrElse(pagerState.currentPage) { LibraryRootTab.HOME }
+    LaunchedEffect(pagerState.currentPage, activeStandaloneTab) {
+        val currentBottomTab = bottomTabs.getOrElse(pagerState.currentPage) { LibraryRootTab.FOLDERS }
         if (currentBottomTab != LibraryRootTab.FOLDERS) {
             selectedFolder = null
             if (selectionMode || selectedFolderPaths.isNotEmpty()) {
@@ -442,9 +558,10 @@ fun LibraryScreen(
         enabled = selectionMode ||
             selectedFolderPaths.isNotEmpty() ||
             showSearch ||
+            activeStandaloneTab != null ||
             (selectedRootTab == LibraryRootTab.FOLDERS && selectedFolder != null) ||
-            (selectedRootTab == LibraryRootTab.VIDEOS && (selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null)) ||
-            selectedRootTab != LibraryRootTab.HOME
+            (selectedRootTab == LibraryRootTab.VIDEOS && selectedCategory != LibraryCategory.ALL) ||
+            selectedRootTab != LibraryRootTab.FOLDERS
     ) {
         when {
             selectionMode || selectedFolderPaths.isNotEmpty() -> {
@@ -455,14 +572,13 @@ fun LibraryScreen(
                 showSearch = false
                 searchQuery = ""
             }
-            selectedRootTab == LibraryRootTab.FOLDERS && selectedFolder != null -> selectedFolder = null
-            selectedRootTab == LibraryRootTab.VIDEOS && (selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null) -> {
-                selectedCategory = LibraryCategory.ALL
-                selectedSmartPlaylist = null
-            }
-            isTogetherOpen -> {
-                isTogetherOpen = false
+            activeStandaloneTab != null -> {
+                activeStandaloneTab = null
                 scope.launch { activeListState.scrollToItem(0) }
+            }
+            selectedRootTab == LibraryRootTab.FOLDERS && selectedFolder != null -> selectedFolder = null
+            selectedRootTab == LibraryRootTab.VIDEOS && selectedCategory != LibraryCategory.ALL -> {
+                selectedCategory = LibraryCategory.ALL
             }
             pagerState.currentPage != 0 -> {
                 scope.launch {
@@ -472,25 +588,16 @@ fun LibraryScreen(
         }
     }
 
-    val categoryFilteredVideos = remember(videos, selectedCategory, selectedSmartPlaylist, favoriteUris, excludedFolderPaths) {
+    val categoryFilteredVideos = remember(videos, selectedCategory, favoriteUris, excludedFolderPaths) {
         val visibleBase = if (excludedFolderPaths.isEmpty()) {
             videos
         } else {
             videos.filterNot { v -> excludedFolderPaths.any { ex -> v.folderPath == ex || v.folderPath.startsWith("$ex/") } }
         }
-        val sp = selectedSmartPlaylist
-        if (sp != null) {
-            filterSmartPlaylist(visibleBase, sp)
-        } else {
-            when (selectedCategory) {
-                LibraryCategory.ALL -> visibleBase
-                LibraryCategory.WATCHING -> visibleBase.filter { it.resumePositionMs > 1000L }
-                LibraryCategory.RECENT -> visibleBase.sortedByDescending { it.dateModifiedSec }.take(24)
-                LibraryCategory.FAVORITES -> visibleBase.filter { it.uri.toString() in favoriteUris }
-                LibraryCategory.UHD_HD -> visibleBase.filter { it.height >= 720 || it.width >= 1280 }
-                LibraryCategory.SUBTITLED -> visibleBase.filter { it.subtitleUri != null }
-                LibraryCategory.LONG_FORM -> visibleBase.filter { it.durationMs >= 10 * 60_000L }
-            }
+        when (selectedCategory) {
+            LibraryCategory.ALL -> visibleBase
+            LibraryCategory.WATCHING -> visibleBase.filter { it.resumePositionMs > 1000L }
+            LibraryCategory.FAVORITES -> visibleBase.filter { it.uri.toString() in favoriteUris }
         }
     }
 
@@ -562,12 +669,47 @@ fun LibraryScreen(
         } else {
             videos.filterNot { v -> excludedFolderPaths.any { ex -> v.folderPath == ex || v.folderPath.startsWith("$ex/") } }
         }
-        val inProgress = visible.filter { it.resumePositionMs > 1000L }
+        val inProgress = visible.filter {
+            it.resumePositionMs > 1000L &&
+                (it.durationMs <= 0L || it.resumePositionMs * 100L < it.durationMs * 95L)
+        }
         if (lastPlayedUri == null) {
             inProgress
         } else {
             val last = inProgress.firstOrNull { it.uri.toString() == lastPlayedUri }
             if (last != null) listOf(last) + inProgress.filterNot { it.uri.toString() == lastPlayedUri } else inProgress
+        }
+    }
+
+    val effectiveDeviceVolumes = remember(deviceVolumes, volumes, videos, folders) {
+        if (deviceVolumes.isNotEmpty()) {
+            deviceVolumes
+        } else if (volumes.isNotEmpty()) {
+            volumes.map { v ->
+                DeviceStorageVolume(
+                    rootPath = v.rootPath,
+                    label = v.label,
+                    isInternal = v.rootPath == "/storage/emulated/0",
+                    totalBytes = 0L,
+                    freeBytes = 0L,
+                    usedBytes = v.totalSizeBytes,
+                    videoCount = v.videoCount,
+                    folderCount = v.folderCount
+                )
+            }
+        } else {
+            listOf(
+                DeviceStorageVolume(
+                    rootPath = "/storage/emulated/0",
+                    label = "Internal Storage",
+                    isInternal = true,
+                    totalBytes = 0L,
+                    freeBytes = 0L,
+                    usedBytes = videos.sumOf { it.sizeBytes },
+                    videoCount = videos.size,
+                    folderCount = folders.size
+                )
+            )
         }
     }
 
@@ -580,7 +722,7 @@ fun LibraryScreen(
     val pullSearchConnection = remember(selectedRootTab, showSearch, revealThresholdPx) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                val searchSupported = selectedRootTab != LibraryRootTab.TOGETHER
+                val searchSupported = activeStandaloneTab == null
                 if (!searchSupported || showSearch) {
                     pullAccumulatedPx = 0f
                     return Offset.Zero
@@ -610,14 +752,15 @@ fun LibraryScreen(
             .fillMaxSize()
             .semantics { testTagsAsResourceId = true }
     ) {
-        val screenMargin = if (maxWidth >= GxTokens.Size.tabletBreakpoint) {
+        val screenMaxWidth = maxWidth
+        val screenMargin = if (screenMaxWidth >= GxTokens.Size.tabletBreakpoint) {
             GxTokens.Spacing.marginTabletDesktop
         } else {
             GxTokens.Spacing.marginPhone
         }
         val gridColumns = when {
-            maxWidth < GxTokens.Size.tabletBreakpoint -> 2
-            maxWidth <= GxTokens.Size.desktopBreakpoint -> 3
+            screenMaxWidth < GxTokens.Size.tabletBreakpoint -> 2
+            screenMaxWidth <= GxTokens.Size.desktopBreakpoint -> 3
             else -> 4
         }
         val filteredVideoRows = remember(filteredVideos, viewMode, gridColumns) {
@@ -626,21 +769,33 @@ fun LibraryScreen(
         val isFolderDetail = selectedRootTab == LibraryRootTab.FOLDERS && selectedFolder != null
         val selectTab: (LibraryRootTab) -> Unit = { tab ->
             when (tab) {
-                LibraryRootTab.TOGETHER -> {
-                    isTogetherOpen = !isTogetherOpen
-                    if (isTogetherOpen) {
+                LibraryRootTab.TOGETHER,
+                LibraryRootTab.DOWNLOADER,
+                LibraryRootTab.STATUS_SAVER -> {
+                    if (activeStandaloneTab == tab) {
+                        activeStandaloneTab = null
+                    } else {
+                        activeStandaloneTab = tab
                         selectedFolder = null
                         if (showSearch) {
                             showSearch = false
                             searchQuery = ""
                         }
-                        scope.launch { togetherListState.scrollToItem(0) }
+                        if (tab == LibraryRootTab.STATUS_SAVER) {
+                            onRefreshStatuses()
+                        }
+                        val targetList = when (tab) {
+                            LibraryRootTab.DOWNLOADER -> downloaderListState
+                            LibraryRootTab.STATUS_SAVER -> statusSaverListState
+                            else -> togetherListState
+                        }
+                        scope.launch { targetList.scrollToItem(0) }
                     }
                 }
                 else -> {
                     val targetPage = bottomTabs.indexOf(tab).coerceAtLeast(0)
-                    val alreadyHere = !isTogetherOpen && pagerState.currentPage == targetPage
-                    isTogetherOpen = false
+                    val alreadyHere = activeStandaloneTab == null && pagerState.currentPage == targetPage
+                    activeStandaloneTab = null
                     if (alreadyHere) {
                         if (tab == LibraryRootTab.FOLDERS) selectedFolder = null
                         scope.launch { activeListState.animateScrollToItem(0) }
@@ -666,71 +821,148 @@ fun LibraryScreen(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                if (selectionMode || selectedFolderPaths.isNotEmpty()) {
-                    val selectedFoldersList = filteredFolders.filter { it.path in selectedFolderPaths }
-                    val selectedVideosList = selectedFoldersList.flatMap { it.videos }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s10),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FolderSelectionActionDock(
-                            selectedFolderCount = selectedFoldersList.size,
-                            selectedVideoCount = selectedVideosList.size,
-                            onSelectAll = {
-                                selectedFolderPaths = filteredFolders.map { it.path }.toSet()
-                            },
-                            onPlaySelected = {
-                                if (selectedVideosList.isNotEmpty()) {
+                val isFilterActive = selectedCategory != LibraryCategory.ALL || selectedVolumeRoot != null
+                AnimatedContent(
+                    targetState = selectionMode || selectedFolderPaths.isNotEmpty(),
+                    transitionSpec = {
+                        if (reduceMotion) {
+                            fadeIn(snap()) togetherWith fadeOut(snap())
+                        } else {
+                            fadeIn(GravitMotion.fadeSpec()) togetherWith fadeOut(GravitMotion.fadeSpec())
+                        }
+                    },
+                    label = "bottomDockMode"
+                ) { inSelectionMode ->
+                    if (inSelectionMode) {
+                        val selectedFoldersList = filteredFolders.filter { it.path in selectedFolderPaths }
+                        val selectedVideosList = selectedFoldersList.flatMap { it.videos }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s10),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            FolderSelectionActionDock(
+                                selectedFolderCount = selectedFoldersList.size,
+                                selectedVideoCount = selectedVideosList.size,
+                                onSelectAll = {
+                                    selectedFolderPaths = filteredFolders.map { it.path }.toSet()
+                                },
+                                onPlaySelected = {
+                                    if (selectedVideosList.isNotEmpty()) {
+                                        selectionMode = false
+                                        selectedFolderPaths = emptySet()
+                                        onPlayFolder(selectedVideosList)
+                                    }
+                                },
+                                onToggleHide = {
+                                    val targets = selectedFolderPaths
                                     selectionMode = false
                                     selectedFolderPaths = emptySet()
-                                    onPlayFolder(selectedVideosList)
+                                    onToggleHideFolders(targets)
+                                },
+                                onMovePrivate = {
+                                    selectedVideosList.forEach { onMoveToPrivateFolder(it) }
+                                    selectionMode = false
+                                    selectedFolderPaths = emptySet()
+                                },
+                                onMoveRecycleBin = {
+                                    selectedVideosList.forEach { item ->
+                                        if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
+                                    }
+                                    selectionMode = false
+                                    selectedFolderPaths = emptySet()
+                                },
+                                onExclude = {
+                                    val targets = selectedFolderPaths
+                                    selectionMode = false
+                                    selectedFolderPaths = emptySet()
+                                    onExcludeFolders(targets)
+                                },
+                                onShowProperties = {
+                                    if (selectedFoldersList.isNotEmpty()) {
+                                        showSelectionPropertiesSheet = true
+                                    }
+                                },
+                                onDone = {
+                                    selectionMode = false
+                                    selectedFolderPaths = emptySet()
                                 }
-                            },
-                            onToggleHide = {
-                                val targets = selectedFolderPaths
-                                selectionMode = false
-                                selectedFolderPaths = emptySet()
-                                onToggleHideFolders(targets)
-                            },
-                            onMovePrivate = {
-                                selectedVideosList.forEach { onMoveToPrivateFolder(it) }
-                                selectionMode = false
-                                selectedFolderPaths = emptySet()
-                            },
-                            onMoveRecycleBin = {
-                                selectedVideosList.forEach { item ->
-                                    if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
-                                }
-                                selectionMode = false
-                                selectedFolderPaths = emptySet()
-                            },
-                            onExclude = {
-                                val targets = selectedFolderPaths
-                                selectionMode = false
-                                selectedFolderPaths = emptySet()
-                                onExcludeFolders(targets)
-                            },
-                            onShowProperties = {
-                                if (selectedFoldersList.isNotEmpty()) {
-                                    showSelectionPropertiesSheet = true
-                                }
-                            },
-                            onDone = {
-                                selectionMode = false
-                                selectedFolderPaths = emptySet()
-                            }
-                        )
+                            )
+                        }
+                    } else {
+                        val quickAction = when {
+                            activeStandaloneTab == LibraryRootTab.TOGETHER -> NavBarQuickAction(
+                                key = "together_qr",
+                                icon = Icons.Default.QrCodeScanner,
+                                contentDescription = "Scan watch party QR",
+                                highlighted = false,
+                                onClick = onScanJamQr
+                            )
+                            activeStandaloneTab == LibraryRootTab.STATUS_SAVER -> NavBarQuickAction(
+                                key = "status_saver_refresh",
+                                icon = Icons.Default.Refresh,
+                                contentDescription = "Refresh statuses",
+                                highlighted = false,
+                                onClick = onRefreshStatuses
+                            )
+                            activeStandaloneTab == LibraryRootTab.DOWNLOADER -> NavBarQuickAction(
+                                key = "downloader_stream",
+                                icon = Icons.Default.Link,
+                                contentDescription = "Play network stream",
+                                highlighted = false,
+                                onClick = { showStreamDialog = true }
+                            )
+                            isFolderDetail && activeSelectedFolder != null && activeSelectedFolder.videos.isNotEmpty() -> NavBarQuickAction(
+                                key = "folder_play",
+                                icon = Icons.Default.PlayArrow,
+                                contentDescription = "Play folder",
+                                highlighted = true,
+                                onClick = { onPlayFolder(activeSelectedFolder.videos) }
+                            )
+                            selectedRootTab == LibraryRootTab.FOLDERS -> NavBarQuickAction(
+                                key = "folders_new",
+                                icon = Icons.Outlined.CreateNewFolder,
+                                contentDescription = "New folder",
+                                highlighted = false,
+                                onClick = { showNewFolderDialog = true }
+                            )
+                            selectedRootTab == LibraryRootTab.VIDEOS -> NavBarQuickAction(
+                                key = "videos_filter",
+                                icon = Icons.Outlined.Tune,
+                                contentDescription = "Filter and sort",
+                                highlighted = isFilterActive,
+                                onClick = { showFilterSheet = true }
+                            )
+                            else -> NavBarQuickAction(
+                                key = "explore_stream",
+                                icon = Icons.Default.Link,
+                                contentDescription = "Play network stream",
+                                highlighted = false,
+                                onClick = { showStreamDialog = true }
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s8),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            GxFloatingBottomNav(
+                                tabs = bottomTabs,
+                                selectedTab = selectedRootTab,
+                                currentPage = pagerState.currentPage,
+                                currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
+                                isPagerScrolling = pagerState.isScrollInProgress,
+                                isTogetherOpen = activeStandaloneTab != null,
+                                quickAction = quickAction,
+                                reduceMotion = reduceMotion,
+                                onSelectTab = selectTab
+                            )
+                        }
                     }
-                } else {
-                    GxDockedBottomNav(
-                        tabs = bottomTabs,
-                        selectedTab = selectedRootTab,
-                        reduceMotion = reduceMotion,
-                        onSelectTab = selectTab
-                    )
                 }
             }
         ) { innerPadding ->
@@ -742,45 +974,128 @@ fun LibraryScreen(
                 val topPadding = innerPadding.calculateTopPadding() + GxTokens.Spacing.s4
                 val bottomPadding = innerPadding.calculateBottomPadding() + GxTokens.Spacing.s16
 
-                if (isTogetherOpen) {
+                if (activeStandaloneTab != null) {
+                    val standaloneTab = activeStandaloneTab!!
+                    val standaloneState = when (standaloneTab) {
+                        LibraryRootTab.DOWNLOADER -> downloaderListState
+                        LibraryRootTab.STATUS_SAVER -> statusSaverListState
+                        else -> togetherListState
+                    }
+                    val pageTestTag = when (standaloneTab) {
+                        LibraryRootTab.DOWNLOADER -> "downloader_page"
+                        LibraryRootTab.STATUS_SAVER -> "status_saver_page"
+                        else -> "library_list"
+                    }
                     LazyColumn(
-                        state = togetherListState,
+                        state = standaloneState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .testTag("library_list"),
+                            .testTag(pageTestTag),
                         contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding)
                     ) {
                         item(key = "top_nav") {
                             LibraryTopNavHeader(
+                                pageTab = standaloneTab,
                                 isFolderDetail = false,
                                 selectedFolder = null,
-                                isTogetherOpen = true,
+                                foldersCount = filteredFolders.size,
+                                videosCount = filteredVideos.size,
+                                activeVideosFilterLabel = null,
+                                viewMode = viewMode,
                                 showSearch = showSearch,
                                 screenMargin = screenMargin,
+                                reduceMotion = reduceMotion,
                                 profileDisplayName = profileDisplayName,
                                 profileAvatarStyle = profileAvatarStyle,
                                 profileColorArgb = profileColorArgb,
                                 onBackFromFolder = {},
                                 onPlayFolderVideos = {},
-                                onLogoClick = { selectTab(LibraryRootTab.HOME) },
+                                onLogoClick = { selectTab(LibraryRootTab.FOLDERS) },
                                 onToggleSearch = {},
+                                onNewFolder = { showNewFolderDialog = true },
+                                onToggleViewMode = {},
                                 onOpenActions = { showActionsSheet = true },
-                                onToggleTogether = { selectTab(LibraryRootTab.TOGETHER) },
+                                onToggleTogether = {
+                                    if (standaloneTab == LibraryRootTab.TOGETHER) {
+                                        activeStandaloneTab = null
+                                    } else {
+                                        selectTab(LibraryRootTab.TOGETHER)
+                                    }
+                                },
+                                onBackFromStandalone = { activeStandaloneTab = null },
                                 onOpenSettings = onOpenTunerSettings
                             )
                         }
-                        togetherTabItems(
-                            jamAvailable = jamAvailable,
-                            jamActive = jamActive,
-                            jamFriends = jamFriends,
-                            screenMargin = screenMargin,
-                            onStartJam = onStartJam,
-                            onJoinJam = onJoinJam,
-                            onScanJamQr = onScanJamQr,
-                            onInviteJamFriend = onInviteJamFriend,
-                            onCheckPendingJamInvites = onCheckPendingJamInvites,
-                            onOpenJamFriends = onOpenJamFriends
-                        )
+                        when (standaloneTab) {
+                            LibraryRootTab.DOWNLOADER -> {
+                                item(key = "downloader_page_panel") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s8),
+                                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                                    ) {
+                                        UniversalLinkDownloaderPanel(
+                                            initialUrl = downloaderInitialUrl,
+                                            inlineMode = false,
+                                            inspecting = downloaderInspecting,
+                                            inspectionResult = downloaderInspection,
+                                            inspectionError = downloaderError,
+                                            jobs = downloadJobs,
+                                            httpUserAgent = httpUserAgent,
+                                            onInspectUrl = onInspectDownloadLink,
+                                            onDismissInspection = onDismissInspection,
+                                            onDownloadWithOptions = onEnqueueLinkDownloadWithOptions,
+                                            onStreamWithOptions = onOpenStreamWithOptions,
+                                            onPlayDownloadedUri = onPlayDownloadedUri,
+                                            onWatchTogether = onStartJamLink,
+                                            onCancelJob = onCancelDownloadJob,
+                                            onRemoveJob = onRemoveDownloadJob,
+                                            onExpandSheet = null,
+                                            modifier = Modifier.testTag("downloader_page_panel")
+                                        )
+                                    }
+                                }
+                            }
+                            LibraryRootTab.STATUS_SAVER -> {
+                                item(key = "status_saver_page_content") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s8)
+                                    ) {
+                                        StatusSaverPageContent(
+                                            snapshot = statusSnapshot,
+                                            scanning = statusScanning,
+                                            onRefresh = onRefreshStatuses,
+                                            onGrantStatusFolder = onGrantStatusFolder,
+                                            onSaveStatus = onSaveStatus,
+                                            onSaveAllStatuses = onSaveAllStatuses,
+                                            onPlayStatusVideo = onPlayStatusVideo,
+                                            onPlayHiddenVideo = onPlayHiddenVideo,
+                                            onUnhideHiddenFolder = onUnhideHiddenFolder,
+                                            cardFill = LocalGravitColors.current.surface,
+                                            modifier = Modifier.testTag("status_saver_page_content")
+                                        )
+                                    }
+                                }
+                            }
+                            else -> {
+                                togetherTabItems(
+                                    jamAvailable = jamAvailable,
+                                    jamActive = jamActive,
+                                    jamFriends = jamFriends,
+                                    screenMargin = screenMargin,
+                                    onStartJam = onStartJam,
+                                    onStartJamLink = onStartJamLink,
+                                    onJoinJam = onJoinJam,
+                                    onScanJamQr = onScanJamQr,
+                                    onInviteJamFriend = onInviteJamFriend,
+                                    onCheckPendingJamInvites = onCheckPendingJamInvites,
+                                    onOpenJamFriends = onOpenJamFriends
+                                )
+                            }
+                        }
                     }
                 } else {
                     HorizontalPager(
@@ -789,11 +1104,11 @@ fun LibraryScreen(
                         beyondViewportPageCount = 0,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
-                        val pageTab = bottomTabs.getOrElse(page) { LibraryRootTab.HOME }
+                        val pageTab = bottomTabs.getOrElse(page) { LibraryRootTab.FOLDERS }
                         val pageListState = when (pageTab) {
-                            LibraryRootTab.HOME -> homeListState
+                            LibraryRootTab.FOLDERS -> foldersListState
                             LibraryRootTab.VIDEOS -> videosListState
-                            else -> foldersListState
+                            else -> exploreListState
                         }
                         val pageIsFolderDetail = pageTab == LibraryRootTab.FOLDERS && selectedFolder != null
                         val isCurrentTab = pagerState.currentPage == page
@@ -805,19 +1120,29 @@ fun LibraryScreen(
                             contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding)
                         ) {
                             item(key = "top_nav") {
+                                val activeVideosFilterLabel = when {
+                                    selectedCategory != LibraryCategory.ALL -> selectedCategory.label
+                                    selectedVolumeRoot != null -> "Filtered"
+                                    else -> null
+                                }
                                 LibraryTopNavHeader(
+                                    pageTab = pageTab,
                                     isCurrentTab = isCurrentTab,
                                     isFolderDetail = pageIsFolderDetail,
                                     selectedFolder = if (pageTab == LibraryRootTab.FOLDERS) activeSelectedFolder else null,
-                                    isTogetherOpen = false,
+                                    foldersCount = filteredFolders.size,
+                                    videosCount = filteredVideos.size,
+                                    activeVideosFilterLabel = activeVideosFilterLabel,
+                                    viewMode = viewMode,
                                     showSearch = showSearch,
                                     screenMargin = screenMargin,
+                                    reduceMotion = reduceMotion,
                                     profileDisplayName = profileDisplayName,
                                     profileAvatarStyle = profileAvatarStyle,
                                     profileColorArgb = profileColorArgb,
                                     onBackFromFolder = { selectedFolder = null },
                                     onPlayFolderVideos = { activeSelectedFolder?.let { onPlayFolder(it.videos) } },
-                                    onLogoClick = { selectTab(LibraryRootTab.HOME) },
+                                    onLogoClick = { selectTab(LibraryRootTab.FOLDERS) },
                                     onToggleSearch = {
                                         if (showSearch) {
                                             showSearch = false
@@ -825,6 +1150,15 @@ fun LibraryScreen(
                                         } else {
                                             showSearch = true
                                         }
+                                    },
+                                    onNewFolder = { showNewFolderDialog = true },
+                                    onToggleViewMode = {
+                                        val nextMode = if (viewMode == LibraryViewMode.LIST) {
+                                            LibraryViewMode.GRID
+                                        } else {
+                                            LibraryViewMode.LIST
+                                        }
+                                        onChangeViewMode(nextMode)
                                     },
                                     onOpenActions = { showActionsSheet = true },
                                     onToggleTogether = { selectTab(LibraryRootTab.TOGETHER) },
@@ -888,96 +1222,13 @@ fun LibraryScreen(
                             }
 
                             when (pageTab) {
-                                LibraryRootTab.HOME -> {
-                                    homeTabItems(
-                                        videos = videos,
-                                        continueWatching = continueWatching,
-                                        showContinueWatching = showContinueWatching,
-                                        favoriteVideos = favoriteVideos,
-                                        homeSearchVideos = homeSearchVideos,
-                                        transcriptHits = transcriptHits,
-                                        searchQuery = searchQuery,
-                                        isLoading = isLoading,
-                                        showSkeleton = showSkeleton,
-                                        libraryErrorMessage = libraryErrorMessage,
-                                        availableUpdateVersion = availableUpdateVersion,
-                                        favoriteUris = favoriteUris,
-                                        displayMode = displayMode,
-                                        screenMargin = screenMargin,
-                                        onOpenAvailableUpdate = onOpenAvailableUpdate,
-                                        onRetryLibrary = onRefresh,
-                                        onClearSearch = {
-                                            showSearch = false
-                                            searchQuery = ""
-                                        },
-                                        onAddFolder = { showNewFolderDialog = true },
-                                        onBrowseLibrary = { selectTab(LibraryRootTab.VIDEOS) },
-                                        onPlayVideo = onPlayVideo,
-                                        onToggleFavorite = onToggleFavorite,
-                                        onShareVideo = onShareVideo,
-                                        onShowVideoInfo = onShowVideoInfo,
-                                        onMoveToPrivateFolder = onMoveToPrivateFolder,
-                                        onOpenTranscriptHit = onOpenTranscriptHit,
-                                        onDeleteVideo = { item ->
-                                            if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
-                                        }
-                                    )
-                                }
-
-                                LibraryRootTab.VIDEOS -> {
-                                    videosTabItems(
-                                        allVideos = videos,
-                                        isCurrentTab = isCurrentTab,
-                                        selectedCategory = selectedCategory,
-                                        selectedSmartPlaylist = selectedSmartPlaylist,
-                                        selectedVolumeRoot = selectedVolumeRoot,
-                                        viewMode = viewMode,
-                                        displayMode = displayMode,
-                                        searchQuery = searchQuery,
-                                        isLoading = isLoading,
-                                        showSkeleton = showSkeleton,
-                                        libraryErrorMessage = libraryErrorMessage,
-                                        filteredVideos = filteredVideos,
-                                        filteredVideoRows = filteredVideoRows,
-                                        favoriteUris = favoriteUris,
-                                        screenMargin = screenMargin,
-                                        onSelectSmartPlaylist = { sp ->
-                                            if (selectedSmartPlaylist == sp) {
-                                                selectedSmartPlaylist = null
-                                            } else {
-                                                selectedSmartPlaylist = sp
-                                                selectedCategory = LibraryCategory.ALL
-                                            }
-                                        },
-                                        onOpenFilterSheet = { showFilterSheet = true },
-                                        onClearCategoryAndSearch = {
-                                            selectedCategory = LibraryCategory.ALL
-                                            selectedSmartPlaylist = null
-                                            selectedVolumeRoot = null
-                                            searchQuery = ""
-                                            showSearch = false
-                                        },
-                                        onRetryLibrary = onRefresh,
-                                        onPlayVideo = onPlayVideo,
-                                        onToggleFavorite = onToggleFavorite,
-                                        onShareVideo = onShareVideo,
-                                        onShowVideoInfo = onShowVideoInfo,
-                                        onDeleteVideo = { item ->
-                                            if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
-                                        },
-                                        onMoveToPrivateFolder = onMoveToPrivateFolder
-                                    )
-                                }
-
-                                else -> {
+                                LibraryRootTab.FOLDERS -> {
                                     foldersTabItems(
                                         isCurrentTab = isCurrentTab,
                                         selectedFolder = activeSelectedFolder,
                                         selectedCategory = selectedCategory,
-                                        selectedSmartPlaylist = selectedSmartPlaylist,
                                         selectedVolumeRoot = selectedVolumeRoot,
                                         viewMode = viewMode,
-                                        displayMode = displayMode,
                                         searchQuery = searchQuery,
                                         isLoading = isLoading,
                                         showSkeleton = showSkeleton,
@@ -990,7 +1241,6 @@ fun LibraryScreen(
                                         onOpenFilterSheet = { showFilterSheet = true },
                                         onClearCategoryAndSearch = {
                                             selectedCategory = LibraryCategory.ALL
-                                            selectedSmartPlaylist = null
                                             selectedVolumeRoot = null
                                             searchQuery = ""
                                             showSearch = false
@@ -1036,6 +1286,103 @@ fun LibraryScreen(
                                         onMoveToPrivateFolder = onMoveToPrivateFolder
                                     )
                                 }
+
+                                LibraryRootTab.VIDEOS -> {
+                                    videosTabItems(
+                                        allVideos = videos,
+                                        continueWatching = continueWatching,
+                                        showContinueWatching = showContinueWatching,
+                                        isCurrentTab = isCurrentTab,
+                                        selectedCategory = selectedCategory,
+                                        selectedVolumeRoot = selectedVolumeRoot,
+                                        viewMode = viewMode,
+                                        searchQuery = searchQuery,
+                                        isLoading = isLoading,
+                                        showSkeleton = showSkeleton,
+                                        libraryErrorMessage = libraryErrorMessage,
+                                        filteredVideos = filteredVideos,
+                                        filteredVideoRows = filteredVideoRows,
+                                        favoriteUris = favoriteUris,
+                                        screenMargin = screenMargin,
+                                        onSelectCategory = { cat ->
+                                            selectedCategory = if (selectedCategory == cat && cat != LibraryCategory.ALL) {
+                                                LibraryCategory.ALL
+                                            } else {
+                                                cat
+                                            }
+                                        },
+                                        onOpenFilterSheet = { showFilterSheet = true },
+                                        onClearCategoryAndSearch = {
+                                            selectedCategory = LibraryCategory.ALL
+                                            selectedVolumeRoot = null
+                                            searchQuery = ""
+                                            showSearch = false
+                                        },
+                                        onRetryLibrary = onRefresh,
+                                        onPlayVideo = onPlayVideo,
+                                        onToggleFavorite = onToggleFavorite,
+                                        onShareVideo = onShareVideo,
+                                        onShowVideoInfo = onShowVideoInfo,
+                                        onDeleteVideo = { item ->
+                                            if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
+                                        },
+                                        onMoveToPrivateFolder = onMoveToPrivateFolder
+                                    )
+                                }
+
+                                else -> {
+                                    exploreTabItems(
+                                        storageVolumes = effectiveDeviceVolumes,
+                                        hasAllFilesAccess = hasAllFilesAccess,
+                                        favoriteVideos = favoriteVideos,
+                                        recentStreams = recentStreams,
+                                        effectiveNetworkServersCount = effectiveNetworkServers.size,
+                                        downloadJobs = downloadJobs,
+                                        recycleBinCount = recycleBinEntries?.size ?: 0,
+                                        statusCount = statusSnapshot.statuses.size + statusSnapshot.hiddenVideos.size,
+                                        isCurrentTab = isCurrentTab,
+                                        homeSearchVideos = homeSearchVideos,
+                                        transcriptHits = transcriptHits,
+                                        searchQuery = searchQuery,
+                                        availableUpdateVersion = availableUpdateVersion,
+                                        favoriteUris = favoriteUris,
+                                        screenMargin = screenMargin,
+                                        maxWidth = screenMaxWidth,
+                                        onOpenAvailableUpdate = onOpenAvailableUpdate,
+                                        onRequestAllFilesAccess = onRequestAllFilesAccess,
+                                        onOpenStorageExplorer = { rootPath, label, targetPath ->
+                                            explorerVolumeRoot = rootPath
+                                            explorerVolumeLabel = label
+                                            explorerStartPath = targetPath
+                                        },
+                                        onClearSearch = {
+                                            showSearch = false
+                                            searchQuery = ""
+                                        },
+                                        onOpenStreamDialog = { showStreamDialog = true },
+                                        onOpenRecentStream = onOpenStreamUrl,
+                                        onOpenDownloader = { selectTab(LibraryRootTab.DOWNLOADER) },
+                                        onOpenNetworkShares = { showNetworkSharesSheet = true },
+                                        onOpenStatusSaver = { selectTab(LibraryRootTab.STATUS_SAVER) },
+                                        onOpenPrivateFolder = {
+                                            showPrivateFolderSheet = true
+                                            if (privateVaultEntries != null) {
+                                                onUnlockPrivateVault()
+                                            }
+                                        },
+                                        onOpenRecycleBin = { showRecycleBinSheet = true },
+                                        onOpenSystemFile = onOpenSystemFile,
+                                        onPlayVideo = onPlayVideo,
+                                        onToggleFavorite = onToggleFavorite,
+                                        onShareVideo = onShareVideo,
+                                        onShowVideoInfo = onShowVideoInfo,
+                                        onMoveToPrivateFolder = onMoveToPrivateFolder,
+                                        onOpenTranscriptHit = onOpenTranscriptHit,
+                                        onDeleteVideo = { item ->
+                                            if (recycleBinEnabled) onMoveToRecycleBin(item) else onDeleteVideo(item)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1047,62 +1394,19 @@ fun LibraryScreen(
     if (showFilterSheet) {
         LibraryFilterSheet(
             selectedCategory = selectedCategory,
-            selectedSmartPlaylist = selectedSmartPlaylist,
             continueWatchingCount = continueWatching.size,
             viewMode = viewMode,
-            displayMode = displayMode,
             sortOrder = sortOrder,
             sortReversed = sortReversed,
             foldersFirst = foldersFirst,
             volumes = volumes,
             selectedVolumeRoot = selectedVolumeRoot,
-            onSelectCategory = { cat ->
-                selectedSmartPlaylist = null
-                selectedCategory = cat
-            },
-            onSelectSmartPlaylist = { sp ->
-                selectedCategory = LibraryCategory.ALL
-                selectedSmartPlaylist = sp
-                selectedFolder = null
-                scope.launch {
-                    if (reduceMotion) pagerState.scrollToPage(1) else pagerState.animateScrollToPage(1)
-                }
-            },
+            onSelectCategory = { cat -> selectedCategory = cat },
             onChangeViewMode = onChangeViewMode,
-            onChangeDisplayMode = onChangeDisplayMode,
             onChangeSort = onChangeSort,
             onToggleSortDirection = onToggleSortDirection,
             onToggleFoldersFirst = onToggleFoldersFirst,
             onSelectVolumeRoot = { root -> selectedVolumeRoot = root },
-            onNewFolder = {
-                showFilterSheet = false
-                showNewFolderDialog = true
-            },
-            onOpenPrivateFolder = {
-                showFilterSheet = false
-                showPrivateFolderSheet = true
-                if (privateVaultEntries != null) {
-                    onUnlockPrivateVault()
-                }
-            },
-            recycleBinCount = recycleBinEntries?.size ?: 0,
-            onOpenRecycleBin = {
-                showFilterSheet = false
-                showRecycleBinSheet = true
-            },
-            onOpenStatusSaver = {
-                showFilterSheet = false
-                showStatusSaverSheet = true
-                onRefreshStatuses()
-            },
-            onOpenDownloader = {
-                showFilterSheet = false
-                showDownloaderSheet = true
-            },
-            onRefresh = {
-                onRefresh()
-                showFilterSheet = false
-            },
             onDismiss = { showFilterSheet = false }
         )
     }
@@ -1171,16 +1475,28 @@ fun LibraryScreen(
             inspectionResult = downloaderInspection,
             inspectionError = downloaderError,
             jobs = downloadJobs,
+            httpUserAgent = httpUserAgent,
             onInspectUrl = onInspectDownloadLink,
             onDismissInspection = onDismissInspection,
             onDownloadUrl = onEnqueueLinkDownload,
+            onDownloadWithOptions = onEnqueueLinkDownloadWithOptions,
             onStreamUrl = { url, _ ->
                 showDownloaderSheet = false
                 onOpenStreamUrl(url)
             },
+            onStreamWithOptions = { url, title, audioUrl, headers, posMs ->
+                showDownloaderSheet = false
+                onOpenStreamWithOptions(url, title, audioUrl, headers, posMs)
+            },
             onPlayDownloadedUri = { uri, title ->
                 showDownloaderSheet = false
                 onPlayDownloadedUri(uri, title)
+            },
+            onWatchTogether = onStartJamLink?.let { handler ->
+                { url ->
+                    showDownloaderSheet = false
+                    handler(url)
+                }
             },
             onCancelJob = onCancelDownloadJob,
             onRemoveJob = onRemoveDownloadJob,
@@ -1307,11 +1623,26 @@ fun LibraryScreen(
                         )
                         GravitTextField(
                             value = urlText,
-                            onValueChange = { urlText = it },
+                            onValueChange = { next ->
+                                val extracted = PlaylistLinkDetector.extractFirstHttpUrl(next)
+                                urlText = if (extracted != null && (next.contains('\n') || next.length > extracted.length + 12)) {
+                                    extracted
+                                } else {
+                                    next
+                                }
+                            },
                             placeholder = "https://example.com/video.m3u8",
                             leadingIcon = Icons.Default.Link,
                             fillColor = GravitTitanium
                         )
+                        PlaylistLinkDetector.normalizeInputUrl(urlText)?.let { normalized ->
+                            val kind = PlaylistLinkDetector.classifyUrl(normalized)
+                            Text(
+                                text = "Detected: ${kind.label}",
+                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = GravitTextPrimary
+                            )
+                        }
                         Text(
                             "User-Agent",
                             style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
@@ -1371,7 +1702,7 @@ fun LibraryScreen(
                             if (ready) {
                                 downloaderInitialUrl = urlText.trim()
                                 showStreamDialog = false
-                                showDownloaderSheet = true
+                                activeStandaloneTab = LibraryRootTab.DOWNLOADER
                                 onInspectDownloadLink(urlText.trim())
                             }
                         }
@@ -1384,7 +1715,7 @@ fun LibraryScreen(
                             if (ready) {
                                 downloaderInitialUrl = urlText.trim()
                                 showStreamDialog = false
-                                showDownloaderSheet = true
+                                activeStandaloneTab = LibraryRootTab.DOWNLOADER
                                 onEnqueueLinkDownload(urlText.trim(), "", DownloadQuality.BEST)
                             }
                         }
@@ -1477,8 +1808,6 @@ fun LibraryScreen(
 
     if (showActionsSheet) {
         QuickActionsSheet(
-            isDarkTheme = isDarkTheme,
-            jamAvailable = jamAvailable,
             onOpenFile = {
                 showActionsSheet = false
                 onOpenSystemFile()
@@ -1487,17 +1816,13 @@ fun LibraryScreen(
                 showActionsSheet = false
                 showStreamDialog = true
             },
-            onOpenNetworkShares = {
-                showActionsSheet = false
-                showNetworkSharesSheet = true
-            },
             onOpenDownloader = {
                 showActionsSheet = false
-                showDownloaderSheet = true
+                activeStandaloneTab = LibraryRootTab.DOWNLOADER
             },
             onOpenStatusSaver = {
                 showActionsSheet = false
-                showStatusSaverSheet = true
+                activeStandaloneTab = LibraryRootTab.STATUS_SAVER
                 onRefreshStatuses()
             },
             onNewFolder = {
@@ -1508,21 +1833,25 @@ fun LibraryScreen(
                 showActionsSheet = false
                 onPlayDemoReel()
             },
-            onOpenJam = {
-                showActionsSheet = false
-                isTogetherOpen = true
-                selectedFolder = null
-                if (showSearch) {
-                    showSearch = false
-                    searchQuery = ""
-                }
-                scope.launch { togetherListState.scrollToItem(0) }
-            },
-            onToggleTheme = {
-                showActionsSheet = false
-                onToggleTheme()
-            },
             onDismiss = { showActionsSheet = false }
+        )
+    }
+
+    if (explorerStartPath != null) {
+        StorageExplorerSheet(
+            rootPath = explorerVolumeRoot,
+            rootLabel = explorerVolumeLabel,
+            initialPath = explorerStartPath!!,
+            initialShowHidden = showHiddenFiles,
+            hasAllFilesAccess = hasAllFilesAccess,
+            videos = videos,
+            onRequestAllFilesAccess = onRequestAllFilesAccess,
+            onBrowseDirectory = onBrowseStorageDirectory,
+            onOpenFile = onOpenExplorerFile,
+            onShareFile = onShareExplorerFile,
+            onDeleteFile = onDeleteExplorerFile,
+            onOpenSystemPicker = onOpenSystemFile,
+            onDismiss = { explorerStartPath = null }
         )
     }
 }
@@ -1599,26 +1928,35 @@ private fun FirstRunPermissionScreen(onAllowAccess: () -> Unit) {
     }
 }
 
-private fun LazyListScope.homeTabItems(
-    videos: List<VideoItem>,
-    continueWatching: List<VideoItem>,
-    showContinueWatching: Boolean,
+private fun LazyListScope.exploreTabItems(
+    storageVolumes: List<DeviceStorageVolume>,
+    hasAllFilesAccess: Boolean,
     favoriteVideos: List<VideoItem>,
+    recentStreams: List<String>,
+    effectiveNetworkServersCount: Int,
+    downloadJobs: List<LinkDownloadJob> = emptyList(),
+    recycleBinCount: Int,
+    statusCount: Int,
+    isCurrentTab: Boolean = true,
     homeSearchVideos: List<VideoItem>,
     transcriptHits: List<TranscriptHit> = emptyList(),
     searchQuery: String,
-    isLoading: Boolean,
-    showSkeleton: Boolean,
-    libraryErrorMessage: String?,
     availableUpdateVersion: String?,
     favoriteUris: Set<String>,
-    displayMode: LibraryDisplayMode,
     screenMargin: Dp,
+    maxWidth: Dp = 411.dp,
     onOpenAvailableUpdate: () -> Unit,
-    onRetryLibrary: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
+    onOpenStorageExplorer: (rootPath: String, label: String, targetPath: String) -> Unit,
     onClearSearch: () -> Unit,
-    onAddFolder: () -> Unit,
-    onBrowseLibrary: () -> Unit,
+    onOpenStreamDialog: () -> Unit,
+    onOpenRecentStream: (String) -> Unit,
+    onOpenDownloader: () -> Unit,
+    onOpenNetworkShares: () -> Unit,
+    onOpenStatusSaver: () -> Unit,
+    onOpenPrivateFolder: () -> Unit,
+    onOpenRecycleBin: () -> Unit,
+    onOpenSystemFile: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onShareVideo: (VideoItem) -> Unit,
@@ -1628,11 +1966,14 @@ private fun LazyListScope.homeTabItems(
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     if (availableUpdateVersion != null && searchQuery.isBlank()) {
-        item(key = "home_update_ready") {
+        item(key = "explore_update_ready") {
             GravitBentoCard(
+                fillColor = LocalGravitColors.current.surface,
+                borderColor = exploreCardBorder(),
                 cornerRadius = GxTokens.Radius.card,
                 modifier = Modifier
                     .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s6)
+                    .semantics { role = Role.Button }
                     .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onOpenAvailableUpdate)
             ) {
                 Row(
@@ -1658,7 +1999,7 @@ private fun LazyListScope.homeTabItems(
                         Column {
                             Text(
                                 text = "Update available",
-                                style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                                style = GxType.Body.copy(fontWeight = FontWeight.SemiBold),
                                 color = GravitTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1681,44 +2022,19 @@ private fun LazyListScope.homeTabItems(
                     ) {
                         Text(
                             text = "Update",
-                            style = GxType.Caption,
+                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
                             color = GravitPillText
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(GxTokens.Spacing.s8))
+            Spacer(Modifier.height(GxTokens.Spacing.s6))
         }
-    }
-
-    if (libraryErrorMessage != null) {
-        item(key = "home_error") {
-            GravitStateMessageCard(
-                icon = Icons.Outlined.ErrorOutline,
-                message = libraryErrorMessage,
-                actionLabel = "Try again",
-                onAction = onRetryLibrary,
-                screenMargin = screenMargin
-            )
-        }
-        return
-    }
-
-    if (showSkeleton && isLoading && videos.isEmpty()) {
-        item(key = "home_skeleton_loader") {
-            Column(
-                modifier = Modifier.padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s8),
-                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
-            ) {
-                repeat(4) { GravitSkeletonRow() }
-            }
-        }
-        return
     }
 
     if (searchQuery.isNotBlank()) {
         if (homeSearchVideos.isEmpty() && transcriptHits.isEmpty()) {
-            item(key = "home_empty_search") {
+            item(key = "explore_empty_search") {
                 GravitStateMessageCard(
                     icon = Icons.Outlined.Search,
                     message = "No videos matched \"$searchQuery\".",
@@ -1729,39 +2045,47 @@ private fun LazyListScope.homeTabItems(
             }
         } else {
             if (homeSearchVideos.isNotEmpty()) {
-                item(key = "home_search_hdr") {
+                item(key = "explore_search_hdr") {
                     SectionTitleRow("Results", "${homeSearchVideos.size}", screenMargin)
                     Spacer(Modifier.height(GxTokens.Spacing.s8))
                 }
                 itemsIndexed(
                     items = homeSearchVideos,
-                    key = { _, it -> "home_s_${it.id}_${it.uri}" },
+                    key = { _, it -> "explore_s_${it.id}_${it.uri}" },
                     contentType = { _, _ -> "video_row" }
                 ) { idx, video ->
-                    GravitVideoRow(
-                        video = video,
-                        isFavorite = video.uri.toString() in favoriteUris,
-                        displayMode = displayMode,
-                        screenMargin = screenMargin,
-                        onClick = { onPlayVideo(video) },
-                        onToggleFavorite = { onToggleFavorite(video) },
-                        onShare = { onShareVideo(video) },
-                        onShowInfo = { onShowVideoInfo(video) },
-                        onMoveToPrivate = { onMoveToPrivateFolder(video) },
-                        onDelete = { onDeleteVideo(video) }
-                    )
-                    if (idx < homeSearchVideos.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = screenMargin),
-                            thickness = GxTokens.Spacing.hairline,
-                            color = GravitBorderSubtle
+                    val rowShape = groupedRowShape(idx, homeSearchVideos.size, GxTokens.Radius.card)
+                    Column(
+                        modifier = Modifier
+                            .padding(horizontal = screenMargin)
+                            .clip(rowShape)
+                            .background(LocalGravitColors.current.surface)
+                    ) {
+                        GravitVideoRow(
+                            video = video,
+                            isFavorite = video.uri.toString() in favoriteUris,
+                            screenMargin = GxTokens.Spacing.s12,
+                            endMargin = GxTokens.Spacing.s4,
+                            onClick = { onPlayVideo(video) },
+                            onToggleFavorite = { onToggleFavorite(video) },
+                            onShare = { onShareVideo(video) },
+                            onShowInfo = { onShowVideoInfo(video) },
+                            onMoveToPrivate = { onMoveToPrivateFolder(video) },
+                            onDelete = { onDeleteVideo(video) }
                         )
+                        if (idx < homeSearchVideos.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset, end = GxTokens.Spacing.s14),
+                                thickness = GxTokens.Spacing.hairline,
+                                color = GravitBorderSubtle.copy(alpha = 0.25f)
+                            )
+                        }
                     }
                 }
             }
             if (transcriptHits.isNotEmpty()) {
-                item(key = "home_transcript_hits_hdr") {
-                    Spacer(Modifier.height(GxTokens.Spacing.s12))
+                item(key = "explore_transcript_hits_hdr") {
+                    Spacer(Modifier.height(GxTokens.Spacing.s16))
                     SectionTitleRow("Transcript matches", "${transcriptHits.size}", screenMargin)
                     Spacer(Modifier.height(GxTokens.Spacing.s8))
                 }
@@ -1769,42 +2093,57 @@ private fun LazyListScope.homeTabItems(
                     items = transcriptHits,
                     key = { idx, hit -> "tx_${idx}_${hit.videoUri}_${hit.timestampMs}" }
                 ) { idx, hit ->
-                    Row(
+                    val rowShape = groupedRowShape(idx, transcriptHits.size, GxTokens.Radius.card)
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                            .clickable { onOpenTranscriptHit(hit) }
-                            .padding(horizontal = screenMargin, vertical = GxTokens.Spacing.s8)
-                            .then(if (idx == 0) Modifier.testTag("library_transcript_matches") else Modifier),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                            .padding(horizontal = screenMargin)
+                            .clip(rowShape)
+                            .background(LocalGravitColors.current.surface)
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                                .background(GravitPillFill)
-                                .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4)
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                .clickable { onOpenTranscriptHit(hit) }
+                                .padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s10)
+                                .then(if (idx == 0) Modifier.testTag("library_transcript_matches") else Modifier),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
                         ) {
-                            Text(
-                                text = formatTimeMs(hit.timestampMs),
-                                style = GxType.Caption,
-                                color = GravitPillText
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                                    .background(GravitPillFill)
+                                    .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4)
+                            ) {
+                                Text(
+                                    text = formatTimeMs(hit.timestampMs),
+                                    style = GxType.Caption.merge(GravitMonoStyle),
+                                    color = GravitPillText
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = hit.videoTitle,
+                                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                                    color = GravitTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = hit.text,
+                                    style = GxType.Footnote,
+                                    color = GravitTextSecondaryAccessible,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = hit.videoTitle,
-                                style = GxType.Subhead.copy(fontWeight = FontWeight.Medium),
-                                color = GravitTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = hit.text,
-                                style = GxType.Footnote,
-                                color = GravitTextSecondaryAccessible,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                        if (idx < transcriptHits.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = GxTokens.Spacing.s14),
+                                thickness = GxTokens.Spacing.hairline,
+                                color = GravitBorderSubtle.copy(alpha = 0.25f)
                             )
                         }
                     }
@@ -1814,66 +2153,988 @@ private fun LazyListScope.homeTabItems(
         return
     }
 
-    if (videos.isEmpty() && !isLoading) {
-        item(key = "home_empty") {
-            Spacer(Modifier.height(GxTokens.Spacing.s16))
-            GravitStateMessageCard(
-                icon = Icons.Outlined.VideoLibrary,
-                message = "No videos are in your library yet.",
-                actionLabel = "Add a folder",
-                onAction = onAddFolder,
-                screenMargin = screenMargin
-            )
+    item(key = "explore_storage_section") {
+        Spacer(Modifier.height(GxTokens.Spacing.s6))
+        SectionTitleRow(
+            title = "Storage",
+            meta = if (storageVolumes.size > 1) "${storageVolumes.size} drives" else null,
+            screenMargin = screenMargin
+        )
+        Spacer(Modifier.height(GxTokens.Spacing.s8))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = screenMargin),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+        ) {
+            storageVolumes.forEachIndexed { idx, volume ->
+                InternalStorageHeroCard(
+                    volume = volume,
+                    hasAllFilesAccess = hasAllFilesAccess,
+                    modifier = if (isCurrentTab && (volume.isInternal || idx == 0)) {
+                        Modifier.testTag("explore_internal_storage_card")
+                    } else {
+                        Modifier
+                    },
+                    onOpenRoot = { onOpenStorageExplorer(volume.rootPath, volume.label, volume.rootPath) },
+                    onOpenSubpath = { subpath -> onOpenStorageExplorer(volume.rootPath, volume.label, subpath) },
+                    onRequestAllFilesAccess = onRequestAllFilesAccess
+                )
+            }
         }
-        return
+        Spacer(Modifier.height(GxTokens.Spacing.s16))
     }
 
-    val showingContinueWatching = showContinueWatching && continueWatching.isNotEmpty()
-    if (showingContinueWatching) {
-        item(key = "continue_watching_shelf") {
-            Spacer(Modifier.height(GxTokens.Spacing.s8))
-            SectionTitleRow("Continue watching", "${continueWatching.size}", screenMargin)
-            Spacer(Modifier.height(GxTokens.Spacing.s10))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = screenMargin),
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+    item(key = "explore_quick_grid") {
+        val fontScale = LocalDensity.current.fontScale
+        val useGridLayout = fontScale < 1.55f && maxWidth >= 340.dp
+        val useFourColumnRow = useGridLayout && maxWidth >= GxTokens.Size.desktopBreakpoint
+
+        val activeDownloadCount = downloadJobs.count {
+            it.status == LinkDownloadStatus.DOWNLOADING ||
+                it.status == LinkDownloadStatus.RESOLVING ||
+                it.status == LinkDownloadStatus.PROCESSING ||
+                it.status == LinkDownloadStatus.QUEUED
+        }
+        val downloaderBadge = when {
+            activeDownloadCount > 0 -> "$activeDownloadCount active"
+            downloadJobs.isNotEmpty() -> downloadJobs.size.toString()
+            else -> null
+        }
+
+        val quickTools = listOf(
+            ExploreQuickTool(
+                icon = Icons.Outlined.Download,
+                title = "Downloader",
+                subtitle = if (activeDownloadCount > 0) "Managing downloads" else "YouTube, IG & links",
+                badgeText = downloaderBadge,
+                highlightBadge = activeDownloadCount > 0,
+                testTag = "explore_downloader_button",
+                onClick = onOpenDownloader
+            ),
+            ExploreQuickTool(
+                icon = Icons.Outlined.Link,
+                title = "Network Stream",
+                subtitle = "MP4, HLS & DASH",
+                testTag = "explore_stream_button",
+                onClick = onOpenStreamDialog
+            ),
+            ExploreQuickTool(
+                icon = Icons.Outlined.Dns,
+                title = "Network Shares",
+                subtitle = "SMB, FTP & WebDAV",
+                badgeText = effectiveNetworkServersCount.takeIf { it > 0 }?.toString(),
+                testTag = "explore_network_shares_button",
+                onClick = onOpenNetworkShares
+            ),
+            ExploreQuickTool(
+                icon = Icons.Outlined.FolderOpen,
+                title = "Open File",
+                subtitle = "Device video & audio",
+                testTag = "explore_open_file_button",
+                onClick = onOpenSystemFile
+            )
+        )
+
+        SectionTitleRow(
+            title = "Open & stream",
+            meta = null,
+            screenMargin = screenMargin
+        )
+        Spacer(Modifier.height(GxTokens.Spacing.s8))
+
+        if (useGridLayout) {
+            val rows = remember(quickTools, useFourColumnRow) {
+                if (useFourColumnRow) listOf(quickTools) else quickTools.chunked(2)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = screenMargin)
+                    .let { m -> if (isCurrentTab) m.testTag("explore_discover_card") else m },
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
             ) {
-                items(continueWatching, key = { "cw_${it.id}_${it.uri}" }) { video ->
-                    GravitContinueCard(video = video, onClick = { onPlayVideo(video) })
+                rows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+                    ) {
+                        rowItems.forEach { tool ->
+                            ExploreBentoTile(
+                                tool = tool,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .let { m -> if (isCurrentTab) m.testTag(tool.testTag) else m }
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(GxTokens.Spacing.s20))
+        } else {
+            GravitBentoCard(
+                fillColor = LocalGravitColors.current.surface,
+                borderColor = exploreCardBorder(),
+                cornerRadius = GxTokens.Radius.card,
+                modifier = Modifier
+                    .padding(horizontal = screenMargin)
+                    .let { m -> if (isCurrentTab) m.testTag("explore_discover_card") else m }
+            ) {
+                quickTools.forEachIndexed { idx, tool ->
+                    ExploreListRow(
+                        icon = tool.icon,
+                        title = tool.title,
+                        subtitle = tool.subtitle,
+                        badgeText = if (tool.highlightBadge) tool.badgeText else null,
+                        trailingLabel = if (!tool.highlightBadge) tool.badgeText else null,
+                        modifier = if (isCurrentTab) Modifier.testTag(tool.testTag) else Modifier,
+                        onClick = tool.onClick
+                    )
+                    if (idx < quickTools.lastIndex) {
+                        ExploreInsetDivider()
+                    }
+                }
+            }
         }
+        Spacer(Modifier.height(GxTokens.Spacing.s16))
+    }
+
+    if (recentStreams.isNotEmpty()) {
+        item(key = "explore_recent_streams") {
+            SectionTitleRow("Recent streams", "${recentStreams.size}", screenMargin)
+            Spacer(Modifier.height(GxTokens.Spacing.s8))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = screenMargin),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+            ) {
+                itemsIndexed(recentStreams.take(8), key = { idx, url -> "rs_${idx}_$url" }) { _, streamUrl ->
+                    val label = formatStreamPillLabel(streamUrl)
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                minHeight = GxTokens.Size.touchTargetAndroid
+                            )
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Play stream $label"
+                            }
+                            .gravitPressScale(pressedScale = 0.96f, enableHaptic = true) {
+                                onOpenRecentStream(streamUrl)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .height(GxTokens.Spacing.s36)
+                                .clip(CircleShape)
+                                .background(LocalGravitColors.current.surface)
+                                .border(
+                                    GxTokens.Spacing.hairline,
+                                    exploreCardBorder(),
+                                    CircleShape
+                                )
+                                .padding(horizontal = GxTokens.Spacing.s12),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Link,
+                                contentDescription = null,
+                                tint = GravitTextPrimary,
+                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                            )
+                            Text(
+                                text = label,
+                                style = GxType.Footnote.copy(fontWeight = FontWeight.Medium),
+                                color = GravitTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 180.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(GxTokens.Spacing.s16))
+        }
+    }
+
+    item(key = "explore_vault_row") {
+        val fontScale = LocalDensity.current.fontScale
+        val useThreeUpRow = fontScale < 1.55f && maxWidth >= 340.dp
+        val vaultTools = listOf(
+            ExploreQuickTool(
+                icon = Icons.Outlined.Lock,
+                title = "Private Vault",
+                subtitle = "Biometric lock",
+                testTag = "explore_private_folder_button",
+                onClick = onOpenPrivateFolder
+            ),
+            ExploreQuickTool(
+                icon = Icons.Outlined.Visibility,
+                title = "Status Saver",
+                subtitle = "WhatsApp media",
+                badgeText = statusCount.takeIf { it > 0 }?.toString(),
+                testTag = "explore_status_saver_button",
+                onClick = onOpenStatusSaver
+            ),
+            ExploreQuickTool(
+                icon = Icons.Outlined.Delete,
+                title = "Recycle Bin",
+                subtitle = if (recycleBinCount > 0) "Recoverable" else "Empty",
+                badgeText = recycleBinCount.takeIf { it > 0 }?.toString(),
+                testTag = "explore_recycle_bin_button",
+                onClick = onOpenRecycleBin
+            )
+        )
+
+        SectionTitleRow(
+            title = "Vault",
+            meta = null,
+            screenMargin = screenMargin
+        )
+        Spacer(Modifier.height(GxTokens.Spacing.s8))
+
+        if (useThreeUpRow) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = screenMargin)
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+            ) {
+                vaultTools.forEach { tool ->
+                    ExploreVaultTile(
+                        tool = tool,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .let { m -> if (isCurrentTab) m.testTag(tool.testTag) else m }
+                    )
+                }
+            }
+        } else {
+            GravitBentoCard(
+                fillColor = LocalGravitColors.current.surface,
+                borderColor = exploreCardBorder(),
+                cornerRadius = GxTokens.Radius.card,
+                modifier = Modifier.padding(horizontal = screenMargin)
+            ) {
+                vaultTools.forEachIndexed { idx, tool ->
+                    ExploreListRow(
+                        icon = tool.icon,
+                        title = tool.title,
+                        subtitle = tool.subtitle,
+                        trailingLabel = tool.badgeText,
+                        modifier = if (isCurrentTab) Modifier.testTag(tool.testTag) else Modifier,
+                        onClick = tool.onClick
+                    )
+                    if (idx < vaultTools.lastIndex) {
+                        ExploreInsetDivider()
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(if (favoriteVideos.isNotEmpty()) GxTokens.Spacing.s16 else GxTokens.Spacing.s12))
     }
 
     if (favoriteVideos.isNotEmpty()) {
         item(key = "favorites_shelf") {
-            Spacer(Modifier.height(if (showingContinueWatching) GxTokens.Spacing.s4 else GxTokens.Spacing.s8))
             SectionTitleRow("Favorites", "${favoriteVideos.size}", screenMargin)
-            Spacer(Modifier.height(GxTokens.Spacing.s10))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = screenMargin),
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+            Spacer(Modifier.height(GxTokens.Spacing.s8))
+            if (favoriteVideos.size == 1) {
+                ExploreFavoriteSpotlightCard(
+                    video = favoriteVideos.first(),
+                    modifier = Modifier.padding(horizontal = screenMargin),
+                    onClick = { onPlayVideo(favoriteVideos.first()) }
+                )
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = screenMargin),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                ) {
+                    items(favoriteVideos, key = { "fav_${it.id}_${it.uri}" }) { video ->
+                        GravitCompactReelCard(
+                            video = video,
+                            onClick = { onPlayVideo(video) }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(GxTokens.Spacing.s12))
+        }
+    }
+}
+
+private data class ExploreQuickTool(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val badgeText: String? = null,
+    val highlightBadge: Boolean = false,
+    val testTag: String,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun exploreCardBorder(): Color =
+    if (GravitIsDark) GravitSpecularRim.copy(alpha = 0.55f) else GravitBorderSubtle.copy(alpha = 0.20f)
+
+private fun formatStreamPillLabel(streamUrl: String): String {
+    val tail = streamUrl.substringAfterLast('/').substringBefore('?').trim()
+    if (tail.isNotBlank() && tail != streamUrl) return tail
+    return streamUrl
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .trimEnd('/')
+        .ifBlank { streamUrl }
+}
+
+@Composable
+private fun ExploreBentoTile(
+    tool: ExploreQuickTool,
+    modifier: Modifier = Modifier
+) {
+    GravitBentoCard(
+        fillColor = LocalGravitColors.current.surface,
+        borderColor = exploreCardBorder(),
+        cornerRadius = GxTokens.Radius.card,
+        modifier = modifier
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .semantics { role = Role.Button }
+            .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = tool.onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s12)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(favoriteVideos, key = { "fav_${it.id}_${it.uri}" }) { video ->
-                    GravitCompactReelCard(
-                        video = video,
-                        onClick = { onPlayVideo(video) }
+                GravitIconTile(
+                    icon = tool.icon,
+                    tint = GravitTextPrimary,
+                    tileSize = GxTokens.Size.avatarTopBar,
+                    cornerRadius = GxTokens.Radius.chip,
+                    iconSize = GxTokens.Size.iconMedium
+                )
+                if (!tool.badgeText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (tool.highlightBadge) GravitPillFill else GravitElevated)
+                            .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s2),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tool.badgeText,
+                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold).merge(GravitMonoStyle),
+                            color = if (tool.highlightBadge) GravitPillText else GravitTextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(GxTokens.Spacing.s10))
+            Text(
+                text = tool.title,
+                style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                color = GravitTextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(GxTokens.Spacing.s2))
+            Text(
+                text = tool.subtitle,
+                style = GxType.Footnote,
+                color = GravitTextSecondaryAccessible,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExploreVaultTile(
+    tool: ExploreQuickTool,
+    modifier: Modifier = Modifier
+) {
+    GravitBentoCard(
+        fillColor = LocalGravitColors.current.surface,
+        borderColor = exploreCardBorder(),
+        cornerRadius = GxTokens.Radius.card,
+        modifier = modifier
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .semantics { role = Role.Button }
+            .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = tool.onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s12)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GravitIconTile(
+                    icon = tool.icon,
+                    tint = GravitTextPrimary,
+                    tileSize = GxTokens.Spacing.s32,
+                    cornerRadius = GxTokens.Radius.chip,
+                    iconSize = GxTokens.Size.iconMedium
+                )
+                if (!tool.badgeText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(GravitElevated)
+                            .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tool.badgeText,
+                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold).merge(GravitMonoStyle),
+                            color = GravitTextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(GxTokens.Spacing.s10))
+            Text(
+                text = tool.title,
+                style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                color = GravitTextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(GxTokens.Spacing.s2))
+            Text(
+                text = tool.subtitle,
+                style = GxType.Caption,
+                color = GravitTextSecondaryAccessible,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExploreFavoriteSpotlightCard(
+    video: VideoItem,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
+    val progress = if (hasProgress) {
+        (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.05f, 1f)
+    } else 0f
+    val watchedPct = if (hasProgress) {
+        ((video.resumePositionMs.toFloat() / video.durationMs.toFloat()) * 100f).roundToInt().coerceIn(1, 99)
+    } else 0
+
+    GravitBentoCard(
+        fillColor = LocalGravitColors.current.surface,
+        borderColor = exploreCardBorder(),
+        cornerRadius = GxTokens.Radius.card,
+        modifier = modifier
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .semantics { role = Role.Button }
+            .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(GxTokens.Spacing.s10),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(120.dp)
+                    .height(68.dp)
+                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+            ) {
+                AppleVideoThumbnail(
+                    uri = video.uri,
+                    shape = RoundedCornerShape(GxTokens.Radius.chip),
+                    showPlayIconOnEmpty = false,
+                    showBorder = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, GxTokens.Colors.VideoHud.scrimBottom.copy(alpha = 0.45f))
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(GxTokens.Spacing.s6)
+                        .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                        .background(GxTokens.Colors.VideoHud.glass)
+                        .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
+                ) {
+                    Text(
+                        text = formatTimeMs(video.durationMs),
+                        style = GxType.Caption.merge(GravitMonoStyle),
+                        color = GxTokens.Colors.VideoHud.text
                     )
+                }
+                if (hasProgress) {
+                    ExploreThumbProgressBar(
+                        progress = progress,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+            }
+            val metaLine = buildString {
+                append("${video.folderName} · ${video.resolutionLabel} · ${formatSize(video.sizeBytes)}")
+                if (hasProgress) {
+                    append(" · $watchedPct%")
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+            ) {
+                Text(
+                    text = video.title,
+                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = metaLine,
+                    style = GxType.Footnote,
+                    color = GravitTextSecondaryAccessible,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(GxTokens.Spacing.s36)
+                    .clip(CircleShape)
+                    .background(GravitElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = GravitTextPrimary,
+                    modifier = Modifier.size(GxTokens.Size.iconMedium)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreThumbProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    val barFill = if (GravitIsDark) GravitAccent else GxTokens.Colors.VideoHud.text
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(GxTokens.Size.progressBar)
+            .background(Color.Black.copy(alpha = 0.36f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress)
+                .fillMaxHeight()
+                .background(barFill)
+        )
+    }
+}
+
+@Composable
+private fun InternalStorageHeroCard(
+    volume: DeviceStorageVolume,
+    hasAllFilesAccess: Boolean,
+    modifier: Modifier = Modifier,
+    onOpenRoot: () -> Unit,
+    onOpenSubpath: (String) -> Unit,
+    onRequestAllFilesAccess: () -> Unit
+) {
+    val usedFraction = if (volume.totalBytes > 0L) {
+        (volume.usedBytes.toFloat() / volume.totalBytes.toFloat()).coerceIn(0.03f, 1f)
+    } else 0f
+    val hasCapacityBar = volume.totalBytes > 0L
+    val quickFolders = remember(volume.rootPath, hasAllFilesAccess) {
+        val candidates = listOf("Download", "Movies", "DCIM", "Documents", "Music")
+        val existing = candidates.mapNotNull { name ->
+            val dir = java.io.File(volume.rootPath, name)
+            if (dir.exists() && dir.isDirectory) name to dir.absolutePath else null
+        }
+        if (existing.isNotEmpty()) existing.take(4)
+        else if (volume.isInternal) {
+            listOf(
+                "Download" to "${volume.rootPath.trimEnd('/')}/Download",
+                "Movies" to "${volume.rootPath.trimEnd('/')}/Movies",
+                "DCIM" to "${volume.rootPath.trimEnd('/')}/DCIM"
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    GravitBentoCard(
+        fillColor = LocalGravitColors.current.surface,
+        borderColor = exploreCardBorder(),
+        cornerRadius = GxTokens.Radius.card,
+        modifier = modifier
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .semantics { role = Role.Button }
+            .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onOpenRoot)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                    .padding(
+                        start = GxTokens.Spacing.s16,
+                        end = GxTokens.Spacing.s16,
+                        top = GxTokens.Spacing.s14,
+                        bottom = if (hasCapacityBar || quickFolders.isNotEmpty()) GxTokens.Spacing.s4 else GxTokens.Spacing.s14
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                ) {
+                    GravitIconTile(
+                        icon = if (volume.isInternal) Icons.Outlined.PhoneAndroid else Icons.Outlined.SdStorage,
+                        tint = GravitTextPrimary,
+                        tileSize = GxTokens.Size.avatarTopBar,
+                        cornerRadius = GxTokens.Radius.chip,
+                        iconSize = GxTokens.Size.iconMedium
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = volume.label,
+                            style = GxType.Body.copy(fontWeight = FontWeight.SemiBold),
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (volume.videoCount > 0 || volume.folderCount > 0) {
+                                "${volume.videoCount} ${if (volume.videoCount == 1) "video" else "videos"} · ${volume.folderCount} ${if (volume.folderCount == 1) "folder" else "folders"}"
+                            } else {
+                                "Browse all files & folders"
+                            },
+                            style = GxType.Footnote,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (volume.isInternal && !hasAllFilesAccess) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                minHeight = GxTokens.Size.touchTargetAndroid
+                            )
+                            .testTag("explore_all_files_badge")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Allow all files access"
+                            }
+                            .gravitPressScale(pressedScale = 0.95f, enableHaptic = true, onClick = onRequestAllFilesAccess),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(GravitPillFill)
+                                .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s6)
+                        ) {
+                            Text(
+                                text = "Allow all",
+                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = GravitPillText
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                    ) {
+                        if (hasCapacityBar) {
+                            Text(
+                                text = "${formatFileSize(volume.freeBytes)} free",
+                                style = GxType.Caption.merge(GravitMonoStyle),
+                                color = GravitTextSecondaryAccessible,
+                                maxLines = 1
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Browse ${volume.label}",
+                            tint = GravitTextSecondaryAccessible,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
+                    }
+                }
+            }
+
+            if (hasCapacityBar) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = GxTokens.Spacing.s16,
+                            end = GxTokens.Spacing.s16,
+                            top = GxTokens.Spacing.s6,
+                            bottom = if (quickFolders.isNotEmpty()) GxTokens.Spacing.s4 else GxTokens.Spacing.s14
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(GxTokens.Spacing.s4)
+                            .clip(CircleShape)
+                            .background(GravitElevated)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(usedFraction)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(if (GravitIsDark) GravitAccent else GravitPillFill)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${formatFileSize(volume.usedBytes)} used",
+                            style = GxType.Caption.merge(GravitMonoStyle),
+                            color = GravitTextSecondaryAccessible
+                        )
+                        Text(
+                            text = "${formatFileSize(volume.totalBytes)} total",
+                            style = GxType.Caption.merge(GravitMonoStyle),
+                            color = GravitTextSecondaryAccessible
+                        )
+                    }
+                }
+            }
+
+            if (quickFolders.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = GxTokens.Spacing.s16, end = GxTokens.Spacing.s16, bottom = GxTokens.Spacing.s6),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    quickFolders.forEach { (name, path) ->
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = GxTokens.Size.touchTargetAndroid,
+                                    minHeight = GxTokens.Size.touchTargetAndroid
+                                )
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Open $name folder"
+                                }
+                                .gravitPressScale(pressedScale = 0.96f, enableHaptic = true) {
+                                    onOpenSubpath(path)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .height(GxTokens.Spacing.s32)
+                                    .clip(CircleShape)
+                                    .background(GravitElevated)
+                                    .border(GxTokens.Spacing.hairline, exploreCardBorder(), CircleShape)
+                                    .padding(horizontal = GxTokens.Spacing.s12),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = GravitTextSecondaryAccessible,
+                                    modifier = Modifier.size(GxTokens.Size.iconTiny)
+                                )
+                                Text(
+                                    text = name,
+                                    style = GxType.Caption.copy(fontWeight = FontWeight.Medium),
+                                    color = GravitTextPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+}
 
-    if (!showingContinueWatching && favoriteVideos.isEmpty()) {
-        item(key = "home_clean_empty") {
-            Spacer(Modifier.height(GxTokens.Spacing.s16))
-            GravitStateMessageCard(
-                icon = Icons.Outlined.VideoLibrary,
-                message = "Keep your Home clean — open Library to browse folders and videos, or star favorites to pin them here.",
-                actionLabel = "Open Library",
-                onAction = onBrowseLibrary,
-                screenMargin = screenMargin
+@Composable
+private fun ExploreInsetDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = GxTokens.Spacing.s64),
+        thickness = Dp.Hairline,
+        color = GravitBorderSubtle.copy(alpha = 0.22f)
+    )
+}
+
+@Composable
+private fun ExploreListRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    badgeText: String? = null,
+    trailingLabel: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .semantics { role = Role.Button }
+            .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
+            .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+    ) {
+        GravitIconTile(
+            icon = icon,
+            tint = GravitTextPrimary,
+            tileSize = GxTokens.Size.avatarTopBar,
+            cornerRadius = GxTokens.Radius.chip,
+            iconSize = GxTokens.Size.iconMedium
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = GxType.Body,
+                color = GravitTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = GxType.Footnote,
+                    color = GravitTextSecondaryAccessible,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(GravitPillFill)
+                    .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s2),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badgeText,
+                    style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitPillText,
+                    maxLines = 1
+                )
+            }
+        } else if (!trailingLabel.isNullOrBlank()) {
+            Text(
+                text = trailingLabel,
+                style = GxType.Footnote,
+                color = GravitTextSecondaryAccessible,
+                maxLines = 1
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = GravitTextSecondaryAccessible,
+            modifier = Modifier.size(GxTokens.Size.iconMedium)
+        )
+    }
+}
+
+@Composable
+private fun NavCircleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    tag: String? = null,
+    isTabRole: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .defaultMinSize(
+                minWidth = GxTokens.Size.touchTargetAndroid,
+                minHeight = GxTokens.Size.touchTargetAndroid
+            )
+            .clip(CircleShape)
+            .let { m -> if (tag != null) m.testTag(tag) else m }
+            .gxDpadFocusable(CircleShape)
+            .semantics {
+                if (isTabRole) {
+                    selected = active
+                    role = Role.Tab
+                } else {
+                    role = Role.Button
+                }
+                this.contentDescription = contentDescription
+            }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(GxTokens.Spacing.s36)
+                .clip(CircleShape)
+                .background(if (active) GravitPillFill else Color.Transparent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) GravitPillText else GravitTextPrimary,
+                modifier = Modifier.size(GxTokens.Size.iconMedium)
             )
         }
     }
@@ -1881,12 +3142,17 @@ private fun LazyListScope.homeTabItems(
 
 @Composable
 private fun LibraryTopNavHeader(
+    pageTab: LibraryRootTab,
     isCurrentTab: Boolean = true,
     isFolderDetail: Boolean,
     selectedFolder: VideoFolder?,
-    isTogetherOpen: Boolean,
+    foldersCount: Int,
+    videosCount: Int,
+    activeVideosFilterLabel: String? = null,
+    viewMode: LibraryViewMode,
     showSearch: Boolean,
     screenMargin: Dp,
+    reduceMotion: Boolean,
     profileDisplayName: String,
     profileAvatarStyle: ProfileAvatarStyle,
     profileColorArgb: Long,
@@ -1894,10 +3160,34 @@ private fun LibraryTopNavHeader(
     onPlayFolderVideos: () -> Unit,
     onLogoClick: () -> Unit,
     onToggleSearch: () -> Unit,
+    onNewFolder: () -> Unit,
+    onToggleViewMode: () -> Unit,
     onOpenActions: () -> Unit,
     onToggleTogether: () -> Unit,
+    onBackFromStandalone: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
+    val isDark = GravitIsDark
+    val reduceTransparency = rememberReduceTransparency()
+    val pillFill = if (reduceTransparency) GravitGlassOpaque else GravitGlass
+    val pillBorder = if (isDark) GravitSpecularRim else Color.Black.copy(alpha = 0.08f)
+    val isTogetherOpen = pageTab == LibraryRootTab.TOGETHER
+    val isStandalonePage = pageTab == LibraryRootTab.TOGETHER ||
+        pageTab == LibraryRootTab.DOWNLOADER ||
+        pageTab == LibraryRootTab.STATUS_SAVER
+    val navSubtitle = when (pageTab) {
+        LibraryRootTab.FOLDERS -> "$foldersCount ${if (foldersCount == 1) "folder" else "folders"}"
+        LibraryRootTab.VIDEOS -> if (activeVideosFilterLabel != null) {
+            "$activeVideosFilterLabel · $videosCount"
+        } else {
+            "$videosCount ${if (videosCount == 1) "video" else "videos"}"
+        }
+        LibraryRootTab.EXPLORE -> "Storage & tools"
+        LibraryRootTab.TOGETHER -> "Watch party"
+        LibraryRootTab.DOWNLOADER -> "Links, qualities & queue"
+        LibraryRootTab.STATUS_SAVER -> "WhatsApp & hidden media"
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1907,38 +3197,107 @@ private fun LibraryTopNavHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isFolderDetail && selectedFolder != null) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-            ) {
-                CleanNavBackButton(
-                    label = "Folders",
-                    onClick = onBackFromFolder
-                )
-                Text(
-                    text = selectedFolder.name,
-                    style = GxType.Headline,
-                    color = GravitTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(GxTokens.Radius.card))
-                    .clickable(onClick = onLogoClick)
-                    .padding(vertical = GxTokens.Spacing.s2),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GravitBrandLockup(
-                    subtitle = null,
-                    badgeSize = GxTokens.Spacing.s32
-                )
+        AnimatedContent(
+            targetState = Triple(pageTab, isFolderDetail, selectedFolder?.path),
+            transitionSpec = {
+                if (reduceMotion) {
+                    fadeIn(snap()) togetherWith fadeOut(snap())
+                } else {
+                    fadeIn(GravitMotion.fadeSpec()) togetherWith fadeOut(GravitMotion.fadeSpec())
+                }
+            },
+            label = "topNavTitleTransition",
+            modifier = Modifier.weight(1f)
+        ) { (tab, folderDetail, _) ->
+            if (tab == LibraryRootTab.TOGETHER || tab == LibraryRootTab.DOWNLOADER || tab == LibraryRootTab.STATUS_SAVER) {
+                val standaloneSubtitle = when (tab) {
+                    LibraryRootTab.DOWNLOADER -> "Links, qualities & queue"
+                    LibraryRootTab.STATUS_SAVER -> "WhatsApp & hidden media"
+                    else -> "Watch party"
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+                ) {
+                    CleanNavBackButton(
+                        label = "Back",
+                        onClick = onBackFromStandalone
+                    )
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Text(
+                            text = tab.label,
+                            style = GxType.Headline.copy(fontWeight = FontWeight.Bold),
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("nav_page_title")
+                        )
+                        Text(
+                            text = standaloneSubtitle,
+                            style = GxType.Caption,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else if (folderDetail && selectedFolder != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+                ) {
+                    CleanNavBackButton(
+                        label = "Folders",
+                        onClick = onBackFromFolder
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = selectedFolder.name,
+                            style = GxType.Headline.copy(fontWeight = FontWeight.Bold),
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${selectedFolder.videos.size} ${if (selectedFolder.videos.size == 1) "video" else "videos"}",
+                            style = GxType.Caption,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(GxTokens.Radius.card))
+                        .clickable(onClick = onLogoClick)
+                        .padding(vertical = GxTokens.Spacing.s2),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+                ) {
+                    GravitBrandBadge(size = GxTokens.Spacing.s32)
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Text(
+                            text = tab.label,
+                            style = GxType.Headline.copy(fontWeight = FontWeight.Bold),
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (isCurrentTab) Modifier.testTag("nav_page_title") else Modifier
+                        )
+                        Text(
+                            text = navSubtitle,
+                            style = GxType.Caption,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
@@ -1953,109 +3312,104 @@ private fun LibraryTopNavHeader(
                     primary = true,
                     onClick = onPlayFolderVideos
                 )
-            } else if (!isTogetherOpen) {
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = GxTokens.Size.touchTargetAndroid,
-                            minHeight = GxTokens.Size.touchTargetAndroid
-                        )
-                        .clip(CircleShape)
-                        .let { m -> if (isCurrentTab) m.testTag("nav_search_button") else m }
-                        .gxDpadFocusable(CircleShape)
-                        .clickable(onClick = onToggleSearch),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(GxTokens.Spacing.s36)
-                            .clip(CircleShape)
-                            .background(if (showSearch) GravitPillFill else LocalGravitColors.current.surface)
-                            .border(
-                                GxTokens.Spacing.hairline,
-                                GravitBorderSubtle.copy(alpha = 0.25f),
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = "Search library",
-                            tint = if (showSearch) GravitPillText else GravitTextPrimary,
-                            modifier = Modifier.size(GxTokens.Size.iconMedium)
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = GxTokens.Size.touchTargetAndroid,
-                            minHeight = GxTokens.Size.touchTargetAndroid
-                        )
-                        .clip(CircleShape)
-                        .let { m -> if (isCurrentTab) m.testTag("open_media_button") else m }
-                        .gxDpadFocusable(CircleShape)
-                        .clickable(onClick = onOpenActions),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(GxTokens.Spacing.s36)
-                            .clip(CircleShape)
-                            .background(LocalGravitColors.current.surface)
-                            .border(
-                                GxTokens.Spacing.hairline,
-                                GravitBorderSubtle.copy(alpha = 0.25f),
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = "Open media",
-                            tint = GravitTextPrimary,
-                            modifier = Modifier.size(GxTokens.Size.iconMedium)
-                        )
-                    }
-                }
             }
 
-            Box(
+            Row(
                 modifier = Modifier
-                    .defaultMinSize(
-                        minWidth = GxTokens.Size.touchTargetAndroid,
-                        minHeight = GxTokens.Size.touchTargetAndroid
-                    )
                     .clip(CircleShape)
-                    .let { m -> if (isCurrentTab) m.testTag("tab_together") else m }
-                    .gxDpadFocusable(CircleShape)
-                    .semantics {
-                        selected = isTogetherOpen
-                        role = Role.Tab
-                        contentDescription = "Together"
-                    }
-                    .clickable(onClick = onToggleTogether),
-                contentAlignment = Alignment.Center
+                    .background(pillFill)
+                    .border(GxTokens.Spacing.hairline, pillBorder, CircleShape)
+                    .padding(horizontal = GxTokens.Spacing.s2),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(GxTokens.Spacing.s36)
-                        .clip(CircleShape)
-                        .background(if (isTogetherOpen) GravitPillFill else LocalGravitColors.current.surface)
-                        .border(
-                            GxTokens.Spacing.hairline,
-                            if (isTogetherOpen) GravitPillFill else GravitBorderSubtle.copy(alpha = 0.25f),
-                            CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isTogetherOpen) Icons.Rounded.Group else Icons.Outlined.Group,
-                        contentDescription = "Together",
-                        tint = if (isTogetherOpen) GravitPillText else GravitTextPrimary,
-                        modifier = Modifier.size(GxTokens.Size.iconMedium)
-                    )
+                AnimatedContent(
+                    targetState = when {
+                        isStandalonePage -> "standalone"
+                        isFolderDetail -> "folder_detail"
+                        else -> pageTab.name
+                    },
+                    transitionSpec = {
+                        if (reduceMotion) {
+                            fadeIn(snap()) togetherWith fadeOut(snap())
+                        } else {
+                            fadeIn(GravitMotion.fadeSpec()) togetherWith fadeOut(GravitMotion.fadeSpec())
+                        }
+                    },
+                    label = "topNavActionsTransition"
+                ) { modeKey ->
+                    when (modeKey) {
+                        "standalone" -> Spacer(Modifier.width(0.dp))
+                        "folder_detail" -> {
+                            NavCircleIconButton(
+                                icon = Icons.Outlined.Search,
+                                contentDescription = "Search folder",
+                                active = showSearch,
+                                tag = if (isCurrentTab) "nav_search_button" else null,
+                                onClick = onToggleSearch
+                            )
+                        }
+                        LibraryRootTab.FOLDERS.name -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                NavCircleIconButton(
+                                    icon = Icons.Outlined.Search,
+                                    contentDescription = "Search folders",
+                                    active = showSearch,
+                                    tag = if (isCurrentTab) "nav_search_button" else null,
+                                    onClick = onToggleSearch
+                                )
+                                NavCircleIconButton(
+                                    icon = Icons.Outlined.CreateNewFolder,
+                                    contentDescription = "New folder",
+                                    tag = if (isCurrentTab) "nav_new_folder_button" else null,
+                                    onClick = onNewFolder
+                                )
+                            }
+                        }
+                        LibraryRootTab.VIDEOS.name -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                NavCircleIconButton(
+                                    icon = Icons.Outlined.Search,
+                                    contentDescription = "Search videos",
+                                    active = showSearch,
+                                    tag = if (isCurrentTab) "nav_search_button" else null,
+                                    onClick = onToggleSearch
+                                )
+                                NavCircleIconButton(
+                                    icon = if (viewMode == LibraryViewMode.LIST) Icons.Outlined.GridView else Icons.Outlined.ViewAgenda,
+                                    contentDescription = if (viewMode == LibraryViewMode.LIST) "Switch to grid view" else "Switch to list view",
+                                    tag = if (isCurrentTab) "nav_view_mode_toggle" else null,
+                                    onClick = onToggleViewMode
+                                )
+                            }
+                        }
+                        else -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                NavCircleIconButton(
+                                    icon = Icons.Outlined.Search,
+                                    contentDescription = "Search library",
+                                    active = showSearch,
+                                    tag = if (isCurrentTab) "nav_search_button" else null,
+                                    onClick = onToggleSearch
+                                )
+                                NavCircleIconButton(
+                                    icon = Icons.Outlined.Add,
+                                    contentDescription = "Open media",
+                                    tag = if (isCurrentTab) "open_media_button" else null,
+                                    onClick = onOpenActions
+                                )
+                            }
+                        }
+                    }
                 }
+
+                NavCircleIconButton(
+                    icon = if (isTogetherOpen) Icons.Rounded.Group else Icons.Outlined.Group,
+                    contentDescription = "Together",
+                    active = isTogetherOpen,
+                    tag = if (isCurrentTab) "tab_together" else null,
+                    isTabRole = true,
+                    onClick = onToggleTogether
+                )
             }
 
             Box(
@@ -2087,12 +3441,12 @@ private fun LibraryTopNavHeader(
 
 private fun LazyListScope.videosTabItems(
     allVideos: List<VideoItem> = emptyList(),
+    continueWatching: List<VideoItem> = emptyList(),
+    showContinueWatching: Boolean = true,
     isCurrentTab: Boolean = true,
     selectedCategory: LibraryCategory,
-    selectedSmartPlaylist: SmartPlaylist? = null,
     selectedVolumeRoot: String?,
     viewMode: LibraryViewMode,
-    displayMode: LibraryDisplayMode,
     searchQuery: String,
     isLoading: Boolean,
     showSkeleton: Boolean,
@@ -2101,7 +3455,7 @@ private fun LazyListScope.videosTabItems(
     filteredVideoRows: List<List<VideoItem>>,
     favoriteUris: Set<String>,
     screenMargin: Dp,
-    onSelectSmartPlaylist: (SmartPlaylist) -> Unit = {},
+    onSelectCategory: (LibraryCategory) -> Unit = {},
     onOpenFilterSheet: () -> Unit,
     onClearCategoryAndSearch: () -> Unit,
     onRetryLibrary: () -> Unit,
@@ -2113,7 +3467,9 @@ private fun LazyListScope.videosTabItems(
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     item(key = "videos_controls") {
-        val filterActive = selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null || selectedVolumeRoot != null
+        val filterActive = selectedCategory != LibraryCategory.ALL || selectedVolumeRoot != null
+        val favCount = allVideos.count { it.uri.toString() in favoriteUris }
+        val watchingCount = continueWatching.size
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2126,17 +3482,29 @@ private fun LazyListScope.videosTabItems(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                 ) {
-                    items(SmartPlaylist.entries, key = { "lib_sp_${it.name}" }) { sp ->
-                        val active = selectedSmartPlaylist == sp
-                        val count = filterSmartPlaylist(allVideos, sp).size
+                    items(LibraryCategory.entries, key = { "lib_cat_${it.name}" }) { cat ->
+                        val active = selectedCategory == cat
+                        val count = when (cat) {
+                            LibraryCategory.ALL -> 0
+                            LibraryCategory.WATCHING -> watchingCount
+                            LibraryCategory.FAVORITES -> favCount
+                        }
+                        val chipLabel = if (count > 0) "${cat.label} ($count)" else cat.label
                         val chipBg = if (active) GravitPillFill else LocalGravitColors.current.surface
-                        val chipFg = if (active) GravitPillText else GravitTextSecondaryAccessible
+                        val chipFg = if (active) GravitPillText else GravitTextPrimary
                         Box(
                             modifier = Modifier
-                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                                .let { m -> if (isCurrentTab) m.testTag("smart_playlist_${sp.name.lowercase()}") else m }
+                                .defaultMinSize(
+                                    minWidth = GxTokens.Size.touchTargetAndroid,
+                                    minHeight = GxTokens.Size.touchTargetAndroid
+                                )
+                                .let { m -> if (isCurrentTab) m.testTag("library_filter_chip_${cat.name.lowercase()}") else m }
+                                .semantics {
+                                    this.selected = active
+                                    role = Role.Button
+                                }
                                 .gravitPressScale(pressedScale = 0.96f, enableHaptic = true) {
-                                    onSelectSmartPlaylist(sp)
+                                    onSelectCategory(cat)
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -2145,11 +3513,23 @@ private fun LazyListScope.videosTabItems(
                                     .height(GxTokens.Spacing.s32)
                                     .clip(CircleShape)
                                     .background(chipBg)
-                                    .padding(horizontal = GxTokens.Spacing.s10),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .border(
+                                        GxTokens.Spacing.hairline,
+                                        GravitBorderSubtle.copy(alpha = 0.25f),
+                                        CircleShape
+                                    )
+                                    .padding(horizontal = GxTokens.Spacing.s12),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
                             ) {
+                                Icon(
+                                    imageVector = categoryIcon(cat, active),
+                                    contentDescription = null,
+                                    tint = chipFg,
+                                    modifier = Modifier.size(GxTokens.Size.iconSmall)
+                                )
                                 Text(
-                                    text = "${sp.label} · $count",
+                                    text = chipLabel,
                                     style = GxType.Caption.copy(
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                                     ),
@@ -2168,34 +3548,31 @@ private fun LazyListScope.videosTabItems(
                 modifier = Modifier
                     .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
                     .let { m -> if (isCurrentTab) m.testTag("library_filter_button") else m }
+                    .semantics {
+                        this.selected = filterActive
+                        role = Role.Button
+                        contentDescription = "Filter and sort"
+                    }
                     .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onOpenFilterSheet),
                 contentAlignment = Alignment.Center
             ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .height(GxTokens.Spacing.s36)
+                        .size(GxTokens.Spacing.s36)
                         .clip(CircleShape)
                         .background(if (filterActive) GravitPillFill else LocalGravitColors.current.surface)
                         .border(
                             GxTokens.Spacing.hairline,
                             GravitBorderSubtle.copy(alpha = 0.25f),
                             CircleShape
-                        )
-                        .padding(horizontal = GxTokens.Spacing.s12),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Tune,
-                        contentDescription = "Filter",
+                        contentDescription = null,
                         tint = if (filterActive) GravitPillText else GravitTextPrimary,
                         modifier = Modifier.size(GxTokens.Size.iconSmall)
-                    )
-                    Text(
-                        text = if (selectedCategory != LibraryCategory.ALL) selectedCategory.label else "Filter",
-                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (filterActive) GravitPillText else GravitTextPrimary,
-                        maxLines = 1
                     )
                 }
             }
@@ -2230,7 +3607,7 @@ private fun LazyListScope.videosTabItems(
     if (filteredVideos.isEmpty() && !isLoading) {
         item(key = "videos_empty") {
             Spacer(Modifier.height(GxTokens.Spacing.s12))
-            val isFiltered = selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null || searchQuery.isNotBlank() || selectedVolumeRoot != null
+            val isFiltered = selectedCategory != LibraryCategory.ALL || searchQuery.isNotBlank() || selectedVolumeRoot != null
             GravitStateMessageCard(
                 icon = Icons.Outlined.VideoLibrary,
                 message = when {
@@ -2245,12 +3622,35 @@ private fun LazyListScope.videosTabItems(
         return
     }
 
+    val showingContinueWatching = showContinueWatching &&
+        continueWatching.isNotEmpty() &&
+        searchQuery.isBlank() &&
+        selectedCategory == LibraryCategory.ALL &&
+        selectedVolumeRoot == null
+    if (showingContinueWatching) {
+        item(key = "videos_continue_watching_shelf") {
+            Spacer(Modifier.height(GxTokens.Spacing.s6))
+            SectionTitleRow("Continue watching", "${continueWatching.size}", screenMargin)
+            Spacer(Modifier.height(GxTokens.Spacing.s10))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = screenMargin),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+            ) {
+                items(continueWatching, key = { "cw_${it.id}_${it.uri}" }) { video ->
+                    GravitContinueCard(video = video, onClick = { onPlayVideo(video) })
+                }
+            }
+            Spacer(Modifier.height(GxTokens.Spacing.s16))
+            SectionTitleRow("All videos", "${filteredVideos.size}", screenMargin)
+            Spacer(Modifier.height(GxTokens.Spacing.s8))
+        }
+    }
+
     lazyVideoCollectionItems(
-        keyPrefix = "vid_${selectedCategory.name}_${selectedSmartPlaylist?.name ?: "all"}",
+        keyPrefix = "vid_${selectedCategory.name}",
         videos = filteredVideos,
         gridRows = filteredVideoRows,
         viewMode = viewMode,
-        displayMode = displayMode,
         favoriteUris = favoriteUris,
         screenMargin = screenMargin,
         onPlayVideo = onPlayVideo,
@@ -2266,10 +3666,8 @@ private fun LazyListScope.foldersTabItems(
     isCurrentTab: Boolean = true,
     selectedFolder: VideoFolder?,
     selectedCategory: LibraryCategory,
-    selectedSmartPlaylist: SmartPlaylist? = null,
     selectedVolumeRoot: String?,
     viewMode: LibraryViewMode,
-    displayMode: LibraryDisplayMode,
     searchQuery: String,
     isLoading: Boolean,
     showSkeleton: Boolean,
@@ -2297,7 +3695,7 @@ private fun LazyListScope.foldersTabItems(
 ) {
     if (selectedFolder == null) {
         item(key = "folders_controls") {
-            val filterActive = selectedCategory != LibraryCategory.ALL || selectedSmartPlaylist != null || selectedVolumeRoot != null
+            val filterActive = selectedCategory != LibraryCategory.ALL || selectedVolumeRoot != null
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2345,34 +3743,31 @@ private fun LazyListScope.foldersTabItems(
                         modifier = Modifier
                             .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
                             .let { m -> if (isCurrentTab) m.testTag("library_filter_button") else m }
+                            .semantics {
+                                this.selected = filterActive
+                                role = Role.Button
+                                contentDescription = "Filter and sort"
+                            }
                             .gravitPressScale(pressedScale = 0.96f, enableHaptic = true, onClick = onOpenFilterSheet),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .height(GxTokens.Spacing.s36)
+                                .size(GxTokens.Spacing.s36)
                                 .clip(CircleShape)
                                 .background(if (filterActive) GravitPillFill else LocalGravitColors.current.surface)
                                 .border(
                                     GxTokens.Spacing.hairline,
                                     GravitBorderSubtle.copy(alpha = 0.25f),
                                     CircleShape
-                                )
-                                .padding(horizontal = GxTokens.Spacing.s12),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Tune,
-                                contentDescription = "Filter",
+                                contentDescription = null,
                                 tint = if (filterActive) GravitPillText else GravitTextPrimary,
                                 modifier = Modifier.size(GxTokens.Size.iconSmall)
-                            )
-                            Text(
-                                text = "Filter",
-                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (filterActive) GravitPillText else GravitTextPrimary,
-                                maxLines = 1
                             )
                         }
                     }
@@ -2479,7 +3874,6 @@ private fun LazyListScope.foldersTabItems(
         videos = filteredVideos,
         gridRows = filteredVideoRows,
         viewMode = viewMode,
-        displayMode = displayMode,
         favoriteUris = favoriteUris,
         screenMargin = screenMargin,
         onPlayVideo = onPlayVideo,
@@ -2497,6 +3891,7 @@ private fun LazyListScope.togetherTabItems(
     jamFriends: List<FriendEntity>,
     screenMargin: Dp,
     onStartJam: () -> Unit,
+    onStartJamLink: ((String) -> Unit)? = null,
     onJoinJam: () -> Unit,
     onScanJamQr: () -> Unit,
     onInviteJamFriend: (FriendEntity) -> Unit,
@@ -2611,6 +4006,59 @@ private fun LazyListScope.togetherTabItems(
                             color = GravitTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (jamAvailable && onStartJamLink != null) {
+                var linkDraft by remember { mutableStateOf("") }
+                val trimmed = linkDraft.trim()
+                val looksValid = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(GxTokens.Radius.card))
+                        .background(LocalGravitColors.current.surface)
+                        .border(
+                            GxTokens.Spacing.hairline,
+                            GravitBorderSubtle.copy(alpha = 0.25f),
+                            RoundedCornerShape(GxTokens.Radius.card)
+                        )
+                        .padding(GxTokens.Spacing.s12),
+                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    Text(
+                        text = if (jamActive) "Switch room to web link" else "Watch a link together",
+                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = GravitTextSecondaryAccessible
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GravitTextField(
+                            value = linkDraft,
+                            onValueChange = { linkDraft = it },
+                            placeholder = "Paste YouTube, Instagram, or video URL…",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("together_link_field")
+                        )
+                        GravitPillButton(
+                            text = if (jamActive) "Switch" else "Watch",
+                            primary = looksValid,
+                            modifier = Modifier
+                                .graphicsLayer { alpha = if (looksValid) 1f else 0.45f }
+                                .testTag("together_link_watch_button"),
+                            onClick = {
+                                if (looksValid) {
+                                    val target = trimmed
+                                    linkDraft = ""
+                                    onStartJamLink(target)
+                                }
+                            }
                         )
                     }
                 }
@@ -2783,7 +4231,6 @@ private fun LazyListScope.lazyVideoCollectionItems(
     videos: List<VideoItem>,
     gridRows: List<List<VideoItem>>,
     viewMode: LibraryViewMode,
-    displayMode: LibraryDisplayMode,
     favoriteUris: Set<String>,
     screenMargin: Dp,
     onPlayVideo: (VideoItem) -> Unit,
@@ -2810,7 +4257,6 @@ private fun LazyListScope.lazyVideoCollectionItems(
                     GravitVideoRow(
                         video = video,
                         isFavorite = video.uri.toString() in favoriteUris,
-                        displayMode = displayMode,
                         screenMargin = GxTokens.Spacing.s12,
                         endMargin = GxTokens.Spacing.s4,
                         onClick = { onPlayVideo(video) },
@@ -2832,11 +4278,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
         }
 
         LibraryViewMode.GRID -> {
-            val spacing = if (displayMode == LibraryDisplayMode.COMPACT) {
-                GxTokens.Spacing.s12
-            } else {
-                GxTokens.Spacing.s16
-            }
+            val spacing = GxTokens.Spacing.s16
             itemsIndexed(
                 items = gridRows,
                 key = { _, row -> "${keyPrefix}_g_${row[0].id}_${row[0].uri}" },
@@ -2854,7 +4296,6 @@ private fun LazyListScope.lazyVideoCollectionItems(
                             GravitVideoGridCard(
                                 video = video,
                                 isFavorite = video.uri.toString() in favoriteUris,
-                                displayMode = displayMode,
                                 onClick = { onPlayVideo(video) },
                                 onToggleFavorite = { onToggleFavorite(video) },
                                 onShare = { onShareVideo(video) },
@@ -2878,7 +4319,7 @@ private fun LazyListScope.lazyVideoCollectionItems(
 }
 
 @Composable
-private fun SectionTitleRow(title: String, meta: String, screenMargin: Dp) {
+private fun SectionTitleRow(title: String, meta: String? = null, screenMargin: Dp) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2894,12 +4335,14 @@ private fun SectionTitleRow(title: String, meta: String, screenMargin: Dp) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        Spacer(Modifier.width(GxTokens.Spacing.s8))
-        Text(
-            text = meta,
-            style = GxType.Footnote,
-            color = GravitTextSecondaryAccessible
-        )
+        if (!meta.isNullOrBlank()) {
+            Spacer(Modifier.width(GxTokens.Spacing.s8))
+            Text(
+                text = meta,
+                style = GxType.Footnote,
+                color = GravitTextSecondaryAccessible
+            )
+        }
     }
 }
 
@@ -2948,36 +4391,42 @@ private fun GravitStateMessageCard(
     }
 }
 
+private fun sortOrderIcon(order: SortOrder): ImageVector = when (order) {
+    SortOrder.TITLE -> Icons.Outlined.SortByAlpha
+    SortOrder.DATE -> Icons.Outlined.CalendarToday
+    SortOrder.SIZE -> Icons.Outlined.DataUsage
+    SortOrder.DURATION -> Icons.Outlined.Timer
+}
+
+private fun categoryIcon(cat: LibraryCategory, selected: Boolean): ImageVector = when (cat) {
+    LibraryCategory.ALL -> Icons.Outlined.VideoLibrary
+    LibraryCategory.WATCHING -> Icons.Outlined.PlayCircle
+    LibraryCategory.FAVORITES -> if (selected) Icons.Filled.Star else Icons.Filled.StarBorder
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryFilterSheet(
     selectedCategory: LibraryCategory,
-    selectedSmartPlaylist: SmartPlaylist? = null,
     continueWatchingCount: Int,
     viewMode: LibraryViewMode,
-    displayMode: LibraryDisplayMode,
     sortOrder: SortOrder,
     sortReversed: Boolean,
     foldersFirst: Boolean,
     volumes: List<StorageVolumeSummary>,
     selectedVolumeRoot: String?,
     onSelectCategory: (LibraryCategory) -> Unit,
-    onSelectSmartPlaylist: (SmartPlaylist?) -> Unit = {},
     onChangeViewMode: (LibraryViewMode) -> Unit,
-    onChangeDisplayMode: (LibraryDisplayMode) -> Unit,
     onChangeSort: (SortOrder) -> Unit,
     onToggleSortDirection: () -> Unit,
     onToggleFoldersFirst: () -> Unit,
     onSelectVolumeRoot: (String?) -> Unit,
-    onNewFolder: () -> Unit,
-    onOpenPrivateFolder: () -> Unit = {},
-    recycleBinCount: Int = 0,
-    onOpenRecycleBin: () -> Unit = {},
-    onOpenStatusSaver: () -> Unit = {},
-    onOpenDownloader: () -> Unit = {},
-    onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val hasActiveFilter = selectedCategory != LibraryCategory.ALL || selectedVolumeRoot != null
+    val (asc, desc) = sortOrder.directionLabels()
+    val dirLabel = if (sortReversed) desc else asc
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -3002,49 +4451,66 @@ private fun LibraryFilterSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Filter and sort", style = GxType.Title, color = GravitTextPrimary)
-                Box(
-                    modifier = Modifier
-                        .size(GxTokens.Size.touchTargetAndroid)
-                        .clip(CircleShape)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
-                        tint = GravitTextSecondaryAccessible,
-                        modifier = Modifier.size(GxTokens.Size.iconStandard)
-                    )
-                }
-            }
-
-            // Smart playlists section
-            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
-                Text(
-                    "Smart playlists",
-                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                    color = GravitTextSecondaryAccessible
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
-                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-                ) {
-                    SmartPlaylist.entries.forEach { sp ->
-                        SheetFilterPill(
-                            label = sp.label,
-                            selected = selectedSmartPlaylist == sp,
-                            onClick = {
-                                onSelectSmartPlaylist(if (selectedSmartPlaylist == sp) null else sp)
+                    if (hasActiveFilter) {
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                .clip(CircleShape)
+                                .background(GravitElevated)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Reset filters"
+                                }
+                                .clickable {
+                                    onSelectCategory(LibraryCategory.ALL)
+                                    onSelectVolumeRoot(null)
+                                }
+                                .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s6),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RestartAlt,
+                                contentDescription = null,
+                                tint = GravitTextPrimary,
+                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                            )
+                            Text(
+                                text = "Reset",
+                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = GravitTextPrimary
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(GxTokens.Size.touchTargetAndroid)
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Close"
                             }
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            tint = GravitTextSecondaryAccessible,
+                            modifier = Modifier.size(GxTokens.Size.iconStandard)
                         )
                     }
                 }
             }
 
-            // Category filter (old categories retained here)
+            // Filter (3 clean labeled pills: All, Watching, Favorites)
             Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                 Text(
-                    "Category",
+                    "Filter",
                     style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
                     color = GravitTextSecondaryAccessible
                 )
@@ -3052,34 +4518,83 @@ private fun LibraryFilterSheet(
                     horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
                     verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                 ) {
-                    val orderedCategories = listOf(
-                        LibraryCategory.ALL,
-                        LibraryCategory.WATCHING,
-                        LibraryCategory.FAVORITES,
-                        LibraryCategory.RECENT,
-                        LibraryCategory.UHD_HD,
-                        LibraryCategory.SUBTITLED,
-                        LibraryCategory.LONG_FORM
-                    )
-                    orderedCategories.forEach { cat ->
-                        val label = if (cat == LibraryCategory.WATCHING && continueWatchingCount > 0) {
+                    LibraryCategory.entries.forEach { cat ->
+                        val isSelected = selectedCategory == cat
+                        val pillLabel = if (cat == LibraryCategory.WATCHING && continueWatchingCount > 0) {
                             "${cat.label} ($continueWatchingCount)"
                         } else {
                             cat.label
                         }
                         SheetFilterPill(
-                            label = label,
-                            selected = selectedCategory == cat,
+                            label = pillLabel,
+                            icon = categoryIcon(cat, isSelected),
+                            selected = isSelected,
+                            modifier = Modifier.testTag("library_filter_option_${cat.name.lowercase()}"),
                             onClick = { onSelectCategory(cat) }
                         )
                     }
                 }
             }
 
-            // Layout: List & Grid only
+            // Sort (4 clean labeled options + labeled direction toggle)
+            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Sort by",
+                        style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                        color = GravitTextSecondaryAccessible
+                    )
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .clip(CircleShape)
+                            .background(GravitElevated)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Sort direction: $dirLabel"
+                            }
+                            .clickable(onClick = onToggleSortDirection)
+                            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s6),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                    ) {
+                        Icon(
+                            imageVector = if (sortReversed) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                            contentDescription = null,
+                            tint = GravitTextPrimary,
+                            modifier = Modifier.size(GxTokens.Size.iconSmall)
+                        )
+                        Text(
+                            text = dirLabel,
+                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                            color = GravitTextPrimary
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
+                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    SortOrder.entries.forEach { order ->
+                        SheetFilterPill(
+                            label = order.label,
+                            icon = sortOrderIcon(order),
+                            selected = order == sortOrder,
+                            modifier = Modifier.testTag("library_sort_option_${order.name.lowercase()}"),
+                            onClick = { onChangeSort(order) }
+                        )
+                    }
+                }
+            }
+
+            // View (List / Grid segmented pill)
             Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
                 Text(
-                    "Layout",
+                    "View",
                     style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
                     color = GravitTextSecondaryAccessible
                 )
@@ -3094,69 +4609,10 @@ private fun LibraryFilterSheet(
                 GravitSegmentedPill(
                     tabs = layoutEntries.map { it.second },
                     icons = layoutIcons,
+                    iconsOnly = false,
                     selectedIndex = layoutEntries.indexOfFirst { it.first == viewMode }.coerceAtLeast(0),
                     onSelect = { idx -> onChangeViewMode(layoutEntries[idx].first) }
                 )
-            }
-
-            // Density
-            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
-                Text(
-                    "Density",
-                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                    color = GravitTextSecondaryAccessible
-                )
-                val densityEntries = LibraryDisplayMode.entries
-                GravitSegmentedPill(
-                    tabs = densityEntries.map { it.label },
-                    selectedIndex = densityEntries.indexOf(displayMode).coerceAtLeast(0),
-                    onSelect = { idx -> onChangeDisplayMode(densityEntries[idx]) }
-                )
-            }
-
-            // Sort
-            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Sort by",
-                        style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                        color = GravitTextSecondaryAccessible
-                    )
-                    val (asc, desc) = sortOrder.directionLabels()
-                    Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                            .clip(CircleShape)
-                            .background(GravitElevated)
-                            .clickable(onClick = onToggleSortDirection)
-                            .padding(horizontal = GxTokens.Spacing.s12),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
-                    ) {
-                        Icon(Icons.Default.SwapVert, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Size.iconSmall))
-                        Text(
-                            text = if (sortReversed) desc else asc,
-                            style = GxType.Footnote,
-                            color = GravitTextPrimary
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
-                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
-                ) {
-                    SortOrder.entries.forEach { order ->
-                        SheetFilterPill(
-                            label = order.label,
-                            selected = order == sortOrder,
-                            onClick = { onChangeSort(order) }
-                        )
-                    }
-                }
             }
 
             if (volumes.size > 1) {
@@ -3170,11 +4626,19 @@ private fun LibraryFilterSheet(
                         horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8),
                         verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                     ) {
-                        SheetFilterPill("All", selectedVolumeRoot == null) {
+                        SheetFilterPill(
+                            label = "All storage",
+                            icon = Icons.Outlined.SelectAll,
+                            selected = selectedVolumeRoot == null
+                        ) {
                             onSelectVolumeRoot(null)
                         }
                         volumes.forEach { vol ->
-                            SheetFilterPill("${vol.label} (${vol.videoCount})", selectedVolumeRoot == vol.rootPath) {
+                            SheetFilterPill(
+                                label = "${vol.label} (${vol.videoCount})",
+                                icon = Icons.Outlined.Storage,
+                                selected = selectedVolumeRoot == vol.rootPath
+                            ) {
                                 onSelectVolumeRoot(vol.rootPath)
                             }
                         }
@@ -3192,80 +4656,21 @@ private fun LibraryFilterSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Show folders first", style = GxType.Body, color = GravitTextPrimary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Folder,
+                            contentDescription = null,
+                            tint = GravitTextSecondaryAccessible,
+                            modifier = Modifier.size(GxTokens.Size.iconStandard)
+                        )
+                        Text("Show folders first", style = GxType.Body, color = GravitTextPrimary)
+                    }
                     GravitMonochromeSwitch(checked = foldersFirst, onCheckedChange = { onToggleFoldersFirst() })
                 }
             }
-
-            Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
-                Text(
-                    "Library & tools",
-                    style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                    color = GravitTextSecondaryAccessible
-                )
-                GravitBentoCard(fillColor = gravitSheetCardFill()) {
-                    GravitActionRow(
-                        icon = Icons.Default.CreateNewFolder,
-                        title = "Add a folder",
-                        subtitle = "Create a folder in your library",
-                        onClick = onNewFolder
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-                        thickness = GxTokens.Spacing.hairline,
-                        color = GravitBorderSubtle.copy(alpha = 0.25f)
-                    )
-                    GravitActionRow(
-                        icon = Icons.Default.Lock,
-                        title = "Private folder",
-                        subtitle = "Biometric-locked vault",
-                        modifier = Modifier.testTag("private_folder_entry"),
-                        onClick = onOpenPrivateFolder
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-                        thickness = GxTokens.Spacing.hairline,
-                        color = GravitBorderSubtle.copy(alpha = 0.25f)
-                    )
-                    GravitActionRow(
-                        icon = Icons.Default.Delete,
-                        title = if (recycleBinCount > 0) "Recycle Bin ($recycleBinCount)" else "Recycle Bin",
-                        subtitle = "Recover recently deleted videos",
-                        modifier = Modifier.testTag("recycle_bin_entry"),
-                        onClick = onOpenRecycleBin
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-                        thickness = GxTokens.Spacing.hairline,
-                        color = GravitBorderSubtle.copy(alpha = 0.25f)
-                    )
-                    GravitActionRow(
-                        icon = Icons.Default.Visibility,
-                        title = "Status Saver",
-                        subtitle = "Hidden .nomedia & WhatsApp statuses",
-                        onClick = onOpenStatusSaver
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-                        thickness = GxTokens.Spacing.hairline,
-                        color = GravitBorderSubtle.copy(alpha = 0.25f)
-                    )
-                    GravitActionRow(
-                        icon = Icons.Default.Download,
-                        title = "Link Downloader",
-                        subtitle = "Save videos or playlists from a URL",
-                        onClick = onOpenDownloader
-                    )
-                }
-            }
-
-            GravitPillButton(
-                text = "Refresh library",
-                icon = Icons.Default.Refresh,
-                primary = true,
-                onClick = onRefresh,
-                modifier = Modifier.fillMaxWidth()
-            )
 
             Spacer(Modifier.height(GxTokens.Spacing.s12))
         }
@@ -3276,10 +4681,12 @@ private fun LibraryFilterSheet(
 private fun SheetFilterPill(
     label: String,
     selected: Boolean,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
+    Row(
+        modifier = modifier
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .clip(RoundedCornerShape(GxTokens.Radius.chip))
             .background(if (selected) GravitPillFill else GravitElevated)
@@ -3289,8 +4696,17 @@ private fun SheetFilterPill(
             }
             .clickable(onClick = onClick)
             .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
-        contentAlignment = Alignment.Center
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) GravitPillText else GravitTextPrimary,
+                modifier = Modifier.size(GxTokens.Size.iconSmall)
+            )
+        }
         Text(
             text = label,
             style = GxType.Footnote.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
@@ -3302,17 +4718,12 @@ private fun SheetFilterPill(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuickActionsSheet(
-    isDarkTheme: Boolean,
-    jamAvailable: Boolean,
     onOpenFile: () -> Unit,
     onOpenStream: () -> Unit,
-    onOpenNetworkShares: () -> Unit = {},
-    onOpenDownloader: () -> Unit = {},
-    onOpenStatusSaver: () -> Unit = {},
+    onOpenDownloader: () -> Unit,
+    onOpenStatusSaver: () -> Unit,
     onNewFolder: () -> Unit,
     onPlayDemoReel: () -> Unit,
-    onOpenJam: () -> Unit,
-    onToggleTheme: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -3356,21 +4767,9 @@ private fun QuickActionsSheet(
                     color = GravitBorderSubtle
                 )
                 GravitActionRow(
-                    icon = Icons.Outlined.Dns,
-                    title = "Network shares",
-                    subtitle = "Browse SMB, WebDAV, and DLNA servers",
-                    modifier = Modifier.testTag("open_network_shares_button"),
-                    onClick = onOpenNetworkShares
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-                    thickness = GxTokens.Spacing.hairline,
-                    color = GravitBorderSubtle
-                )
-                GravitActionRow(
                     icon = Icons.Default.Download,
-                    title = "Link & playlist downloader",
-                    subtitle = "Instagram, Pinterest, playlists, or any URL",
+                    title = "Link Downloader",
+                    subtitle = "Save videos or audio from YouTube, IG, TikTok & more",
                     onClick = onOpenDownloader
                 )
                 HorizontalDivider(
@@ -3380,8 +4779,8 @@ private fun QuickActionsSheet(
                 )
                 GravitActionRow(
                     icon = Icons.Default.Visibility,
-                    title = "Hidden media & status saver",
-                    subtitle = "Uncover .nomedia videos & save WhatsApp statuses",
+                    title = "Status Saver",
+                    subtitle = "Save WhatsApp statuses & uncover hidden media",
                     onClick = onOpenStatusSaver
                 )
                 HorizontalDivider(
@@ -3405,30 +4804,6 @@ private fun QuickActionsSheet(
                     title = "Play demo reel",
                     subtitle = "Watch the built-in 720p test video",
                     onClick = onPlayDemoReel
-                )
-                if (jamAvailable) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-                        thickness = GxTokens.Spacing.hairline,
-                        color = GravitBorderSubtle
-                    )
-                    GravitActionRow(
-                        icon = Icons.Outlined.Group,
-                        title = "Start or join watch party",
-                        subtitle = "Open the Together tab",
-                        onClick = onOpenJam
-                    )
-                }
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-                    thickness = GxTokens.Spacing.hairline,
-                    color = GravitBorderSubtle
-                )
-                GravitActionRow(
-                    icon = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                    title = if (isDarkTheme) "Use light appearance" else "Use dark appearance",
-                    subtitle = "Switch appearance theme",
-                    onClick = onToggleTheme
                 )
             }
             Spacer(Modifier.height(GxTokens.Spacing.s12))
@@ -3473,24 +4848,36 @@ private fun CleanNavBackButton(
     label: String,
     onClick: () -> Unit
 ) {
+    val isDark = GravitIsDark
+    val reduceTransparency = rememberReduceTransparency()
+    val pillFill = if (reduceTransparency) GravitGlassOpaque else GravitGlass
+    val pillBorder = if (isDark) GravitSpecularRim else Color.Black.copy(alpha = 0.08f)
+
     Row(
         modifier = Modifier
             .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
             .clip(CircleShape)
+            .background(pillFill)
+            .border(GxTokens.Spacing.hairline, pillBorder, CircleShape)
+            .gxDpadFocusable(CircleShape)
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+            }
             .gravitPressScale(pressedScale = 0.94f, enableHaptic = true, onClick = onClick)
-            .padding(end = GxTokens.Spacing.s8),
+            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = label,
+            contentDescription = null,
             tint = GravitTextPrimary,
-            modifier = Modifier.size(GxTokens.Size.iconStandard)
+            modifier = Modifier.size(GxTokens.Size.iconMedium)
         )
-        Spacer(Modifier.width(GxTokens.Spacing.s6))
+        Spacer(Modifier.width(GxTokens.Spacing.s4))
         Text(
             label,
-            style = GxType.Headline,
+            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
             color = GravitTextPrimary
         )
     }
@@ -3498,118 +4885,92 @@ private fun CleanNavBackButton(
 
 @Composable
 private fun GravitContinueCard(video: VideoItem, onClick: () -> Unit) {
-    val progress = if (video.durationMs > 0L) {
+    val hasDuration = video.durationMs > 0L
+    val progress = if (hasDuration) {
         (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.05f, 1f)
-    } else 0.12f
+    } else 0.18f
+    val watchedPct = if (hasDuration) {
+        ((video.resumePositionMs.toFloat() / video.durationMs.toFloat()) * 100f).roundToInt().coerceIn(1, 99)
+    } else 0
     val remainingMs = (video.durationMs - video.resumePositionMs).coerceAtLeast(0L)
     val barFill = if (GravitIsDark) GravitAccent else GxTokens.Colors.VideoHud.text
 
-    Column(
+    GravitBentoCard(
+        fillColor = LocalGravitColors.current.surface,
+        borderColor = GravitBorderSubtle.copy(alpha = 0.24f),
+        cornerRadius = GxTokens.Radius.card,
         modifier = Modifier
-            .width(176.dp)
+            .width(220.dp)
+            .semantics { role = Role.Button }
             .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(GxTokens.Radius.thumbnail))
-        ) {
-            AppleVideoThumbnail(
-                uri = video.uri,
-                shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
-                showPlayIconOnEmpty = false,
-                showBorder = true,
-                modifier = Modifier.fillMaxSize()
-            )
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(GxTokens.Spacing.s28)
-                    .clip(CircleShape)
-                    .background(GxTokens.Colors.VideoHud.glass),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GxTokens.Colors.VideoHud.text, modifier = Modifier.size(GxTokens.Size.iconSmall))
-            }
-            // Required 3 dp bottom progress bar
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(GxTokens.Size.progressBar)
-                    .background(GxTokens.Colors.VideoHud.trackNeutral)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(topStart = GxTokens.Radius.card, topEnd = GxTokens.Radius.card))
             ) {
+                AppleVideoThumbnail(
+                    uri = video.uri,
+                    shape = RoundedCornerShape(topStart = GxTokens.Radius.card, topEnd = GxTokens.Radius.card),
+                    showPlayIconOnEmpty = false,
+                    showBorder = false,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .background(barFill)
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, GxTokens.Colors.VideoHud.scrimBottom.copy(alpha = 0.45f))
+                            )
+                        )
                 )
-            }
-        }
-        Spacer(Modifier.height(GxTokens.Spacing.s6))
-        Text(
-            text = video.title,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-            color = GravitTextPrimary
-        )
-        Spacer(Modifier.height(GxTokens.Spacing.s2))
-        Text(
-            text = "${formatTimeMs(remainingMs)} left",
-            style = GxType.Caption,
-            color = GravitTextSecondaryAccessible,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun GravitCompactReelCard(
-    video: VideoItem,
-    onClick: () -> Unit
-) {
-    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
-    val progress = if (hasProgress) {
-        (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.05f, 1f)
-    } else 0f
-    val barFill = if (GravitIsDark) GravitAccent else GxTokens.Colors.VideoHud.text
-
-    Column(
-        modifier = Modifier
-            .width(184.dp)
-            .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(GxTokens.Radius.thumbnail))
-        ) {
-            AppleVideoThumbnail(
-                uri = video.uri,
-                shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
-                showBorder = true,
-                iconSize = GxTokens.Size.iconMedium,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(GxTokens.Spacing.s6)
-                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                    .background(GxTokens.Colors.VideoHud.glass)
-                    .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
-            ) {
-                Text(
-                    text = formatTimeMs(video.durationMs),
-                    style = GxType.Caption,
-                    color = GxTokens.Colors.VideoHud.text
-                )
-            }
-            if (hasProgress) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(GxTokens.Spacing.s8)
+                        .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                        .background(GxTokens.Colors.VideoHud.glass)
+                        .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s2)
+                ) {
+                    Text(
+                        text = if (hasDuration) "$watchedPct%" else "Resume",
+                        style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = GxTokens.Colors.VideoHud.text
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s8)
+                        .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                        .background(GxTokens.Colors.VideoHud.glass)
+                        .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s2)
+                ) {
+                    Text(
+                        text = if (hasDuration) "${formatTimeMs(remainingMs)} left" else "At ${formatTimeMs(video.resumePositionMs)}",
+                        style = GxType.Caption.copy(fontWeight = FontWeight.Medium),
+                        color = GxTokens.Colors.VideoHud.text
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(GxTokens.Spacing.s32)
+                        .clip(CircleShape)
+                        .background(GxTokens.Colors.VideoHud.glass),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = GxTokens.Colors.VideoHud.text,
+                        modifier = Modifier.size(GxTokens.Size.iconMedium)
+                    )
+                }
+                // Required 3 dp bottom progress bar
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -3625,23 +4986,147 @@ private fun GravitCompactReelCard(
                     )
                 }
             }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s10),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
+            ) {
+                Text(
+                    text = video.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitTextPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${video.folderName} · ${video.resolutionLabel}",
+                        style = GxType.Caption,
+                        color = GravitTextSecondaryAccessible,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hasDuration) {
+                        Spacer(Modifier.width(GxTokens.Spacing.s6))
+                        Text(
+                            text = formatTimeMs(video.durationMs),
+                            style = GxType.Caption,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(GxTokens.Spacing.s8))
-        Text(
-            text = video.title,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
-            color = GravitTextPrimary
-        )
-        Spacer(Modifier.height(GxTokens.Spacing.s2))
-        Text(
-            text = "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}",
-            style = GxType.Footnote,
-            color = GravitTextSecondaryAccessible,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    }
+}
+
+@Composable
+private fun GravitCompactReelCard(
+    video: VideoItem,
+    onClick: () -> Unit
+) {
+    val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
+    val progress = if (hasProgress) {
+        (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.05f, 1f)
+    } else 0f
+
+    GravitBentoCard(
+        fillColor = LocalGravitColors.current.surface,
+        borderColor = exploreCardBorder(),
+        cornerRadius = GxTokens.Radius.card,
+        modifier = Modifier
+            .width(196.dp)
+            .semantics { role = Role.Button }
+            .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(topStart = GxTokens.Radius.card, topEnd = GxTokens.Radius.card))
+            ) {
+                AppleVideoThumbnail(
+                    uri = video.uri,
+                    shape = RoundedCornerShape(topStart = GxTokens.Radius.card, topEnd = GxTokens.Radius.card),
+                    showPlayIconOnEmpty = false,
+                    showBorder = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, GxTokens.Colors.VideoHud.scrimBottom.copy(alpha = 0.45f))
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(GxTokens.Spacing.s32)
+                        .clip(CircleShape)
+                        .background(GxTokens.Colors.VideoHud.glass),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = GxTokens.Colors.VideoHud.text,
+                        modifier = Modifier.size(GxTokens.Size.iconMedium)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(GxTokens.Spacing.s6)
+                        .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                        .background(GxTokens.Colors.VideoHud.glass)
+                        .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
+                ) {
+                    Text(
+                        text = formatTimeMs(video.durationMs),
+                        style = GxType.Caption.merge(GravitMonoStyle),
+                        color = GxTokens.Colors.VideoHud.text
+                    )
+                }
+                if (hasProgress) {
+                    ExploreThumbProgressBar(
+                        progress = progress,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s10),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
+            ) {
+                Text(
+                    text = video.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = GravitTextPrimary
+                )
+                Text(
+                    text = "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}",
+                    style = GxType.Footnote,
+                    color = GravitTextSecondaryAccessible,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -3791,7 +5276,6 @@ private fun FolderSelectionActionDock(
 private fun GravitVideoRow(
     video: VideoItem,
     isFavorite: Boolean,
-    displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
     screenMargin: Dp,
     endMargin: Dp = GxTokens.Spacing.s8,
     onClick: () -> Unit,
@@ -3802,8 +5286,6 @@ private fun GravitVideoRow(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val compact = displayMode == LibraryDisplayMode.COMPACT
-    val clean = displayMode == LibraryDisplayMode.CLEAN
     val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
     val progress = if (hasProgress) {
         (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.04f, 1f)
@@ -3823,8 +5305,8 @@ private fun GravitVideoRow(
             .padding(
                 start = screenMargin,
                 end = endMargin,
-                top = if (compact) GxTokens.Spacing.s8 else GxTokens.Spacing.s12,
-                bottom = if (compact) GxTokens.Spacing.s8 else GxTokens.Spacing.s12
+                top = GxTokens.Spacing.s12,
+                bottom = GxTokens.Spacing.s12
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -3839,23 +5321,21 @@ private fun GravitVideoRow(
                 showBorder = true,
                 modifier = Modifier.fillMaxSize()
             )
-            if (!clean) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(GxTokens.Spacing.s4)
-                        .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                        .background(GxTokens.Colors.VideoHud.glass)
-                        .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
-                ) {
-                    Text(
-                        text = if (hasProgress) "${watchedPct}%" else formatTimeMs(video.durationMs),
-                        style = GxType.Caption,
-                        color = GxTokens.Colors.VideoHud.text
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(GxTokens.Spacing.s4)
+                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                    .background(GxTokens.Colors.VideoHud.glass)
+                    .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
+            ) {
+                Text(
+                    text = if (hasProgress) "${watchedPct}%" else formatTimeMs(video.durationMs),
+                    style = GxType.Caption,
+                    color = GxTokens.Colors.VideoHud.text
+                )
             }
-            if (hasProgress && !clean) {
+            if (hasProgress) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -3876,38 +5356,36 @@ private fun GravitVideoRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = video.title,
-                maxLines = if (compact) 1 else 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
                 color = GravitTextPrimary
             )
-            if (!clean) {
-                Spacer(Modifier.height(GxTokens.Spacing.s4))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
-                ) {
-                    val line = if (hasProgress) {
-                        "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
-                    } else {
-                        "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
-                    }
-                    Text(
-                        text = line,
-                        style = GxType.Footnote,
-                        color = GravitTextSecondaryAccessible,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+            Spacer(Modifier.height(GxTokens.Spacing.s4))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+            ) {
+                val line = if (hasProgress) {
+                    "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
+                } else {
+                    "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
+                }
+                Text(
+                    text = line,
+                    style = GxType.Footnote,
+                    color = GravitTextSecondaryAccessible,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (video.subtitleUri != null) {
+                    Icon(
+                        imageVector = Icons.Default.ClosedCaption,
+                        contentDescription = "Subtitles available",
+                        tint = GravitTextSecondaryAccessible,
+                        modifier = Modifier.size(GxTokens.Size.iconSmall)
                     )
-                    if (video.subtitleUri != null) {
-                        Icon(
-                            imageVector = Icons.Default.ClosedCaption,
-                            contentDescription = "Subtitles available",
-                            tint = GravitTextSecondaryAccessible,
-                            modifier = Modifier.size(GxTokens.Size.iconSmall)
-                        )
-                    }
                 }
             }
         }
@@ -3959,7 +5437,6 @@ private fun GravitVideoRow(
 private fun GravitVideoGridCard(
     video: VideoItem,
     isFavorite: Boolean,
-    displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
@@ -3968,7 +5445,6 @@ private fun GravitVideoGridCard(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val clean = displayMode == LibraryDisplayMode.CLEAN
     val hasProgress = video.durationMs > 0L && video.resumePositionMs > 1000L
     val progress = if (hasProgress) {
         (video.resumePositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.04f, 1f)
@@ -3994,49 +5470,47 @@ private fun GravitVideoGridCard(
                 iconSize = GxTokens.Size.iconStandard,
                 modifier = Modifier.fillMaxSize()
             )
-            if (!clean) {
-                if (isFavorite) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(GxTokens.Spacing.s4)
-                            .size(GxTokens.Size.touchTargetAndroid)
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleFavorite),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(GxTokens.Size.jamAvatar)
-                                .clip(CircleShape)
-                                .background(GxTokens.Colors.VideoHud.glass),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = "Remove favorite",
-                                tint = GxTokens.Colors.VideoHud.text,
-                                modifier = Modifier.size(GxTokens.Size.iconSmall)
-                            )
-                        }
-                    }
-                }
+            if (isFavorite) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(GxTokens.Spacing.s6)
-                        .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                        .background(GxTokens.Colors.VideoHud.glass)
-                        .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
+                        .align(Alignment.TopStart)
+                        .padding(GxTokens.Spacing.s4)
+                        .size(GxTokens.Size.touchTargetAndroid)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleFavorite),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = formatTimeMs(video.durationMs),
-                        style = GxType.Caption,
-                        color = GxTokens.Colors.VideoHud.text
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(GxTokens.Size.jamAvatar)
+                            .clip(CircleShape)
+                            .background(GxTokens.Colors.VideoHud.glass),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "Remove favorite",
+                            tint = GxTokens.Colors.VideoHud.text,
+                            modifier = Modifier.size(GxTokens.Size.iconSmall)
+                        )
+                    }
                 }
             }
-            if (hasProgress && !clean) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(GxTokens.Spacing.s6)
+                    .clip(RoundedCornerShape(GxTokens.Radius.chip))
+                    .background(GxTokens.Colors.VideoHud.glass)
+                    .padding(horizontal = GxTokens.Spacing.s6, vertical = GxTokens.Spacing.s2)
+            ) {
+                Text(
+                    text = formatTimeMs(video.durationMs),
+                    style = GxType.Caption,
+                    color = GxTokens.Colors.VideoHud.text
+                )
+            }
+            if (hasProgress) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -4068,20 +5542,18 @@ private fun GravitVideoGridCard(
                     style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
                     color = GravitTextPrimary
                 )
-                if (!clean) {
-                    Spacer(Modifier.height(GxTokens.Spacing.s2))
-                    Text(
-                        text = if (hasProgress) {
-                            "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel}"
-                        } else {
-                            "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
-                        },
-                        style = GxType.Footnote,
-                        color = GravitTextSecondaryAccessible,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Spacer(Modifier.height(GxTokens.Spacing.s2))
+                Text(
+                    text = if (hasProgress) {
+                        "${formatTimeMs(remainingMs)} left · ${video.resolutionLabel}"
+                    } else {
+                        "${video.resolutionLabel} · ${formatSize(video.sizeBytes)}"
+                    },
+                    style = GxType.Footnote,
+                    color = GravitTextSecondaryAccessible,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Box {
                 Box(
@@ -4171,109 +5643,263 @@ private fun GravitVideoDropdownMenu(
     }
 }
 
+private data class NavBarQuickAction(
+    val key: String,
+    val icon: ImageVector,
+    val contentDescription: String,
+    val highlighted: Boolean,
+    val onClick: () -> Unit
+)
+
 @Composable
-private fun GxDockedBottomNav(
+private fun GxFloatingBottomNav(
     tabs: List<LibraryRootTab>,
     selectedTab: LibraryRootTab,
+    currentPage: Int,
+    currentPageOffsetFraction: Float,
+    isPagerScrolling: Boolean,
+    isTogetherOpen: Boolean,
+    quickAction: NavBarQuickAction,
     reduceMotion: Boolean,
     onSelectTab: (LibraryRootTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDark = GravitIsDark
+    val reduceTransparency = rememberReduceTransparency()
     val haptic = LocalHapticFeedback.current
-    val barFill = if (isDark) GravitSidebar else GxTokens.Colors.Light.background
-    val topLineColor = if (isDark) Color.White.copy(alpha = 0.08f) else GravitBorderSubtle.copy(alpha = 0.25f)
-    val activeIndicatorFill = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
-    val activeTint = GravitTextPrimary
+    val currentTabs by rememberUpdatedState(tabs)
+    val currentSelectedTab by rememberUpdatedState(selectedTab)
+    val currentOnSelectTab by rememberUpdatedState(onSelectTab)
+    val maxIdx = (tabs.size - 1).coerceAtLeast(0)
+    val pagerProgress = (currentPage + currentPageOffsetFraction).coerceIn(0f, maxIdx.toFloat())
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragPosition by remember { mutableFloatStateOf(pagerProgress) }
+    var lastHapticIdx by remember { mutableIntStateOf(currentPage.coerceIn(0, maxIdx)) }
+
+    val targetPos = if (isDragging) dragPosition else pagerProgress
+    val animatedPosition by animateFloatAsState(
+        targetValue = targetPos,
+        animationSpec = if (reduceMotion || isDragging || isPagerScrolling) snap() else GravitMotion.uiSpring(),
+        label = "floatingNavPos"
+    )
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (isTogetherOpen) 0f else 1f,
+        animationSpec = if (reduceMotion) snap() else GravitMotion.fadeSpec(),
+        label = "floatingNavPillAlpha"
+    )
+    val dragPillScale by animateFloatAsState(
+        targetValue = if (isDragging && !reduceMotion) 1.03f else 1f,
+        animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+        label = "floatingNavDragScale"
+    )
+
+    val trayFill = if (reduceTransparency) GravitGlassOpaque else GravitGlass
+    val trayBorder = if (isDark) GravitSpecularRim else Color.Black.copy(alpha = 0.09f)
+    val dockShape = CircleShape
+    val activePillFill = GravitPillFill
+    val activeContentTint = GravitPillText
     val inactiveTint = GravitTextSecondaryAccessible
+    val dockHeight = GxTokens.Size.floatingDockHeight - GxTokens.Spacing.s4
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(barFill)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        HorizontalDivider(
-            thickness = GxTokens.Spacing.hairline,
-            color = topLineColor
-        )
-        Row(
+        Box(
             modifier = Modifier
+                .weight(1f, fill = false)
+                .widthIn(max = 316.dp)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(60.dp)
-                .padding(horizontal = GxTokens.Spacing.s12),
-            verticalAlignment = Alignment.CenterVertically
+                .defaultMinSize(minHeight = dockHeight)
+                .gxFloatingElevation(dockShape)
+                .clip(dockShape)
+                .background(trayFill)
+                .border(GxTokens.Spacing.hairline, trayBorder, dockShape)
+                .padding(GxTokens.Spacing.s4)
         ) {
-            tabs.forEachIndexed { idx, tab ->
-                val interactionSource = remember { MutableInteractionSource() }
-                val isPressed by interactionSource.collectIsPressedAsState()
-                val isSelected = selectedTab == tab
-
-                val pressScale by animateFloatAsState(
-                    targetValue = if (isPressed && !reduceMotion) 0.94f else 1f,
-                    animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
-                    label = "dockNavPress$idx"
-                )
-                val pillAlpha by animateFloatAsState(
-                    targetValue = if (isSelected) 1f else 0f,
-                    animationSpec = if (reduceMotion) snap() else GravitMotion.fadeSpec(),
-                    label = "dockNavPill$idx"
-                )
-                val contentTint = if (isSelected) activeTint else inactiveTint
-                val itemShape = RoundedCornerShape(GxTokens.Radius.card)
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                        .testTag("tab_${tab.name.lowercase()}")
-                        .clip(itemShape)
-                        .gxDpadFocusable(itemShape)
-                        .semantics {
-                            selected = isSelected
-                            role = Role.Tab
-                        }
-                        .graphicsLayer {
-                            scaleX = pressScale
-                            scaleY = pressScale
-                        }
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
-                        ) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(tab)
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(GxTokens.Spacing.s48 + GxTokens.Spacing.s4)
-                            .height(GxTokens.Spacing.s28)
-                            .clip(CircleShape)
-                            .background(activeIndicatorFill.copy(alpha = activeIndicatorFill.alpha * pillAlpha)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = null,
-                            tint = contentTint,
-                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(GxTokens.Size.floatingDockHeight - GxTokens.Spacing.s10)
+                    .pointerInput(tabs.size) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                val startIdx = currentTabs.indexOf(currentSelectedTab).let {
+                                    if (it >= 0) it else currentPage.coerceIn(0, maxIdx)
+                                }
+                                dragPosition = startIdx.toFloat()
+                                lastHapticIdx = startIdx
+                            },
+                            onDragEnd = {
+                                val targetIdx = dragPosition.roundToInt().coerceIn(0, maxIdx)
+                                isDragging = false
+                                val target = currentTabs.getOrNull(targetIdx)
+                                if (target != null && target != currentSelectedTab) {
+                                    currentOnSelectTab(target)
+                                }
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val slotWidth = (size.width.toFloat() / currentTabs.size.coerceAtLeast(1)).coerceAtLeast(1f)
+                                dragPosition = (dragPosition + dragAmount / slotWidth).coerceIn(0f, maxIdx.toFloat())
+                                val snapped = dragPosition.roundToInt().coerceIn(0, maxIdx)
+                                if (snapped != lastHapticIdx) {
+                                    lastHapticIdx = snapped
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
                         )
                     }
-                    Spacer(Modifier.height(GxTokens.Spacing.s2))
-                    Text(
-                        text = tab.label,
-                        style = GxType.Caption.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = contentTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            ) {
+                val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
+
+                if (pillAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset((tabWidth * animatedPosition).roundToPx(), 0) }
+                            .width(tabWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                alpha = pillAlpha
+                                scaleX = dragPillScale
+                                scaleY = dragPillScale
+                            }
+                            .clip(dockShape)
+                            .background(activePillFill)
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val isPressed by interactionSource.collectIsPressedAsState()
+                        val isSelected = !isTogetherOpen && selectedTab == tab
+                        val proximity = if (isTogetherOpen) {
+                            0f
+                        } else {
+                            (1f - abs(animatedPosition - idx)).coerceIn(0f, 1f)
+                        }
+                        val isActiveVisual = !isTogetherOpen && (if (isDragging || isPagerScrolling) {
+                            proximity >= 0.5f
+                        } else {
+                            isSelected
+                        })
+                        val contentColor = lerp(inactiveTint, activeContentTint, proximity)
+
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (isPressed && !reduceMotion) 0.94f else 1f,
+                            animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+                            label = "floatingNavPress$idx"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isActiveVisual && !reduceMotion) 1.06f else 1f,
+                            animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
+                            label = "floatingNavIconScale$idx"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                .testTag("tab_${tab.name.lowercase()}")
+                                .clip(dockShape)
+                                .gxDpadFocusable(dockShape)
+                                .semantics {
+                                    selected = isSelected
+                                    role = Role.Tab
+                                }
+                                .graphicsLayer {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null
+                                ) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isActiveVisual) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = null,
+                                tint = contentColor,
+                                modifier = Modifier
+                                    .size(GxTokens.Size.iconMedium)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            Spacer(Modifier.height(GxTokens.Spacing.s2))
+                            Text(
+                                text = tab.label,
+                                style = GxType.Caption.copy(
+                                    fontWeight = if (isActiveVisual) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val actionFill = if (quickAction.highlighted) GravitPillFill else trayFill
+        val actionInk = if (quickAction.highlighted) GravitPillText else GravitTextPrimary
+        val actionBorder = if (quickAction.highlighted) GravitPillFill else trayBorder
+        Box(
+            modifier = Modifier
+                .size(dockHeight)
+                .defaultMinSize(
+                    minWidth = GxTokens.Size.touchTargetAndroid,
+                    minHeight = GxTokens.Size.touchTargetAndroid
+                )
+                .gxFloatingElevation(CircleShape)
+                .clip(CircleShape)
+                .background(actionFill)
+                .border(GxTokens.Spacing.hairline, actionBorder, CircleShape)
+                .testTag("nav_bottom_action_button")
+                .gxDpadFocusable(CircleShape)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = quickAction.contentDescription
+                }
+                .gravitPressScale(pressedScale = 0.92f, enableHaptic = true, onClick = quickAction.onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedContent(
+                targetState = quickAction,
+                contentKey = { "${it.key}_${it.highlighted}" },
+                transitionSpec = {
+                    if (reduceMotion) {
+                        fadeIn(snap()) togetherWith fadeOut(snap())
+                    } else {
+                        fadeIn(GravitMotion.fadeSpec()) togetherWith fadeOut(GravitMotion.fadeSpec())
+                    }
+                },
+                label = "bottomQuickActionMorph"
+            ) { targetAction ->
+                Icon(
+                    imageVector = targetAction.icon,
+                    contentDescription = null,
+                    tint = if (targetAction.highlighted) GravitPillText else GravitTextPrimary,
+                    modifier = Modifier.size(GxTokens.Size.iconStandard)
+                )
             }
         }
     }
@@ -4283,8 +5909,761 @@ private fun formatSize(bytes: Long): String {
     if (bytes <= 0L) return "Stream"
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1024.0) {
-        String.format(java.util.Locale.US, "%.1f GB", mb / 1024.0)
+        String.format(Locale.US, "%.1f GB", mb / 1024.0)
     } else {
-        String.format(java.util.Locale.US, "%.1f MB", mb)
+        String.format(Locale.US, "%.1f MB", mb)
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = bytes / 1024.0
+    if (kb < 1.0) return "$bytes B"
+    val mb = kb / 1024.0
+    if (mb < 1.0) return String.format(Locale.US, "%.0f KB", kb)
+    val gb = mb / 1024.0
+    return if (gb >= 1.0) {
+        String.format(Locale.US, "%.1f GB", gb)
+    } else {
+        String.format(Locale.US, "%.1f MB", mb)
+    }
+}
+
+private fun formatExplorerDate(sec: Long): String {
+    if (sec <= 0L) return ""
+    return runCatching {
+        SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(sec * 1000L))
+    }.getOrDefault("")
+}
+
+private enum class ExplorerKindFilter(val label: String) {
+    ALL("All"),
+    FOLDERS("Folders"),
+    VIDEOS("Videos"),
+    AUDIO("Audio"),
+    IMAGES("Images"),
+    DOCS("Docs & Other")
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun StorageExplorerSheet(
+    rootPath: String,
+    rootLabel: String,
+    initialPath: String,
+    initialShowHidden: Boolean,
+    hasAllFilesAccess: Boolean,
+    videos: List<VideoItem>,
+    onRequestAllFilesAccess: () -> Unit,
+    onBrowseDirectory: (String, Boolean) -> ExplorerDirectorySnapshot,
+    onOpenFile: (ExplorerFileItem, List<VideoItem>) -> Unit,
+    onShareFile: (ExplorerFileItem) -> Unit,
+    onDeleteFile: (ExplorerFileItem) -> Unit,
+    onOpenSystemPicker: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cleanRoot = remember(rootPath) { rootPath.trimEnd('/').ifBlank { "/" } }
+    var currentPath by remember(initialPath) { mutableStateOf(initialPath.trimEnd('/').ifBlank { cleanRoot }) }
+    var showHidden by remember { mutableStateOf(initialShowHidden) }
+    var filterQuery by remember { mutableStateOf("") }
+    var kindFilter by remember { mutableStateOf(ExplorerKindFilter.ALL) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var inspectedFile by remember { mutableStateOf<ExplorerFileItem?>(null) }
+
+    val snapshot by produceState(
+        initialValue = ExplorerDirectorySnapshot(
+            dirPath = currentPath,
+            subfolders = emptyList(),
+            files = emptyList(),
+            isReadable = true,
+            totalEntries = 0
+        ),
+        currentPath,
+        showHidden,
+        hasAllFilesAccess,
+        videos,
+        refreshTick
+    ) {
+        value = withContext(Dispatchers.IO) {
+            onBrowseDirectory(currentPath, showHidden)
+        }
+    }
+
+    val filteredSubfolders = remember(snapshot.subfolders, filterQuery, kindFilter) {
+        if (kindFilter != ExplorerKindFilter.ALL && kindFilter != ExplorerKindFilter.FOLDERS) {
+            emptyList()
+        } else if (filterQuery.isBlank()) {
+            snapshot.subfolders
+        } else {
+            snapshot.subfolders.filter { it.name.contains(filterQuery, ignoreCase = true) }
+        }
+    }
+
+    val filteredFiles = remember(snapshot.files, filterQuery, kindFilter) {
+        val byKind = when (kindFilter) {
+            ExplorerKindFilter.ALL -> snapshot.files
+            ExplorerKindFilter.FOLDERS -> emptyList()
+            ExplorerKindFilter.VIDEOS -> snapshot.files.filter { it.kind == ExplorerFileKind.VIDEO }
+            ExplorerKindFilter.AUDIO -> snapshot.files.filter { it.kind == ExplorerFileKind.AUDIO }
+            ExplorerKindFilter.IMAGES -> snapshot.files.filter { it.kind == ExplorerFileKind.IMAGE }
+            ExplorerKindFilter.DOCS -> snapshot.files.filter {
+                it.kind == ExplorerFileKind.DOCUMENT ||
+                    it.kind == ExplorerFileKind.SUBTITLE ||
+                    it.kind == ExplorerFileKind.ARCHIVE ||
+                    it.kind == ExplorerFileKind.APK ||
+                    it.kind == ExplorerFileKind.OTHER
+            }
+        }
+        if (filterQuery.isBlank()) {
+            byKind
+        } else {
+            byKind.filter { it.name.contains(filterQuery, ignoreCase = true) }
+        }
+    }
+
+    val folderVideos = remember(snapshot.files) {
+        snapshot.files.mapNotNull { it.matchedVideo }
+    }
+
+    val breadcrumbs = remember(currentPath, cleanRoot, rootLabel) {
+        val list = mutableListOf(rootLabel to cleanRoot)
+        if (currentPath.startsWith(cleanRoot) && currentPath.length > cleanRoot.length) {
+            val rel = currentPath.removePrefix(cleanRoot).trim('/')
+            var acc = cleanRoot
+            rel.split('/').filter { it.isNotEmpty() }.forEach { seg ->
+                acc = "$acc/$seg"
+                list += seg to acc
+            }
+        } else if (currentPath != cleanRoot) {
+            list += currentPath.substringAfterLast('/').ifBlank { currentPath } to currentPath
+        }
+        list
+    }
+
+    val canNavigateUp = currentPath != cleanRoot && currentPath.length > cleanRoot.length
+    val navigateUp: () -> Unit = {
+        if (canNavigateUp) {
+            val parent = currentPath.substringBeforeLast('/', cleanRoot).ifBlank { cleanRoot }
+            currentPath = if (parent.length < cleanRoot.length) cleanRoot else parent
+            filterQuery = ""
+        } else {
+            onDismiss()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = GravitGlassOpaque,
+        contentColor = GravitTextPrimary,
+        scrimColor = GravitScrim,
+        shape = RoundedCornerShape(topStart = GxTokens.Radius.sheet, topEnd = GxTokens.Radius.sheet),
+        dragHandle = { AppleSheetDragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .navigationBarsPadding()
+                .padding(horizontal = GxTokens.Spacing.marginPhone)
+                .testTag("internal_storage_explorer_sheet"),
+            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+        ) {
+            // Top bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(GxTokens.Size.touchTargetAndroid)
+                            .clip(CircleShape)
+                            .background(gravitSheetCardFill())
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (canNavigateUp) "Up" else "Close"
+                            }
+                            .clickable(onClick = navigateUp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = if (canNavigateUp) "Parent folder" else "Close",
+                            tint = GravitTextPrimary,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = breadcrumbs.lastOrNull()?.first ?: rootLabel,
+                            style = GxType.Title,
+                            color = GravitTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${snapshot.subfolders.size} folders · ${snapshot.files.size} files",
+                            style = GxType.Caption,
+                            color = GravitTextSecondaryAccessible,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(GxTokens.Size.touchTargetAndroid)
+                            .clip(CircleShape)
+                            .background(if (showHidden) GravitPillFill else gravitSheetCardFill())
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (showHidden) "Hide dotfiles" else "Show hidden files"
+                            }
+                            .clickable { showHidden = !showHidden },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            contentDescription = "Toggle hidden files",
+                            tint = if (showHidden) GravitPillText else GravitTextPrimary,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(GxTokens.Size.touchTargetAndroid)
+                            .clip(CircleShape)
+                            .background(gravitSheetCardFill())
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "System picker"
+                            }
+                            .clickable(onClick = onOpenSystemPicker),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = "System file picker",
+                            tint = GravitTextPrimary,
+                            modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(GxTokens.Size.touchTargetAndroid)
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Close explorer"
+                            }
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = GravitTextSecondaryAccessible,
+                            modifier = Modifier.size(GxTokens.Size.iconStandard)
+                        )
+                    }
+                }
+            }
+
+            if (!hasAllFilesAccess) {
+                GravitBentoCard(
+                    fillColor = gravitSheetCardFill(),
+                    borderColor = GravitBorderSubtle.copy(alpha = 0.25f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s10),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "All files access is off",
+                                style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                                color = GravitTextPrimary
+                            )
+                            Text(
+                                text = "Allow full storage access to open docs, archives, subtitles & hidden folders.",
+                                style = GxType.Caption,
+                                color = GravitTextSecondaryAccessible
+                            )
+                        }
+                        Spacer(Modifier.width(GxTokens.Spacing.s10))
+                        GravitPillButton(
+                            text = "Allow",
+                            primary = true,
+                            onClick = onRequestAllFilesAccess
+                        )
+                    }
+                }
+            }
+
+            // Breadcrumbs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+            ) {
+                breadcrumbs.forEachIndexed { idx, (label, path) ->
+                    val isLast = idx == breadcrumbs.lastIndex
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .clickable(enabled = !isLast) {
+                                currentPath = path
+                                filterQuery = ""
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isLast) GravitPillFill else gravitSheetCardFill())
+                                .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s4)
+                        ) {
+                            Text(
+                                text = label,
+                                style = GxType.Caption.copy(fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium),
+                                color = if (isLast) GravitPillText else GravitTextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (!isLast) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = GravitTextSecondaryAccessible,
+                            modifier = Modifier.size(GxTokens.Size.iconSmall)
+                        )
+                    }
+                }
+            }
+
+            GravitTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                placeholder = "Filter files in ${breadcrumbs.lastOrNull()?.first ?: "folder"}",
+                leadingIcon = Icons.Outlined.Search,
+                fillColor = gravitSheetCardFill()
+            )
+
+            // Kind filter chips
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+            ) {
+                ExplorerKindFilter.entries.forEach { kind ->
+                    val selected = kindFilter == kind
+                    val kindIcon = when (kind) {
+                        ExplorerKindFilter.ALL -> Icons.Outlined.SelectAll
+                        ExplorerKindFilter.FOLDERS -> Icons.Outlined.Folder
+                        ExplorerKindFilter.VIDEOS -> Icons.Outlined.VideoLibrary
+                        ExplorerKindFilter.AUDIO -> Icons.Default.AudioFile
+                        ExplorerKindFilter.IMAGES -> Icons.Default.Image
+                        ExplorerKindFilter.DOCS -> Icons.Default.Description
+                    }
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                            .clickable { kindFilter = kind },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) GravitPillFill else gravitSheetCardFill())
+                                .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s6),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                        ) {
+                            Icon(
+                                imageVector = kindIcon,
+                                contentDescription = null,
+                                tint = if (selected) GravitPillText else GravitTextPrimary,
+                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                            )
+                            Text(
+                                text = kind.label,
+                                style = GxType.Caption.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                                color = if (selected) GravitPillText else GravitTextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Directory contents
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(bottom = GxTokens.Spacing.s24),
+                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+            ) {
+                if (filteredSubfolders.isEmpty() && filteredFiles.isEmpty()) {
+                    item(key = "explorer_empty") {
+                        GravitBentoCard(fillColor = gravitSheetCardFill()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(GxTokens.Spacing.s24),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = GravitTextSecondaryAccessible,
+                                    modifier = Modifier.size(GxTokens.Size.iconStandard)
+                                )
+                                Text(
+                                    text = if (filterQuery.isNotBlank()) {
+                                        "No items matched \"$filterQuery\"."
+                                    } else if (!snapshot.isReadable && !hasAllFilesAccess) {
+                                        "Allow All Files Access to browse non-media items here."
+                                    } else {
+                                        "This folder is empty."
+                                    },
+                                    style = GxType.Subhead,
+                                    color = GravitTextSecondaryAccessible,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    if (filteredSubfolders.isNotEmpty()) {
+                        itemsIndexed(
+                            items = filteredSubfolders,
+                            key = { _, sub -> "exp_dir_${sub.path}" }
+                        ) { idx, sub ->
+                            val shape = groupedRowShape(idx, filteredSubfolders.size, GxTokens.Radius.card)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(gravitSheetCardFill())
+                            ) {
+                                val subMeta = buildString {
+                                    append("${sub.childCount} ${if (sub.childCount == 1) "item" else "items"}")
+                                    if (sub.videoCount > 0) {
+                                        append(" · ${sub.videoCount} ${if (sub.videoCount == 1) "video" else "videos"}")
+                                    }
+                                    if (sub.isHidden) append(" · Hidden")
+                                }
+                                GravitDirectoryRow(
+                                    title = sub.name,
+                                    subtitle = subMeta,
+                                    hasNew = sub.hasNew,
+                                    screenMargin = GxTokens.Spacing.s14,
+                                    onClick = {
+                                        currentPath = sub.path
+                                        filterQuery = ""
+                                    }
+                                )
+                                if (idx < filteredSubfolders.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = GxTokens.Spacing.s14),
+                                        thickness = GxTokens.Spacing.hairline,
+                                        color = GravitBorderSubtle.copy(alpha = 0.25f)
+                                    )
+                                }
+                            }
+                        }
+                        if (filteredFiles.isNotEmpty()) {
+                            item(key = "exp_spacer") {
+                                Spacer(Modifier.height(GxTokens.Spacing.s8))
+                            }
+                        }
+                    }
+
+                    if (filteredFiles.isNotEmpty()) {
+                        itemsIndexed(
+                            items = filteredFiles,
+                            key = { _, file -> "exp_file_${file.path}" }
+                        ) { idx, file ->
+                            val shape = groupedRowShape(idx, filteredFiles.size, GxTokens.Radius.card)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(gravitSheetCardFill())
+                            ) {
+                                ExplorerFileRow(
+                                    item = file,
+                                    onClick = { onOpenFile(file, folderVideos) },
+                                    onShare = { onShareFile(file) },
+                                    onInspect = { inspectedFile = file },
+                                    onDelete = {
+                                        onDeleteFile(file)
+                                        refreshTick++
+                                    }
+                                )
+                                if (idx < filteredFiles.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = GxTokens.Spacing.s14),
+                                        thickness = GxTokens.Spacing.hairline,
+                                        color = GravitBorderSubtle.copy(alpha = 0.25f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    inspectedFile?.let { target ->
+        ExplorerFilePropertiesSheet(
+            item = target,
+            onOpen = {
+                inspectedFile = null
+                onOpenFile(target, folderVideos)
+            },
+            onShare = {
+                inspectedFile = null
+                onShareFile(target)
+            },
+            onDelete = {
+                inspectedFile = null
+                onDeleteFile(target)
+                refreshTick++
+            },
+            onDismiss = { inspectedFile = null }
+        )
+    }
+}
+
+@Composable
+private fun ExplorerFileRow(
+    item: ExplorerFileItem,
+    onClick: () -> Unit,
+    onShare: () -> Unit,
+    onInspect: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val icon = when (item.kind) {
+        ExplorerFileKind.VIDEO -> Icons.Default.Movie
+        ExplorerFileKind.AUDIO -> Icons.Default.AudioFile
+        ExplorerFileKind.IMAGE -> Icons.Default.Image
+        ExplorerFileKind.SUBTITLE -> Icons.Default.ClosedCaption
+        ExplorerFileKind.DOCUMENT -> Icons.Default.Description
+        ExplorerFileKind.ARCHIVE -> Icons.Default.FolderZip
+        ExplorerFileKind.APK -> Icons.Default.Android
+        ExplorerFileKind.OTHER -> Icons.AutoMirrored.Filled.InsertDriveFile
+    }
+    val dateStr = remember(item.lastModifiedSec) { formatExplorerDate(item.lastModifiedSec) }
+    val subtitle = buildString {
+        append(item.extension.uppercase().ifBlank { item.kind.label })
+        append(" · ")
+        append(formatFileSize(item.sizeBytes))
+        if (dateStr.isNotEmpty()) {
+            append(" · ")
+            append(dateStr)
+        }
+        val dur = item.matchedVideo?.durationMs ?: 0L
+        if (dur > 0L) {
+            append(" · ")
+            append(formatTimeMs(dur))
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .gravitPressScale(pressedScale = 0.985f, enableHaptic = true, onClick = onClick)
+            .padding(start = GxTokens.Spacing.s14, end = GxTokens.Spacing.s6, top = GxTokens.Spacing.s10, bottom = GxTokens.Spacing.s10),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        GravitIconTile(
+            icon = icon,
+            tint = GravitTextPrimary,
+            tileSize = GxTokens.Size.avatarTopBar,
+            cornerRadius = GxTokens.Radius.chip,
+            iconSize = GxTokens.Size.iconMedium
+        )
+        Spacer(Modifier.width(GxTokens.Spacing.s12))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.name,
+                style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                color = GravitTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(GxTokens.Spacing.s2))
+            Text(
+                text = subtitle,
+                style = GxType.Caption,
+                color = GravitTextSecondaryAccessible,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box {
+            Box(
+                modifier = Modifier
+                    .size(GxTokens.Size.touchTargetAndroid)
+                    .clip(CircleShape)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "File actions"
+                    }
+                    .clickable { menuOpen = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreHoriz,
+                    contentDescription = "File options",
+                    tint = GravitTextSecondaryAccessible,
+                    modifier = Modifier.size(GxTokens.Size.iconStandard)
+                )
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                shape = RoundedCornerShape(GxTokens.Radius.card),
+                containerColor = GravitGlassOpaque
+            ) {
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Size.iconMedium)) },
+                    text = { Text(if (item.kind == ExplorerFileKind.VIDEO || item.kind == ExplorerFileKind.AUDIO) "Play" else "Open", style = GxType.Subhead, color = GravitTextPrimary) },
+                    onClick = { menuOpen = false; onClick() }
+                )
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Size.iconMedium)) },
+                    text = { Text("Properties", style = GxType.Subhead, color = GravitTextPrimary) },
+                    onClick = { menuOpen = false; onInspect() }
+                )
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Size.iconMedium)) },
+                    text = { Text("Share", style = GxType.Subhead, color = GravitTextPrimary) },
+                    onClick = { menuOpen = false; onShare() }
+                )
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = GravitTextSecondaryAccessible, modifier = Modifier.size(GxTokens.Size.iconMedium)) },
+                    text = { Text("Delete", style = GxType.Subhead, color = GravitTextPrimary) },
+                    onClick = { menuOpen = false; onDelete() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerFilePropertiesSheet(
+    item: ExplorerFileItem,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val textPreview = remember(item.path, item.kind, item.sizeBytes) {
+        if ((item.kind == ExplorerFileKind.SUBTITLE || item.kind == ExplorerFileKind.DOCUMENT) &&
+            item.extension.lowercase() in setOf("txt", "srt", "vtt", "ass", "ssa", "md", "json", "xml", "csv", "log", "ini", "conf") &&
+            item.sizeBytes in 1L..32_768L
+        ) {
+            runCatching { java.io.File(item.path).readText(Charsets.UTF_8).take(2000) }.getOrNull()
+        } else null
+    }
+
+    GravitModalSheet(
+        onDismiss = onDismiss,
+        title = item.name,
+        subtitle = "${item.kind.label} · ${formatFileSize(item.sizeBytes)}"
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)) {
+            GravitBentoCard(fillColor = gravitSheetCardFill()) {
+                Column(
+                    modifier = Modifier.padding(GxTokens.Spacing.s14),
+                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                ) {
+                    Text(
+                        text = "Path: ${item.path}",
+                        style = GxType.Caption,
+                        color = GravitTextSecondaryAccessible
+                    )
+                    Text(
+                        text = "Type: ${item.kind.label}${if (item.extension.isNotBlank()) " (.${item.extension})" else ""}",
+                        style = GxType.Footnote,
+                        color = GravitTextPrimary
+                    )
+                    Text(
+                        text = "Size: ${formatFileSize(item.sizeBytes)} (${item.sizeBytes} bytes)",
+                        style = GxType.Footnote,
+                        color = GravitTextPrimary
+                    )
+                    val dateStr = formatExplorerDate(item.lastModifiedSec)
+                    if (dateStr.isNotEmpty()) {
+                        Text(
+                            text = "Modified: $dateStr",
+                            style = GxType.Footnote,
+                            color = GravitTextPrimary
+                        )
+                    }
+                }
+            }
+            if (!textPreview.isNullOrBlank()) {
+                GravitBentoCard(fillColor = gravitSheetCardFill()) {
+                    Text(
+                        text = textPreview,
+                        style = GxType.Caption,
+                        color = GravitTextSecondaryAccessible,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(GxTokens.Spacing.s14),
+                        maxLines = 10,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
+            ) {
+                GravitPillButton(
+                    text = "Share",
+                    icon = Icons.Default.Share,
+                    primary = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = onShare
+                )
+                GravitPillButton(
+                    text = if (item.kind == ExplorerFileKind.VIDEO || item.kind == ExplorerFileKind.AUDIO) "Play" else "Open",
+                    icon = Icons.Default.PlayArrow,
+                    primary = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpen
+                )
+            }
+            GravitPillButton(
+                text = "Delete",
+                icon = Icons.Default.Delete,
+                primary = false,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onDelete
+            )
+        }
     }
 }

@@ -891,6 +891,20 @@ pub enum Icon {
     FolderPlus,
     Rotate,
     Aspect,
+    SortAlpha,
+    Calendar,
+    DataSize,
+    Tag,
+    Hd,
+    ListNumbered,
+    ArrowUp,
+    ArrowDown,
+    DensityStandard,
+    DensityCompact,
+    DensityClean,
+    Timelapse,
+    Bolt,
+    Movie,
 }
 
 fn tri(p: &Painter, pts: [Pos2; 3], c: Color32) {
@@ -1972,6 +1986,140 @@ pub fn paint_icon_themed(p: &Painter, icon: Icon, rect: Rect, color: Color32, da
             );
             round_polyline(p, &[at(0.56, -0.06), at(0.56, 0.28), at(0.22, 0.28)], thin);
         }
+        Icon::SortAlpha => {
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "AZ",
+                FontId::new((s * 0.96).max(9.0), semibold()),
+                color,
+            );
+        }
+        Icon::Calendar => {
+            let box_r = Rect::from_two_pos(at(-0.78, -0.54), at(0.78, 0.78));
+            if !dark {
+                p.rect_filled(box_r, s * 0.22, duotone);
+            }
+            p.rect_stroke(box_r, s * 0.22, st, StrokeKind::Middle);
+            round_line(p, at(-0.36, -0.82), at(-0.36, -0.44), st);
+            round_line(p, at(0.36, -0.82), at(0.36, -0.44), st);
+            round_line(p, at(-0.72, -0.14), at(0.72, -0.14), thin);
+            p.circle_filled(at(0.0, 0.30), s * 0.16, color);
+        }
+        Icon::DataSize => {
+            if !dark {
+                p.circle_filled(c, s * 0.76, duotone);
+            }
+            p.circle_stroke(c, s * 0.76, st);
+            round_line(p, c, at(0.0, -0.74), thin);
+            round_line(p, c, at(0.66, 0.34), thin);
+            p.circle_filled(c, s * 0.16, color);
+        }
+        Icon::Tag => {
+            let pts = [
+                at(-0.76, -0.22),
+                at(-0.22, -0.76),
+                at(0.74, -0.76),
+                at(0.74, 0.22),
+                at(-0.22, 0.76),
+                at(-0.76, 0.22),
+            ];
+            if !dark {
+                fill_fan(p, c, &pts, duotone);
+            }
+            let mut closed = pts.to_vec();
+            closed.push(pts[0]);
+            round_polyline(p, &closed, st);
+            p.circle_filled(at(0.28, -0.28), s * 0.15, color);
+        }
+        Icon::Hd => {
+            let box_r = Rect::from_two_pos(at(-0.88, -0.58), at(0.88, 0.58));
+            if !dark {
+                p.rect_filled(box_r, s * 0.22, duotone);
+            }
+            p.rect_stroke(box_r, s * 0.22, st, StrokeKind::Middle);
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "HD",
+                FontId::new((s * 0.78).max(8.5), semibold()),
+                color,
+            );
+        }
+        Icon::ListNumbered => {
+            round_line(p, at(-0.34, -0.72), at(-0.46, 0.72), st);
+            round_line(p, at(0.42, -0.72), at(0.30, 0.72), st);
+            round_line(p, at(-0.74, -0.26), at(0.74, -0.26), st);
+            round_line(p, at(-0.78, 0.28), at(0.70, 0.28), st);
+        }
+        Icon::ArrowUp => {
+            round_line(p, at(0.0, 0.68), at(0.0, -0.64), st);
+            round_polyline(p, &[at(-0.46, -0.18), at(0.0, -0.68), at(0.46, -0.18)], st);
+        }
+        Icon::ArrowDown => {
+            round_line(p, at(0.0, -0.68), at(0.0, 0.64), st);
+            round_polyline(p, &[at(-0.46, 0.18), at(0.0, 0.68), at(0.46, 0.18)], st);
+        }
+        Icon::DensityStandard => {
+            for (y0, y1) in [(-0.72, -0.12), (0.12, 0.72)] {
+                let r = Rect::from_two_pos(at(-0.78, y0), at(0.78, y1));
+                if dark {
+                    p.rect_filled(r, s * 0.18, color);
+                } else {
+                    p.rect_filled(r, s * 0.18, duotone);
+                    p.rect_stroke(r, s * 0.18, thin, StrokeKind::Middle);
+                }
+            }
+        }
+        Icon::DensityCompact => {
+            for y in [-0.52, 0.0, 0.52] {
+                round_line(p, at(-0.78, y), at(0.78, y), st);
+            }
+        }
+        Icon::DensityClean => {
+            let box_r = Rect::from_two_pos(at(-0.82, -0.58), at(0.82, 0.58));
+            if !dark {
+                p.rect_filled(box_r, s * 0.22, duotone);
+            }
+            p.rect_stroke(box_r, s * 0.22, st, StrokeKind::Middle);
+        }
+        Icon::Timelapse => {
+            p.circle_stroke(c, s * 0.78, st);
+            let mut wedge = Vec::with_capacity(14);
+            for i in 0..=12 {
+                let a = -PI * 0.5 + PI * (i as f32 / 12.0);
+                wedge.push(at(0.48 * a.cos(), 0.48 * a.sin()));
+            }
+            fill_fan(p, c, &wedge, color);
+        }
+        Icon::Bolt => {
+            let pts = [
+                at(0.14, -0.86),
+                at(-0.54, 0.08),
+                at(-0.02, 0.08),
+                at(-0.18, 0.86),
+                at(0.56, -0.10),
+                at(0.04, -0.10),
+            ];
+            if dark {
+                fill_fan(p, c, &pts, color);
+            } else {
+                fill_fan(p, c, &pts, duotone);
+                let mut closed = pts.to_vec();
+                closed.push(pts[0]);
+                round_polyline(p, &closed, thin);
+            }
+        }
+        Icon::Movie => {
+            let box_r = Rect::from_two_pos(at(-0.82, -0.62), at(0.82, 0.68));
+            if !dark {
+                p.rect_filled(box_r, s * 0.20, duotone);
+            }
+            p.rect_stroke(box_r, s * 0.20, st, StrokeKind::Middle);
+            round_line(p, at(-0.78, -0.16), at(0.78, -0.16), thin);
+            round_line(p, at(-0.34, -0.58), at(-0.10, -0.18), thin);
+            round_line(p, at(0.16, -0.58), at(0.40, -0.18), thin);
+        }
     }
 }
 
@@ -2481,6 +2629,126 @@ pub fn segmented_tabs_with_icons<T: Copy + PartialEq>(
             g,
             col,
         );
+    }
+    picked
+}
+
+/// Compact icon-only pill button with tooltip for simplified filter & sort controls.
+pub fn icon_pill(ui: &mut Ui, icon: Icon, active: bool, tip: &str) -> Response {
+    icon_badge_chip(ui, icon, None, active, tip)
+}
+
+/// Compact icon pill with optional short numeric badge (e.g. count), keeping long names out of the UI.
+pub fn icon_badge_chip(
+    ui: &mut Ui,
+    icon: Icon,
+    badge: Option<&str>,
+    active: bool,
+    tip: &str,
+) -> Response {
+    let font = FontId::new(11.5, if active { semibold() } else { FontFamily::Proportional });
+    let badge_galley = badge.map(|b| ui.painter().layout_no_wrap(b.to_string(), font, text()));
+    let w = match &badge_galley {
+        Some(g) => (28.0 + g.size().x + 8.0).max(38.0),
+        None => 36.0,
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+    if resp.clicked() {
+        mark_clicked(ui, resp.id);
+    }
+    let on = spring_bool(ui.ctx(), resp.id.with("on"), active, 0.2, 1.0, false);
+    let hover = spring_bool(
+        ui.ctx(),
+        resp.id.with("hover"),
+        resp.hovered(),
+        0.14,
+        1.0,
+        false,
+    );
+    let press = if resp.is_pointer_button_down_on() {
+        0.95
+    } else {
+        1.0
+    };
+    let r = Rect::from_center_size(rect.center(), rect.size() * press);
+    let idle = mix(card(), card_hi(), hover);
+    let bg_col = mix(idle, pill_fill(), on);
+    ui.painter().rect_filled(r, r.height() * 0.5, bg_col);
+    let fg_col = mix(mix(text2(), text(), hover), pill_text(), on);
+    let glyph_dark = if on > 0.5 { !is_dark() } else { is_dark() };
+    let icon_cx = if let Some(g) = &badge_galley {
+        let total = 14.0 + 4.0 + g.size().x;
+        let start = r.center().x - total * 0.5;
+        ui.painter().galley_with_override_text_color(
+            pos2(start + 18.0, r.center().y - g.size().y * 0.5),
+            g.clone(),
+            fg_col,
+        );
+        start + 7.0
+    } else {
+        r.center().x
+    };
+    paint_icon_themed(
+        ui.painter(),
+        icon,
+        Rect::from_center_size(pos2(icon_cx, r.center().y), vec2(14.0, 14.0)),
+        fg_col,
+        glyph_dark,
+    );
+    paint_focus_ring(ui, &resp, r.height() * 0.5);
+    resp.on_hover_text(tip)
+}
+
+/// Icon-only segmented tray with spring-gliding indicator and hover tooltips.
+pub fn segmented_icons<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: egui::Id,
+    active: T,
+    items: &[(T, Icon, &str)],
+    height: f32,
+) -> Option<T> {
+    let w = ui.available_width().max(100.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
+    let p = ui.painter().clone();
+    let r_outer = height * 0.5;
+    let r_inner = (r_outer - 3.0).max(6.0);
+    p.rect_filled(rect, r_outer, card());
+    let idx = items.iter().position(|(t, _, _)| *t == active).unwrap_or(0);
+    let smooth_idx = spring_f32(ui.ctx(), id, idx as f32, 0.22, 1.0, false);
+    let cell_w = w / items.len().max(1) as f32;
+    let pill = Rect::from_min_size(
+        pos2(rect.left() + smooth_idx * cell_w, rect.top()),
+        vec2(cell_w, rect.height()),
+    )
+    .shrink(3.0);
+    p.rect_filled(
+        pill.translate(vec2(0.0, 1.0)),
+        r_inner,
+        Color32::from_black_alpha(if is_dark() { 68 } else { 14 }),
+    );
+    p.rect_filled(pill, r_inner, card_max());
+    let mut picked = None;
+    for (i, (val, icon, tip)) in items.iter().enumerate() {
+        let cell = Rect::from_min_size(
+            pos2(rect.left() + i as f32 * cell_w, rect.top()),
+            vec2(cell_w, rect.height()),
+        );
+        let resp = ui.interact(cell, id.with(("segicon", i)), Sense::click());
+        if resp.clicked() {
+            picked = Some(*val);
+        }
+        let col = if i == idx || resp.hovered() {
+            text()
+        } else {
+            text2()
+        };
+        paint_icon(
+            &p,
+            *icon,
+            Rect::from_center_size(cell.center(), vec2(14.0, 14.0)),
+            col,
+        );
+        let _ = resp.on_hover_text(*tip);
     }
     picked
 }
@@ -3406,6 +3674,20 @@ mod tests {
             Icon::FolderPlus,
             Icon::Rotate,
             Icon::Aspect,
+            Icon::SortAlpha,
+            Icon::Calendar,
+            Icon::DataSize,
+            Icon::Tag,
+            Icon::Hd,
+            Icon::ListNumbered,
+            Icon::ArrowUp,
+            Icon::ArrowDown,
+            Icon::DensityStandard,
+            Icon::DensityCompact,
+            Icon::DensityClean,
+            Icon::Timelapse,
+            Icon::Bolt,
+            Icon::Movie,
         ];
         let ctx = egui::Context::default();
         setup_style(&ctx);

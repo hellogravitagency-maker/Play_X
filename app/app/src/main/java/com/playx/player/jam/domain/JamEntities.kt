@@ -192,5 +192,8 @@ data class JamSessionState(
     val speakingPeerIds: Set<String> = emptySet(),
     val mutedVoicePeerIds: Set<String> = emptySet(),
     val videoDuckFactor: Float = 1.0f,
-    val localUid: String = ""
+    val localUid: String = "",
+    val activeLinkUrl: String = "",
+    val activeLinkPlatform: String = "",
+    val isResolvingLink: Boolean = false
 )

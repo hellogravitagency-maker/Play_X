@@ -9,7 +9,7 @@ use crate::jam_stream::{
     DesktopDirectTransport, DesktopStreamStore, DesktopWebRtcEvent, DesktopWebRtcTransport,
     DirectTransportMsg, LocalLoopbackStreamServer,
 };
-use base64::engine::general_purpose::STANDARD as B64;
+use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64_URL};
 use base64::Engine as _;
 use gx_crypto::channel::{JamRole, JamSessionCrypto};
 use gx_crypto::code::{generate_code_secret, generate_nonce_hex, normalize_code};
@@ -69,6 +69,41 @@ pub const FAST_STREAM_CHUNK_BYTES: usize = 128 * 1024;
 pub const MAX_STREAM_GUESTS: usize = 4;
 const MAX_INVITE_AGE_MS: i64 = 5 * 60 * 1000;
 const NONCE_RETENTION_MS: i64 = 10 * 60 * 1000;
+const QUEUE_LINK_PREFIX: &str = "qlink_";
+
+pub fn link_fingerprint(canonical_url: &str, duration_ms: i64) -> FileFingerprintPayload {
+    let mut h = Sha256::new();
+    h.update(b"gx-link-v1|");
+    h.update(canonical_url.trim().as_bytes());
+    let sha256_hex = hex_encode(&h.finalize());
+    FileFingerprintPayload {
+        sha256_hex,
+        size_bytes: 0,
+        duration_ms: duration_ms.max(0),
+    }
+}
+
+pub fn encode_queue_link_item_id(url: &str) -> String {
+    format!("{QUEUE_LINK_PREFIX}{}", B64_URL.encode(url.trim().as_bytes()))
+}
+
+pub fn decode_queue_link_item_id(item_id: &str) -> Option<String> {
+    let tail = item_id.strip_prefix(QUEUE_LINK_PREFIX)?;
+    let raw = B64_URL.decode(tail.as_bytes()).ok()?;
+    let url = String::from_utf8(raw).ok()?;
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Some(url)
+    } else {
+        None
+    }
+}
+
+fn epoch_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 pub fn extract_jam_code_input(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -835,8 +870,10 @@ pub struct JamParticipantView {
 #[allow(dead_code)]
 pub struct JamChatItem {
     pub id: String,
+    pub sender_id: String,
     pub sender_name: String,
     pub text: String,
+    pub sent_at_ms: i64,
     pub is_local: bool,
 }
 
@@ -945,6 +982,9 @@ pub struct JamUiSnapshot {
     pub video_duck_factor: f32,
     pub local_uid: String,
     pub local_video_path: Option<String>,
+    pub active_link_url: Option<String>,
+    pub active_link_platform: Option<String>,
+    pub resolving_link: bool,
 }
 
 impl Default for JamUiSnapshot {
@@ -998,6 +1038,9 @@ impl Default for JamUiSnapshot {
             video_duck_factor: 1.0,
             local_uid: String::new(),
             local_video_path: None,
+            active_link_url: None,
+            active_link_platform: None,
+            resolving_link: false,
         }
     }
 }
@@ -1009,6 +1052,25 @@ pub enum JamCmd {
         duration_ms: i64,
         relay_only: bool,
         host_stream_enabled: bool,
+    },
+    StartHostLink {
+        display_name: String,
+        url: String,
+        user_agent: String,
+        relay_only: bool,
+    },
+    ChangeLinkVideo {
+        url: String,
+        user_agent: String,
+        from_local_open: bool,
+    },
+    InternalLinkResolved {
+        for_host_start: bool,
+        for_switch: bool,
+        display_name: String,
+        relay_only: bool,
+        canonical_url: String,
+        result: Result<crate::link_downloader::ResolvedLinkStream, String>,
     },
     InviteFriend {
         friend: DesktopFriend,
@@ -1135,6 +1197,8 @@ pub enum JamEvent {
     FriendSaved(DesktopFriend),
     PendingInvite(PendingInviteView),
     ModeBStreamReady(String, String),
+    LinkStreamReady(crate::link_downloader::ResolvedLinkStream),
+    LinkResolveFailed(String),
     SubtitleReceived {
         file_name: String,
         content: String,
@@ -1176,6 +1240,8 @@ pub struct DesktopJamController {
     pub join_code_input: String,
     pub display_name_input: String,
     pub chat_draft: String,
+    pub link_input: String,
+    pub link_error: Option<String>,
     pub show_chat_drawer: bool,
     pub active_tab: usize, // 0 = Session, 1 = Chat, 2 = Friends
     pub selected_friend_id: Option<String>,
@@ -1200,8 +1266,9 @@ impl DesktopJamController {
         let (evt_tx, evt_rx) = mpsc::channel();
 
         let id_clone = identity.clone();
+        let worker_cmd_tx = cmd_tx.clone();
         thread::spawn(move || {
-            run_jam_worker(id_clone, cmd_rx, evt_tx);
+            run_jam_worker(id_clone, worker_cmd_tx, cmd_rx, evt_tx);
         });
 
         Self {
@@ -1218,6 +1285,8 @@ impl DesktopJamController {
             join_code_input: String::new(),
             display_name_input: "Desktop".into(),
             chat_draft: String::new(),
+            link_input: String::new(),
+            link_error: None,
             show_chat_drawer: false,
             active_tab: 0,
             selected_friend_id: None,
@@ -1262,6 +1331,12 @@ impl DesktopJamController {
                         self.unread_chat = 0;
                         self.reactions.clear();
                     }
+                }
+                JamEvent::LinkStreamReady(_) => {
+                    self.link_error = None;
+                }
+                JamEvent::LinkResolveFailed(msg) => {
+                    self.link_error = Some(msg.clone());
                 }
                 JamEvent::Chat(c) => {
                     self.chat.push(c.clone());
@@ -1571,6 +1646,11 @@ struct WorkerState {
     stream_gen: u32,
     local_stream_meta: Option<StreamMetaPayload>,
     proxied_stream_waiters: HashMap<i64, HashSet<String>>,
+    cmd_tx: Option<Sender<JamCmd>>,
+    external_link_url: Option<String>,
+    external_link_platform: Option<String>,
+    resolving_link: bool,
+    link_user_agent: String,
 
     ws: Option<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>>,
     ws_ref: u64,
@@ -2197,6 +2277,9 @@ impl WorkerState {
         self.last_seek_at = None;
         self.last_seek_target_ms = 0;
         self.virtual_video_title.clear();
+        self.external_link_url = None;
+        self.external_link_platform = None;
+        self.resolving_link = false;
         self.seen_chats.clear();
         self.seen_reactions.clear();
         self.pinned_reactions.clear();
@@ -2477,6 +2560,9 @@ impl WorkerState {
                 .local_video_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string()),
+            active_link_url: self.external_link_url.clone(),
+            active_link_platform: self.external_link_platform.clone(),
+            resolving_link: self.resolving_link,
         }));
     }
 
@@ -2636,6 +2722,7 @@ impl WorkerState {
             queue_seq: self.queue_seq,
             items: self.queue_items.clone(),
             can_members_add: self.queue_allow_members,
+            external_url: String::new(),
         }) {
             let f = self.make_frame(JamFrameType::QUEUE_STATE, p);
             self.broadcast_encrypted(&f);
@@ -2685,6 +2772,7 @@ impl WorkerState {
                         playback_mode: op.playback_mode,
                         voter_ids: vec![actor_id.to_string()],
                         added_seq: seq,
+                        external_url: op.external_url.clone(),
                     });
                 }
                 self.sort_queue_items();
@@ -2809,6 +2897,8 @@ impl WorkerState {
             poster_webp_b64: String::new(),
             stream_limit_reached: limit_reached,
             source_peer_id: self.local_uid.clone(),
+            external_url: String::new(),
+            platform_label: String::new(),
         };
         self.local_stream_meta = Some(meta.clone());
         meta
@@ -2959,24 +3049,36 @@ impl WorkerState {
             }
         }
         if self.active_source_peer_id.is_empty() || self.active_source_peer_id == self.local_uid {
-            if self.is_host && self.host_stream_enabled {
-                if let (Some(path), Some(fp)) =
-                    (self.local_video_path.clone(), self.local_fp.clone())
+            if self.is_host {
+                if let Some(link_meta) = self
+                    .local_stream_meta
+                    .as_ref()
+                    .filter(|m| !m.external_url.trim().is_empty())
+                    .cloned()
                 {
-                    let limit_reached = self.streaming_guests.len() >= MAX_STREAM_GUESTS
-                        && !self.streaming_guests.contains(peer_id);
-                    let meta = if let Some(cached) = self.local_stream_meta.clone() {
-                        StreamMetaPayload {
-                            stream_limit_reached: limit_reached,
-                            source_peer_id: self.local_uid.clone(),
-                            ..cached
-                        }
-                    } else {
-                        self.build_next_stream_meta(&path, &fp, limit_reached)
-                    };
-                    if let Ok(p) = encode_cbor(&meta) {
+                    if let Ok(p) = encode_cbor(&link_meta) {
                         let f = self.make_frame(JamFrameType::STREAM_META, p);
                         self.send_encrypted_to(peer_id, &f);
+                    }
+                } else if self.host_stream_enabled {
+                    if let (Some(path), Some(fp)) =
+                        (self.local_video_path.clone(), self.local_fp.clone())
+                    {
+                        let limit_reached = self.streaming_guests.len() >= MAX_STREAM_GUESTS
+                            && !self.streaming_guests.contains(peer_id);
+                        let meta = if let Some(cached) = self.local_stream_meta.clone() {
+                            StreamMetaPayload {
+                                stream_limit_reached: limit_reached,
+                                source_peer_id: self.local_uid.clone(),
+                                ..cached
+                            }
+                        } else {
+                            self.build_next_stream_meta(&path, &fp, limit_reached)
+                        };
+                        if let Ok(p) = encode_cbor(&meta) {
+                            let f = self.make_frame(JamFrameType::STREAM_META, p);
+                            self.send_encrypted_to(peer_id, &f);
+                        }
                     }
                 }
             }
@@ -3034,7 +3136,12 @@ impl WorkerState {
     }
 }
 
-fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Sender<JamEvent>) {
+fn run_jam_worker(
+    identity: StoredIdentity,
+    cmd_tx: Sender<JamCmd>,
+    cmd_rx: Receiver<JamCmd>,
+    evt_tx: Sender<JamEvent>,
+) {
     let initial_friends: HashMap<String, DesktopFriend> = load_friends()
         .into_iter()
         .map(|f| (f.ed_pub_hex.to_ascii_lowercase(), f))
@@ -3078,6 +3185,11 @@ fn run_jam_worker(identity: StoredIdentity, cmd_rx: Receiver<JamCmd>, evt_tx: Se
         stream_gen: 0,
         local_stream_meta: None,
         proxied_stream_waiters: HashMap::new(),
+        cmd_tx: Some(cmd_tx),
+        external_link_url: None,
+        external_link_platform: None,
+        resolving_link: false,
+        link_user_agent: "GXPlayer (Windows)".into(),
         ws: None,
         ws_ref: 0,
         last_ws_hb: Instant::now(),
@@ -3593,6 +3705,9 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             st.auto_stream_started = false;
             st.local_video_path = Some(path.clone());
             st.local_fp = Some(fp.clone());
+            st.external_link_url = None;
+            st.external_link_platform = None;
+            st.resolving_link = false;
             st.host_stream_enabled = true;
             st.active_source_peer_id = st.local_uid.clone();
             let meta = st.build_next_stream_meta(&path, &fp, false);
@@ -3661,6 +3776,9 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             st.host_stream_enabled = false;
             st.active_source_peer_id = st.local_uid.clone();
             st.virtual_video_title = title.clone();
+            st.external_link_url = None;
+            st.external_link_platform = None;
+            st.resolving_link = false;
             st.scheduled_play_at = None;
             st.host_playing = false;
             st.host_pos_ms = 0;
@@ -3687,6 +3805,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 poster_webp_b64: String::new(),
                 stream_limit_reached: false,
                 source_peer_id: st.local_uid.clone(),
+                external_url: String::new(),
+                platform_label: String::new(),
             };
             st.broadcast_host_state(None, 0, false);
             if let Ok(fp_bytes) = encode_cbor(&fp) {
@@ -3700,6 +3820,318 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             let _ = tx.send(JamEvent::ApplyPause);
             let _ = tx.send(JamEvent::Toast(format!("Switched Jam video: {title}")));
             st.emit_snapshot(tx);
+        }
+        JamCmd::StartHostLink {
+            display_name,
+            url,
+            user_agent,
+            relay_only,
+        } => {
+            let Some(clean) = crate::link_downloader::normalize_input_url(&url) else {
+                let _ = tx.send(JamEvent::LinkResolveFailed(
+                    "Enter a valid http:// or https:// video link.".into(),
+                ));
+                return;
+            };
+            st.reset_session(false);
+            st.is_host = true;
+            st.relay_only = relay_only;
+            st.local_name = if display_name.trim().is_empty() {
+                "Host".into()
+            } else {
+                display_name.clone()
+            };
+            st.link_user_agent = if user_agent.trim().is_empty() {
+                "GXPlayer (Windows)".into()
+            } else {
+                user_agent.clone()
+            };
+            st.external_link_url = Some(clean.clone());
+            st.external_link_platform =
+                Some(crate::link_downloader::classify_url(&clean).label().into());
+            st.resolving_link = true;
+            st.host_stream_enabled = false;
+            st.phase = JamPhaseView::Creating;
+            st.active = true;
+            st.emit_snapshot(tx);
+
+            let ua = st.link_user_agent.clone();
+            if let Some(cmd_tx) = st.cmd_tx.clone() {
+                let dname = st.local_name.clone();
+                let c_url = clean.clone();
+                thread::spawn(move || {
+                    let result = crate::link_downloader::resolve_link_for_jam(&c_url, &ua);
+                    let _ = cmd_tx.send(JamCmd::InternalLinkResolved {
+                        for_host_start: true,
+                        for_switch: false,
+                        display_name: dname,
+                        relay_only,
+                        canonical_url: c_url,
+                        result,
+                    });
+                });
+            } else {
+                let result = crate::link_downloader::resolve_link_for_jam(&clean, &ua);
+                handle_cmd(
+                    st,
+                    JamCmd::InternalLinkResolved {
+                        for_host_start: true,
+                        for_switch: false,
+                        display_name: st.local_name.clone(),
+                        relay_only,
+                        canonical_url: clean,
+                        result,
+                    },
+                    tx,
+                );
+            }
+        }
+        JamCmd::ChangeLinkVideo {
+            url,
+            user_agent,
+            from_local_open: _,
+        } => {
+            if !st.active || !st.is_local_authorized_video_change() {
+                return;
+            }
+            let Some(clean) = crate::link_downloader::normalize_input_url(&url) else {
+                let _ = tx.send(JamEvent::LinkResolveFailed(
+                    "Enter a valid http:// or https:// video link.".into(),
+                ));
+                return;
+            };
+            if !user_agent.trim().is_empty() {
+                st.link_user_agent = user_agent.clone();
+            }
+            st.resolving_link = true;
+            st.emit_snapshot(tx);
+            let ua = st.link_user_agent.clone();
+            let dname = st.local_name.clone();
+            let relay_only = st.relay_only;
+            if let Some(cmd_tx) = st.cmd_tx.clone() {
+                let c_url = clean.clone();
+                thread::spawn(move || {
+                    let result = crate::link_downloader::resolve_link_for_jam(&c_url, &ua);
+                    let _ = cmd_tx.send(JamCmd::InternalLinkResolved {
+                        for_host_start: false,
+                        for_switch: true,
+                        display_name: dname,
+                        relay_only,
+                        canonical_url: c_url,
+                        result,
+                    });
+                });
+            } else {
+                let result = crate::link_downloader::resolve_link_for_jam(&clean, &ua);
+                handle_cmd(
+                    st,
+                    JamCmd::InternalLinkResolved {
+                        for_host_start: false,
+                        for_switch: true,
+                        display_name: dname,
+                        relay_only,
+                        canonical_url: clean,
+                        result,
+                    },
+                    tx,
+                );
+            }
+        }
+        JamCmd::InternalLinkResolved {
+            for_host_start,
+            for_switch,
+            display_name,
+            relay_only,
+            canonical_url,
+            result,
+        } => {
+            st.resolving_link = false;
+            match result {
+                Err(err) => {
+                    if for_host_start {
+                        st.reset_session(false);
+                        st.phase = JamPhaseView::Error(err.clone());
+                    } else {
+                        st.status_banner = Some(err.clone());
+                    }
+                    let _ = tx.send(JamEvent::LinkResolveFailed(err.clone()));
+                    let _ = tx.send(JamEvent::Toast(err));
+                    st.emit_snapshot(tx);
+                }
+                Ok(resolved) => {
+                    let fp = link_fingerprint(&resolved.canonical_url, resolved.duration_ms);
+                    if for_host_start {
+                        let res: Result<(), String> = (|| {
+                            st.is_host = true;
+                            st.relay_only = relay_only;
+                            st.local_name = display_name;
+                            st.local_video_path = None;
+                            st.host_stream_enabled = false;
+                            st.local_fp = Some(fp.clone());
+                            st.external_link_url = Some(resolved.canonical_url.clone());
+                            st.external_link_platform = Some(resolved.platform_label.clone());
+                            st.virtual_video_title = resolved.title.clone();
+                            st.ensure_signed_in()?;
+                            let alloc_val =
+                                st.invoke_fn_raw("allocate-nameplate", serde_json::json!({}))?;
+                            let alloc: AllocateResponse = serde_json::from_value(alloc_val)
+                                .map_err(|e| format!("Decode error: {e}"))?;
+                            st.nameplate = alloc.nameplate.clone();
+                            st.secret = generate_code_secret();
+                            st.host_uid = st.local_uid.clone();
+                            st.active_source_peer_id = st.local_uid.clone();
+                            let meta = StreamMetaPayload {
+                                stream_id: String::new(),
+                                file_size_bytes: 0,
+                                chunk_size_bytes: FAST_STREAM_CHUNK_BYTES as i32,
+                                mime_type: "video/mp4".into(),
+                                duration_ms: resolved.duration_ms,
+                                title_hint: resolved.title.clone(),
+                                resolution_label: resolved.platform_label.clone(),
+                                bitrate_bps: 0,
+                                poster_webp_b64: String::new(),
+                                stream_limit_reached: false,
+                                source_peer_id: st.local_uid.clone(),
+                                external_url: resolved.canonical_url.clone(),
+                                platform_label: resolved.platform_label.clone(),
+                            };
+                            st.local_stream_meta = Some(meta);
+                            st.channel_secrets
+                                .insert(st.nameplate.clone(), st.secret.clone());
+                            st.join_realtime_topic(&alloc.nameplate)?;
+                            st.expires_at = Some(
+                                Instant::now()
+                                    + Duration::from_secs(alloc.ttl_seconds.unwrap_or(600)),
+                            );
+                            st.participants = vec![JamParticipantView {
+                                id: st.local_uid.clone(),
+                                display_name: st.local_name.clone(),
+                                is_host: true,
+                                file_matched: true,
+                                is_buffering: false,
+                                ed_pub_hex: st.identity.ed_pub_hex.clone(),
+                                x_pub_hex: st.identity.x_pub_hex.clone(),
+                                friend_save: FriendSaveStatus::None,
+                                can_control: true,
+                                catching_up: false,
+                            }];
+                            st.phase = JamPhaseView::HostingLobby;
+                            Ok(())
+                        })();
+                        if let Err(err) = res {
+                            st.phase = JamPhaseView::Error(sanitize_log(&err));
+                        } else {
+                            let _ = tx.send(JamEvent::LinkStreamReady(resolved));
+                        }
+                        st.emit_snapshot(tx);
+                    } else if for_switch {
+                        if let Some(srv) = st.stream_server.take() {
+                            srv.shutdown();
+                        }
+                        if let Some(store) = st.stream_store.take() {
+                            store.close();
+                        }
+                        st.streaming_guests.clear();
+                        st.proxied_stream_waiters.clear();
+                        st.host_stream_file = None;
+                        st.remote_stream_meta = None;
+                        st.local_video_path = None;
+                        st.active_stream_id.clear();
+                        st.pinned_reactions.clear();
+                        st.host_stream_enabled = false;
+                        st.stream_written_bytes = 0;
+                        st.stream_ready_emitted = false;
+                        st.auto_stream_started = false;
+                        st.local_fp = Some(fp.clone());
+                        st.external_link_url = Some(resolved.canonical_url.clone());
+                        st.external_link_platform = Some(resolved.platform_label.clone());
+                        st.virtual_video_title = resolved.title.clone();
+                        st.active_source_peer_id = st.local_uid.clone();
+                        let meta = StreamMetaPayload {
+                            stream_id: String::new(),
+                            file_size_bytes: 0,
+                            chunk_size_bytes: FAST_STREAM_CHUNK_BYTES as i32,
+                            mime_type: "video/mp4".into(),
+                            duration_ms: resolved.duration_ms,
+                            title_hint: resolved.title.clone(),
+                            resolution_label: resolved.platform_label.clone(),
+                            bitrate_bps: 0,
+                            poster_webp_b64: String::new(),
+                            stream_limit_reached: false,
+                            source_peer_id: st.local_uid.clone(),
+                            external_url: resolved.canonical_url.clone(),
+                            platform_label: resolved.platform_label.clone(),
+                        };
+                        if st.is_host {
+                            st.local_stream_meta = Some(meta.clone());
+                            st.scheduled_play_at = None;
+                            st.host_playing = false;
+                            st.host_pos_ms = 0;
+                            st.paused_by_buffering = false;
+                            st.resume_after_buffer = false;
+                            st.waiting_for = None;
+                            st.buffering_peers.clear();
+                            st.host_override_until =
+                                Some(Instant::now() + Duration::from_millis(600));
+                            st.broadcast_host_state(None, 0, false);
+                            if let Ok(fp_bytes) = encode_cbor(&fp) {
+                                let f = st.make_frame(JamFrameType::FILE_FP, fp_bytes);
+                                st.broadcast_encrypted(&f);
+                            }
+                            if let Ok(meta_bytes) = encode_cbor(&meta) {
+                                let f = st.make_frame(JamFrameType::STREAM_META, meta_bytes);
+                                st.broadcast_encrypted(&f);
+                            }
+                            let _ = tx.send(JamEvent::LinkStreamReady(resolved.clone()));
+                            let _ = tx.send(JamEvent::ApplyPause);
+                            let _ = tx.send(JamEvent::Toast(format!(
+                                "Switched Jam link: {}",
+                                resolved.title
+                            )));
+                        } else {
+                            let host = st.host_uid.clone();
+                            if let Ok(fp_bytes) = encode_cbor(&fp) {
+                                let f = st.make_frame(JamFrameType::FILE_FP, fp_bytes);
+                                st.send_encrypted_to(&host, &f);
+                            }
+                            if let Ok(meta_bytes) = encode_cbor(&meta) {
+                                let f = st.make_frame(JamFrameType::REQ_CHANGE_VIDEO, meta_bytes);
+                                st.send_encrypted_to(&host, &f);
+                            }
+                            let _ = tx.send(JamEvent::LinkStreamReady(resolved.clone()));
+                            let _ = tx.send(JamEvent::Toast(format!(
+                                "Sharing link: {}",
+                                resolved.title
+                            )));
+                        }
+                        st.emit_snapshot(tx);
+                    } else {
+                        // Guest resolved incoming STREAM_META link
+                        if st.external_link_url.as_deref() == Some(canonical_url.as_str()) {
+                            st.local_fp = Some(fp.clone());
+                            st.status_banner = None;
+                            st.phase = JamPhaseView::InSession;
+                            if let Ok(p) = encode_cbor(&fp) {
+                                let f = st.make_frame(JamFrameType::FILE_FP, p);
+                                let host = st.host_uid.clone();
+                                st.send_encrypted_to(&host, &f);
+                            }
+                            if let Ok(p) = encode_cbor(&StreamReadyPayload {
+                                stream_id: String::new(),
+                                buffered_bytes: 0,
+                                buffered_ms: 0,
+                                ready: true,
+                            }) {
+                                let f = st.make_frame(JamFrameType::STREAM_READY, p);
+                                let host = st.host_uid.clone();
+                                st.send_encrypted_to(&host, &f);
+                            }
+                            let _ = tx.send(JamEvent::LinkStreamReady(resolved));
+                            st.emit_snapshot(tx);
+                        }
+                    }
+                }
+            }
         }
         JamCmd::ShareSubtitle { file_name, content } => {
             if !st.active
@@ -4018,11 +4450,14 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 return;
             }
             let msg_id = format!("{}-{}-{}", st.local_uid, st.now_ms(), st.out_seq + 1);
+            let now_epoch = epoch_now_ms();
             st.seen_chats.insert(msg_id.clone());
             let _ = tx.send(JamEvent::Chat(JamChatItem {
                 id: msg_id.clone(),
+                sender_id: st.local_uid.clone(),
                 sender_name: st.local_name.clone(),
                 text: text.clone(),
+                sent_at_ms: now_epoch,
                 is_local: true,
             }));
             if let Ok(p) = encode_cbor(&ChatPayload {
@@ -4124,6 +4559,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 duration_ms: duration_ms.max(0),
                 playback_mode,
                 can_members_add: st.queue_allow_members,
+                external_url: String::new(),
             };
             if st.is_host {
                 let uid = st.local_uid.clone();
@@ -4143,6 +4579,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 duration_ms: 0,
                 playback_mode: JamQueuePlaybackMode::MODE_A,
                 can_members_add: st.queue_allow_members,
+                external_url: String::new(),
             };
             if st.is_host {
                 let uid = st.local_uid.clone();
@@ -4163,6 +4600,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 duration_ms: 0,
                 playback_mode: JamQueuePlaybackMode::MODE_A,
                 can_members_add: st.queue_allow_members,
+                external_url: String::new(),
             };
             if st.is_host {
                 let uid = st.local_uid.clone();
@@ -4188,6 +4626,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                 duration_ms: 0,
                 playback_mode,
                 can_members_add: st.queue_allow_members,
+                external_url: String::new(),
             };
             if st.is_host {
                 let uid = st.local_uid.clone();
@@ -4215,6 +4654,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                     duration_ms: 0,
                     playback_mode: JamQueuePlaybackMode::MODE_A,
                     can_members_add: allowed,
+                    external_url: String::new(),
                 },
                 tx,
             );
@@ -4661,6 +5101,69 @@ fn make_desktop_friend(req: &FriendSavePayload) -> Option<DesktopFriend> {
 fn update_participant_friend_status(st: &mut WorkerState, peer_id: &str, status: FriendSaveStatus) {
     if let Some(p) = st.participants.iter_mut().find(|x| x.id == peer_id) {
         p.friend_save = status;
+    }
+}
+
+fn start_guest_link_resolve(
+    st: &mut WorkerState,
+    meta: &StreamMetaPayload,
+    tx: &Sender<JamEvent>,
+) {
+    let url = meta.external_url.trim().to_string();
+    if url.is_empty() {
+        return;
+    }
+    if let Some(srv) = st.stream_server.take() {
+        srv.shutdown();
+    }
+    if let Some(prev) = st.stream_store.take() {
+        prev.close();
+    }
+    st.external_link_url = Some(url.clone());
+    st.external_link_platform = if meta.platform_label.trim().is_empty() {
+        Some(crate::link_downloader::classify_url(&url).label().into())
+    } else {
+        Some(meta.platform_label.clone())
+    };
+    if !meta.title_hint.trim().is_empty() {
+        st.virtual_video_title = meta.title_hint.clone();
+    }
+    st.resolving_link = true;
+    st.status_banner = Some(format!(
+        "Loading {} link…",
+        st.external_link_platform.as_deref().unwrap_or("video")
+    ));
+    st.emit_snapshot(tx);
+
+    let ua = st.link_user_agent.clone();
+    let dname = st.local_name.clone();
+    let relay_only = st.relay_only;
+    if let Some(cmd_tx) = st.cmd_tx.clone() {
+        thread::spawn(move || {
+            let result = crate::link_downloader::resolve_link_for_jam(&url, &ua);
+            let _ = cmd_tx.send(JamCmd::InternalLinkResolved {
+                for_host_start: false,
+                for_switch: false,
+                display_name: dname,
+                relay_only,
+                canonical_url: url,
+                result,
+            });
+        });
+    } else {
+        let result = crate::link_downloader::resolve_link_for_jam(&url, &ua);
+        handle_cmd(
+            st,
+            JamCmd::InternalLinkResolved {
+                for_host_start: false,
+                for_switch: false,
+                display_name: dname,
+                relay_only,
+                canonical_url: url,
+                result,
+            },
+            tx,
+        );
     }
 }
 
@@ -5529,7 +6032,8 @@ fn handle_decrypted_frame_with_origin(
             if st.is_host && st.is_peer_authorized_video_change(peer_id) =>
         {
             if let Ok(mut meta) = decode_cbor::<StreamMetaPayload>(&frame.payload) {
-                if meta.stream_id.trim().is_empty() {
+                let is_link = !meta.external_url.trim().is_empty();
+                if meta.stream_id.trim().is_empty() && !is_link {
                     return;
                 }
                 meta.source_peer_id = peer_id.to_string();
@@ -5562,7 +6066,11 @@ fn handle_decrypted_frame_with_origin(
                         st.send_encrypted_to(&o, &out);
                     }
                 }
-                start_progressive_stream(st, tx);
+                if is_link {
+                    start_guest_link_resolve(st, &meta, tx);
+                } else {
+                    start_progressive_stream(st, tx);
+                }
             }
         }
         JamFrameType::BUFFERING if st.is_host => {
@@ -5616,10 +6124,17 @@ fn handle_decrypted_frame_with_origin(
                     chat.message_id.clone()
                 };
                 if st.seen_chats.insert(id.clone()) {
+                    let sender_id = if chat.sender_id.is_empty() {
+                        peer_id.to_string()
+                    } else {
+                        chat.sender_id.clone()
+                    };
                     let _ = tx.send(JamEvent::Chat(JamChatItem {
                         id,
+                        sender_id,
                         sender_name: chat.sender_name.clone(),
                         text: chat.text.chars().take(500).collect(),
+                        sent_at_ms: epoch_now_ms(),
                         is_local: false,
                     }));
                     if st.is_host {
@@ -5741,7 +6256,13 @@ fn handle_decrypted_frame_with_origin(
                     return;
                 }
                 let prev_sid = st.remote_stream_meta.as_ref().map(|m| m.stream_id.clone());
+                let prev_link = st
+                    .remote_stream_meta
+                    .as_ref()
+                    .map(|m| m.external_url.clone())
+                    .unwrap_or_default();
                 let new_sid = meta.stream_id.clone();
+                let new_link = meta.external_url.trim().to_string();
                 let can_auto = !new_sid.trim().is_empty() && !meta.stream_limit_reached;
                 let already_watching = st.auto_stream_started
                     || matches!(
@@ -5753,13 +6274,36 @@ fn handle_decrypted_frame_with_origin(
                 st.streaming_guests.clear();
                 st.proxied_stream_waiters.clear();
                 st.active_source_peer_id = src;
-                st.remote_stream_meta = Some(meta);
-                if already_watching && can_auto && prev_sid.as_deref() != Some(new_sid.as_str()) {
+                st.remote_stream_meta = Some(meta.clone());
+                if !new_link.is_empty() {
+                    if prev_link != new_link || st.local_fp.is_none() {
+                        if let Some(srv) = st.stream_server.take() {
+                            srv.shutdown();
+                        }
+                        if let Some(store) = st.stream_store.take() {
+                            store.close();
+                        }
+                        st.drift_ctrl = DriftController::default();
+                        st.follower_scheduled_play_at = None;
+                        st.local_video_path = None;
+                        st.auto_stream_started = false;
+                        start_guest_link_resolve(st, &meta, tx);
+                    } else {
+                        st.emit_snapshot(tx);
+                    }
+                } else if already_watching
+                    && can_auto
+                    && prev_sid.as_deref() != Some(new_sid.as_str())
+                {
+                    st.external_link_url = None;
+                    st.external_link_platform = None;
                     st.drift_ctrl = DriftController::default();
                     st.follower_scheduled_play_at = None;
                     st.local_video_path = None;
                     start_progressive_stream(st, tx);
                 } else if can_auto && !st.auto_stream_started && st.local_video_path.is_none() {
+                    st.external_link_url = None;
+                    st.external_link_platform = None;
                     start_progressive_stream(st, tx);
                 } else if !can_auto
                     && st.local_video_path.is_none()
@@ -6500,6 +7044,11 @@ mod tests {
             stream_gen: 0,
             local_stream_meta: None,
             proxied_stream_waiters: HashMap::new(),
+            cmd_tx: None,
+            external_link_url: None,
+            external_link_platform: None,
+            resolving_link: false,
+            link_user_agent: "GXPlayer (Windows)".into(),
             ws: None,
             ws_ref: 0,
             last_ws_hb: Instant::now(),
@@ -6929,6 +7478,8 @@ mod tests {
             poster_webp_b64: String::new(),
             stream_limit_reached: true,
             source_peer_id: "host-1".into(),
+            external_url: String::new(),
+            platform_label: String::new(),
         };
         let meta_dec: StreamMetaPayload = decode_cbor(&encode_cbor(&meta).unwrap()).unwrap();
         assert_eq!(meta_dec.resolution_label, "1080p");
@@ -7097,6 +7648,8 @@ mod tests {
             poster_webp_b64: String::new(),
             stream_limit_reached: false,
             source_peer_id: "host-1".into(),
+            external_url: String::new(),
+            platform_label: String::new(),
         };
         let meta_frame = JamFrame {
             v: 1,
@@ -7615,6 +8168,8 @@ mod tests {
             poster_webp_b64: String::new(),
             stream_limit_reached: false,
             source_peer_id: "host-1".into(),
+            external_url: String::new(),
+            platform_label: String::new(),
         };
         let meta_frame = JamFrame {
             v: 1,
@@ -7969,6 +8524,7 @@ mod tests {
                 duration_ms: 10_000,
                 playback_mode: JamQueuePlaybackMode::MODE_A,
                 can_members_add: false,
+                external_url: String::new(),
             })
             .unwrap(),
         })
@@ -7989,6 +8545,7 @@ mod tests {
                 duration_ms: 0,
                 playback_mode: JamQueuePlaybackMode::MODE_A,
                 can_members_add: false,
+                external_url: String::new(),
             })
             .unwrap(),
         })
@@ -8007,6 +8564,7 @@ mod tests {
                 queue_seq: host.queue_seq,
                 items: host.queue_items.clone(),
                 can_members_add: false,
+                external_url: String::new(),
             })
             .unwrap(),
         })
@@ -8355,5 +8913,114 @@ mod tests {
             now_ms + 600,
         )
         .is_none());
+    }
+
+    #[test]
+    fn link_based_streaming_works_even_over_aead_relay_and_syncs_queue_links() {
+        // 1. Deterministic link fingerprint & queue link encoding roundtrip
+        let yt = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        let fp_host = link_fingerprint(yt, 212_000);
+        let fp_guest = link_fingerprint(yt, 212_000);
+        assert_eq!(compare_fingerprints(&fp_host, &fp_guest), FileMatchResult::MatchExact);
+        let qid = encode_queue_link_item_id(yt);
+        assert_eq!(decode_queue_link_item_id(&qid).as_deref(), Some(yt));
+        assert_eq!(decode_queue_link_item_id("regular-item-id"), None);
+
+        // 2. Guest with relay_only=true (Hide My IP) receives STREAM_META with external_url
+        //    and resolves cleanly without being blocked by AEAD_RELAY_STREAM_BLOCKED_MSG.
+        let mut guest = make_test_worker(false);
+        guest.relay_only = true;
+        guest.nameplate = "5511".into();
+        let meta = StreamMetaPayload {
+            stream_id: String::new(),
+            file_size_bytes: 0,
+            chunk_size_bytes: FAST_STREAM_CHUNK_BYTES as i32,
+            mime_type: "video/mp4".into(),
+            duration_ms: 45_000,
+            title_hint: "Shared Direct Clip".into(),
+            resolution_label: "Direct Video".into(),
+            bitrate_bps: 0,
+            poster_webp_b64: String::new(),
+            stream_limit_reached: false,
+            source_peer_id: "host-1".into(),
+            external_url: "https://127.0.0.1:9/shared_clip.mp4".into(),
+            platform_label: "Direct Video".into(),
+        };
+        let meta_frame = JamFrame {
+            v: 1,
+            seq: 1,
+            frame_type: JamFrameType::STREAM_META,
+            sent_at: 100,
+            payload: encode_cbor(&meta).unwrap(),
+        };
+        let (gtx, grx) = mpsc::channel();
+        handle_decrypted_frame_with_origin(
+            &mut guest,
+            "host-1",
+            &encode_cbor(&meta_frame).unwrap(),
+            true,
+            &gtx,
+        );
+        let evs: Vec<JamEvent> = grx.try_iter().collect();
+        assert!(
+            !evs.iter()
+                .any(|e| matches!(e, JamEvent::Toast(m) if m == AEAD_RELAY_STREAM_BLOCKED_MSG)),
+            "Link-based streaming must not be blocked over AEAD relay"
+        );
+        assert!(
+            evs.iter().any(|e| matches!(
+                e,
+                JamEvent::LinkStreamReady(r)
+                    if r.canonical_url == "https://127.0.0.1:9/shared_clip.mp4"
+                        && r.stream_url == "https://127.0.0.1:9/shared_clip.mp4"
+            )),
+            "Guest should emit LinkStreamReady for incoming external link"
+        );
+        assert_eq!(
+            guest.external_link_url.as_deref(),
+            Some("https://127.0.0.1:9/shared_clip.mp4")
+        );
+        assert_eq!(guest.current_stream_blocked_reason(), None);
+        assert!(matches!(guest.phase, JamPhaseView::InSession));
+
+        // 3. Host accepts REQ_CHANGE_VIDEO carrying external_url from authorized guest
+        let mut host = make_test_worker(true);
+        host.allow_viewer_video_change = true;
+        host.participants.push(JamParticipantView {
+            id: "guest-1".into(),
+            display_name: "Guest".into(),
+            is_host: false,
+            file_matched: true,
+            is_buffering: false,
+            ed_pub_hex: String::new(),
+            x_pub_hex: String::new(),
+            friend_save: FriendSaveStatus::None,
+            can_control: true,
+            catching_up: false,
+        });
+        let (htx, hrx) = mpsc::channel();
+        let req_change = JamFrame {
+            v: 1,
+            seq: 2,
+            frame_type: JamFrameType::REQ_CHANGE_VIDEO,
+            sent_at: 200,
+            payload: encode_cbor(&StreamMetaPayload {
+                source_peer_id: "guest-1".into(),
+                external_url: "https://127.0.0.1:9/next_clip.mp4".into(),
+                platform_label: "Direct Video".into(),
+                title_hint: "Next Clip".into(),
+                ..meta
+            })
+            .unwrap(),
+        };
+        handle_decrypted_frame(&mut host, "guest-1", &encode_cbor(&req_change).unwrap(), &htx);
+        assert_eq!(
+            host.external_link_url.as_deref(),
+            Some("https://127.0.0.1:9/next_clip.mp4")
+        );
+        assert!(hrx.try_iter().any(|e| matches!(
+            e,
+            JamEvent::LinkStreamReady(r) if r.stream_url == "https://127.0.0.1:9/next_clip.mp4"
+        )));
     }
 }

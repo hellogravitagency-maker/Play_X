@@ -29,51 +29,7 @@ object GestureFlags {
 enum class LibraryCategory(val label: String) {
     ALL("All"),
     WATCHING("Watching"),
-    RECENT("Recent"),
-    FAVORITES("Favorites"),
-    UHD_HD("4K / HD"),
-    SUBTITLED("Subtitles"),
-    LONG_FORM("10m+")
-}
-
-enum class SmartPlaylist(val label: String, val description: String) {
-    UNFINISHED("Unfinished", "In progress"),
-    ADDED_THIS_WEEK("Added this week", "Last 7 days"),
-    SHORT("Short", "Under 10 min"),
-    LONG_FORM("Long-form", "Over 60 min")
-}
-
-private const val ONE_WEEK_SEC = 7L * 24L * 3600L
-private const val SHORT_MAX_MS = 10L * 60_000L
-private const val LONG_FORM_MIN_MS = 60L * 60_000L
-
-fun matchesSmartPlaylist(
-    video: VideoItem,
-    playlist: SmartPlaylist,
-    nowSec: Long = System.currentTimeMillis() / 1000L
-): Boolean = when (playlist) {
-    SmartPlaylist.UNFINISHED ->
-        video.resumePositionMs > 1_000L &&
-            (video.durationMs <= 0L || video.resumePositionMs * 100L < video.durationMs * 95L)
-    SmartPlaylist.ADDED_THIS_WEEK ->
-        video.dateModifiedSec > 0L && (nowSec - video.dateModifiedSec) <= ONE_WEEK_SEC
-    SmartPlaylist.SHORT ->
-        video.durationMs in 1L until SHORT_MAX_MS
-    SmartPlaylist.LONG_FORM ->
-        video.durationMs > LONG_FORM_MIN_MS
-}
-
-fun filterSmartPlaylist(
-    videos: List<VideoItem>,
-    playlist: SmartPlaylist,
-    nowSec: Long = System.currentTimeMillis() / 1000L
-): List<VideoItem> {
-    val filtered = videos.filter { matchesSmartPlaylist(it, playlist, nowSec) }
-    return if (playlist == SmartPlaylist.ADDED_THIS_WEEK) {
-        filtered.sortedByDescending { it.dateModifiedSec }
-    } else {
-        filtered
-    }
+    FAVORITES("Favorites")
 }
 
 enum class AppThemeMode(val label: String) {
@@ -195,29 +151,17 @@ enum class LibraryViewMode(val label: String) {
     GRID("Grid")
 }
 
-enum class LibraryDisplayMode(val label: String) {
-    STANDARD("Standard"),
-    COMPACT("Compact"),
-    CLEAN("Clean")
-}
-
 enum class SortOrder(val label: String) {
     TITLE("Name"),
-    DATE("Date Modified"),
+    DATE("Date"),
     SIZE("Size"),
-    DURATION("Duration"),
-    TYPE("File Type"),
-    RESOLUTION("Resolution"),
-    DRIVE_PATH("Drive / Path"),
-    COUNT("Folder Count");
+    DURATION("Duration");
 
     fun directionLabels(): Pair<String, String> = when (this) {
-        TITLE, TYPE, DRIVE_PATH -> "A → Z" to "Z → A"
+        TITLE -> "A → Z" to "Z → A"
         DATE -> "Newest" to "Oldest"
         SIZE -> "Largest" to "Smallest"
         DURATION -> "Longest" to "Shortest"
-        RESOLUTION -> "Highest" to "Lowest"
-        COUNT -> "Most Items" to "Fewest"
     }
 }
 
@@ -239,7 +183,53 @@ data class ExplorerSubfolder(
     val videoCount: Int,
     val totalSizeBytes: Long,
     val latestModifiedSec: Long,
-    val hasNew: Boolean
+    val hasNew: Boolean,
+    val childCount: Int = nestedFolderCount + videoCount,
+    val isHidden: Boolean = false
+)
+
+enum class ExplorerFileKind(val label: String) {
+    VIDEO("Video"),
+    AUDIO("Audio"),
+    IMAGE("Image"),
+    SUBTITLE("Subtitle"),
+    DOCUMENT("Document"),
+    ARCHIVE("Archive"),
+    APK("Installer"),
+    OTHER("File")
+}
+
+@Immutable
+data class ExplorerFileItem(
+    val path: String,
+    val name: String,
+    val extension: String,
+    val sizeBytes: Long,
+    val lastModifiedSec: Long,
+    val kind: ExplorerFileKind,
+    val isHidden: Boolean = false,
+    val matchedVideo: VideoItem? = null
+)
+
+@Immutable
+data class ExplorerDirectorySnapshot(
+    val dirPath: String,
+    val subfolders: List<ExplorerSubfolder>,
+    val files: List<ExplorerFileItem>,
+    val isReadable: Boolean,
+    val totalEntries: Int
+)
+
+@Immutable
+data class DeviceStorageVolume(
+    val rootPath: String,
+    val label: String,
+    val isInternal: Boolean,
+    val totalBytes: Long,
+    val freeBytes: Long,
+    val usedBytes: Long,
+    val videoCount: Int = 0,
+    val folderCount: Int = 0
 )
 
 enum class LoopMode(val label: String) {
@@ -370,7 +360,6 @@ data class PlayerSettings(
     val stereoMode: StereoMode = StereoMode.STEREO,
     val httpUserAgent: String = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
     val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
-    val displayMode: LibraryDisplayMode = LibraryDisplayMode.STANDARD,
     val customFolders: Set<String> = emptySet(),
     val showHiddenFiles: Boolean = false,
     val sortOrder: SortOrder = SortOrder.DATE,

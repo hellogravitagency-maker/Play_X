@@ -3,6 +3,8 @@ package com.playx.player
 import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -44,6 +47,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.media3.common.AudioAttributes
@@ -70,7 +74,6 @@ import com.playx.player.model.AspectMode
 import com.playx.player.model.DecoderMode
 import com.playx.player.model.EqualizerState
 import com.playx.player.model.GestureFlags
-import com.playx.player.model.LibraryDisplayMode
 import com.playx.player.model.LibraryViewMode
 import com.playx.player.model.PlayerSettings
 import com.playx.player.model.ReverbPreset
@@ -265,6 +268,14 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
+    fun capture_explore() {
+        renderLibraryHost(initialOpenVideosTab = false, initialViewMode = LibraryViewMode.LIST)
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_explore"))
+    }
+
+    @Test
     fun capture_together() {
         renderLibraryHost()
         composeRule.onNodeWithTag("tab_together").performClick()
@@ -391,21 +402,21 @@ class Phase3ScreenshotsAndUiTest {
     fun tabSwitching_andPullToSearch_andFilterSheet_work() {
         renderLibraryHost()
 
-        // Home is initial destination
-        composeRule.onNodeWithText("Continue watching").assertIsDisplayed()
+        // Folders is initial destination (page 0)
+        composeRule.onNodeWithTag("library_select_folders_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_new_folder_button").assertIsDisplayed()
         composeRule.onAllNodesWithTag("library_search_field").apply {
             assertEquals(0, fetchSemanticsNodes().size)
         }
 
-        // Pull down reveals iOS-style search field and filters items
+        // Pull down reveals iOS-style search field and filters folders
         composeRule.onNodeWithTag("library_list").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_search_field").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_search_field").performTextInput("Dune")
+        composeRule.onNodeWithTag("library_search_field").performTextInput("Movies")
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("library_video_item").apply {
-            assertTrue(fetchSemanticsNodes().isNotEmpty())
-        }
+        composeRule.onNodeWithTag("library_search_cancel").performClick()
+        composeRule.waitForIdle()
 
         // Switch to Together screen via top-bar icon
         composeRule.onNodeWithTag("tab_together").performClick()
@@ -414,16 +425,28 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("together_join_button").assertIsDisplayed()
         composeRule.onNodeWithTag("together_scan_qr_button").assertIsDisplayed()
 
-        // Switch to Folders tab & Videos tab via 3-tab docked bottom nav, and open Filter sheet
-        composeRule.onNodeWithTag("tab_folders").performClick()
+        // Switch to Explore tab via 3-tab floating bottom nav
+        composeRule.onNodeWithTag("tab_explore").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("library_select_folders_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_media_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("explore_discover_card").assertIsDisplayed()
 
+        // Switch to Videos tab (with Continue watching & view toggle in nav bar) and open Filter sheet
         composeRule.onNodeWithTag("tab_videos").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("Continue watching").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_view_mode_toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("library_filter_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_filter_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_sort_option_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_sort_option_date").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_filter_option_favorites").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Favorites").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Reset filters").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("All").onFirst().assertIsDisplayed()
     }
 
     @Test
@@ -682,75 +705,89 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
-    fun ui_jam_ready_check_hud_triggers() {
-        var hudReadyClicks = 0
+    fun ui_jam_chat_panel_groups_messages_detects_links_and_sends() {
+        var sentMessage: String? = null
+        var watchedLink: String? = null
+        val messages = listOf(
+            JamChatMessage(
+                id = "m1",
+                senderId = "p2",
+                senderName = "Milo",
+                text = "Check this out",
+                sentAtMs = 60_000L,
+                isLocal = false
+            ),
+            JamChatMessage(
+                id = "m2",
+                senderId = "p2",
+                senderName = "Milo",
+                text = "https://youtu.be/Ls_Yuemzov8",
+                sentAtMs = 65_000L,
+                isLocal = false
+            ),
+            JamChatMessage(
+                id = "m3",
+                senderId = "p1",
+                senderName = "You",
+                text = "Loading now",
+                sentAtMs = 70_000L,
+                isLocal = true
+            )
+        )
         composeRule.setContent {
             PlayXTheme(themeMode = AppThemeMode.DARK) {
-                JamPlayerOverlayHud(
-                    sessionState = sampleJamSession.copy(
-                        isHost = false,
-                        readyCheck = JamReadyCheckUi(
-                            checkId = "rc-ui",
-                            localReady = false,
-                            readyCount = 1,
-                            totalCount = 2,
-                            readyPeerIds = listOf("p1"),
-                            remainingWaitSec = 12,
-                            canForceStart = false
-                        )
-                    ),
-                    unreadChatCount = 0,
-                    showHudChip = true,
-                    onOpenSecuritySheet = {},
-                    onOpenChat = {},
+                com.playx.player.jam.ui.JamChatPanelContent(
+                    participantCount = 2,
+                    messages = messages,
+                    onSendMessage = { sentMessage = it },
                     onSendReaction = {},
-                    onSaveFriend = {},
-                    onIgnoreFriend = {},
-                    onForceResync = {},
-                    onRespondReadyCheck = { if (it) hudReadyClicks++ }
+                    onWatchLink = { watchedLink = it },
+                    canSwitchVideo = true
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("jam_ready_check_hud").assertIsDisplayed()
-        composeRule.onNodeWithTag("jam_ready_button").performClick()
-        assertEquals(1, hudReadyClicks)
+        composeRule.onNodeWithTag("jam_chat_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_chat_link_action").assertIsDisplayed().performClick()
+        assertEquals("https://youtu.be/Ls_Yuemzov8", watchedLink)
+        composeRule.onNodeWithTag("jam_chat_composer").performTextInput("Sounds great")
+        composeRule.onNodeWithTag("jam_chat_send_button").performClick()
+        assertEquals("Sounds great", sentMessage)
     }
 
     @Test
-    fun ui_jam_ready_check_sheet_renders_and_triggers() {
-        var sheetReadyClicks = 0
+    fun ui_jam_link_streaming_switch_and_queue_link() {
+        var switchedLink: String? = null
+        var queuedLink: String? = null
         composeRule.setContent {
             PlayXTheme(themeMode = AppThemeMode.DARK) {
-                JamModalSheet(
-                    title = "GX Jam Session",
-                    subtitle = "End-to-end encrypted playback",
-                    onDismiss = {}
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
                     JamSecurityDetailsContent(
                         state = sampleJamSession.copy(
-                            isHost = false,
-                            readyCheck = JamReadyCheckUi(
-                                checkId = "rc-ui",
-                                localReady = false,
-                                readyCount = 1,
-                                totalCount = 2,
-                                readyPeerIds = listOf("p1"),
-                                remainingWaitSec = 12,
-                                canForceStart = false
-                            )
+                            isHost = true,
+                            canChangeVideo = true,
+                            activeLinkUrl = "https://youtu.be/Ls_Yuemzov8",
+                            activeLinkPlatform = "YouTube"
                         ),
                         onToggleControlMode = {},
                         onLeaveOrEnd = {},
-                        onRespondReadyCheck = { if (it) sheetReadyClicks++ }
+                        onChangeLinkVideo = { switchedLink = it },
+                        onAddQueueLink = { queuedLink = it }
                     )
                 }
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("jam_ready_check_sheet_card").assertIsDisplayed()
-        composeRule.onNodeWithText("Ready").performClick()
-        assertEquals(1, sheetReadyClicks)
+        composeRule.onNodeWithText("YouTube · https://youtu.be/Ls_Yuemzov8", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_switch_link_field").performScrollTo().performTextInput("https://vimeo.com/12345")
+        composeRule.onNodeWithTag("jam_switch_link_button").performScrollTo().performClick()
+        assertEquals("https://vimeo.com/12345", switchedLink)
+        composeRule.onNodeWithTag("jam_sheet_tab_queue").performScrollTo().performClick()
+        composeRule.onNodeWithTag("jam_queue_link_field").performScrollTo().performTextInput("https://youtu.be/dQw4w9WgXcQ")
+        composeRule.onNodeWithTag("jam_queue_add_link_button").performScrollTo().performClick()
+        assertEquals("https://youtu.be/dQw4w9WgXcQ", queuedLink)
     }
 
     @Test
@@ -993,46 +1030,6 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
-    fun ui_jam_schedule_watch_party_selects_friends_date_and_submits() {
-        var scheduledCount = 0
-        var scheduledTitle = ""
-        val friend = FriendEntity(
-            friendId = "GX-1122-3344",
-            displayName = "Aria",
-            edPubHex = "11".repeat(32),
-            xPubHex = "22".repeat(32),
-            mailboxId = "mb-1",
-            addedAt = 1_000L
-        )
-        composeRule.setContent {
-            PlayXTheme(themeMode = AppThemeMode.DARK) {
-                JamModalSheet(
-                    title = "Schedule watch party",
-                    subtitle = "E2EE invite with a 10-minute reminder",
-                    onDismiss = {}
-                ) {
-                    com.playx.player.jam.ui.JamScheduleWatchPartyContent(
-                        friends = listOf(friend),
-                        initialTitle = "Blade Runner 2049",
-                        baseEpochMs = 1_760_000_000_000L,
-                        onSchedule = { chosen, title, _ ->
-                            scheduledCount = chosen.size
-                            scheduledTitle = title
-                        },
-                        onCancel = {}
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("jam_schedule_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText("+1 day").performClick()
-        composeRule.onNodeWithTag("jam_schedule_submit").performClick()
-        assertEquals(1, scheduledCount)
-        assertEquals("Blade Runner 2049", scheduledTitle)
-    }
-
-    @Test
     fun ui_jam_friends_list_shows_online_badge_for_online_friends() {
         val onlineFriend = FriendEntity(
             friendId = "GX-1122-3344",
@@ -1076,73 +1073,11 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
-    fun ui_jam_draw_on_pause_hud_pill_and_canvas_work() {
-        var drawToggled = 0
+    fun ui_jam_overlay_hud_omits_removed_draw_talk_ready_controls() {
         val pausedState = JamSessionState(
             active = true,
             isHost = true,
             roomPlaying = false,
-            participants = listOf(JamParticipant("h", "Host", 0, isHost = true)),
-            drawStrokes = listOf(
-                com.playx.player.jam.domain.DrawStrokePayload(
-                    strokeId = "s-1",
-                    senderId = "h",
-                    colorIdx = 1,
-                    strokeDp = 4.0f,
-                    points = listOf(
-                        com.playx.player.jam.domain.DrawPoint(0.2f, 0.2f),
-                        com.playx.player.jam.domain.DrawPoint(0.8f, 0.6f)
-                    )
-                )
-            )
-        )
-        composeRule.setContent {
-            PlayXTheme(themeMode = AppThemeMode.DARK) {
-                androidx.compose.foundation.layout.Box {
-                    com.playx.player.jam.ui.JamDrawOnPauseOverlay(
-                        strokes = pausedState.drawStrokes,
-                        roomPlaying = pausedState.roomPlaying,
-                        canDraw = true,
-                        drawModeActive = true,
-                        selectedColorIdx = 1,
-                        onCommitStroke = { _, _, _ -> }
-                    )
-                    JamPlayerOverlayHud(
-                        sessionState = pausedState,
-                        unreadChatCount = 0,
-                        showHudChip = true,
-                        onOpenSecuritySheet = {},
-                        onOpenChat = {},
-                        onSendReaction = {},
-                        onSaveFriend = {},
-                        onIgnoreFriend = {},
-                        onForceResync = {},
-                        drawModeActive = true,
-                        onToggleDrawMode = { drawToggled++ }
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("jam_draw_hud_pill").assertIsDisplayed().performClick()
-        assertEquals(1, drawToggled)
-        composeRule.onNodeWithTag("jam_draw_canvas").assertIsDisplayed()
-    }
-
-    @Test
-    fun ui_jam_voice_talk_hud_pill_and_room_mute_controls() {
-        var openMicSet: Boolean? = null
-        var mutedPeer: Pair<String, Boolean>? = null
-        var talkToggles = 0
-        val activeVoiceState = JamSessionState(
-            active = true,
-            isHost = true,
-            localUid = "h",
-            voiceOpenMic = true,
-            localVoiceSpeaking = false,
-            speakingPeerIds = setOf("g1"),
-            mutedVoicePeerIds = emptySet(),
-            videoDuckFactor = 0.60f,
             participants = listOf(
                 JamParticipant("h", "Host", 0, isHost = true),
                 JamParticipant("g1", "Aria", 1, isHost = false)
@@ -1150,40 +1085,23 @@ class Phase3ScreenshotsAndUiTest {
         )
         composeRule.setContent {
             PlayXTheme(themeMode = AppThemeMode.DARK) {
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                ) {
-                    JamPlayerOverlayHud(
-                        sessionState = activeVoiceState,
-                        unreadChatCount = 0,
-                        showHudChip = true,
-                        onOpenSecuritySheet = {},
-                        onOpenChat = {},
-                        onSendReaction = {},
-                        onSaveFriend = {},
-                        onIgnoreFriend = {},
-                        onForceResync = {},
-                        onSetVoiceTalking = { talkToggles++ }
-                    )
-                    com.playx.player.jam.ui.JamSecurityDetailsContent(
-                        state = activeVoiceState,
-                        onToggleControlMode = {},
-                        onLeaveOrEnd = {},
-                        onSetVoiceOpenMic = { openMicSet = it },
-                        onSetPeerVoiceMuted = { pid, m -> mutedPeer = pid to m }
-                    )
-                }
+                JamPlayerOverlayHud(
+                    sessionState = pausedState,
+                    unreadChatCount = 2,
+                    showHudChip = true,
+                    onOpenSecuritySheet = {},
+                    onOpenChat = {},
+                    onSendReaction = {},
+                    onSaveFriend = {},
+                    onIgnoreFriend = {},
+                    onForceResync = {}
+                )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("jam_talk_hud_pill").performScrollTo().assertIsDisplayed().performClick()
-        assertEquals(1, talkToggles)
-        composeRule.onNodeWithTag("jam_voice_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("jam_voice_ptt_button").performScrollTo().performClick()
-        assertEquals(false, openMicSet)
-        composeRule.onNodeWithText("Speaking", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("jam_peer_mute_g1").performScrollTo().assertIsDisplayed().performClick()
-        assertEquals("g1" to true, mutedPeer)
+        composeRule.onNodeWithTag("jam_draw_hud_pill").assertDoesNotExist()
+        composeRule.onNodeWithTag("jam_talk_hud_pill").assertDoesNotExist()
+        composeRule.onNodeWithTag("jam_ready_check_hud").assertDoesNotExist()
     }
 
     @Test
@@ -1333,15 +1251,15 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
-    fun ui_smart_playlists_home_and_library_filter_work() {
+    fun ui_videos_filter_chips_home_and_library_work() {
         renderLibraryHost(initialOpenVideosTab = false)
-        // Smart playlists removed from Home and moved to Library
-        assertEquals(0, composeRule.onAllNodesWithTag("smart_playlist_unfinished").fetchSemanticsNodes().size)
+        // Filter chips stay scoped to the Videos tab rather than Folders
+        assertEquals(0, composeRule.onAllNodesWithTag("library_filter_chip_watching").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("tab_videos").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("smart_playlist_unfinished").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("library_filter_chip_all").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_filter_chip_watching").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Unfinished", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Blade Runner 2049", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Cosmos: Episode 1", useUnmergedTree = true).assertDoesNotExist()
     }
@@ -1404,9 +1322,11 @@ class Phase3ScreenshotsAndUiTest {
     @Test
     fun ui_network_shares_add_server_flow_opens_and_saves_server() {
         renderLibraryHost(initialOpenVideosTab = false)
-        composeRule.onNodeWithTag("open_media_button").performClick()
+        composeRule.onNodeWithTag("tab_explore").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("open_network_shares_button").performClick()
+        composeRule.onNodeWithTag("library_list")
+            .performScrollToNode(hasTestTag("explore_discover_card"))
+        composeRule.onNodeWithTag("explore_network_shares_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("add_server_button").performClick()
         composeRule.waitForIdle()
@@ -1422,22 +1342,55 @@ class Phase3ScreenshotsAndUiTest {
     @Test
     fun ui_clean_home_and_library_headings_and_hidden_continue_watching() {
         renderLibraryHost(showContinueWatching = false)
+        // Page 0: Folders (with Folders-specific nav action)
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Folders")
+        composeRule.onNodeWithTag("nav_new_folder_button").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Continue watching").fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodesWithText("Recently added").fetchSemanticsNodes().isEmpty())
 
-        // No standalone "Home" large title above Home page (only bottom nav Home label remains)
-        assertEquals(1, composeRule.onAllNodesWithText("Home").fetchSemanticsNodes().size)
-
-        // Swipe horizontally from Home -> Videos, then tap Folders
+        // Swipe horizontally from Folders -> Videos
         composeRule.onNodeWithTag("library_list").performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
-        assertEquals(1, composeRule.onAllNodesWithText("Videos").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("smart_playlist_unfinished").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Videos")
+        composeRule.onNodeWithTag("nav_view_mode_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_filter_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_filter_chip_watching").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Continue watching").fetchSemanticsNodes().isEmpty())
 
+        // Swipe horizontally from Videos -> Explore
         composeRule.onNodeWithTag("library_list").performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
-        assertEquals(1, composeRule.onAllNodesWithText("Folders").fetchSemanticsNodes().size)
-        assertTrue(composeRule.onAllNodesWithTag("network_shares_section").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Explore")
+        composeRule.onNodeWithTag("open_media_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("explore_discover_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Favorites").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Continue watching").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun ui_continue_watching_on_videos_and_dynamic_nav_bar() {
+        renderLibraryHost(showContinueWatching = true)
+        // Folders first: Continue watching is not shown on Folders
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Folders")
+        composeRule.onNodeWithTag("nav_new_folder_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_bottom_action_button").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Continue watching").fetchSemanticsNodes().isEmpty())
+
+        // Videos second: Continue watching is shown on Videos and nav bar switches to layout toggle + Filter action
+        composeRule.onNodeWithTag("tab_videos").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Videos")
+        composeRule.onNodeWithText("Continue watching").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_view_mode_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_bottom_action_button").assertIsDisplayed()
+
+        // Explore third: Continue watching is not shown on Explore and nav bar switches to Open Media (+) + Stream action
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Explore")
+        composeRule.onNodeWithTag("open_media_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_bottom_action_button").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Continue watching").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -1470,18 +1423,251 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
+    fun ui_explore_internal_storage_card_opens_all_files_explorer() {
+        val sampleSnap = com.playx.player.model.ExplorerDirectorySnapshot(
+            dirPath = "/storage/emulated/0",
+            subfolders = listOf(
+                com.playx.player.model.ExplorerSubfolder(
+                    path = "/storage/emulated/0/Download",
+                    name = "Download",
+                    nestedFolderCount = 1,
+                    videoCount = 2,
+                    totalSizeBytes = 2_400_000_000L,
+                    latestModifiedSec = 1_760_000_000L,
+                    hasNew = false,
+                    childCount = 5
+                )
+            ),
+            files = listOf(
+                com.playx.player.model.ExplorerFileItem(
+                    path = "/storage/emulated/0/movie.mkv",
+                    name = "movie.mkv",
+                    extension = "mkv",
+                    sizeBytes = 1_500_000_000L,
+                    lastModifiedSec = 1_760_000_000L,
+                    kind = com.playx.player.model.ExplorerFileKind.VIDEO,
+                    matchedVideo = sampleVideos.first()
+                ),
+                com.playx.player.model.ExplorerFileItem(
+                    path = "/storage/emulated/0/notes.pdf",
+                    name = "notes.pdf",
+                    extension = "pdf",
+                    sizeBytes = 256_000L,
+                    lastModifiedSec = 1_760_000_000L,
+                    kind = com.playx.player.model.ExplorerFileKind.DOCUMENT
+                ),
+                com.playx.player.model.ExplorerFileItem(
+                    path = "/storage/emulated/0/subs.srt",
+                    name = "subs.srt",
+                    extension = "srt",
+                    sizeBytes = 12_000L,
+                    lastModifiedSec = 1_760_000_000L,
+                    kind = com.playx.player.model.ExplorerFileKind.SUBTITLE
+                )
+            ),
+            isReadable = true,
+            totalEntries = 4
+        )
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                LibraryScreen(
+                    videos = sampleVideos,
+                    folders = sampleFolders,
+                    deviceVolumes = listOf(
+                        com.playx.player.model.DeviceStorageVolume(
+                            rootPath = "/storage/emulated/0",
+                            label = "Internal Storage",
+                            isInternal = true,
+                            totalBytes = 128_000_000_000L,
+                            freeBytes = 64_000_000_000L,
+                            usedBytes = 64_000_000_000L,
+                            videoCount = 3,
+                            folderCount = 2
+                        )
+                    ),
+                    hasStoragePermission = true,
+                    hasAllFilesAccess = true,
+                    sortOrder = SortOrder.DATE,
+                    isLoading = false,
+                    onRequestPermission = {},
+                    onRefresh = {},
+                    onChangeSort = {},
+                    onBrowseStorageDirectory = { _, _ -> sampleSnap },
+                    onPlayVideo = {},
+                    onOpenSystemFile = {},
+                    onOpenStreamUrl = {},
+                    onOpenTunerSettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_internal_storage_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Internal Storage").assertIsDisplayed()
+        composeRule.onNodeWithTag("explore_internal_storage_card").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("internal_storage_explorer_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("notes.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("subs.srt").assertIsDisplayed()
+        composeRule.onNodeWithText("movie.mkv").assertIsDisplayed()
+        composeRule.onNodeWithText("Docs & Other").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("notes.pdf").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("movie.mkv").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun ui_private_folder_gates_behind_unlock_and_unlocks() {
         renderLibraryHost(initialOpenVideosTab = false)
-        composeRule.onNodeWithTag("tab_folders").performClick()
+        composeRule.onNodeWithTag("tab_explore").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("library_filter_button").performClick()
+        composeRule.onNodeWithTag("library_list")
+            .performScrollToNode(hasTestTag("explore_private_folder_button"))
+        composeRule.onNodeWithTag("library_list").performTouchInput { swipeUp(startY = centerY, endY = top) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("private_folder_entry").performScrollTo().performClick()
+        composeRule.onNodeWithTag("explore_private_folder_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_folder_locked_card").assertIsDisplayed()
         composeRule.onNodeWithTag("unlock_private_folder_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lock_private_folder_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun ui_explore_universal_downloader_auto_detects_and_exposes_quality_controls() {
+        var inspectedUrl: String? = null
+        var streamedRequest: Triple<String, String, String?>? = null
+        var downloadedOpts: com.playx.player.download.DownloadRequestOptions? = null
+
+        val fakeInspection = com.playx.player.download.UrlInspectionResult(
+            sourceUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            platform = com.playx.player.download.PlatformKind.YOUTUBE,
+            title = "4K Test Reel",
+            isPlaylist = false,
+            directMediaUrl = "https://cdn.example.com/v1080.mp4",
+            entries = listOf(
+                com.playx.player.download.DetectedPlaylistEntry(
+                    title = "4K Test Reel",
+                    url = "https://cdn.example.com/v1080.mp4",
+                    durationSec = 95.0,
+                    qualityLabel = "1080p60"
+                )
+            ),
+            author = "Channel Studio",
+            durationSec = 95.0,
+            previewAudioUrl = "https://cdn.example.com/a192.m4a",
+            videoQualities = listOf(
+                com.playx.player.download.VideoQualityOption(
+                    id = "v1080",
+                    label = "1080p60",
+                    width = 1920,
+                    height = 1080,
+                    fps = 60,
+                    bitrateKbps = 4800,
+                    codec = "H.264",
+                    ext = "mp4",
+                    fileSizeBytes = 24_000_000L,
+                    streamUrl = "https://cdn.example.com/v1080.mp4",
+                    audioStreamUrl = "https://cdn.example.com/a192.m4a",
+                    requiresMuxing = true
+                ),
+                com.playx.player.download.VideoQualityOption(
+                    id = "v720",
+                    label = "720p",
+                    width = 1280,
+                    height = 720,
+                    bitrateKbps = 2200,
+                    codec = "VP9",
+                    ext = "webm",
+                    streamUrl = "https://cdn.example.com/v720.webm"
+                )
+            ),
+            audioQualities = listOf(
+                com.playx.player.download.AudioQualityOption(
+                    id = "a192",
+                    label = "192 kbps",
+                    bitrateKbps = 192,
+                    codec = "AAC",
+                    ext = "m4a",
+                    streamUrl = "https://cdn.example.com/a192.m4a"
+                ),
+                com.playx.player.download.AudioQualityOption(
+                    id = "a128",
+                    label = "128 kbps",
+                    bitrateKbps = 128,
+                    codec = "Opus",
+                    ext = "opus",
+                    streamUrl = "https://cdn.example.com/a128.opus"
+                )
+            ),
+            extractorBadge = "YouTube Native"
+        )
+
+        composeRule.setContent {
+            var inspection by remember { mutableStateOf<com.playx.player.download.UrlInspectionResult?>(null) }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    com.playx.player.ui.components.UniversalLinkDownloaderPanel(
+                        inlineMode = true,
+                        inspecting = false,
+                        inspectionResult = inspection,
+                        inspectionError = null,
+                        jobs = emptyList(),
+                        onInspectUrl = { url ->
+                            inspectedUrl = url
+                            inspection = fakeInspection
+                        },
+                        onDismissInspection = { inspection = null },
+                        onDownloadWithOptions = { opts -> downloadedOpts = opts },
+                        onStreamWithOptions = { url, title, audioUrl, _, _ ->
+                            streamedRequest = Triple(url, title, audioUrl)
+                        },
+                        onPlayDownloadedUri = { _, _ -> },
+                        onCancelJob = {},
+                        onRemoveJob = {}
+                    )
+                }
+            }
+        }
+
+        // Paste share text with an embedded URL -> auto-extracts & auto-inspects after debounce
+        composeRule.onNodeWithTag("link_downloader_url_field")
+            .performTextInput("Look at this https://www.youtube.com/watch?v=dQw4w9WgXcQ cool!")
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", inspectedUrl)
+        composeRule.onNodeWithText("4K Test Reel").assertIsDisplayed()
+        composeRule.onNodeWithText("Preview").assertIsDisplayed()
+        composeRule.onNodeWithText("1080p60").assertIsDisplayed()
+        composeRule.onNodeWithText("720p").assertIsDisplayed()
+        composeRule.onNodeWithText("View Video").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            Triple("https://cdn.example.com/v1080.mp4", "4K Test Reel", "https://cdn.example.com/a192.m4a"),
+            streamedRequest
+        )
+
+        // Toggle to Audio Only -> verify audio quality presets & format options and trigger download
+        composeRule.onNodeWithText("Audio Only").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("320k").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("192k").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("192 kbps").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("M4A (AAC)").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTouchTargetsAndButtonLabels(composeRule)
+
+        composeRule.onNodeWithText("Audio · ", substring = true).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.playx.player.download.DownloadMode.AUDIO_ONLY, downloadedOpts?.mode)
+        assertEquals(com.playx.player.download.AudioQualityPreset.K320, downloadedOpts?.audioPreset)
+        assertEquals(com.playx.player.download.AudioOutputFormat.M4A, downloadedOpts?.audioFormat)
     }
 
     @Test
@@ -1972,7 +2158,6 @@ class Phase3ScreenshotsAndUiTest {
                         sortOrder = SortOrder.DATE,
                         isLoading = false,
                         viewMode = LibraryViewMode.LIST,
-                        displayMode = LibraryDisplayMode.STANDARD,
                         favoriteUris = emptySet(),
                         lastPlayedUri = null,
                         jamAvailable = true,
@@ -2018,9 +2203,11 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.waitForIdle()
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_folders").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_videos").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tab_folders").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithTag("tab_explore").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_together").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
@@ -2031,6 +2218,162 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_back_button").requestFocus().assertIsFocused()
+    }
+
+    @Test
+    fun ui_separate_downloader_and_status_saver_pages_open_and_navigate_back() {
+        renderLibraryHost(initialOpenVideosTab = false)
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("library_list")
+            .performScrollToNode(hasTestTag("explore_downloader_button"))
+        composeRule.onNodeWithTag("explore_downloader_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("downloader_page").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Downloader")
+        composeRule.onNodeWithTag("downloader_page_panel").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Explore")
+
+        composeRule.onNodeWithTag("library_list")
+            .performScrollToNode(hasTestTag("explore_status_saver_button"))
+        composeRule.onNodeWithTag("library_list").performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_status_saver_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("status_saver_page").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Status Saver")
+        composeRule.onNodeWithTag("status_saver_page_content").assertIsDisplayed()
+    }
+
+    @Test
+    fun ui_explore_dark_rich_state_and_touch_targets() {
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                LibraryScreen(
+                    videos = sampleVideos,
+                    folders = sampleFolders,
+                    deviceVolumes = listOf(
+                        com.playx.player.model.DeviceStorageVolume(
+                            rootPath = "/storage/emulated/0",
+                            label = "Internal Storage",
+                            isInternal = true,
+                            totalBytes = 128_000_000_000L,
+                            freeBytes = 54_000_000_000L,
+                            usedBytes = 74_000_000_000L,
+                            videoCount = 3,
+                            folderCount = 2
+                        )
+                    ),
+                    hasStoragePermission = true,
+                    hasAllFilesAccess = true,
+                    sortOrder = SortOrder.DATE,
+                    isLoading = false,
+                    favoriteUris = sampleVideos.take(2).map { it.uri.toString() }.toSet(),
+                    recentStreams = listOf(
+                        "https://cdn.example.com/streams/live_4k.m3u8",
+                        "https://media.example.org/trailer.mp4"
+                    ),
+                    downloadJobs = listOf(
+                        com.playx.player.download.LinkDownloadJob(
+                            id = "dl-1",
+                            url = "https://youtu.be/example",
+                            title = "4K Showcase",
+                            platform = com.playx.player.download.PlatformKind.YOUTUBE,
+                            quality = com.playx.player.download.DownloadQuality.P1080,
+                            status = com.playx.player.download.LinkDownloadStatus.DOWNLOADING,
+                            progress = 0.45f,
+                            statusText = "Downloading"
+                        )
+                    ),
+                    statusSnapshot = com.playx.player.data.HiddenAndStatusSnapshot(
+                        statuses = listOf(
+                            com.playx.player.data.StatusMediaItem(
+                                id = "st-1",
+                                name = "status.mp4",
+                                uri = Uri.parse("file:///storage/emulated/0/status.mp4"),
+                                sourceLabel = "WhatsApp",
+                                isVideo = true,
+                                sizeBytes = 2_400_000L,
+                                modifiedMs = 1_760_000_000_000L
+                            )
+                        )
+                    ),
+                    recycleBinEntries = listOf(
+                        com.playx.player.data.RecycleBinEntry(
+                            id = "rb-1",
+                            title = "Deleted Clip",
+                            fileName = "deleted.mp4",
+                            originalPath = "/storage/emulated/0/Movies/deleted.mp4",
+                            originalParent = "/storage/emulated/0/Movies",
+                            mimeType = "video/mp4",
+                            sizeBytes = 50_000_000L,
+                            durationMs = 60_000L,
+                            deletedAtMs = 1_760_000_000_000L
+                        )
+                    ),
+                    onRequestPermission = {},
+                    onRefresh = {},
+                    onChangeSort = {},
+                    onPlayVideo = {},
+                    onOpenSystemFile = {},
+                    onOpenStreamUrl = {},
+                    onOpenTunerSettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_internal_storage_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("explore_discover_card").assertIsDisplayed()
+        composeRule.onNodeWithText("1 active").assertIsDisplayed()
+        composeRule.onNodeWithText("Recent streams").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_list").performScrollToNode(hasTestTag("explore_private_folder_button"))
+        composeRule.onNodeWithText("Vault").assertIsDisplayed()
+        assertTouchTargetsAndButtonLabels(composeRule)
+        composeRule.onNodeWithTag("library_list").performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Favorites").assertIsDisplayed()
+    }
+
+    @Test
+    fun ui_explore_font200_accessibility_falls_back_cleanly() {
+        composeRule.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2.0f)) {
+                PlayXTheme(themeMode = AppThemeMode.WHITE) {
+                    LibraryScreen(
+                        videos = sampleVideos,
+                        folders = sampleFolders,
+                        volumes = emptyList(),
+                        hasStoragePermission = true,
+                        sortOrder = SortOrder.DATE,
+                        isLoading = false,
+                        favoriteUris = setOf(sampleVideos.first().uri.toString()),
+                        onRequestPermission = {},
+                        onRefresh = {},
+                        onChangeSort = {},
+                        onPlayVideo = {},
+                        onOpenSystemFile = {},
+                        onOpenStreamUrl = {},
+                        onOpenTunerSettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_internal_storage_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_list").performScrollToNode(hasTestTag("explore_downloader_button"))
+        composeRule.onNodeWithTag("explore_downloader_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_list").performScrollToNode(hasTestTag("explore_private_folder_button"))
+        composeRule.onNodeWithTag("explore_private_folder_button").assertIsDisplayed()
+        assertTouchTargetsAndButtonLabels(composeRule)
     }
 
     private fun renderLibraryHost(
@@ -2050,7 +2393,6 @@ class Phase3ScreenshotsAndUiTest {
                     sortOrder = SortOrder.DATE,
                     isLoading = false,
                     viewMode = viewMode,
-                    displayMode = LibraryDisplayMode.STANDARD,
                     showContinueWatching = showContinueWatching,
                     favoriteUris = setOf(sampleVideos.first().uri.toString()),
                     lastPlayedUri = sampleVideos.first().uri.toString(),

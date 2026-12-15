@@ -81,4 +81,99 @@ class PlaylistLinkDetectorTest {
         assertTrue(cands.any { "v.pinimg.com/videos/mc/720p/12/34.mp4" in it })
         assertFalse(cands.any { it == "1080" })
     }
+
+    @Test
+    fun extractsAndNormalizesUniversalShareUrls() {
+        val shareText = "Watch this reel now! https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5s #music"
+        val normalized = PlaylistLinkDetector.normalizeInputUrl(shareText)
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5s", normalized)
+
+        assertEquals(PlatformKind.YOUTUBE, PlaylistLinkDetector.classifyUrl("https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals(PlatformKind.VIMEO, PlaylistLinkDetector.classifyUrl("https://vimeo.com/123456789"))
+        assertEquals(PlatformKind.DAILYMOTION, PlaylistLinkDetector.classifyUrl("https://dai.ly/x8abcde"))
+        assertEquals(PlatformKind.X_TWITTER, PlaylistLinkDetector.classifyUrl("https://x.com/user/status/12345"))
+        assertEquals(PlatformKind.REDDIT, PlaylistLinkDetector.classifyUrl("https://v.redd.it/abcdef"))
+        assertEquals(PlatformKind.TWITCH, PlaylistLinkDetector.classifyUrl("https://clips.twitch.tv/FunClip"))
+        assertEquals(PlatformKind.SOUNDCLOUD, PlaylistLinkDetector.classifyUrl("https://soundcloud.com/artist/track"))
+    }
+
+    @Test
+    fun parsesHlsMasterDetailedWithAudioAndVideoQualities() {
+        val hls = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English Stereo",LANGUAGE="en",URI="audio_en.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,FRAME-RATE=60,CODECS="avc1.640028,mp4a.40.2",AUDIO="aac"
+            video_1080.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="aac"
+            video_720.m3u8
+        """.trimIndent()
+        val (videos, audios) = PlaylistLinkDetector.parseHlsMasterDetailed("https://cdn.example.com/live/master.m3u8", hls)
+        assertEquals(2, videos.size)
+        assertEquals("1080p", videos[0].label)
+        assertEquals(60, videos[0].fps)
+        assertEquals(1920, videos[0].width)
+        assertEquals(1080, videos[0].height)
+        assertEquals("https://cdn.example.com/live/audio_en.m3u8", videos[0].audioStreamUrl)
+        assertEquals("720p", videos[1].label)
+        assertEquals(1, audios.size)
+        assertEquals("https://cdn.example.com/live/audio_en.m3u8", audios[0].streamUrl)
+    }
+
+    @Test
+    fun parsesMpdDetailedVideoAndAudioAdaptations() {
+        val mpd = """
+            <MPD>
+              <Period>
+                <AdaptationSet mimeType="video/mp4" contentType="video">
+                  <Representation id="v1080" width="1920" height="1080" bandwidth="5000000" codecs="avc1.640028" frameRate="30">
+                    <BaseURL>https://v.example.com/v1080.mp4</BaseURL>
+                  </Representation>
+                  <Representation id="v720" width="1280" height="720" bandwidth="2500000" codecs="vp9">
+                    <BaseURL>https://v.example.com/v720.webm</BaseURL>
+                  </Representation>
+                </AdaptationSet>
+                <AdaptationSet mimeType="audio/mp4" contentType="audio" lang="en">
+                  <Representation id="a192" bandwidth="192000" codecs="mp4a.40.2">
+                    <BaseURL>https://v.example.com/a192.m4a</BaseURL>
+                  </Representation>
+                  <Representation id="a128" bandwidth="128000" codecs="mp4a.40.2">
+                    <BaseURL>https://v.example.com/a128.m4a</BaseURL>
+                  </Representation>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val (videos, audios) = PlaylistLinkDetector.parseMpdDetailed("https://v.example.com/manifest.mpd", mpd)
+        assertEquals(2, videos.size)
+        assertEquals("1080p", videos[0].label)
+        assertEquals("https://v.example.com/a192.m4a", videos[0].audioStreamUrl)
+        assertTrue(videos[0].requiresMuxing)
+        assertEquals(2, audios.size)
+        assertEquals(192, audios[0].bitrateKbps)
+        assertEquals(128, audios[1].bitrateKbps)
+    }
+
+    @Test
+    fun extractsHtmlThumbnailAuthorAndAudioQualityPresets() {
+        val html = """
+            <html><head>
+            <meta property="og:image" content="https://img.example.com/thumb.jpg" />
+            <meta name="author" content="  Creator Name  " />
+            </head></html>
+        """.trimIndent()
+        val (thumb, author) = PlaylistLinkDetector.extractHtmlThumbnailAndAuthor("https://example.com/v", html)
+        assertEquals("https://img.example.com/thumb.jpg", thumb)
+        assertEquals("Creator Name", author)
+        assertEquals(320, com.playx.player.download.AudioQualityPreset.K320.bitrateKbps)
+        assertEquals(64, com.playx.player.download.AudioQualityPreset.K64.bitrateKbps)
+        assertTrue(com.playx.player.download.DownloadQuality.P2160.maxHeight == 2160)
+    }
+
+    @Test
+    fun classifiesTargetYouTubeShortLink() {
+        val url = "https://youtu.be/ls-YUEMzOV8"
+        assertEquals(PlatformKind.YOUTUBE, PlaylistLinkDetector.classifyUrl(url))
+        assertEquals(url, PlaylistLinkDetector.normalizeInputUrl("Check out $url"))
+        assertFalse(PlaylistLinkDetector.isProbablePlaylistUrl(url))
+    }
 }
