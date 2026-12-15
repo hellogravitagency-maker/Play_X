@@ -5,6 +5,8 @@ members = ["."]
 name = "sign-manifest"
 version = "0.1.0"
 edition = "2021"
+authors = ["Gravit"]
+publish = false
 description = "Ed25519 manifest signer for GX Player version.json"
 
 [dependencies]

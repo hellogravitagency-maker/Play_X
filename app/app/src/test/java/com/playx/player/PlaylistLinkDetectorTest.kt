@@ -176,4 +176,25 @@ class PlaylistLinkDetectorTest {
         assertEquals(url, PlaylistLinkDetector.normalizeInputUrl("Check out $url"))
         assertFalse(PlaylistLinkDetector.isProbablePlaylistUrl(url))
     }
+
+    @Test
+    fun normalizeStreamUrlSupportsSchemesBareDomainsAndLanIps() {
+        assertEquals(
+            "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+            PlaylistLinkDetector.normalizeStreamUrl("commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4")
+        )
+        assertEquals(
+            "http://192.168.1.50:8080/live.m3u8",
+            PlaylistLinkDetector.normalizeStreamUrl("192.168.1.50:8080/live.m3u8")
+        )
+        assertEquals(
+            "rtsp://cam.local:554/stream1",
+            PlaylistLinkDetector.normalizeStreamUrl("rtsp://cam.local:554/stream1")
+        )
+        assertEquals(
+            "https://example.com/movie.m3u8",
+            PlaylistLinkDetector.normalizeStreamUrl("Watch: https://example.com/movie.m3u8")
+        )
+        assertEquals(null, PlaylistLinkDetector.normalizeStreamUrl("not a url"))
+    }
 }

@@ -55,17 +55,37 @@ fun RecycleBinSheet(
         title = "Recycle Bin",
         subtitle = subtitleText
     ) {
-        Column(
-            modifier = Modifier
-                .semantics { testTagsAsResourceId = true }
-                .testTag("recycle_bin_sheet"),
-            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
-        ) {
-            if (entries.isEmpty()) {
-                GravitBentoCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    fillColor = GravitElevated
-                ) {
+        RecycleBinContent(
+            entries = entries,
+            retentionDays = retentionDays,
+            onRestoreEntry = onRestoreEntry,
+            onDeleteForever = onDeleteForever,
+            onEmptyBin = onEmptyBin
+        )
+    }
+}
+
+@Composable
+fun RecycleBinContent(
+    entries: List<RecycleBinEntry>,
+    retentionDays: Int,
+    onRestoreEntry: (String) -> Unit,
+    onDeleteForever: (String) -> Unit,
+    onEmptyBin: () -> Unit,
+    cardFill: androidx.compose.ui.graphics.Color = GravitElevated,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .semantics { testTagsAsResourceId = true }
+            .testTag("recycle_bin_sheet"),
+        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+    ) {
+        if (entries.isEmpty()) {
+            GravitBentoCard(
+                modifier = Modifier.fillMaxWidth(),
+                fillColor = cardFill
+            ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -112,7 +132,7 @@ fun RecycleBinSheet(
                 entries.forEach { entry ->
                     GravitBentoCard(
                         modifier = Modifier.fillMaxWidth(),
-                        fillColor = GravitElevated
+                        fillColor = cardFill
                     ) {
                         Row(
                             modifier = Modifier
@@ -174,7 +194,6 @@ fun RecycleBinSheet(
                         }
                     }
                 }
-            }
         }
     }
 }

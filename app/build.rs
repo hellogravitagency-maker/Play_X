@@ -428,10 +428,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "GX Player"
+      VALUE "CompanyName", "Gravit"
       VALUE "FileDescription", "GX Player Desktop Video Player"
       VALUE "FileVersion", "{ver_str}"
       VALUE "InternalName", "GX-Player"
+      VALUE "LegalCopyright", "Copyright (c) 2026 Gravit. All rights reserved."
       VALUE "OriginalFilename", "GX-Player.exe"
       VALUE "ProductName", "GX Player"
       VALUE "ProductVersion", "{ver_str}"

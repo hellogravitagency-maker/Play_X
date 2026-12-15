@@ -5,9 +5,7 @@ use crate::demo;
 use crate::jam::DesktopJamController;
 use crate::mechanics as m;
 use crate::media;
-use crate::settings::{
-    HomeViewTab, LibraryCategory, LoopMode, SortMode, ThemeMode, VideoViewMode,
-};
+use crate::settings::{HomeViewTab, LibraryCategory, LoopMode, SortMode, ThemeMode, VideoViewMode};
 use crate::ui_kit::{self as k, Icon};
 use crate::update;
 use eframe::egui::{
@@ -141,20 +139,6 @@ impl PlayerApp {
                                 }
                                 if rail_nav_row(
                                     ui,
-                                    Icon::Trash,
-                                    "Recycle Bin",
-                                    "",
-                                    self.s.home_view == HomeViewTab::RecycleBin,
-                                    true,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    self.refresh_recycle_bin();
-                                    self.switch_home_view(HomeViewTab::RecycleBin);
-                                }
-                                if rail_nav_row(
-                                    ui,
                                     Icon::Download,
                                     "Downloader",
                                     "",
@@ -207,6 +191,20 @@ impl PlayerApp {
                                 {
                                     self.switch_home_view(HomeViewTab::PrivateVault);
                                     self.request_unlock_private_vault(ui.ctx());
+                                }
+                                if rail_nav_row(
+                                    ui,
+                                    Icon::Trash,
+                                    "Recycle Bin",
+                                    "",
+                                    self.s.home_view == HomeViewTab::RecycleBin,
+                                    true,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    self.refresh_recycle_bin();
+                                    self.switch_home_view(HomeViewTab::RecycleBin);
                                 }
                             });
                         });
@@ -317,7 +315,7 @@ impl PlayerApp {
         k::bento_divider(ui);
         ui.add_space(2.0);
 
-        let footer_h = 128.0;
+        let footer_h = 112.0;
         let scroll_h = (ui.available_height() - footer_h).max(120.0);
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), scroll_h),
@@ -384,7 +382,6 @@ impl PlayerApp {
                             self.switch_home_view(HomeViewTab::WatchTogether);
                         }
 
-                        ui.add_space(4.0);
                         k::section(ui, "DRIVE LOCATIONS");
                         let library_drive_view = matches!(
                             self.s.home_view,
@@ -459,7 +456,6 @@ impl PlayerApp {
                         }
 
                         if !quick.is_empty() {
-                            ui.add_space(4.0);
                             k::section(ui, "PINNED FOLDERS");
                             for (label, path, count) in quick {
                                 let active = self.s.home_view == HomeViewTab::Explorer
@@ -484,7 +480,6 @@ impl PlayerApp {
                             }
                         }
 
-                        ui.add_space(4.0);
                         k::section(ui, "TOOLS");
                         let net_count_badge = if self.s.network_servers.is_empty() {
                             String::new()
@@ -572,7 +567,9 @@ impl PlayerApp {
                             self.switch_home_view(HomeViewTab::HiddenStatus);
                             self.refresh_hidden_and_statuses(ui.ctx());
                         }
-                        let pv_badge = if self.private_vault_unlocked && !self.private_vault_entries.is_empty() {
+                        let pv_badge = if self.private_vault_unlocked
+                            && !self.private_vault_entries.is_empty()
+                        {
                             self.private_vault_entries.len().to_string()
                         } else {
                             String::new()
@@ -735,13 +732,15 @@ impl PlayerApp {
                         self.show_new_folder = false;
                         self.new_folder_name.clear();
                     }
-                    if k::chip(ui, "Create", true).clicked()
-                        && !self.new_folder_name.trim().is_empty()
-                    {
-                        let name = self.new_folder_name.clone();
-                        self.create_new_folder(&name);
-                        self.show_new_folder = false;
-                        self.new_folder_name.clear();
+                    if k::chip(ui, "Create", true).clicked() {
+                        if self.new_folder_name.trim().is_empty() {
+                            self.toast("Enter a folder name first".to_string());
+                        } else {
+                            let name = self.new_folder_name.clone();
+                            self.create_new_folder(&name);
+                            self.show_new_folder = false;
+                            self.new_folder_name.clear();
+                        }
                     }
                 });
             });
@@ -752,14 +751,15 @@ impl PlayerApp {
                 "Folder name…",
                 ui.available_width(),
             );
-            if edit_resp.lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                && !self.new_folder_name.trim().is_empty()
-            {
-                let name = self.new_folder_name.clone();
-                self.create_new_folder(&name);
-                self.show_new_folder = false;
-                self.new_folder_name.clear();
+            if edit_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if self.new_folder_name.trim().is_empty() {
+                    self.toast("Enter a folder name first".to_string());
+                } else {
+                    let name = self.new_folder_name.clone();
+                    self.create_new_folder(&name);
+                    self.show_new_folder = false;
+                    self.new_folder_name.clear();
+                }
             }
         });
         ui.add_space(8.0);
@@ -891,7 +891,13 @@ impl PlayerApp {
         });
     }
 
-    fn quick_actions_panel(&mut self, ui: &mut Ui, anchor: egui::Pos2, just_opened: bool, has_rail: bool) {
+    fn quick_actions_panel(
+        &mut self,
+        ui: &mut Ui,
+        anchor: egui::Pos2,
+        just_opened: bool,
+        has_rail: bool,
+    ) {
         if !self.show_actions_menu {
             return;
         }
@@ -910,6 +916,7 @@ impl PlayerApp {
                 .min(screen.bottom() - 220.0)
                 .max(screen.top() + 8.0),
         );
+        let max_h = (screen.bottom() - safe_anchor.y - 16.0).max(160.0);
         let area_resp = egui::Area::new(egui::Id::new("home-quick-actions-popover"))
             .order(egui::Order::Foreground)
             .pivot(Align2::RIGHT_TOP)
@@ -919,149 +926,155 @@ impl PlayerApp {
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(pop_w);
-                        ui.label(
-                            RichText::new("Open or Create")
-                                .size(14.5)
-                                .family(k::semibold())
-                                .color(k::text()),
-                        );
-                        ui.add_space(6.0);
-                        if k::settings_nav_row_colored(
-                            ui,
-                            Icon::Folder,
-                            k::text(),
-                            "Open Local File",
-                            "Browse PC folders or drives",
-                        )
-                        .clicked()
-                        {
-                            self.show_actions_menu = false;
-                            self.pick_open_file();
-                        }
-                        k::bento_divider(ui);
-                        if k::settings_nav_row_colored(
-                            ui,
-                            Icon::Link,
-                            k::text(),
-                            "Network Stream",
-                            "Play an MP4, HLS, or DASH URL",
-                        )
-                        .clicked()
-                        {
-                            self.show_actions_menu = false;
-                            self.show_url = true;
-                        }
-                        k::bento_divider(ui);
-                        if k::settings_nav_row_colored(
-                            ui,
-                            Icon::FolderPlus,
-                            k::text(),
-                            "New Folder",
-                            "Create a folder in your library",
-                        )
-                        .clicked()
-                        {
-                            self.show_actions_menu = false;
-                            self.show_new_folder = true;
-                        }
-                        k::bento_divider(ui);
-                        if k::settings_nav_row_colored(
-                            ui,
-                            Icon::Sparkles,
-                            k::text(),
-                            "Demo Reel",
-                            "Play 60s built-in 720p showcase",
-                        )
-                        .clicked()
-                        {
-                            self.show_actions_menu = false;
-                            self.open_demo();
-                        }
-                        if !has_rail {
-                            ui.add_space(8.0);
-                            k::section(ui, "TOOLS & VAULT");
-                            if k::settings_nav_row_colored(
-                                ui,
-                                Icon::Link,
-                                k::text(),
-                                "Network shares",
-                                "SMB, WebDAV & DLNA servers",
-                            )
-                            .clicked()
-                            {
-                                self.show_actions_menu = false;
-                                self.switch_home_view(HomeViewTab::NetworkShares);
-                            }
-                            k::bento_divider(ui);
-                            if k::settings_nav_row_colored(
-                                ui,
-                                Icon::Download,
-                                k::text(),
-                                "Downloader",
-                                "Instagram, Pinterest, playlists & URLs",
-                            )
-                            .clicked()
-                            {
-                                self.show_actions_menu = false;
-                                self.switch_home_view(HomeViewTab::Downloader);
-                            }
-                            k::bento_divider(ui);
-                            if k::settings_nav_row_colored(
-                                ui,
-                                Icon::Camera,
-                                k::text(),
-                                "Status Saver",
-                                "Save WhatsApp & local .Statuses media",
-                            )
-                            .clicked()
-                            {
-                                self.show_actions_menu = false;
-                                self.switch_home_view(HomeViewTab::StatusSaver);
-                                self.refresh_hidden_and_statuses(ui.ctx());
-                            }
-                            k::bento_divider(ui);
-                            if k::settings_nav_row_colored(
-                                ui,
-                                Icon::Eye,
-                                k::text(),
-                                "Hidden Media",
-                                "Uncover .nomedia & hidden videos",
-                            )
-                            .clicked()
-                            {
-                                self.show_actions_menu = false;
-                                self.switch_home_view(HomeViewTab::HiddenStatus);
-                                self.refresh_hidden_and_statuses(ui.ctx());
-                            }
-                            k::bento_divider(ui);
-                            if k::settings_nav_row_colored(
-                                ui,
-                                Icon::Lock,
-                                k::text(),
-                                "Private folder",
-                                "Protected with Windows Hello",
-                            )
-                            .clicked()
-                            {
-                                self.show_actions_menu = false;
-                                self.switch_home_view(HomeViewTab::PrivateVault);
-                                self.request_unlock_private_vault(ui.ctx());
-                            }
-                            k::bento_divider(ui);
-                            if k::settings_nav_row_colored(
-                                ui,
-                                Icon::Trash,
-                                k::text(),
-                                "Recycle Bin",
-                                "Recover deleted videos",
-                            )
-                            .clicked()
-                            {
-                                self.show_actions_menu = false;
-                                self.refresh_recycle_bin();
-                                self.switch_home_view(HomeViewTab::RecycleBin);
-                            }
-                        }
+                        egui::ScrollArea::vertical()
+                            .id_salt("home-quick-actions-scroll")
+                            .max_height(max_h)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("Open or Create")
+                                        .size(14.5)
+                                        .family(k::semibold())
+                                        .color(k::text()),
+                                );
+                                ui.add_space(6.0);
+                                if k::settings_nav_row_colored(
+                                    ui,
+                                    Icon::Folder,
+                                    k::text(),
+                                    "Open Local File",
+                                    "Browse PC folders or drives",
+                                )
+                                .clicked()
+                                {
+                                    self.show_actions_menu = false;
+                                    self.pick_open_file();
+                                }
+                                k::bento_divider(ui);
+                                if k::settings_nav_row_colored(
+                                    ui,
+                                    Icon::Link,
+                                    k::text(),
+                                    "Network Stream",
+                                    "Play an MP4, HLS, or DASH URL",
+                                )
+                                .clicked()
+                                {
+                                    self.show_actions_menu = false;
+                                    self.show_url = true;
+                                }
+                                k::bento_divider(ui);
+                                if k::settings_nav_row_colored(
+                                    ui,
+                                    Icon::FolderPlus,
+                                    k::text(),
+                                    "New Folder",
+                                    "Create a folder in your library",
+                                )
+                                .clicked()
+                                {
+                                    self.show_actions_menu = false;
+                                    self.show_new_folder = true;
+                                }
+                                k::bento_divider(ui);
+                                if k::settings_nav_row_colored(
+                                    ui,
+                                    Icon::Sparkles,
+                                    k::text(),
+                                    "Demo Reel",
+                                    "Play 60s built-in 720p showcase",
+                                )
+                                .clicked()
+                                {
+                                    self.show_actions_menu = false;
+                                    self.open_demo();
+                                }
+                                if !has_rail {
+                                    ui.add_space(8.0);
+                                    k::section(ui, "TOOLS & VAULT");
+                                    if k::settings_nav_row_colored(
+                                        ui,
+                                        Icon::Link,
+                                        k::text(),
+                                        "Network shares",
+                                        "SMB, WebDAV & DLNA servers",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.show_actions_menu = false;
+                                        self.switch_home_view(HomeViewTab::NetworkShares);
+                                    }
+                                    k::bento_divider(ui);
+                                    if k::settings_nav_row_colored(
+                                        ui,
+                                        Icon::Download,
+                                        k::text(),
+                                        "Downloader",
+                                        "Instagram, Pinterest, playlists & URLs",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.show_actions_menu = false;
+                                        self.switch_home_view(HomeViewTab::Downloader);
+                                    }
+                                    k::bento_divider(ui);
+                                    if k::settings_nav_row_colored(
+                                        ui,
+                                        Icon::Camera,
+                                        k::text(),
+                                        "Status Saver",
+                                        "Save WhatsApp & local .Statuses media",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.show_actions_menu = false;
+                                        self.switch_home_view(HomeViewTab::StatusSaver);
+                                        self.refresh_hidden_and_statuses(ui.ctx());
+                                    }
+                                    k::bento_divider(ui);
+                                    if k::settings_nav_row_colored(
+                                        ui,
+                                        Icon::Eye,
+                                        k::text(),
+                                        "Hidden Media",
+                                        "Uncover .nomedia & hidden videos",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.show_actions_menu = false;
+                                        self.switch_home_view(HomeViewTab::HiddenStatus);
+                                        self.refresh_hidden_and_statuses(ui.ctx());
+                                    }
+                                    k::bento_divider(ui);
+                                    if k::settings_nav_row_colored(
+                                        ui,
+                                        Icon::Lock,
+                                        k::text(),
+                                        "Private folder",
+                                        "Protected with Windows Hello",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.show_actions_menu = false;
+                                        self.switch_home_view(HomeViewTab::PrivateVault);
+                                        self.request_unlock_private_vault(ui.ctx());
+                                    }
+                                    k::bento_divider(ui);
+                                    if k::settings_nav_row_colored(
+                                        ui,
+                                        Icon::Trash,
+                                        k::text(),
+                                        "Recycle Bin",
+                                        "Recover deleted videos",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.show_actions_menu = false;
+                                        self.refresh_recycle_bin();
+                                        self.switch_home_view(HomeViewTab::RecycleBin);
+                                    }
+                                }
+                            });
                     });
             });
         let clicked_outside = !just_opened
@@ -1118,6 +1131,7 @@ impl PlayerApp {
                 .min(screen.bottom() - 260.0)
                 .max(screen.top() + 8.0),
         );
+        let max_h = (screen.bottom() - safe_anchor.y - 16.0).max(180.0);
         let area_resp = egui::Area::new(egui::Id::new("home-view-arrange-popover"))
             .order(egui::Order::Foreground)
             .pivot(Align2::RIGHT_TOP)
@@ -1125,122 +1139,130 @@ impl PlayerApp {
             .show(ui.ctx(), |ui| {
                 k::popover_frame().show(ui, |ui| {
                     ui.set_width(pop_w);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Filter & sort")
-                                .size(14.0)
-                                .family(k::semibold())
-                                .color(k::text()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if k::icon_pill(ui, Icon::Close, false, "Close").clicked() {
-                                self.show_sort_menu = false;
+                    egui::ScrollArea::vertical()
+                        .id_salt("home-view-arrange-scroll")
+                        .max_height(max_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Filter & sort")
+                                        .size(14.0)
+                                        .family(k::semibold())
+                                        .color(k::text()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if k::icon_pill(ui, Icon::Close, false, "Close").clicked() {
+                                        self.show_sort_menu = false;
+                                    }
+                                    if has_active_filter && k::chip(ui, "Reset", false).clicked() {
+                                        self.home_category = LibraryCategory::All;
+                                        self.folder_filter = None;
+                                        self.drive_filter = None;
+                                        self.flat_limit = 240;
+                                    }
+                                });
+                            });
+
+                            ui.add_space(10.0);
+                            ui.label(
+                                RichText::new("Filter")
+                                    .size(11.5)
+                                    .family(k::semibold())
+                                    .color(k::text3()),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                                for cat in LibraryCategory::ALL {
+                                    let active = self.home_category == cat;
+                                    if k::chip_icon(
+                                        ui,
+                                        Self::category_icon(cat),
+                                        cat.label(),
+                                        active,
+                                        k::text(),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.home_category = cat;
+                                        self.flat_limit = 240;
+                                    }
+                                }
+                            });
+
+                            ui.add_space(10.0);
+                            k::bento_divider(ui);
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Sort")
+                                        .size(11.5)
+                                        .family(k::semibold())
+                                        .color(k::text3()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let dir_icon = if self.s.sort_desc {
+                                        Icon::ArrowDown
+                                    } else {
+                                        Icon::ArrowUp
+                                    };
+                                    if k::chip_icon(ui, dir_icon, dir_label, false, k::text())
+                                        .clicked()
+                                    {
+                                        self.toggle_sort_dir();
+                                    }
+                                });
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                                for mode in SortMode::ALL {
+                                    if k::chip_icon(
+                                        ui,
+                                        Self::sort_mode_icon(mode),
+                                        mode.label(),
+                                        self.s.sort == mode,
+                                        k::text(),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.set_sort_mode(mode);
+                                    }
+                                }
+                            });
+
+                            ui.add_space(10.0);
+                            k::bento_divider(ui);
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new("View")
+                                    .size(11.5)
+                                    .family(k::semibold())
+                                    .color(k::text3()),
+                            );
+                            ui.add_space(6.0);
+                            let layout_items = [
+                                (VideoViewMode::List, Icon::List, "List"),
+                                (VideoViewMode::Grid, Icon::Grid, "Grid"),
+                            ];
+                            if let Some(next_view) = k::segmented_tabs_with_icons(
+                                ui,
+                                egui::Id::new("sort-pop-layout-seg"),
+                                view_mode,
+                                &layout_items,
+                                32.0,
+                            ) {
+                                self.s.set_view_mode(next_view);
+                                self.s.save();
                             }
-                            if has_active_filter && k::chip(ui, "Reset", false).clicked() {
-                                self.home_category = LibraryCategory::All;
-                                self.folder_filter = None;
-                                self.drive_filter = None;
-                                self.flat_limit = 240;
+                            ui.add_space(8.0);
+                            if k::switch(ui, &mut self.s.home_folders_first, "Show folders first")
+                                .changed()
+                            {
+                                self.s.save();
                             }
                         });
-                    });
-
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new("Filter")
-                            .size(11.5)
-                            .family(k::semibold())
-                            .color(k::text3()),
-                    );
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                        for cat in LibraryCategory::ALL {
-                            let active = self.home_category == cat;
-                            if k::chip_icon(
-                                ui,
-                                Self::category_icon(cat),
-                                cat.label(),
-                                active,
-                                k::text(),
-                            )
-                            .clicked()
-                            {
-                                self.home_category = cat;
-                                self.flat_limit = 240;
-                            }
-                        }
-                    });
-
-                    ui.add_space(10.0);
-                    k::bento_divider(ui);
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Sort")
-                                .size(11.5)
-                                .family(k::semibold())
-                                .color(k::text3()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let dir_icon = if self.s.sort_desc {
-                                Icon::ArrowDown
-                            } else {
-                                Icon::ArrowUp
-                            };
-                            if k::chip_icon(ui, dir_icon, dir_label, false, k::text()).clicked() {
-                                self.toggle_sort_dir();
-                            }
-                        });
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                        for mode in SortMode::ALL {
-                            if k::chip_icon(
-                                ui,
-                                Self::sort_mode_icon(mode),
-                                mode.label(),
-                                self.s.sort == mode,
-                                k::text(),
-                            )
-                            .clicked()
-                            {
-                                self.set_sort_mode(mode);
-                            }
-                        }
-                    });
-
-                    ui.add_space(10.0);
-                    k::bento_divider(ui);
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("View")
-                            .size(11.5)
-                            .family(k::semibold())
-                            .color(k::text3()),
-                    );
-                    ui.add_space(6.0);
-                    let layout_items = [
-                        (VideoViewMode::List, Icon::List, "List"),
-                        (VideoViewMode::Grid, Icon::Grid, "Grid"),
-                    ];
-                    if let Some(next_view) = k::segmented_tabs_with_icons(
-                        ui,
-                        egui::Id::new("sort-pop-layout-seg"),
-                        view_mode,
-                        &layout_items,
-                        32.0,
-                    ) {
-                        self.s.set_view_mode(next_view);
-                        self.s.save();
-                    }
-                    ui.add_space(8.0);
-                    if k::switch(ui, &mut self.s.home_folders_first, "Show folders first")
-                        .changed()
-                    {
-                        self.s.save();
-                    }
                 });
             });
         let clicked_outside = !just_opened
@@ -3101,9 +3123,9 @@ impl PlayerApp {
 
     fn render_downloader_view(&mut self, ui: &mut Ui) {
         use crate::link_downloader::{
-            classify_url, default_downloads_dir, extract_first_http_url,
-            is_probable_playlist_url, looks_like_http_url, normalize_input_url, read_clipboard_text,
-            DownloadMode, DownloadQuality, DownloadStatus,
+            classify_url, default_downloads_dir, extract_first_http_url, is_probable_playlist_url,
+            looks_like_http_url, normalize_input_url, read_clipboard_text, DownloadMode,
+            DownloadQuality, DownloadStatus,
         };
 
         let out_dir = self
@@ -3524,7 +3546,8 @@ impl PlayerApp {
                                 }
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if k::chip_icon(ui, Icon::Download, "", false, k::text()).clicked() {
+                                if k::chip_icon(ui, Icon::Download, "", false, k::text()).clicked()
+                                {
                                     download_items.push((entry.url.clone(), entry.title.clone()));
                                 }
                                 if k::chip_icon(ui, Icon::Play, "", false, k::text()).clicked() {
@@ -3645,14 +3668,8 @@ impl PlayerApp {
                         match &job.status {
                             DownloadStatus::Completed => {
                                 if let Some(p) = &job.output_path {
-                                    if k::chip_icon(
-                                        ui,
-                                        Icon::Play,
-                                        "Play",
-                                        true,
-                                        k::pill_text(),
-                                    )
-                                    .clicked()
+                                    if k::chip_icon(ui, Icon::Play, "Play", true, k::pill_text())
+                                        .clicked()
                                     {
                                         play_path = Some((
                                             p.to_string_lossy().to_string(),
@@ -3727,8 +3744,7 @@ impl PlayerApp {
                 k::text2(),
             );
         } else if self.downloader_preview_active {
-            let badge_rect =
-                Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(96.0, 22.0));
+            let badge_rect = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(96.0, 22.0));
             ui.painter()
                 .rect_filled(badge_rect, 6.0, Color32::from_black_alpha(180));
             ui.painter().text(
@@ -4633,10 +4649,7 @@ impl PlayerApp {
                                 };
                                 let res = it.info.as_ref().and_then(|i| i.resolution_label());
                                 let cc = it.has_subs
-                                    || it
-                                        .info
-                                        .as_ref()
-                                        .is_some_and(|i| !i.subtitles.is_empty());
+                                    || it.info.as_ref().is_some_and(|i| !i.subtitles.is_empty());
                                 let progress = self.s.resume.get(&it.key).map_or(0.0, |p| {
                                     if dur > 0.0 {
                                         (p / dur) as f32
@@ -4724,7 +4737,7 @@ impl PlayerApp {
                                     is_fav,
                                     it.thumb.as_ref(),
                                     progress,
-                                    it.key == cur,
+                                    it.key == cur || self.selected_videos.contains(&it.key),
                                 )
                             })
                             .inner;
@@ -5138,7 +5151,10 @@ impl PlayerApp {
                 Icon::Info,
                 k::text(),
                 "About GX Player",
-                &format!("v{}  ·  Windows x64", update::CURRENT_VERSION),
+                &format!(
+                    "v{}  ·  Windows x64  ·  © 2026 Gravit",
+                    update::CURRENT_VERSION
+                ),
             )
             .clicked()
             {
@@ -6046,7 +6062,7 @@ impl PlayerApp {
 
     fn settings_about_page(&mut self, ui: &mut Ui) {
         ui.label(
-            RichText::new("GX PLAYER")
+            RichText::new("GX PLAYER  ·  BY GRAVIT")
                 .size(11.5)
                 .monospace()
                 .color(k::text3()),
@@ -6058,6 +6074,11 @@ impl PlayerApp {
                     "Version",
                     format!("v{} (Windows x64)", update::CURRENT_VERSION),
                 ),
+                ("Publisher", "Gravit".into()),
+                (
+                    "Copyright",
+                    "Copyright © 2026 Gravit. All rights reserved.".into(),
+                ),
                 (
                     "Media Engine",
                     "libmpv 2.x + Hardware Decode (FFmpeg legacy optional)".into(),
@@ -6068,7 +6089,7 @@ impl PlayerApp {
                 ),
                 (
                     "Subtitles",
-                    "SRT, VTT, ASS/SSA, SUB, SMI, MPL2, TMPlayer".into(),
+                    "SRT, VTT, ASS/SSA, SUB, SMI, MPL2, TMPlayer · Offline Whisper".into(),
                 ),
                 (
                     "OTA Channel",
@@ -6089,6 +6110,119 @@ impl PlayerApp {
                         ui.end_row();
                     }
                 });
+        });
+
+        ui.add_space(14.0);
+        ui.label(
+            RichText::new("LEGAL, TERMS & POLICIES")
+                .size(11.5)
+                .monospace()
+                .color(k::text3()),
+        );
+        ui.add_space(6.0);
+        let tab_id = egui::Id::new("about-legal-active-tab");
+        let mut legal_tab: usize = ui.ctx().data_mut(|d| d.get_temp(tab_id).unwrap_or(0));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for (idx, lbl) in [
+                "Terms & Conditions",
+                "Privacy Policy",
+                "Copyright & Notices",
+            ]
+            .iter()
+            .enumerate()
+            {
+                if k::chip(ui, lbl, legal_tab == idx).clicked() {
+                    legal_tab = idx;
+                    ui.ctx().data_mut(|d| d.insert_temp(tab_id, legal_tab));
+                }
+            }
+        });
+        ui.add_space(8.0);
+        k::bento_frame().show(ui, |ui| {
+            let (heading, sections): (&str, &[(&str, &str)]) = match legal_tab {
+                0 => (
+                    "Terms and Conditions",
+                    &[
+                        (
+                            "Ownership & Copyright",
+                            "Copyright © 2026 Gravit. All rights reserved. GX Player, GX Jam, and Gravit branding, UI design tokens, source code, and binaries are owned by Gravit.",
+                        ),
+                        (
+                            "Lawful User Media",
+                            "GX Player is a neutral local playback and utility tool. Users are solely responsible for ensuring they hold rights or permission for any streams, downloads, network shares, or status media processed locally.",
+                        ),
+                        (
+                            "GX Jam & Local Vault",
+                            "Encrypted Watch Together rooms use ephemeral signaling (10-minute room TTL, 5-minute invite TTL). Private Vault & Recycle Bin are strictly local (Windows DPAPI protected) with no cloud backup or key recovery.",
+                        ),
+                        (
+                            "Updates & Warranty",
+                            "Official updates verify Ed25519 manifest signatures and SHA-256 digests before staging. Provided \"AS IS\" without warranties to the maximum extent permitted by law; Gravit disclaims liability for indirect or data-loss damages.",
+                        ),
+                    ],
+                ),
+                1 => (
+                    "Privacy Policy",
+                    &[
+                        (
+                            "Zero Analytics & Offline Playback",
+                            "GX Player embeds zero ad SDKs or behavioral telemetry. Local video playback, playlists, equalizer, subtitles, Private Vault, and Recycle Bin run 100% offline on your device.",
+                        ),
+                        (
+                            "GX Jam End-to-End Encryption",
+                            "Rooms use SPAKE2, Noise KK, and XChaCha20-Poly1305 AEAD via gx_crypto. Signaling servers cannot read commands, file fingerprints, chat, or reactions. Enable Hide My IP (Relay Only) to hide peer IP addresses via TURN.",
+                        ),
+                        (
+                            "Direct Connections",
+                            "Opening network URLs, SMB/WebDAV/DLNA shares, downloading Whisper models, or checking signed OTA manifests connects directly to the user-selected server or GitHub Releases.",
+                        ),
+                        (
+                            "Local Storage & Deletion",
+                            "Preferences, thumbnails, Private Vault data, and Jam identities remain stored locally on this PC (DPAPI-protected) until cleared or uninstalled.",
+                        ),
+                    ],
+                ),
+                _ => (
+                    "Copyright & Third-Party Notices",
+                    &[
+                        (
+                            "Gravit Proprietary Notice",
+                            "Copyright © 2026 Gravit. All rights reserved. Proprietary assets, branding, design system tokens, and original code belong exclusively to Gravit.",
+                        ),
+                        (
+                            "Rust & Open-Source Crates",
+                            "Uses permissively licensed dependencies audited with cargo-deny (MIT, Apache-2.0, MPL-2.0, BSD, ISC, Zlib), including eframe/egui, uniffi, spake2, snow, chacha20poly1305, str0m, rodio, and windows-rs.",
+                        ),
+                        (
+                            "Dynamically Linked Media Engine",
+                            "Desktop playback dynamically loads libmpv-2.dll at runtime via libmpv2 under upstream LGPLv2.1+ / GPLv2+ distribution terms.",
+                        ),
+                    ],
+                ),
+            };
+            ui.label(
+                RichText::new(heading)
+                    .size(15.0)
+                    .family(k::semibold())
+                    .color(k::text()),
+            );
+            ui.add_space(6.0);
+            for (idx, (title, body)) in sections.iter().enumerate() {
+                if idx > 0 {
+                    ui.add_space(8.0);
+                    k::bento_divider(ui);
+                    ui.add_space(8.0);
+                }
+                ui.label(
+                    RichText::new(*title)
+                        .size(13.0)
+                        .family(k::semibold())
+                        .color(k::text()),
+                );
+                ui.add_space(2.0);
+                ui.label(RichText::new(*body).size(12.0).color(k::text2()));
+            }
         });
     }
 
@@ -6113,6 +6247,16 @@ impl PlayerApp {
             return;
         }
         let scr = ctx.content_rect();
+        let scrim_resp = egui::Area::new(egui::Id::new("home-update-modal-scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(scr.min)
+            .show(ctx, |ui| {
+                let (_, r) = ui.allocate_exact_size(scr.size(), Sense::click());
+                ui.painter()
+                    .rect_filled(scr, 0.0, Color32::from_black_alpha(152));
+                r
+            })
+            .inner;
         let modal_w = (scr.width() - 28.0).clamp(290.0, 468.0);
         let modal_h = (scr.height() - 40.0).clamp(310.0, 404.0);
         egui::Window::new("Software Update")
@@ -6321,6 +6465,10 @@ impl PlayerApp {
                     });
                 }
             });
+        if !dismiss_blocked && scrim_resp.clicked() {
+            self.show_update_dialog = false;
+            self.show_current_update = false;
+        }
     }
 }
 
@@ -7648,7 +7796,7 @@ fn rail_nav_row(
     collapsed: bool,
 ) -> egui::Response {
     let w = ui.available_width();
-    let row_h = if collapsed { 40.0 } else { 34.0 };
+    let row_h = if collapsed { 40.0 } else { 30.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
     k::paint_focus_ring(ui, &resp, crate::gx_tokens::radius::CHIP);
     let hover = k::spring_bool(
@@ -8930,7 +9078,14 @@ mod tests {
         app.downloader_mode = DownloadMode::AudioOnly;
         let _ = run_frame_timed(&ctx, &mut app, 0.3, vec![]);
         let out_audio = run_frame_timed(&ctx, &mut app, 0.4, vec![]);
-        for expected in ["Audio Bitrate Quality:", "MP3", "Opus", "FLAC", "M4A", "192 kbps"] {
+        for expected in [
+            "Audio Bitrate Quality:",
+            "MP3",
+            "Opus",
+            "FLAC",
+            "M4A",
+            "192 kbps",
+        ] {
             assert!(
                 has_text_substr(&out_audio.shapes, expected),
                 "Expected Downloader audio-mode UI text containing '{expected}'"

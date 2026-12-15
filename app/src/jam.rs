@@ -84,7 +84,10 @@ pub fn link_fingerprint(canonical_url: &str, duration_ms: i64) -> FileFingerprin
 }
 
 pub fn encode_queue_link_item_id(url: &str) -> String {
-    format!("{QUEUE_LINK_PREFIX}{}", B64_URL.encode(url.trim().as_bytes()))
+    format!(
+        "{QUEUE_LINK_PREFIX}{}",
+        B64_URL.encode(url.trim().as_bytes())
+    )
 }
 
 pub fn decode_queue_link_item_id(item_id: &str) -> Option<String> {
@@ -4099,10 +4102,8 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                                 st.send_encrypted_to(&host, &f);
                             }
                             let _ = tx.send(JamEvent::LinkStreamReady(resolved.clone()));
-                            let _ = tx.send(JamEvent::Toast(format!(
-                                "Sharing link: {}",
-                                resolved.title
-                            )));
+                            let _ = tx
+                                .send(JamEvent::Toast(format!("Sharing link: {}", resolved.title)));
                         }
                         st.emit_snapshot(tx);
                     } else {
@@ -5104,11 +5105,7 @@ fn update_participant_friend_status(st: &mut WorkerState, peer_id: &str, status:
     }
 }
 
-fn start_guest_link_resolve(
-    st: &mut WorkerState,
-    meta: &StreamMetaPayload,
-    tx: &Sender<JamEvent>,
-) {
+fn start_guest_link_resolve(st: &mut WorkerState, meta: &StreamMetaPayload, tx: &Sender<JamEvent>) {
     let url = meta.external_url.trim().to_string();
     if url.is_empty() {
         return;
@@ -8921,7 +8918,10 @@ mod tests {
         let yt = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
         let fp_host = link_fingerprint(yt, 212_000);
         let fp_guest = link_fingerprint(yt, 212_000);
-        assert_eq!(compare_fingerprints(&fp_host, &fp_guest), FileMatchResult::MatchExact);
+        assert_eq!(
+            compare_fingerprints(&fp_host, &fp_guest),
+            FileMatchResult::MatchExact
+        );
         let qid = encode_queue_link_item_id(yt);
         assert_eq!(decode_queue_link_item_id(&qid).as_deref(), Some(yt));
         assert_eq!(decode_queue_link_item_id("regular-item-id"), None);
@@ -9013,7 +9013,12 @@ mod tests {
             })
             .unwrap(),
         };
-        handle_decrypted_frame(&mut host, "guest-1", &encode_cbor(&req_change).unwrap(), &htx);
+        handle_decrypted_frame(
+            &mut host,
+            "guest-1",
+            &encode_cbor(&req_change).unwrap(),
+            &htx,
+        );
         assert_eq!(
             host.external_link_url.as_deref(),
             Some("https://127.0.0.1:9/next_clip.mp4")

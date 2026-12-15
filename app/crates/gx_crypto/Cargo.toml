@@ -2,6 +2,8 @@
 name = "gx_crypto"
 version = "0.1.0"
 edition = "2021"
+authors = ["Gravit"]
+publish = false
 description = "End-to-end encryption primitives for GX Jam (SPAKE2, Noise KK, XChaCha20-Poly1305, Ed25519/X25519)"
 
 [lib]

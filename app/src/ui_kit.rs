@@ -2412,8 +2412,8 @@ pub fn chip_colored(
         1.0
     };
     let r = Rect::from_center_size(rect.center(), rect.size() * press);
-    let base = card();
-    let hover_bg = card_hi();
+    let base = card_hi();
+    let hover_bg = card_max();
     let idle = mix(base, hover_bg, hover);
     let bg_col = mix(idle, pill_fill(), on);
     ui.painter().rect_filled(r, r.height() / 2.0, bg_col);
@@ -2485,7 +2485,7 @@ pub fn chip_fixed_icon(
         1.0
     };
     let r = Rect::from_center_size(rect.center(), rect.size() * press);
-    let idle = mix(card(), card_hi(), hover);
+    let idle = mix(card_hi(), card_max(), hover);
     let bg_col = mix(idle, pill_fill(), on);
     ui.painter().rect_filled(r, r.height() / 2.0, bg_col);
     let color = mix(mix(text2(), text(), hover), pill_text(), on);
@@ -2646,7 +2646,14 @@ pub fn icon_badge_chip(
     active: bool,
     tip: &str,
 ) -> Response {
-    let font = FontId::new(11.5, if active { semibold() } else { FontFamily::Proportional });
+    let font = FontId::new(
+        11.5,
+        if active {
+            semibold()
+        } else {
+            FontFamily::Proportional
+        },
+    );
     let badge_galley = badge.map(|b| ui.painter().layout_no_wrap(b.to_string(), font, text()));
     let w = match &badge_galley {
         Some(g) => (28.0 + g.size().x + 8.0).max(38.0),
@@ -2671,7 +2678,7 @@ pub fn icon_badge_chip(
         1.0
     };
     let r = Rect::from_center_size(rect.center(), rect.size() * press);
-    let idle = mix(card(), card_hi(), hover);
+    let idle = mix(card_hi(), card_max(), hover);
     let bg_col = mix(idle, pill_fill(), on);
     ui.painter().rect_filled(r, r.height() * 0.5, bg_col);
     let fg_col = mix(mix(text2(), text(), hover), pill_text(), on);

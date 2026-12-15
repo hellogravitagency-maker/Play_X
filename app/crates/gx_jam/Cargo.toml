@@ -2,6 +2,8 @@
 name = "gx_jam"
 version = "0.1.0"
 edition = "2021"
+authors = ["Gravit"]
+publish = false
 description = "Shared sans-IO GX Jam protocol, sync, chunk streaming, transport framing, and WebRTC engine"
 
 [lib]

@@ -1165,14 +1165,19 @@ class MainActivity : FragmentActivity() {
                             },
                             onOpenSystemFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                             onOpenStreamUrl = { url ->
-                                settingsRepository.addRecentStream(url)
-                                val uri = Uri.parse(url)
-                                val title = uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "Network Stream"
-                                if (jamSession?.active == true && jamSession.isHost) {
-                                    jamCoordinator?.changeVirtualVideo(title, 0L)
-                                    jamCoordinator?.enterPlayerInSession()
+                                val normalized = PlaylistLinkDetector.normalizeStreamUrl(url) ?: url.trim()
+                                val uri = runCatching { Uri.parse(normalized) }.getOrNull()
+                                if (normalized.isBlank() || uri == null || uri.scheme.isNullOrBlank()) {
+                                    Toast.makeText(this@MainActivity, "Enter a valid stream URL", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    settingsRepository.addRecentStream(normalized)
+                                    val title = uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "Network Stream"
+                                    if (jamSession?.active == true && jamSession.isHost) {
+                                        jamCoordinator?.changeVirtualVideo(title, 0L)
+                                        jamCoordinator?.enterPlayerInSession()
+                                    }
+                                    startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
                                 }
-                                startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
                             },
                             onOpenTunerSettings = { showSettingsScreen = true },
                             networkServers = networkServers,
@@ -1450,6 +1455,33 @@ class MainActivity : FragmentActivity() {
                                         httpHeaders = headers
                                     )
                                 )
+                            },
+                            onInspectStreamLink = { streamUrl, ua ->
+                                linkDownloadManager.inspectUrl(streamUrl, ua)
+                            },
+                            onOpenStreamPlaylist = { uris, titles, startIdx ->
+                                val safeIdx = startIdx.coerceIn(0, (uris.size - 1).coerceAtLeast(0))
+                                val firstUriStr = uris.getOrNull(safeIdx)
+                                if (!firstUriStr.isNullOrBlank()) {
+                                    settingsRepository.addRecentStream(firstUriStr)
+                                    val uri = Uri.parse(firstUriStr)
+                                    val resolvedTitle = titles.getOrNull(safeIdx)?.ifBlank { "Network Stream" } ?: "Network Stream"
+                                    PlaylistHolder.set(uris, titles, safeIdx)
+                                    if (jamSession?.active == true && jamSession.isHost) {
+                                        jamCoordinator?.changeVirtualVideo(resolvedTitle, 0L)
+                                        jamCoordinator?.enterPlayerInSession()
+                                    }
+                                    startActivity(
+                                        PlayerActivity.createIntent(
+                                            context = this@MainActivity,
+                                            uri = uri,
+                                            title = resolvedTitle,
+                                            playlistUris = if (uris.size <= 100) ArrayList(uris) else null,
+                                            playlistTitles = if (titles.size <= 100) ArrayList(titles) else null,
+                                            startIndex = safeIdx
+                                        )
+                                    )
+                                }
                             },
                             onPlayDownloadedUri = { uri, title ->
                                 startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))

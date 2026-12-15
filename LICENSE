@@ -1,0 +1,16 @@
+Copyright (c) 2026 Gravit. All rights reserved.
+
+All right, title, ownership, and copyright in and to GX Player (including the
+Windows desktop application, the Android application, source code, binaries,
+libraries, crates `gx_crypto` and `gx_jam`, UI/UX design system and tokens,
+icons, graphics, audio/visual assets, documentation, and release distributions)
+are owned exclusively by Gravit ("Copyright Holder").
+
+Unless expressly granted in writing by Gravit or covered by separate
+open-source licenses listed in `NOTICE`, no person or entity may reproduce,
+redistribute, sublicense, sell, modify, publish, or create derivative works from
+this software or its proprietary assets, in whole or in part.
+
+For open-source third-party software notices, see `NOTICE`.
+For end-user terms of use, see `TERMS_AND_CONDITIONS.md`.
+For privacy practices, see `PRIVACY_POLICY.md`.

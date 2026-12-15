@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Folder
@@ -181,6 +180,26 @@ fun AddNetworkServerSheet(
     onSaveServer: (NetworkServerConfig, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    GravitModalSheet(
+        onDismiss = onDismiss,
+        title = "Add server",
+        subtitle = "Connect to SMB (v2/v3), WebDAV, or DLNA on your network"
+    ) {
+        AddNetworkServerContent(
+            onDiscover = onDiscover,
+            onSaveServer = onSaveServer,
+            cardFill = gravitSheetCardFill()
+        )
+    }
+}
+
+@Composable
+fun AddNetworkServerContent(
+    onDiscover: suspend () -> List<DiscoveredServer>,
+    onSaveServer: (NetworkServerConfig, String) -> Unit,
+    cardFill: androidx.compose.ui.graphics.Color = LocalGravitColors.current.surface,
+    modifier: Modifier = Modifier
+) {
     var selectedProto by remember { mutableStateOf(NetworkProtocol.SMB) }
     var name by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
@@ -201,18 +220,13 @@ fun AddNetworkServerSheet(
         discovering = false
     }
 
-    GravitModalSheet(
-        onDismiss = onDismiss,
-        title = "Add server",
-        subtitle = "Connect to SMB (v2/v3), WebDAV, or DLNA on your network"
+    Column(
+        modifier = modifier
+            .semantics { testTagsAsResourceId = true }
+            .testTag("add_server_sheet"),
+        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
     ) {
-        Column(
-            modifier = Modifier
-                .semantics { testTagsAsResourceId = true }
-                .testTag("add_server_sheet"),
-            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
-        ) {
-            GravitBentoCard(fillColor = gravitSheetCardFill()) {
+        GravitBentoCard(fillColor = cardFill) {
                 Column(
                     modifier = Modifier.padding(GxTokens.Spacing.s12),
                     verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
@@ -263,7 +277,7 @@ fun AddNetworkServerSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                    .background(GravitTitanium)
+                                    .background(GravitElevated)
                                     .clickable {
                                         selectedProto = srv.protocol
                                         name = srv.name
@@ -317,7 +331,7 @@ fun AddNetworkServerSheet(
                 modifier = Modifier.testTag("add_server_protocol_selector")
             )
 
-            GravitBentoCard(fillColor = gravitSheetCardFill()) {
+            GravitBentoCard(fillColor = cardFill) {
                 Column(
                     modifier = Modifier.padding(GxTokens.Spacing.s12),
                     verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
@@ -326,7 +340,7 @@ fun AddNetworkServerSheet(
                         value = name,
                         onValueChange = { name = it },
                         placeholder = "Display name (e.g. Living Room NAS)",
-                        fillColor = GravitTitanium,
+                        fillColor = GravitElevated,
                         modifier = Modifier.testTag("add_server_name_input")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)) {
@@ -334,7 +348,7 @@ fun AddNetworkServerSheet(
                             value = host,
                             onValueChange = { host = it; errorMsg = null },
                             placeholder = "Host or IP (192.168.1.50)",
-                            fillColor = GravitTitanium,
+                            fillColor = GravitElevated,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("add_server_host_input")
@@ -343,9 +357,10 @@ fun AddNetworkServerSheet(
                             value = portText,
                             onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
                             placeholder = "Port",
-                            fillColor = GravitTitanium,
+                            fillColor = GravitElevated,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.width(GxTokens.Size.playerPlayPauseButton)
+                            showClearButton = false,
+                            modifier = Modifier.weight(0.38f)
                         )
                     }
                     GravitTextField(
@@ -356,7 +371,7 @@ fun AddNetworkServerSheet(
                             NetworkProtocol.WEBDAV -> "Base path (e.g. /webdav)"
                             NetworkProtocol.DLNA -> "Control URL (auto-filled by discovery)"
                         },
-                        fillColor = GravitTitanium,
+                        fillColor = GravitElevated,
                         modifier = Modifier.testTag("add_server_share_input")
                     )
                     if (selectedProto == NetworkProtocol.WEBDAV) {
@@ -384,13 +399,13 @@ fun AddNetworkServerSheet(
                             value = username,
                             onValueChange = { username = it },
                             placeholder = "Username (optional)",
-                            fillColor = GravitTitanium
+                            fillColor = GravitElevated
                         )
                         GravitTextField(
                             value = password,
                             onValueChange = { password = it },
                             placeholder = "Password (encrypted in Android Keystore)",
-                            fillColor = GravitTitanium,
+                            fillColor = GravitElevated,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                         )
                     }
@@ -432,7 +447,6 @@ fun AddNetworkServerSheet(
                     onSaveServer(cfg, password)
                 }
             )
-        }
     }
 }
 
@@ -444,6 +458,31 @@ fun NetworkShareBrowserSheet(
     onDismiss: () -> Unit
 ) {
     val stack = remember(server.id) { mutableStateListOf(server.name to "") }
+    GravitModalSheet(
+        onDismiss = onDismiss,
+        title = server.name,
+        subtitle = stack.joinToString(" / ") { it.first }
+    ) {
+        NetworkShareBrowserContent(
+            server = server,
+            stack = stack,
+            onBrowse = onBrowse,
+            onStreamVideo = onStreamVideo
+        )
+    }
+}
+
+@Composable
+fun NetworkShareBrowserContent(
+    server: NetworkServerConfig,
+    stack: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>> = remember(server.id) {
+        mutableStateListOf(server.name to "")
+    },
+    onBrowse: suspend (NetworkServerConfig, String) -> Result<List<NetworkEntry>>,
+    onStreamVideo: (title: String, streamUrl: String) -> Unit,
+    rowFill: androidx.compose.ui.graphics.Color = GravitElevated,
+    modifier: Modifier = Modifier
+) {
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var entries by remember { mutableStateOf<List<NetworkEntry>>(emptyList()) }
@@ -464,17 +503,13 @@ fun NetworkShareBrowserSheet(
         loadAt(stack.last().second)
     }
 
-    GravitModalSheet(
-        onDismiss = onDismiss,
-        title = server.name,
-        subtitle = stack.joinToString(" / ") { it.first }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)) {
             if (stack.size > 1) {
-                GravitPillButton(
-                    text = "Back",
-                    icon = Icons.Outlined.ArrowBack,
-                    primary = false,
+                GravitNavBackButton(
+                    contentDescription = "Back",
                     onClick = {
                         if (stack.size > 1) stack.removeAt(stack.lastIndex)
                     }
@@ -485,7 +520,7 @@ fun NetworkShareBrowserSheet(
                     repeat(3) { GravitSkeletonRow() }
                 }
                 errorMsg != null -> {
-                    GravitBentoCard(fillColor = GravitElevated) {
+                    GravitBentoCard(fillColor = rowFill) {
                         Column(
                             modifier = Modifier.padding(GxTokens.Spacing.s16),
                             verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
@@ -513,7 +548,7 @@ fun NetworkShareBrowserSheet(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                                 .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                .background(GravitElevated)
+                                .background(rowFill)
                                 .clickable {
                                     if (entry.isDir) {
                                         stack.add(entry.name to entry.pathOrId)
@@ -551,6 +586,5 @@ fun NetworkShareBrowserSheet(
                     }
                 }
             }
-        }
     }
 }

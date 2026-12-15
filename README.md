@@ -91,3 +91,12 @@ powershell -ExecutionPolicy Bypass -File .\sync-github.ps1 -Once
 # Or watch continuously and auto-push every edit
 powershell -ExecutionPolicy Bypass -File .\sync-github.ps1 -Watch -PerFile
 ```
+
+## Copyright, Terms & Policies
+
+Copyright © 2026 **Gravit**. All rights reserved.
+
+- [License & Copyright Notice](LICENSE)
+- [Terms and Conditions](TERMS_AND_CONDITIONS.md)
+- [Privacy Policy](PRIVACY_POLICY.md)
+- [Third-Party Open-Source Notices](NOTICE)

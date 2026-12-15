@@ -56,9 +56,11 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.lifecycle.lifecycleScope
 import com.playx.player.audio.AudioDspController
@@ -87,6 +89,7 @@ import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
 import com.playx.player.model.VideoChapter
+import com.playx.player.network.NetworkShareDataSourceFactory
 import com.playx.player.player.ChapterParser
 import com.playx.player.player.GestureEngine
 import com.playx.player.player.HdrController
@@ -544,7 +547,8 @@ class PlayerActivity : ComponentActivity() {
                         )
                         .build()
                     val extAudio = externalAudioUri
-                    if (extAudio != null || streamHttpHeaders.isNotEmpty()) {
+                    val uriScheme = currentUri.scheme?.lowercase(java.util.Locale.US)
+                    if (extAudio != null || streamHttpHeaders.isNotEmpty() || uriScheme == "http" || uriScheme == "https" || uriScheme == "gxsmb") {
                         val effectiveUa = streamHttpHeaders.entries
                             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
                             ?: settings.httpUserAgent
@@ -552,10 +556,12 @@ class PlayerActivity : ComponentActivity() {
                         val httpFactory = DefaultHttpDataSource.Factory()
                             .setUserAgent(effectiveUa)
                             .setAllowCrossProtocolRedirects(true)
+                            .setConnectTimeoutMs(15_000)
+                            .setReadTimeoutMs(20_000)
                             .apply {
                                 if (cleanProps.isNotEmpty()) setDefaultRequestProperties(cleanProps)
                             }
-                        val dsFactory = DefaultDataSource.Factory(this@PlayerActivity, httpFactory)
+                        val dsFactory = NetworkShareDataSourceFactory(this@PlayerActivity, httpFactory)
                         val msFactory = DefaultMediaSourceFactory(dsFactory)
                         val videoSource = msFactory.createMediaSource(mediaItem)
                         if (extAudio != null) {
@@ -848,7 +854,7 @@ class PlayerActivity : ComponentActivity() {
 
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                             isBuffering = false
-                            playbackErrorMessage = "Unable to play this video."
+                            playbackErrorMessage = formatPlaybackErrorMessage(error, currentUri)
                         }
                     }
                     val frameMetadataListener = VideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
@@ -2003,7 +2009,40 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_START_INDEX = "extra_start_index"
         const val EXTRA_START_POSITION_MS = "extra_start_position_ms"
 
-        private fun parseHeaderList(raw: List<String>?): Map<String, String> {
+        private fun formatPlaybackErrorMessage(
+        error: androidx.media3.common.PlaybackException,
+        uri: Uri
+    ): String {
+        var root: Throwable? = error
+        while (root != null) {
+            when (root) {
+                is HttpDataSource.InvalidResponseCodeException -> {
+                    val code = root.responseCode
+                    return "Stream returned HTTP $code. Check the URL or try a different User-Agent."
+                }
+                is HttpDataSource.HttpDataSourceException -> {
+                    val detail = root.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                    return if (detail != null) {
+                        "Unable to connect to stream: $detail"
+                    } else {
+                        "Network error while loading stream (${error.errorCodeName})."
+                    }
+                }
+                is UnrecognizedInputFormatException -> {
+                    return "This URL did not serve a playable video or playlist stream."
+                }
+            }
+            root = root.cause
+        }
+        val scheme = uri.scheme?.lowercase(java.util.Locale.US)
+        return if (scheme == "http" || scheme == "https" || scheme == "rtsp" || scheme == "rtmp") {
+            "Unable to play stream (${error.errorCodeName})."
+        } else {
+            "Unable to play this video."
+        }
+    }
+
+    private fun parseHeaderList(raw: List<String>?): Map<String, String> {
             if (raw.isNullOrEmpty()) return emptyMap()
             val out = LinkedHashMap<String, String>()
             for (line in raw) {

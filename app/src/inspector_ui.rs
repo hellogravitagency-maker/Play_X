@@ -1071,10 +1071,28 @@ impl PlayerApp {
             if !self.subs.is_empty() {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
-                    if k::chip_fixed(ui, "◀ Prev line (Q)", w2, false).clicked() {
+                    if k::chip_fixed_icon(
+                        ui,
+                        Some(Icon::Back),
+                        "Prev line (Q)",
+                        w2,
+                        false,
+                        k::text(),
+                    )
+                    .clicked()
+                    {
                         self.subtitle_scroll(false);
                     }
-                    if k::chip_fixed(ui, "Next line (W) ▶", w2, false).clicked() {
+                    if k::chip_fixed_icon(
+                        ui,
+                        Some(Icon::Next),
+                        "Next line (W)",
+                        w2,
+                        false,
+                        k::text(),
+                    )
+                    .clicked()
+                    {
                         self.subtitle_scroll(true);
                     }
                 });

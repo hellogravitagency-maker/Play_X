@@ -4,8 +4,10 @@ resolver = "2"
 
 [package]
 name = "playx"
-version = "1.0.12"
+version = "1.0.14"
 edition = "2021"
+authors = ["Gravit"]
+publish = false
 description = "GX Player - desktop video player with the gesture, speed, subtitle and audio rules recovered from MX Player"
 
 [[bin]]

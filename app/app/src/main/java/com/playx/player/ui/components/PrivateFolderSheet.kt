@@ -108,19 +108,47 @@ fun PrivateFolderSheet(
             "Authenticate with biometrics or screen lock to open"
         }
     ) {
-        Column(
-            modifier = Modifier
-                .semantics { testTagsAsResourceId = true }
-                .testTag("private_folder_sheet"),
-            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
-        ) {
-            if (!unlocked) {
-                GravitBentoCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("private_folder_locked_card"),
-                    fillColor = GravitElevated
-                ) {
+        PrivateFolderContent(
+            unlocked = unlocked,
+            authError = authError,
+            entries = entries,
+            onAuthenticate = onAuthenticate,
+            onLock = onLock,
+            onLoadThumbnailBytes = onLoadThumbnailBytes,
+            onPlayEntry = onPlayEntry,
+            onRestoreEntry = onRestoreEntry,
+            onDeleteEntry = onDeleteEntry
+        )
+    }
+}
+
+@Composable
+fun PrivateFolderContent(
+    unlocked: Boolean,
+    authError: String?,
+    entries: List<PrivateVaultEntry>,
+    onAuthenticate: () -> Unit,
+    onLock: () -> Unit,
+    onLoadThumbnailBytes: (String) -> ByteArray?,
+    onPlayEntry: (PrivateVaultEntry) -> Unit,
+    onRestoreEntry: (String) -> Unit,
+    onDeleteEntry: (String) -> Unit,
+    cardFill: androidx.compose.ui.graphics.Color = GravitElevated,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .semantics { testTagsAsResourceId = true }
+            .testTag("private_folder_sheet"),
+        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+    ) {
+        if (!unlocked) {
+            GravitBentoCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("private_folder_locked_card"),
+                fillColor = cardFill
+            ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -195,7 +223,7 @@ fun PrivateFolderSheet(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                                 .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                .background(GravitElevated)
+                                .background(cardFill)
                                 .clickable { onPlayEntry(entry) }
                                 .padding(GxTokens.Spacing.s10),
                             verticalAlignment = Alignment.CenterVertically,
@@ -264,7 +292,6 @@ fun PrivateFolderSheet(
                         }
                     }
                 }
-            }
         }
     }
 }

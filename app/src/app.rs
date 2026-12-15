@@ -1787,13 +1787,12 @@ impl PlayerApp {
     pub(crate) fn on_downloader_input_changed(&mut self, new_raw: String) {
         let trimmed = new_raw.trim().to_string();
         if let Some(extracted) = crate::link_downloader::extract_first_http_url(&trimmed) {
-            let final_val = if trimmed.contains(char::is_whitespace)
-                || trimmed.len() > extracted.len() + 10
-            {
-                extracted
-            } else {
-                new_raw
-            };
+            let final_val =
+                if trimmed.contains(char::is_whitespace) || trimmed.len() > extracted.len() + 10 {
+                    extracted
+                } else {
+                    new_raw
+                };
             self.downloader_url_input = final_val;
             self.downloader_input_changed_at = Some(Instant::now());
         } else {
@@ -1844,10 +1843,7 @@ impl PlayerApp {
             return;
         };
         let audio_src = audio_url.unwrap_or(stream_url);
-        let mut audio_out = self
-            .downloader_preview_audio
-            .take()
-            .or_else(AudioOut::new);
+        let mut audio_out = self.downloader_preview_audio.take().or_else(AudioOut::new);
         if let Some(a) = &mut audio_out {
             let ap = AudioParams {
                 source: audio_src.to_string(),
@@ -1867,7 +1863,11 @@ impl PlayerApp {
                 normalize: false,
                 user_agent: Some(preview_ua),
             };
-            a.set_volume(if self.downloader_preview_muted { 0.0 } else { 0.85 });
+            a.set_volume(if self.downloader_preview_muted {
+                0.0
+            } else {
+                0.85
+            });
             a.start(&tools, &ap);
         }
         self.downloader_preview_decoder = Some(dec);
@@ -1895,7 +1895,11 @@ impl PlayerApp {
     pub(crate) fn toggle_downloader_preview_mute(&mut self) {
         self.downloader_preview_muted = !self.downloader_preview_muted;
         if let Some(a) = &mut self.downloader_preview_audio {
-            a.set_volume(if self.downloader_preview_muted { 0.0 } else { 0.85 });
+            a.set_volume(if self.downloader_preview_muted {
+                0.0
+            } else {
+                0.85
+            });
         }
     }
 
@@ -1905,7 +1909,11 @@ impl PlayerApp {
         }
         if let Some(a) = &mut self.downloader_preview_audio {
             if !self.downloader_preview_audio_started && a.ready() {
-                a.set_volume(if self.downloader_preview_muted { 0.0 } else { 0.85 });
+                a.set_volume(if self.downloader_preview_muted {
+                    0.0
+                } else {
+                    0.85
+                });
                 a.play();
                 self.downloader_preview_audio_started = true;
             }
@@ -1941,19 +1949,20 @@ impl PlayerApp {
             match &mut self.downloader_preview_tex {
                 Some(t) => t.set(img, TextureOptions::LINEAR),
                 None => {
-                    self.downloader_preview_tex = Some(ctx.load_texture(
-                        "downloader-preview",
-                        img,
-                        TextureOptions::LINEAR,
-                    ));
+                    self.downloader_preview_tex =
+                        Some(ctx.load_texture("downloader-preview", img, TextureOptions::LINEAR));
                 }
             }
         }
-        if eof && self.downloader_preview_pending.is_none() {
-            if !self.downloader_preview_audio.as_ref().is_some_and(|a| a.busy()) {
-                self.stop_downloader_preview();
-                return;
-            }
+        if eof
+            && self.downloader_preview_pending.is_none()
+            && !self
+                .downloader_preview_audio
+                .as_ref()
+                .is_some_and(|a| a.busy())
+        {
+            self.stop_downloader_preview();
+            return;
         }
         ctx.request_repaint_after(ms(16));
     }
@@ -1991,13 +2000,17 @@ impl PlayerApp {
         let selected_video = self
             .detected_playlist
             .as_ref()
-            .filter(|d| d.source_url == url.trim() || d.direct_media_url.as_deref() == Some(url.trim()))
+            .filter(|d| {
+                d.source_url == url.trim() || d.direct_media_url.as_deref() == Some(url.trim())
+            })
             .and_then(|d| d.video_qualities.get(self.downloader_selected_video_idx))
             .cloned();
         let selected_audio = self
             .detected_playlist
             .as_ref()
-            .filter(|d| d.source_url == url.trim() || d.direct_media_url.as_deref() == Some(url.trim()))
+            .filter(|d| {
+                d.source_url == url.trim() || d.direct_media_url.as_deref() == Some(url.trim())
+            })
             .and_then(|d| d.audio_qualities.get(self.downloader_selected_audio_idx))
             .cloned();
         let headers = self
@@ -2130,7 +2143,11 @@ impl PlayerApp {
             let _ = tx.send(crate::link_downloader::DownloadEvent::Finished { id, result: res });
             ctx_c.request_repaint();
         });
-        self.toast(format!("Downloading ({}) from {}", quality_summary, platform.label()));
+        self.toast(format!(
+            "Downloading ({}) from {}",
+            quality_summary,
+            platform.label()
+        ));
     }
 
     fn poll_link_downloader(&mut self, ctx: &egui::Context) {
@@ -2185,7 +2202,10 @@ impl PlayerApp {
 
         // Debounced auto-inspection when typing/pasting a link inside Downloader or Explorer
         if !self.in_player
-            && matches!(self.s.home_view, HomeViewTab::Downloader | HomeViewTab::Explorer)
+            && matches!(
+                self.s.home_view,
+                HomeViewTab::Downloader | HomeViewTab::Explorer
+            )
             && !self.downloader_inspecting
         {
             if let Some(changed_at) = self.downloader_input_changed_at {
@@ -2212,7 +2232,10 @@ impl PlayerApp {
         if self.downloader_auto_clipboard_enabled
             && !self.in_player
             && (self.show_url
-                || matches!(self.s.home_view, HomeViewTab::Downloader | HomeViewTab::Explorer))
+                || matches!(
+                    self.s.home_view,
+                    HomeViewTab::Downloader | HomeViewTab::Explorer
+                ))
         {
             let due = self
                 .downloader_last_clip_check
@@ -2652,7 +2675,10 @@ impl PlayerApp {
                     self.show_home_jam_sheet = false;
                     self.show_player_jam_popup = false;
                     self.in_player = true;
-                    self.toast(format!("Watching {} · {}", resolved.platform_label, resolved.title));
+                    self.toast(format!(
+                        "Watching {} · {}",
+                        resolved.platform_label, resolved.title
+                    ));
                 }
                 JamEvent::LinkResolveFailed(msg) => {
                     self.toast(format!("Link playback failed: {msg}"));
@@ -3386,7 +3412,11 @@ impl PlayerApp {
         if resume > 1.0 {
             self.toast(format!("Resumed at {}", k::fmt_time(resume)));
         }
-        if jam_active && !is_jam_loopback && !opening_resolved_jam_link && self.jam.snap.can_change_video {
+        if jam_active
+            && !is_jam_loopback
+            && !opening_resolved_jam_link
+            && self.jam.snap.can_change_video
+        {
             let p = Path::new(&source_for_jam);
             if !demo && !is_http && p.is_file() {
                 self.jam.send(JamCmd::ChangeVideo {
@@ -4936,23 +4966,71 @@ impl PlayerApp {
         }
         if !self.in_player {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                if self.show_home_jam_sheet {
+                if self.show_update_dialog
+                    && self
+                        .update_available
+                        .as_ref()
+                        .is_none_or(|info| !self.update_downloading && !info.mandatory)
+                {
+                    self.show_update_dialog = false;
+                } else if self.show_current_update {
+                    self.show_current_update = false;
+                } else if self.show_selection_properties {
+                    self.show_selection_properties = false;
+                } else if self.show_home_jam_sheet {
                     self.show_home_jam_sheet = false;
                 } else if self.show_actions_menu {
                     self.show_actions_menu = false;
                 } else if self.show_sort_menu {
                     self.show_sort_menu = false;
+                } else if self.net_shares.show_add_modal {
+                    self.net_shares.show_add_modal = false;
                 } else if self.show_url {
                     self.show_url = false;
                 } else if self.show_new_folder {
                     self.show_new_folder = false;
+                    self.new_folder_name.clear();
+                } else if self.selection_mode {
+                    self.clear_selection();
+                } else if self.s.home_view == HomeViewTab::NetworkShares
+                    && self.net_shares.active_server_id.is_some()
+                {
+                    let srv = self
+                        .net_shares
+                        .active_server_id
+                        .as_ref()
+                        .and_then(|id| self.s.network_servers.iter().find(|s| &s.id == id))
+                        .cloned();
+                    if self.net_shares.nav_stack.len() > 1 {
+                        if let Some(srv) = srv {
+                            self.net_shares.nav_stack.pop();
+                            if let Some((lbl, path)) = self.net_shares.nav_stack.last().cloned() {
+                                self.net_shares.nav_stack.pop();
+                                self.open_net_server_path(srv, lbl, path, false, ctx);
+                            }
+                        }
+                    } else {
+                        self.net_shares.active_server_id = None;
+                        self.net_shares.nav_stack.clear();
+                        self.net_shares.entries.clear();
+                        self.net_shares.browse_error = None;
+                    }
                 } else if self.s.home_view == HomeViewTab::Settings {
                     if self.settings_page != SettingsPage::Overview {
                         self.settings_page = SettingsPage::Overview;
                     } else {
                         self.switch_home_view(HomeViewTab::Explorer);
                     }
-                } else if self.s.home_view == HomeViewTab::WatchTogether {
+                } else if matches!(
+                    self.s.home_view,
+                    HomeViewTab::WatchTogether
+                        | HomeViewTab::NetworkShares
+                        | HomeViewTab::Downloader
+                        | HomeViewTab::StatusSaver
+                        | HomeViewTab::HiddenStatus
+                        | HomeViewTab::PrivateVault
+                        | HomeViewTab::RecycleBin
+                ) {
                     self.switch_home_view(HomeViewTab::Explorer);
                 } else if self.folder_filter.is_some() {
                     self.folder_filter = None;
@@ -6268,7 +6346,7 @@ impl PlayerApp {
                 Stroke::new(1.0, Color32::from_white_alpha(36)),
                 egui::StrokeKind::Inside,
             );
-            let label = format!("{:.2}×  ▶▶", self.fast_hold_speed);
+            let label = format!("{:.2}×  >>", self.fast_hold_speed);
             painter.text(
                 pos2(r.center().x, r.top() + 18.0),
                 Align2::CENTER_CENTER,
@@ -6302,6 +6380,7 @@ impl PlayerApp {
         // Spring-driven HUD visibility (critically damped, zero overshoot)
         let hud =
             k::spring_bool(ctx, Id::new("hud-spring"), show_hud, 0.26, 1.0, reduce).clamp(0.0, 1.0);
+        let mut bot_top = cv.bottom();
         if hud > 0.01 {
             // Protective edge gradient scrims (full-bleed, zero bottom cards)
             let scrim_painter = ctx.layer_painter(egui::LayerId::new(
@@ -6358,12 +6437,13 @@ impl PlayerApp {
             if show_hud && (top_resp.response.hovered() || bot_resp.response.hovered()) {
                 self.wake();
             }
+            bot_top = bot_resp.response.rect.top().min(cv.bottom());
         } else {
             self.show_speed_picker = false;
             self.show_resolution_picker = false;
         }
-        self.skip_intro_pill(ctx, cv, hud);
-        self.up_next_card(ctx, cv, hud);
+        let up_next_showing = self.up_next_card(ctx, cv, hud, bot_top);
+        self.skip_intro_pill(ctx, cv, hud, bot_top, up_next_showing);
         if self.locked && self.hud_visible {
             egui::Area::new(Id::new("lock"))
                 .order(egui::Order::Foreground)
@@ -6432,7 +6512,7 @@ impl PlayerApp {
                 });
         }
         self.player_jam_modal_ui(ctx);
-        self.player_jam_chat_drawer_ui(ctx, cv);
+        self.player_jam_chat_drawer_ui(ctx, cv, hud > 0.5, bot_top);
         if !self.locked {
             let bri_dragging = self.gesture.mode == GMode::Brightness;
             let bri_active = bri_dragging
@@ -6599,7 +6679,7 @@ impl PlayerApp {
                     (1.0 - t_in) * 18.0
                 };
                 let toast_y = if hud > 0.5 {
-                    cv.bottom() - 154.0
+                    bot_top.min(cv.bottom() - 140.0) - 14.0
                 } else {
                     cv.bottom() - 48.0
                 };
@@ -6622,7 +6702,14 @@ impl PlayerApp {
     }
 
     /// "Skip intro": glass pill at bottom-right when the current chapter is intro / opening / OP.
-    fn skip_intro_pill(&mut self, ctx: &egui::Context, cv: Rect, hud: f32) {
+    fn skip_intro_pill(
+        &mut self,
+        ctx: &egui::Context,
+        cv: Rect,
+        hud: f32,
+        bot_top: f32,
+        up_next_showing: bool,
+    ) {
         if self.locked
             || self.mini
             || (self.sheet.is_some() && (self.fullscreen || cv.width() < 860.0))
@@ -6636,7 +6723,14 @@ impl PlayerApp {
         else {
             return;
         };
-        let lift = if hud > 0.5 { 150.0 } else { 24.0 };
+        let mut lift = if hud > 0.5 {
+            (cv.bottom() - bot_top + 16.0).max(150.0)
+        } else {
+            24.0
+        };
+        if up_next_showing {
+            lift += 92.0;
+        }
         let mut clicked = false;
         egui::Area::new(Id::new("skip-intro-pill"))
             .order(egui::Order::Foreground)
@@ -6668,27 +6762,32 @@ impl PlayerApp {
     }
 
     /// "Up next": in the last 10 seconds of a file, a card offers the next video.
-    fn up_next_card(&mut self, ctx: &egui::Context, cv: Rect, hud: f32) {
+    /// Returns `true` while visibly rendered so stacked pills can avoid overlap.
+    fn up_next_card(&mut self, ctx: &egui::Context, cv: Rect, hud: f32, bot_top: f32) -> bool {
         if self.is_demo()
             || !self.playing
             || self.s.loop_mode == LoopMode::One
             || (self.sheet.is_some() && (self.fullscreen || self.mini || cv.width() < 860.0))
         {
-            return;
+            return false;
         }
         let (dur, pos) = (self.duration(), self.pos());
         let Some(next) = self.neighbour(1) else {
-            return;
+            return false;
         };
         let show = dur > 30.0 && dur - pos < 10.0;
         let t = k::ease_out(ctx.animate_bool_with_time(Id::new("upnext-anim"), show, 0.3));
         if t < 0.01 {
-            return;
+            return false;
         }
         let (src, name) = (self.items[next].key.clone(), self.items[next].name.clone());
         let thumb = self.items[next].thumb.clone();
         let left = (dur - pos).max(0.0).ceil();
-        let lift = if hud > 0.5 { 156.0 } else { 24.0 };
+        let lift = if hud > 0.5 {
+            (cv.bottom() - bot_top + 16.0).max(156.0)
+        } else {
+            24.0
+        };
         let mut go = false;
         egui::Area::new(Id::new("up-next"))
             .order(egui::Order::Foreground)
@@ -6726,6 +6825,7 @@ impl PlayerApp {
         if go {
             self.open_media(src, name);
         }
+        true
     }
 
     fn current_video_resolution(&self) -> Option<(u32, u32, String)> {

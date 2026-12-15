@@ -265,6 +265,37 @@ object PlaylistLinkDetector {
         return extractFirstHttpUrl(trimmed)
     }
 
+    /**
+     * Normalizes user-entered network stream inputs: supports HTTP(S), RTSP/RTMP/UDP/RTP,
+     * shared text snippets containing an HTTP(S) URL, or bare host/IP paths without a scheme.
+     */
+    fun normalizeStreamUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val low = trimmed.lowercase(Locale.US)
+        if (low.startsWith("http://") || low.startsWith("https://") ||
+            low.startsWith("rtsp://") || low.startsWith("rtmp://") ||
+            low.startsWith("rtmps://") || low.startsWith("udp://") ||
+            low.startsWith("rtp://") || low.startsWith("mms://")
+        ) {
+            return trimmed
+        }
+        extractFirstHttpUrl(trimmed)?.let { return it }
+        if (trimmed.any { it.isWhitespace() }) return null
+        val hostCandidate = trimmed.substringBefore('/').substringBefore(':')
+        val looksLikeLocalHost = hostCandidate.equals("localhost", ignoreCase = true) ||
+            hostCandidate.startsWith("127.") ||
+            hostCandidate.startsWith("10.") ||
+            hostCandidate.startsWith("192.168.") ||
+            Regex("""^172\.(1[6-9]|2\d|3[0-1])\.""").containsMatchIn(hostCandidate)
+        val looksLikeDomainOrIp = hostCandidate.contains('.') && !hostCandidate.startsWith(".") && !hostCandidate.endsWith(".")
+        return when {
+            looksLikeLocalHost -> "http://$trimmed"
+            looksLikeDomainOrIp -> "https://$trimmed"
+            else -> null
+        }
+    }
+
     fun classifyUrl(raw: String): PlatformKind {
         val low = raw.trim().lowercase(Locale.US)
         val noQuery = low.substringBefore('?').substringBefore('#')
@@ -2446,27 +2477,8 @@ class LinkDownloadManager(
 
                 val buf = ByteBuffer.allocate(1024 * 1024)
                 val info = MediaCodec.BufferInfo()
-
-                while (true) {
-                    val sampleSize = vExtractor.readSampleData(buf, 0)
-                    if (sampleSize < 0) break
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = vExtractor.sampleTime
-                    info.flags = vExtractor.sampleFlags
-                    muxer.writeSampleData(outVideoTrack, buf, info)
-                    vExtractor.advance()
-                }
-                while (true) {
-                    val sampleSize = aExtractor.readSampleData(buf, 0)
-                    if (sampleSize < 0) break
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = aExtractor.sampleTime
-                    info.flags = aExtractor.sampleFlags
-                    muxer.writeSampleData(outAudioTrack, buf, info)
-                    aExtractor.advance()
-                }
+                copyExtractorSamples(vExtractor, outVideoTrack, muxer, buf, info)
+                copyExtractorSamples(aExtractor, outAudioTrack, muxer, buf, info)
                 true
             } finally {
                 runCatching { muxer.stop() }
@@ -2475,6 +2487,33 @@ class LinkDownloadManager(
                 runCatching { aExtractor.release() }
             }
         }.getOrDefault(false)
+    }
+
+    private fun copyExtractorSamples(
+        extractor: MediaExtractor,
+        outTrack: Int,
+        muxer: MediaMuxer,
+        buf: ByteBuffer,
+        info: MediaCodec.BufferInfo
+    ) {
+        while (true) {
+            val sampleSize = extractor.readSampleData(buf, 0)
+            if (sampleSize < 0) break
+            val sampleFlags = extractor.sampleFlags
+            var bufferFlags = 0
+            if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                bufferFlags = bufferFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+            }
+            if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+                bufferFlags = bufferFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+            }
+            info.offset = 0
+            info.size = sampleSize
+            info.presentationTimeUs = extractor.sampleTime
+            info.flags = bufferFlags
+            muxer.writeSampleData(outTrack, buf, info)
+            extractor.advance()
+        }
     }
 
     @OptIn(UnstableApi::class)

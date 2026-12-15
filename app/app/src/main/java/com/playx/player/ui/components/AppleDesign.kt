@@ -2,10 +2,12 @@ package com.playx.player.ui.components
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -14,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +32,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,13 +42,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Headphones
@@ -52,26 +71,23 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
@@ -82,7 +98,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -112,6 +130,7 @@ import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
 import com.playx.player.ui.theme.GravitProfileColors
 import com.playx.player.ui.theme.GravitRadius
+import com.playx.player.ui.theme.GravitSpecularRim
 import com.playx.player.ui.theme.GravitTextMuted
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondary
@@ -1096,6 +1115,179 @@ fun GravitProfileAvatar(
     }
 }
 
+/**
+ * Computes a normalized 0..1 progress value as a list scrolls under the status bar.
+ */
+@Composable
+fun rememberStatusBarScrollProgress(listState: LazyListState): Float {
+    val thresholdPx = with(LocalDensity.current) { GxTokens.Spacing.s24.toPx() }
+    val raw by remember(listState, thresholdPx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / thresholdPx).coerceIn(0f, 1f)
+        }
+    }
+    val reduceMotion = rememberReduceMotion()
+    val animated by animateFloatAsState(
+        targetValue = raw,
+        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 150),
+        label = "statusBarScrollProgress"
+    )
+    return animated
+}
+
+/**
+ * Wraps scrollable content and renders a frosted Apple-style live blur scrim under
+ * the top status bar (clock, signal, battery) as the user scrolls past the header.
+ */
+@Composable
+fun GravitStatusBarBlurContainer(
+    scrollProgress: Float,
+    modifier: Modifier = Modifier,
+    scrimTag: String = "status_bar_blur_scrim",
+    content: @Composable BoxScope.() -> Unit
+) {
+    val reduceTransparency = rememberReduceTransparency()
+    val isDark = GravitIsDark
+    val clamped = scrollProgress.coerceIn(0f, 1f)
+    val useLiveBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        !reduceTransparency &&
+        !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+    val backdropLayer = rememberGraphicsLayer()
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val scrimHeight = statusBarTop + GxTokens.Spacing.s16
+    val washColor = if (reduceTransparency) {
+        GravitVoid
+    } else if (isDark) {
+        GravitGlassOpaque
+    } else {
+        Color(0xFFF2F2F7)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .let { base ->
+                    if (useLiveBackdropBlur && clamped > 0.01f) {
+                        base.drawWithContent {
+                            backdropLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(backdropLayer)
+                        }
+                    } else {
+                        base
+                    }
+                },
+            content = content
+        )
+
+        if (clamped > 0.01f && scrimHeight > GxTokens.Spacing.s4) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(scrimHeight)
+                    .align(Alignment.TopCenter)
+                    .clipToBounds()
+                    .testTag(scrimTag)
+                    .graphicsLayer { alpha = clamped }
+            ) {
+                if (useLiveBackdropBlur) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(
+                                radius = GxTokens.Spacing.s20,
+                                edgeTreatment = BlurredEdgeTreatment.Rectangle
+                            )
+                    ) {
+                        drawLayer(backdropLayer)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to washColor.copy(alpha = if (reduceTransparency) 0.96f else 0.86f),
+                                0.70f to washColor.copy(alpha = if (reduceTransparency) 0.84f else 0.60f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Apple Liquid Glass circular icon-only back button.
+ */
+@Composable
+fun GravitNavBackButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "Back"
+) {
+    val isDark = GravitIsDark
+    val reduceTransparency = rememberReduceTransparency()
+    val glassFill = if (reduceTransparency) GravitGlassOpaque else GravitGlass
+    val rimColor = if (isDark) GravitSpecularRim else Color.Black.copy(alpha = 0.08f)
+    val glassBrush = remember(isDark, reduceTransparency, glassFill) {
+        if (reduceTransparency) {
+            Brush.verticalGradient(listOf(glassFill, glassFill))
+        } else if (isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    glassFill
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.96f),
+                    glassFill
+                )
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(
+                minWidth = GxTokens.Size.touchTargetAndroid,
+                minHeight = GxTokens.Size.touchTargetAndroid
+            )
+            .clip(CircleShape)
+            .gxDpadFocusable(CircleShape)
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .gravitPressScale(pressedScale = 0.91f, enableHaptic = true, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(GxTokens.Spacing.s40)
+                .gxFloatingElevation(CircleShape)
+                .clip(CircleShape)
+                .background(glassBrush)
+                .border(GxTokens.Spacing.hairline, rimColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = GravitTextPrimary,
+                modifier = Modifier.size(GxTokens.Size.iconStandard)
+            )
+        }
+    }
+}
+
 @Composable
 fun GravitTextField(
     value: String,
@@ -1107,7 +1299,8 @@ fun GravitTextField(
     fillColor: Color = GravitElevated,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
-    textStyle: TextStyle = GxType.Subhead.copy(color = GravitTextPrimary)
+    textStyle: TextStyle = GxType.Subhead.copy(color = GravitTextPrimary),
+    showClearButton: Boolean = true
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(GxTokens.Radius.card)
@@ -1153,7 +1346,7 @@ fun GravitTextField(
                     }
                     inner()
                 }
-                if (value.isNotEmpty()) {
+                if (showClearButton && value.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .defaultMinSize(

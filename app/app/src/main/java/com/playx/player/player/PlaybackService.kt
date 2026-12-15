@@ -134,6 +134,7 @@ class PlaybackService : MediaSessionService() {
     private var currentDynamicScheduling: Boolean = false
     private val stereoProcessor = StereoModeAudioProcessor()
     private var configuredUserAgent: String = "GXPlayer/2.0 (Android)"
+    private var baseHttpFactory: DefaultHttpDataSource.Factory? = null
     private var hostWifiLock: WifiManager.WifiLock? = null
     private var hostWakeLock: PowerManager.WakeLock? = null
 
@@ -244,6 +245,7 @@ class PlaybackService : MediaSessionService() {
     fun setHttpUserAgent(userAgent: String) {
         if (userAgent.isNotBlank()) {
             configuredUserAgent = userAgent
+            baseHttpFactory?.setUserAgent(userAgent)
         }
     }
 
@@ -354,7 +356,12 @@ class PlaybackService : MediaSessionService() {
             }
         }.setExtensionRendererMode(extMode)
 
-        val httpFactory = DefaultHttpDataSource.Factory().setUserAgent(configuredUserAgent)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(configuredUserAgent)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+        baseHttpFactory = httpFactory
         val dataSourceFactory = NetworkShareDataSourceFactory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 

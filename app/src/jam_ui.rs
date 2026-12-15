@@ -637,7 +637,7 @@ impl PlayerApp {
                             if k::chip(
                                 ui,
                                 if self.s.jam_host_stream {
-                                    "Stream Direct ✓"
+                                    "Stream Direct"
                                 } else {
                                     "Local Match Only"
                                 },
@@ -651,7 +651,7 @@ impl PlayerApp {
                             if k::chip(
                                 ui,
                                 if self.s.jam_default_host_only {
-                                    "Host Controls ✓"
+                                    "Host Controls"
                                 } else {
                                     "Everyone Controls"
                                 },
@@ -665,7 +665,7 @@ impl PlayerApp {
                             if k::chip(
                                 ui,
                                 if self.s.jam_relay_only {
-                                    "Hide IP ✓"
+                                    "Hide IP"
                                 } else {
                                     "Direct P2P"
                                 },
@@ -850,7 +850,7 @@ impl PlayerApp {
                             if k::chip(
                                 ui,
                                 if self.s.jam_host_stream {
-                                    "Stream Direct ✓"
+                                    "Stream Direct"
                                 } else {
                                     "Local Match"
                                 },
@@ -864,7 +864,7 @@ impl PlayerApp {
                             if k::chip(
                                 ui,
                                 if self.s.jam_relay_only {
-                                    "Hide IP ✓"
+                                    "Hide IP"
                                 } else {
                                     "Direct P2P"
                                 },
@@ -1288,17 +1288,9 @@ impl PlayerApp {
                             {
                                 self.jam.send(JamCmd::InviteMore);
                             }
-                            if k::chip(
-                                ui,
-                                if snap.pause_on_buffer {
-                                    "Auto-pause ✓"
-                                } else {
-                                    "Auto-pause"
-                                },
-                                snap.pause_on_buffer,
-                            )
-                            .on_hover_text("Pause everyone while someone buffers")
-                            .clicked()
+                            if k::chip(ui, "Auto-pause", snap.pause_on_buffer)
+                                .on_hover_text("Pause everyone while someone buffers")
+                                .clicked()
                             {
                                 self.jam
                                     .send(JamCmd::SetPauseOnBuffer(!snap.pause_on_buffer));
@@ -1306,7 +1298,7 @@ impl PlayerApp {
                             if k::chip(
                                 ui,
                                 if snap.allow_viewer_video_change {
-                                    "Viewers switch video ✓"
+                                    "Viewers switch video"
                                 } else {
                                     "Host switches video"
                                 },
@@ -1371,11 +1363,7 @@ impl PlayerApp {
                                     && !p.is_host
                                     && snap.control_mode == JamControlMode::HOST_ONLY
                                 {
-                                    let label = if p.can_control {
-                                        "Control ✓"
-                                    } else {
-                                        "Allow"
-                                    };
+                                    let label = if p.can_control { "Control" } else { "Allow" };
                                     if k::chip(ui, label, p.can_control).clicked() {
                                         self.jam.send(JamCmd::SetPeerControl {
                                             peer_id: p.id.clone(),
@@ -1388,7 +1376,7 @@ impl PlayerApp {
                                         FriendSaveStatus::None => "Save",
                                         FriendSaveStatus::LocalRequested => "Pending…",
                                         FriendSaveStatus::PeerRequested => "Accept",
-                                        FriendSaveStatus::MutualSaved => "Friend ✓",
+                                        FriendSaveStatus::MutualSaved => "Mutual Friend",
                                     };
                                     if k::chip(
                                         ui,
@@ -1628,7 +1616,10 @@ impl PlayerApp {
     fn extract_first_http_url(text: &str) -> Option<String> {
         text.split_whitespace().find_map(|tok| {
             let trimmed = tok.trim_matches(|c: char| {
-                matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | '.')
+                matches!(
+                    c,
+                    '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | '.'
+                )
             });
             if crate::link_downloader::looks_like_http_url(trimmed) {
                 crate::link_downloader::normalize_input_url(trimmed)
@@ -1649,13 +1640,7 @@ impl PlayerApp {
         format!("{h:02}:{m:02}")
     }
 
-    fn jam_watch_link_card_ui(
-        &mut self,
-        ui: &mut Ui,
-        id_salt: &str,
-        w: f32,
-        active_room: bool,
-    ) {
+    fn jam_watch_link_card_ui(&mut self, ui: &mut Ui, id_salt: &str, w: f32, active_room: bool) {
         let resolving_link = self.jam.snap.resolving_link;
         flat_section_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1821,7 +1806,11 @@ impl PlayerApp {
 
                     let max_bubble_w = (ui.available_width() * 0.78).clamp(130.0, 290.0);
                     let ink = if dark_glass { k::CINEMA_INK } else { k::text() };
-                    let sub_ink = if dark_glass { k::CINEMA_INK2 } else { k::text3() };
+                    let sub_ink = if dark_glass {
+                        k::CINEMA_INK2
+                    } else {
+                        k::text3()
+                    };
                     let link_url = Self::extract_first_http_url(&msg.text);
                     let time_str = if !next_same {
                         Self::fmt_chat_time(msg.sent_at_ms)
@@ -1888,9 +1877,7 @@ impl PlayerApp {
                                 }
                                 if !time_str.is_empty() {
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.label(
-                                            RichText::new(&time_str).size(9.5).color(sub_ink),
-                                        );
+                                        ui.label(RichText::new(&time_str).size(9.5).color(sub_ink));
                                     });
                                 }
                             });
@@ -2092,20 +2079,36 @@ impl PlayerApp {
             });
     }
 
-    pub(crate) fn player_jam_chat_drawer_ui(&mut self, ctx: &egui::Context, cv: Rect) {
+    pub(crate) fn player_jam_chat_drawer_ui(
+        &mut self,
+        ctx: &egui::Context,
+        cv: Rect,
+        hud_shown: bool,
+        bot_top: f32,
+    ) {
         if !self.in_player
             || !self.jam.snap.active
             || !self.jam.show_chat_drawer
             || self.show_player_jam_popup
+            || self.locked
+            || self.mini
         {
             return;
         }
         self.jam.unread_chat = 0;
         let drawer_w = 324.0_f32.min((cv.width() - 32.0).max(240.0));
-        let top_y = cv.top() + if self.hud_visible { 70.0 } else { 16.0 };
-        let bot_y = cv.bottom() - if self.hud_visible { 112.0 } else { 20.0 };
-        let drawer_h = (bot_y - top_y).clamp(240.0, 480.0);
-        let drawer_pos = pos2(cv.right() - drawer_w - 16.0, bot_y - drawer_h);
+        let top_y = cv.top() + if hud_shown { 72.0 } else { 16.0 };
+        let bot_y = if hud_shown {
+            (bot_top - 12.0).min(cv.bottom() - 112.0)
+        } else {
+            cv.bottom() - 20.0
+        };
+        let avail_h = (bot_y - top_y).max(140.0);
+        let drawer_h = avail_h.min(480.0);
+        let drawer_pos = pos2(
+            cv.right() - drawer_w - 16.0,
+            (bot_y - drawer_h).max(cv.top() + 8.0),
+        );
 
         egui::Area::new(egui::Id::new("player-jam-chat-drawer"))
             .order(egui::Order::Foreground)
@@ -2157,7 +2160,7 @@ impl PlayerApp {
             && k::chip(
                 ui,
                 if snap.queue_allow_members {
-                    "Anyone can add ✓"
+                    "Anyone can add"
                 } else {
                     "Allowed only add"
                 },
@@ -2414,7 +2417,7 @@ impl PlayerApp {
                         if k::chip(
                             ui,
                             if f.verified {
-                                "Verified ✓"
+                                "Verified"
                             } else {
                                 "Mark Verified"
                             },
@@ -2492,11 +2495,9 @@ impl PlayerApp {
 
         if self.jam.friends.is_empty() {
             ui.label(
-                RichText::new(
-                    "Save a peer inside an active Jam session to invite them directly.",
-                )
-                .size(12.5)
-                .color(k::text2()),
+                RichText::new("Save a peer inside an active Jam session to invite them directly.")
+                    .size(12.5)
+                    .color(k::text2()),
             );
         } else {
             let friends = self.jam.friends.clone();
@@ -2711,7 +2712,7 @@ impl PlayerApp {
             let chat_lbl = if self.jam.unread_chat > 0 {
                 format!("Chat · {}", self.jam.unread_chat)
             } else if self.jam.show_chat_drawer {
-                "Chat ✓".to_string()
+                "Chat Open".to_string()
             } else {
                 "Chat".to_string()
             };
@@ -3176,8 +3177,7 @@ impl PlayerApp {
                                             snap.connection_label, snap.drift_ms, snap.rtt_ms
                                         )
                                     } else if configured {
-                                        "End-to-End Encrypted · Up to 8 viewers"
-                                            .to_string()
+                                        "End-to-End Encrypted · Up to 8 viewers".to_string()
                                     } else {
                                         "Supabase relay credentials not configured in this build"
                                             .to_string()
@@ -3418,7 +3418,10 @@ mod tests {
         app.jam.active_tab = 0;
         let mut out_session = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 820.0),
+                )),
                 ..Default::default()
             },
             |ui| {
@@ -3437,35 +3440,57 @@ mod tests {
         // 2. Verify in-player chat drawer renders grouped messages & inline "Watch Link" pill
         let mut out_drawer = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 820.0),
+                )),
                 ..Default::default()
             },
             |ui| {
                 app.player_jam_chat_drawer_ui(
                     ui.ctx(),
                     egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0)),
+                    true,
+                    700.0,
                 );
             },
         );
         out_drawer.textures_delta.clear();
         let mut out_drawer = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 820.0),
+                )),
                 ..Default::default()
             },
             |ui| {
                 app.player_jam_chat_drawer_ui(
                     ui.ctx(),
                     egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0)),
+                    true,
+                    700.0,
                 );
             },
         );
         out_drawer.textures_delta.clear();
         let mut drawer_texts = Vec::new();
         collect_texts(&out_drawer.shapes, &mut drawer_texts);
-        assert!(drawer_texts.iter().any(|t| t == "Room Chat"), "drawer_texts={drawer_texts:?}");
-        assert!(drawer_texts.iter().any(|t| t == "Aria"), "drawer_texts={drawer_texts:?}");
-        assert!(drawer_texts.iter().any(|t| t == "Watch Link"), "drawer_texts={drawer_texts:?}");
-        assert!(drawer_texts.iter().any(|t| t.contains("00:01")), "drawer_texts={drawer_texts:?}");
+        assert!(
+            drawer_texts.iter().any(|t| t == "Room Chat"),
+            "drawer_texts={drawer_texts:?}"
+        );
+        assert!(
+            drawer_texts.iter().any(|t| t == "Aria"),
+            "drawer_texts={drawer_texts:?}"
+        );
+        assert!(
+            drawer_texts.iter().any(|t| t == "Watch Link"),
+            "drawer_texts={drawer_texts:?}"
+        );
+        assert!(
+            drawer_texts.iter().any(|t| t.contains("00:01")),
+            "drawer_texts={drawer_texts:?}"
+        );
     }
 }

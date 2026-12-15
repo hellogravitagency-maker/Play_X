@@ -1195,6 +1195,12 @@ fun PlayerScreen(
             }
 
             subtitleSizeHudSp?.let { sp ->
+                val baseTop = if (controlsVisible && !isLocked) GxTokens.Spacing.s72 + GxTokens.Spacing.s4 else GxTokens.Spacing.s18
+                val toastOffset = if (modeToastText != null && activeMode == ActiveGestureMode.NONE) {
+                    GxTokens.Spacing.s40 + GxTokens.Spacing.s6
+                } else {
+                    0.dp
+                }
                 GravitGlassSurface(
                     shape = CircleShape,
                     fillColor = CinemaGlass,
@@ -1202,7 +1208,8 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = if (controlsVisible && !isLocked) GxTokens.Spacing.s72 + GxTokens.Spacing.s4 else GxTokens.Spacing.s18)
+                        .displayCutoutPadding()
+                        .padding(top = baseTop + toastOffset)
                 ) {
                     Text(
                         "Subtitle ${sp.roundToInt()} sp",
@@ -1356,6 +1363,11 @@ fun PlayerScreen(
             }
 
             if (abs(targetZoomScale - 1f) > 0.02f && !controlsVisible && activeMode == ActiveGestureMode.NONE) {
+                val zoomTop = if (jamSessionState.active && settings.jamShowHudChip) {
+                    GxTokens.Spacing.s54 + GxTokens.Spacing.s8
+                } else {
+                    GxTokens.Spacing.s18
+                }
                 GravitGlassSurface(
                     shape = CircleShape,
                     fillColor = CinemaGlass,
@@ -1363,7 +1375,8 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
-                        .padding(top = GxTokens.Spacing.s18, end = GxTokens.Spacing.s16)
+                        .displayCutoutPadding()
+                        .padding(top = zoomTop, end = GxTokens.Spacing.s16)
                         .gravitPressScale(pressedScale = 0.94f, enableHaptic = true) {
                             updateZoom(1f)
                             panOffset = Offset.Zero
@@ -1486,7 +1499,8 @@ fun PlayerScreen(
 
             val floatingBottomOffset by androidx.compose.animation.core.animateDpAsState(
                 targetValue = if (controlsVisible && !isLocked && playbackErrorMessage == null) {
-                    GxTokens.Spacing.s92 + GxTokens.Spacing.s40
+                    val base = GxTokens.Spacing.s92 + GxTokens.Spacing.s40
+                    if (showSpeedPicker || showQualityPicker) base + GxTokens.Spacing.s54 else base
                 } else {
                     GxTokens.Spacing.s32
                 },
@@ -1624,7 +1638,7 @@ fun PlayerScreen(
                             .weight(1f)
                             .padding(
                                 end = if (jamSessionState.active && settings.jamShowHudChip) {
-                                    GxTokens.Spacing.s48 * 4 + GxTokens.Spacing.s16
+                                    GxTokens.Spacing.s48 * 5 + GxTokens.Spacing.s24
                                 } else {
                                     0.dp
                                 }
@@ -2014,6 +2028,7 @@ fun PlayerScreen(
             )
         }
 
+        val pickerExpanded = controlsVisible && (showSpeedPicker || showQualityPicker)
         // 7c. Skip intro glass pill (bottom-right when active chapter matches intro/opening/OP)
         PlayerSkipIntroOverlay(
             chapters = chapters,
@@ -2021,6 +2036,8 @@ fun PlayerScreen(
             isLocked = isLocked,
             playbackErrorMessage = playbackErrorMessage,
             controlsVisible = controlsVisible,
+            pickerExpanded = pickerExpanded,
+            hasUpNextCandidate = !isInPipMode && !isLocked && hasNext && !nextTitle.isNullOrBlank(),
             reduceMotion = reduceMotion,
             positionState = positionState,
             durationState = durationState,
@@ -2035,6 +2052,7 @@ fun PlayerScreen(
             isInPipMode = isInPipMode,
             isLocked = isLocked,
             controlsVisible = controlsVisible,
+            pickerExpanded = pickerExpanded,
             reduceMotion = reduceMotion,
             positionState = positionState,
             durationState = durationState,
@@ -2595,6 +2613,8 @@ private fun BoxScope.PlayerSkipIntroOverlay(
     isLocked: Boolean,
     playbackErrorMessage: String?,
     controlsVisible: Boolean,
+    pickerExpanded: Boolean,
+    hasUpNextCandidate: Boolean,
     reduceMotion: Boolean,
     positionState: State<Long>,
     durationState: State<Long>,
@@ -2609,6 +2629,20 @@ private fun BoxScope.PlayerSkipIntroOverlay(
             }
         }
     }
+    val upNextVisible by remember(hasUpNextCandidate) {
+        derivedStateOf {
+            val totalDurMs = durationState.value
+            val remMs = (totalDurMs - positionState.value).coerceAtLeast(0L)
+            hasUpNextCandidate && totalDurMs > 30_000L && remMs in 1L..10_000L
+        }
+    }
+    val baseBottom = if (controlsVisible) {
+        val dockLift = GxTokens.Spacing.s92 + GxTokens.Spacing.s32
+        if (pickerExpanded) dockLift + GxTokens.Spacing.s54 else dockLift
+    } else {
+        GxTokens.Spacing.s24
+    }
+    val totalBottom = if (upNextVisible) baseBottom + GxTokens.Spacing.s92 else baseBottom
     AnimatedVisibility(
         visible = activeIntro != null,
         enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
@@ -2619,7 +2653,7 @@ private fun BoxScope.PlayerSkipIntroOverlay(
             .displayCutoutPadding()
             .padding(
                 end = GxTokens.Spacing.s16,
-                bottom = if (controlsVisible) GxTokens.Spacing.s92 + GxTokens.Spacing.s32 else GxTokens.Spacing.s24
+                bottom = totalBottom
             )
     ) {
         val targetMs = activeIntro?.endMs ?: 0L
@@ -2635,6 +2669,7 @@ private fun BoxScope.PlayerUpNextOverlay(
     isInPipMode: Boolean,
     isLocked: Boolean,
     controlsVisible: Boolean,
+    pickerExpanded: Boolean,
     reduceMotion: Boolean,
     positionState: State<Long>,
     durationState: State<Long>,
@@ -2658,6 +2693,12 @@ private fun BoxScope.PlayerUpNextOverlay(
                 remMs in 1L..10_000L
         }
     }
+    val upNextBottom = if (controlsVisible) {
+        val dockLift = GxTokens.Spacing.s92 + GxTokens.Spacing.s32
+        if (pickerExpanded) dockLift + GxTokens.Spacing.s54 else dockLift
+    } else {
+        GxTokens.Spacing.s18
+    }
     AnimatedVisibility(
         visible = showUpNext,
         enter = fadeIn(GravitMotion.adaptiveSpring(reduceMotion)),
@@ -2666,7 +2707,7 @@ private fun BoxScope.PlayerUpNextOverlay(
             .align(Alignment.BottomEnd)
             .navigationBarsPadding()
             .displayCutoutPadding()
-            .padding(end = GxTokens.Spacing.s14, bottom = if (controlsVisible) GxTokens.Spacing.s92 + GxTokens.Spacing.s32 else GxTokens.Spacing.s18)
+            .padding(end = GxTokens.Spacing.s14, bottom = upNextBottom)
     ) {
         val remSec = ((durationState.value - positionState.value).coerceAtLeast(0L) / 1000L).coerceAtLeast(1L)
         GravitGlassSurface(

@@ -1,0 +1,32 @@
+GX Player
+Copyright (c) 2026 Gravit. All rights reserved.
+
+This product includes software developed by Gravit (`Gravit`) alongside
+third-party open-source components governed by their respective licenses:
+
+1. Android & Kotlin Ecosystem (Apache License 2.0 / MIT / BSD)
+   - AndroidX (Core, Activity, Lifecycle, Compose, Work, Biometric, Media3 /
+     ExoPlayer, Glance) — Copyright The Android Open Source Project (Apache-2.0)
+   - Kotlin Standard Library & Kotlinx Coroutines / Serialization —
+     Copyright JetBrains s.r.o. (Apache-2.0)
+   - JNA (Java Native Access) — Apache-2.0 / LGPL-2.1 (used under Apache-2.0)
+   - SQLCipher for Android — Copyright Zetetic LLC (3-Clause BSD)
+   - WebRTC / Stream WebRTC Android bindings — BSD / Apache-2.0
+   - ZXing ("Zebra Crossing") — Apache-2.0
+
+2. Rust Desktop & Native Crates (`app/Cargo.lock`, `tools/sign-manifest/Cargo.lock`)
+   - Permissively licensed crates verified via `cargo-deny` (`app/deny.toml`),
+     including eframe / egui (MIT / Apache-2.0), uniffi (MPL-2.0),
+     spake2 / snow / chacha20poly1305 / ed25519-dalek / x25519-dalek / sha2 /
+     hkdf (MIT / Apache-2.0), serde / serde_json (MIT / Apache-2.0), rodio
+     (MIT / Apache-2.0), str0m (MIT / Apache-2.0), and windows-rs (MIT / Apache-2.0).
+
+3. Dynamically Linked Media Components (Windows)
+   - libmpv (`libmpv-2.dll`) / FFmpeg (`libmpv2` safe bindings): Dynamically linked
+     at runtime via standard OS shared library loading (`app/third_party/mpv`).
+     Upstream source and license notices apply to `libmpv-2.dll` (LGPLv2.1+ /
+     GPLv2+ per upstream distribution build configuration).
+
+All GX Player branding, custom artwork (`app/assets/`), Antigravity Aurora
+design tokens (`design/design-tokens.json`), and first-party source code
+remain Copyright (c) 2026 Gravit. All rights reserved.

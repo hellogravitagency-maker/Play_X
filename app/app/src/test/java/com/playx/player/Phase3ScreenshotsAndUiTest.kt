@@ -409,8 +409,15 @@ class Phase3ScreenshotsAndUiTest {
             assertEquals(0, fetchSemanticsNodes().size)
         }
 
-        // Pull down reveals iOS-style search field and filters folders
+        // Pull down must NOT open search (only explicit Search button triggers search)
         composeRule.onNodeWithTag("library_list").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("library_search_field").apply {
+            assertEquals(0, fetchSemanticsNodes().size)
+        }
+
+        // Top-bar Search button opens the search field and filters folders
+        composeRule.onNodeWithTag("nav_search_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_search_field").assertIsDisplayed()
         composeRule.onNodeWithTag("library_search_field").performTextInput("Movies")
@@ -1507,6 +1514,7 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithText("Internal Storage").assertIsDisplayed()
         composeRule.onNodeWithTag("explore_internal_storage_card").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("storage_explorer_page").assertIsDisplayed()
         composeRule.onNodeWithTag("internal_storage_explorer_sheet").assertIsDisplayed()
         composeRule.onNodeWithText("notes.pdf").assertIsDisplayed()
         composeRule.onNodeWithText("subs.srt").assertIsDisplayed()
@@ -1515,6 +1523,9 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("notes.pdf").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("movie.mkv").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_internal_storage_card").assertIsDisplayed()
     }
 
     @Test
@@ -1528,10 +1539,151 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("explore_private_folder_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_page").assertIsDisplayed()
         composeRule.onNodeWithTag("private_folder_locked_card").assertIsDisplayed()
         composeRule.onNodeWithTag("unlock_private_folder_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lock_private_folder_button").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_private_folder_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun ui_explore_all_tools_open_dedicated_pages_and_network_stream_works() {
+        val openedUrls = mutableListOf<String>()
+        val resolvedStreams = mutableListOf<String>()
+        var openFileCalled = false
+        var restoredRecycleId: String? = null
+        var emptiedRecycle = false
+
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                LibraryScreen(
+                    videos = sampleVideos,
+                    folders = sampleFolders,
+                    deviceVolumes = listOf(
+                        com.playx.player.model.DeviceStorageVolume(
+                            rootPath = "/storage/emulated/0",
+                            label = "Internal Storage",
+                            isInternal = true,
+                            totalBytes = 128_000_000_000L,
+                            freeBytes = 64_000_000_000L,
+                            usedBytes = 64_000_000_000L,
+                            videoCount = 3,
+                            folderCount = 2
+                        ),
+                        com.playx.player.model.DeviceStorageVolume(
+                            rootPath = "/storage/0000-0000",
+                            label = "SD Card (0000-0000)",
+                            isInternal = false,
+                            totalBytes = 32_000_000_000L,
+                            freeBytes = 16_000_000_000L,
+                            usedBytes = 16_000_000_000L,
+                            videoCount = 0,
+                            folderCount = 0
+                        )
+                    ),
+                    hasStoragePermission = true,
+                    hasAllFilesAccess = true,
+                    sortOrder = SortOrder.DATE,
+                    isLoading = false,
+                    recentStreams = listOf("https://cdn.example.com/recent.m3u8"),
+                    recycleBinEntries = listOf(
+                        com.playx.player.data.RecycleBinEntry(
+                            id = "rb1",
+                            title = "Clip To Restore",
+                            fileName = "clip.mp4",
+                            originalPath = "/storage/emulated/0/Movies/clip.mp4",
+                            originalParent = "/storage/emulated/0/Movies",
+                            mimeType = "video/mp4",
+                            sizeBytes = 12_000_000L,
+                            durationMs = 30_000L,
+                            deletedAtMs = 1_760_000_000_000L
+                        )
+                    ),
+                    onRequestPermission = {},
+                    onRefresh = {},
+                    onChangeSort = {},
+                    onPlayVideo = {},
+                    onOpenSystemFile = { openFileCalled = true },
+                    onOpenStreamUrl = { u -> openedUrls += u },
+                    onOpenStreamWithOptions = { u, _, _, _, _ -> resolvedStreams += u },
+                    onInspectStreamLink = { u, _ ->
+                        Result.success(
+                            com.playx.player.download.UrlInspectionResult(
+                                sourceUrl = u,
+                                platform = com.playx.player.download.PlatformKind.YOUTUBE,
+                                title = "Resolved Stream",
+                                isPlaylist = false,
+                                directMediaUrl = "https://cdn.example.com/resolved.mp4",
+                                entries = emptyList()
+                            )
+                        )
+                    },
+                    onRestoreRecycleEntry = { id -> restoredRecycleId = id },
+                    onEmptyRecycleBin = { emptiedRecycle = true },
+                    onOpenTunerSettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+
+        // Both storage drives visible without crowding Vault
+        composeRule.onNodeWithTag("explore_internal_storage_card").assertIsDisplayed()
+        composeRule.onNodeWithText("SD Card (0000-0000)").assertIsDisplayed()
+        assertTouchTargetsAndButtonLabels(composeRule)
+
+        // Open File works
+        composeRule.onNodeWithTag("explore_open_file_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(openFileCalled)
+
+        // Network Stream opens dedicated full page (not popup), normalizes bare domain, & resolves webpage URLs
+        composeRule.onNodeWithTag("explore_stream_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_stream_page").assertIsDisplayed()
+        composeRule.onNodeWithText("Clear").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_stream_url_input").performTextInput("cdn.example.com/clip.mp4")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_stream_play_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("https://cdn.example.com/clip.mp4"), openedUrls)
+
+        composeRule.onNodeWithText("Clear").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_stream_url_input").performTextInput("https://www.youtube.com/watch?v=test")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_stream_play_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("https://cdn.example.com/resolved.mp4"), resolvedStreams)
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+
+        // Status Saver opens dedicated page + Back returns
+        composeRule.onNodeWithTag("library_list").performScrollToNode(hasTestTag("explore_status_saver_button"))
+        composeRule.onNodeWithTag("explore_status_saver_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("status_saver_page").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+
+        // Recycle Bin opens dedicated page + restore + empty + Back returns
+        composeRule.onNodeWithTag("library_list").performScrollToNode(hasTestTag("explore_recycle_bin_button"))
+        composeRule.onNodeWithTag("explore_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_page").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_sheet").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Restore").performClick()
+        assertEquals("rb1", restoredRecycleId)
+        composeRule.onNodeWithText("Empty Bin").performClick()
+        assertTrue(emptiedRecycle)
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_internal_storage_card").assertIsDisplayed()
     }
 
     @Test
@@ -2234,7 +2386,8 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Downloader")
         composeRule.onNodeWithTag("downloader_page_panel").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Back").performClick()
+        assertTrue(composeRule.onAllNodesWithText("Back").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_page_title", useUnmergedTree = true).assertTextContains("Explore")
 
@@ -2335,8 +2488,10 @@ class Phase3ScreenshotsAndUiTest {
         composeRule.onNodeWithTag("library_list").performScrollToNode(hasTestTag("explore_private_folder_button"))
         composeRule.onNodeWithText("Vault").assertIsDisplayed()
         assertTouchTargetsAndButtonLabels(composeRule)
+        // Swipe up (scrolling list down under top status bar) reveals the top status-bar blur scrim
         composeRule.onNodeWithTag("library_list").performTouchInput { swipeUp(startY = centerY, endY = top) }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("status_bar_blur_scrim").assertExists()
         composeRule.onNodeWithText("Favorites").assertIsDisplayed()
     }
 

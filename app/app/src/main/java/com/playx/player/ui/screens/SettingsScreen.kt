@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,7 +49,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
@@ -122,13 +125,16 @@ import com.playx.player.ui.components.GravitBrandBadge
 import com.playx.player.ui.components.GravitIconTile
 import com.playx.player.ui.components.GravitMonochromeSwitch
 import com.playx.player.ui.components.GravitMotion
+import com.playx.player.ui.components.GravitNavBackButton
 import com.playx.player.ui.components.GravitProfileAvatar
 import com.playx.player.ui.components.GravitSlider
+import com.playx.player.ui.components.GravitStatusBarBlurContainer
 import com.playx.player.ui.components.GravitTextField
 import com.playx.player.ui.components.gravitPressScale
 import com.playx.player.ui.components.gxDpadFocusable
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.components.rememberReduceTransparency
+import com.playx.player.ui.components.rememberStatusBarScrollProgress
 import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
@@ -162,7 +168,8 @@ private enum class SettingsDetailRoute(val title: String, val shortLabel: String
     EQUALIZER("Audio & equalizer", "Audio"),
     SUBTITLES("Subtitles & AI", "Subtitles"),
     TOGETHER("Watch Together", "Together"),
-    FOLDERS_STORAGE("Folders & storage", "Storage")
+    FOLDERS_STORAGE("Folders & storage", "Storage"),
+    ABOUT_LEGAL("About & legal", "Legal")
 }
 
 private val EQ_PRESETS: List<Pair<String, List<Short>>> = listOf(
@@ -233,18 +240,24 @@ fun SettingsScreen(
     }
 
     val listState = rememberLazyListState()
+    val settingsStatusBlur = rememberStatusBarScrollProgress(listState)
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     Scaffold(
         containerColor = backgroundColor,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.fillMaxSize()
     ) { innerPadding ->
-        BoxWithConstraints(
+        GravitStatusBarBlurContainer(
+            scrollProgress = if (activeRoute == null) settingsStatusBlur else 0f,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize()
+            ) {
             val horizontalMargin = if (maxWidth.value >= 600f) GxTokens.Spacing.s24 else GxTokens.Spacing.marginPhone
 
             Column(modifier = Modifier.fillMaxSize()) {
@@ -264,11 +277,13 @@ fun SettingsScreen(
                         SettingsDetailRoute.SUBTITLES -> "Whisper: ${settings.whisperModel.label}"
                         SettingsDetailRoute.TOGETHER -> if (settings.jamHostStreamEnabled) "Host streaming on" else "Sync only"
                         SettingsDetailRoute.FOLDERS_STORAGE -> "$totalVideos videos · ${volumes.size} ${if (volumes.size == 1) "volume" else "volumes"}"
+                        SettingsDetailRoute.ABOUT_LEGAL -> "v$installedName · © 2026 Gravit"
                     }
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .statusBarsPadding()
                             .padding(top = GxTokens.Spacing.s4, bottom = GxTokens.Spacing.s6),
                         verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
                     ) {
@@ -285,40 +300,11 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .defaultMinSize(
-                                            minWidth = GxTokens.Size.touchTargetAndroid,
-                                            minHeight = GxTokens.Size.touchTargetAndroid
-                                        )
-                                        .clip(CircleShape)
-                                        .background(navPillFill)
-                                        .border(GxTokens.Spacing.hairline, navPillBorder, CircleShape)
-                                        .gxDpadFocusable(CircleShape)
-                                        .testTag("settings_back_button")
-                                        .semantics {
-                                            role = Role.Button
-                                            contentDescription = "Back to Settings"
-                                        }
-                                        .gravitPressScale(pressedScale = 0.94f, enableHaptic = true) {
-                                            activeRoute = null
-                                        }
-                                        .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = null,
-                                        tint = GravitTextPrimary,
-                                        modifier = Modifier.size(GxTokens.Size.iconMedium)
-                                    )
-                                    Spacer(Modifier.width(GxTokens.Spacing.s4))
-                                    Text(
-                                        text = "Settings",
-                                        style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                                        color = GravitTextPrimary
-                                    )
-                                }
+                                GravitNavBackButton(
+                                    onClick = { activeRoute = null },
+                                    contentDescription = "Back to Settings",
+                                    modifier = Modifier.testTag("settings_back_button")
+                                )
 
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -559,7 +545,7 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(
                                 start = horizontalMargin,
                                 end = horizontalMargin,
-                                top = GxTokens.Spacing.s4,
+                                top = statusBarTop + GxTokens.Spacing.s4,
                                 bottom = GxTokens.Spacing.s32
                             ),
                             verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s20)
@@ -572,38 +558,11 @@ fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .defaultMinSize(
-                                                minWidth = GxTokens.Size.touchTargetAndroid,
-                                                minHeight = GxTokens.Size.touchTargetAndroid
-                                            )
-                                            .clip(CircleShape)
-                                            .background(navPillFill)
-                                            .border(GxTokens.Spacing.hairline, navPillBorder, CircleShape)
-                                            .gxDpadFocusable(CircleShape)
-                                            .testTag("settings_back_button")
-                                            .semantics {
-                                                role = Role.Button
-                                                contentDescription = "Back"
-                                            }
-                                            .gravitPressScale(pressedScale = 0.94f, enableHaptic = true, onClick = onBack)
-                                            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = null,
-                                            tint = GravitTextPrimary,
-                                            modifier = Modifier.size(GxTokens.Size.iconMedium)
-                                        )
-                                        Spacer(Modifier.width(GxTokens.Spacing.s4))
-                                        Text(
-                                            text = "Back",
-                                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                                            color = GravitTextPrimary
-                                        )
-                                    }
+                                    GravitNavBackButton(
+                                        onClick = onBack,
+                                        contentDescription = "Back",
+                                        modifier = Modifier.testTag("settings_back_button")
+                                    )
 
                                     Row(
                                         modifier = Modifier
@@ -864,6 +823,19 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+
+                            // 5. About, Copyright & Policies
+                            item(key = "section_about_legal") {
+                                SettingsSection(title = "About & legal", surfaceColor = surfaceColor) {
+                                    SettingsNavigationRow(
+                                        title = "Copyright, terms & privacy",
+                                        description = "GX Player v$installedName · Copyright © 2026 Gravit",
+                                        leadingIcon = Icons.Outlined.Info,
+                                        testTag = "settings_about_legal_row",
+                                        onClick = { activeRoute = SettingsDetailRoute.ABOUT_LEGAL }
+                                    )
+                                }
+                            }
                         }
                     } else {
                         SettingsSubpageContent(
@@ -901,6 +873,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -1719,6 +1692,118 @@ private fun SettingsSubpageContent(
                                     )
                                 ) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove custom folder", tint = GravitTextSecondaryAccessible)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            SettingsDetailRoute.ABOUT_LEGAL -> {
+                item {
+                    SettingsSection(title = "Copyright & publisher", surfaceColor = surfaceColor) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(GxTokens.Spacing.s16),
+                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
+                        ) {
+                            Text(
+                                text = "GX Player v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                                color = GravitTextPrimary
+                            )
+                            Text(
+                                text = "Copyright © 2026 Gravit. All rights reserved.",
+                                style = GxType.Body,
+                                color = GravitTextPrimary
+                            )
+                            Text(
+                                text = "All right, title, ownership, and copyright in GX Player, GX Jam, native crates (gx_crypto, gx_jam), UI design tokens, artwork, and official builds belong exclusively to Gravit.",
+                                style = GxType.Footnote,
+                                color = GravitTextSecondaryAccessible
+                            )
+                        }
+                    }
+                }
+                item {
+                    var selectedLegalTab by remember { mutableStateOf(0) }
+                    val legalTabs = listOf("Terms", "Privacy", "Notices")
+                    SettingsSection(title = "Terms, policies & notices", surfaceColor = surfaceColor) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(GxTokens.Spacing.s16),
+                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                            ) {
+                                legalTabs.forEachIndexed { idx, label ->
+                                    val active = selectedLegalTab == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                            .clip(CircleShape)
+                                            .background(if (active) GravitPillFill else GravitElevated)
+                                            .border(
+                                                GxTokens.Spacing.hairline,
+                                                if (active) GravitPillFill else GravitBorderSubtle.copy(alpha = 0.4f),
+                                                CircleShape
+                                            )
+                                            .gxDpadFocusable(CircleShape)
+                                            .semantics {
+                                                role = Role.Tab
+                                                selected = active
+                                            }
+                                            .gravitPressScale(pressedScale = 0.96f, enableHaptic = true) {
+                                                selectedLegalTab = idx
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = GxType.Caption.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
+                                            color = if (active) GravitPillText else GravitTextPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            val entries: List<Pair<String, String>> = when (selectedLegalTab) {
+                                0 -> listOf(
+                                    "1. License & Intellectual Property" to "Copyright © 2026 Gravit. All rights reserved. Gravit grants you a limited, revocable, non-transferable license to use GX Player for lawful personal playback. Do not redistribute modified builds or bypass security checks.",
+                                    "2. Lawful User Media & Downloader" to "GX Player is a neutral playback utility. You are solely responsible for holding rights or permission to stream, download, cast, or share any media URL, network share, or status file.",
+                                    "3. GX Jam & Private Vault" to "GX Jam signaling rooms expire automatically (10 min rooms, 5 min invites). Private Vault and Recycle Bin are stored locally (Android Keystore / BiometricPrompt) without cloud recovery.",
+                                    "4. Disclaimer & Liability" to "Provided \"AS IS\" without warranties to the maximum extent permitted by law. Gravit is not liable for indirect, incidental, or local data-loss damages."
+                                )
+                                1 -> listOf(
+                                    "1. Zero Analytics & Offline Core" to "GX Player contains no ad SDKs or behavioral analytics. Local playback, playlists, EQ, captions, Private Vault, and Recycle Bin run offline on your device.",
+                                    "2. GX Jam End-to-End Encryption" to "Sync commands, file fingerprints, subtitles, reactions, and chat use SPAKE2, Noise KK, and XChaCha20-Poly1305 AEAD. Use Hide My IP (Relay Only) to prevent peer IP exposure via TURN.",
+                                    "3. Network Requests & Permissions" to "Stream URLs, SMB/WebDAV/DLNA shares, Whisper model fetches, and verified OTA checks connect directly to user-chosen servers or GitHub Releases. Permissions are used solely for playback, storage, biometrics, notifications, and casting."
+                                )
+                                else -> listOf(
+                                    "Gravit Copyright" to "Copyright © 2026 Gravit. All rights reserved.",
+                                    "Android & Kotlin Components" to "Includes AndroidX Media3 / ExoPlayer, Jetpack Compose, Kotlinx, ZXing (Apache-2.0), JNA, WebRTC, and SQLCipher (BSD-3-Clause).",
+                                    "Rust Native Cryptographic Crates" to "Includes gx_crypto and gx_jam using MIT / Apache-2.0 / MPL-2.0 crates audited via cargo-deny (spake2, snow, chacha20poly1305, ed25519-dalek, x25519-dalek, uniffi)."
+                                )
+                            }
+                            entries.forEachIndexed { idx, (heading, body) ->
+                                if (idx > 0) {
+                                    SettingsInsetDivider()
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s3)) {
+                                    Text(
+                                        text = heading,
+                                        style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
+                                        color = GravitTextPrimary
+                                    )
+                                    Text(
+                                        text = body,
+                                        style = GxType.Caption,
+                                        color = GravitTextSecondaryAccessible
+                                    )
                                 }
                             }
                         }
