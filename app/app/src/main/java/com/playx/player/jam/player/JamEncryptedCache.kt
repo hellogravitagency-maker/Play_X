@@ -74,7 +74,7 @@ class JamEncryptedCacheManager(context: Context) {
             AesCipherDataSink(
                 key,
                 CacheDataSink(cache, CacheDataSink.DEFAULT_FRAGMENT_SIZE),
-                ByteArray(8192)
+                ByteArray(128 * 1024)
             )
         }
 

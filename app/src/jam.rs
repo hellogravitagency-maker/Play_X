@@ -64,7 +64,8 @@ pub fn is_direct_transport_allowed(relay_only: bool) -> bool {
     !relay_only
 }
 
-pub const FAST_STREAM_CHUNK_BYTES: usize = 128 * 1024;
+pub const FAST_STREAM_CHUNK_BYTES: usize = 256 * 1024;
+const HOST_READAHEAD_BLOCK_BYTES: usize = 2 * 1024 * 1024;
 
 pub const MAX_STREAM_GUESTS: usize = 4;
 const MAX_INVITE_AGE_MS: i64 = 5 * 60 * 1000;
@@ -1610,6 +1611,171 @@ struct SignalingPacket {
     data_b64: String,
 }
 
+#[derive(Default)]
+struct HostBlockCache {
+    path: Option<PathBuf>,
+    file: Option<File>,
+    total_len: u64,
+    block_offset: u64,
+    block_data: Vec<u8>,
+}
+
+impl HostBlockCache {
+    fn reset(&mut self) {
+        self.path = None;
+        self.file = None;
+        self.total_len = 0;
+        self.block_offset = 0;
+        self.block_data.clear();
+    }
+
+    fn read_chunk(
+        &mut self,
+        path: &Path,
+        offset_bytes: u64,
+        req_len: usize,
+    ) -> Option<(Vec<u8>, bool)> {
+        let need_open = self.path.as_deref() != Some(path) || self.file.is_none();
+        if need_open {
+            self.reset();
+            let f = File::open(path).ok()?;
+            let total_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            self.path = Some(path.to_path_buf());
+            self.file = Some(f);
+            self.total_len = total_len;
+        }
+        let total_len = self.total_len;
+        if offset_bytes >= total_len || req_len == 0 {
+            return None;
+        }
+        let expected = req_len.min((total_len - offset_bytes) as usize);
+        if expected == 0 {
+            return None;
+        }
+        if !self.block_data.is_empty()
+            && offset_bytes >= self.block_offset
+            && offset_bytes + (expected as u64)
+                <= self.block_offset + (self.block_data.len() as u64)
+        {
+            let rel = (offset_bytes - self.block_offset) as usize;
+            let data = self.block_data[rel..rel + expected].to_vec();
+            let eof = offset_bytes + (data.len() as u64) >= total_len;
+            return Some((data, eof));
+        }
+
+        let file = self.file.as_mut()?;
+        if file.seek(SeekFrom::Start(offset_bytes)).is_err() {
+            self.reset();
+            return None;
+        }
+        let block_len = HOST_READAHEAD_BLOCK_BYTES
+            .max(expected)
+            .min((total_len - offset_bytes) as usize);
+        let mut buf = vec![0u8; block_len];
+        let mut filled = 0usize;
+        while filled < block_len {
+            match file.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(_) => break,
+            }
+        }
+        buf.truncate(filled);
+        if buf.is_empty() {
+            return None;
+        }
+        self.block_offset = offset_bytes;
+        self.block_data = buf;
+        let out_len = expected.min(self.block_data.len());
+        let data = self.block_data[..out_len].to_vec();
+        let eof = offset_bytes + (data.len() as u64) >= total_len;
+        Some((data, eof))
+    }
+}
+
+struct HostReadReq {
+    peer_id: String,
+    path: PathBuf,
+    stream_id: String,
+    offset_bytes: u64,
+    req_len: usize,
+}
+
+struct HostReadRes {
+    peer_id: String,
+    stream_id: String,
+    offset_bytes: i64,
+    data: Vec<u8>,
+    eof: bool,
+}
+
+fn spawn_host_stream_reader() -> (Sender<HostReadReq>, Receiver<HostReadRes>) {
+    let (req_tx, req_rx) = mpsc::channel::<HostReadReq>();
+    let (res_tx, res_rx) = mpsc::channel::<HostReadRes>();
+    thread::Builder::new()
+        .name("gx-jam-host-reader".into())
+        .spawn(move || {
+            let mut cache = HostBlockCache::default();
+            let mut peer_queues: HashMap<String, VecDeque<HostReadReq>> = HashMap::new();
+            let mut peer_order: VecDeque<String> = VecDeque::new();
+            loop {
+                if peer_order.is_empty() {
+                    let Ok(first) = req_rx.recv() else {
+                        break;
+                    };
+                    let pid = first.peer_id.clone();
+                    peer_order.push_back(pid.clone());
+                    peer_queues.entry(pid).or_default().push_back(first);
+                }
+                while let Ok(more) = req_rx.try_recv() {
+                    let pid = more.peer_id.clone();
+                    let q = peer_queues.entry(pid.clone()).or_insert_with(|| {
+                        peer_order.push_back(pid);
+                        VecDeque::new()
+                    });
+                    if !q.iter().any(|r| {
+                        r.offset_bytes == more.offset_bytes && r.stream_id == more.stream_id
+                    }) {
+                        q.push_back(more);
+                    }
+                }
+                let Some(next_pid) = peer_order.pop_front() else {
+                    continue;
+                };
+                let Some(q) = peer_queues.get_mut(&next_pid) else {
+                    continue;
+                };
+                let Some(req) = q.pop_front() else {
+                    peer_queues.remove(&next_pid);
+                    continue;
+                };
+                if !q.is_empty() {
+                    peer_order.push_back(next_pid);
+                } else {
+                    peer_queues.remove(&next_pid);
+                }
+                if let Some((data, eof)) =
+                    cache.read_chunk(&req.path, req.offset_bytes, req.req_len)
+                {
+                    if res_tx
+                        .send(HostReadRes {
+                            peer_id: req.peer_id,
+                            stream_id: req.stream_id,
+                            offset_bytes: req.offset_bytes as i64,
+                            data,
+                            eof,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        })
+        .ok();
+    (req_tx, res_rx)
+}
+
 struct WorkerState {
     base_url: String,
     anon_key: String,
@@ -1642,7 +1808,9 @@ struct WorkerState {
     stream_written_bytes: u64,
     stream_ready_emitted: bool,
     auto_stream_started: bool,
-    host_stream_file: Option<(PathBuf, File, u64)>,
+    host_stream_cache: HostBlockCache,
+    host_read_tx: Option<Sender<HostReadReq>>,
+    host_read_rx: Option<Receiver<HostReadRes>>,
     allow_viewer_video_change: bool,
     active_source_peer_id: String,
     active_stream_id: String,
@@ -2216,7 +2384,7 @@ impl WorkerState {
         if let Some(store) = self.stream_store.take() {
             store.close();
         }
-        self.host_stream_file = None;
+        self.host_stream_cache.reset();
         self.allow_viewer_video_change = false;
         self.active_source_peer_id.clear();
         self.active_stream_id.clear();
@@ -3150,6 +3318,7 @@ fn run_jam_worker(
         .map(|f| (f.ed_pub_hex.to_ascii_lowercase(), f))
         .collect();
     let (stream_req_tx, stream_req_rx) = mpsc::channel();
+    let (host_read_tx, host_read_rx) = spawn_host_stream_reader();
     let mut st = WorkerState {
         base_url: supabase_url(),
         anon_key: supabase_anon_key(),
@@ -3181,7 +3350,9 @@ fn run_jam_worker(
         stream_written_bytes: 0,
         stream_ready_emitted: false,
         auto_stream_started: false,
-        host_stream_file: None,
+        host_stream_cache: HostBlockCache::default(),
+        host_read_tx: Some(host_read_tx),
+        host_read_rx: Some(host_read_rx),
         allow_viewer_video_change: false,
         active_source_peer_id: String::new(),
         active_stream_id: String::new(),
@@ -3306,9 +3477,17 @@ fn run_jam_worker(
             }
         }
         pump_ws(&mut st, &evt_tx);
-        pump_direct_and_stream_reqs(&mut st, &evt_tx);
+        let did_direct = pump_direct_and_stream_reqs(&mut st, &evt_tx);
         tick_engine(&mut st, &evt_tx);
-        thread::sleep(Duration::from_millis(8));
+        if did_direct {
+            thread::yield_now();
+        } else {
+            let active_streaming = st.stream_store.is_some()
+                || st.local_stream_meta.is_some()
+                || !st.streaming_guests.is_empty();
+            let sleep_ms = if active_streaming { 1 } else { 8 };
+            thread::sleep(Duration::from_millis(sleep_ms));
+        }
     }
 }
 
@@ -3700,7 +3879,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
             st.streaming_guests.clear();
             st.proxied_stream_waiters.clear();
-            st.host_stream_file = None;
+            st.host_stream_cache.reset();
             st.remote_stream_meta = None;
             st.virtual_video_title.clear();
             st.stream_written_bytes = 0;
@@ -3769,7 +3948,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
             }
             st.streaming_guests.clear();
             st.proxied_stream_waiters.clear();
-            st.host_stream_file = None;
+            st.host_stream_cache.reset();
             st.remote_stream_meta = None;
             st.local_video_path = None;
             st.local_fp = None;
@@ -4036,7 +4215,7 @@ fn handle_cmd(st: &mut WorkerState, cmd: JamCmd, tx: &Sender<JamEvent>) {
                         }
                         st.streaming_guests.clear();
                         st.proxied_stream_waiters.clear();
-                        st.host_stream_file = None;
+                        st.host_stream_cache.reset();
                         st.remote_stream_meta = None;
                         st.local_video_path = None;
                         st.active_stream_id.clear();
@@ -5236,14 +5415,34 @@ fn start_progressive_stream(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     st.auto_stream_started = true;
     st.phase = JamPhaseView::InSession;
 
-    // Warm up the first 2 MB immediately so ffprobe/header parsing starts without stalling.
+    // Warm up the first 4 MiB AND tail edge chunks (MP4 moov / MKV Cues) immediately
+    // so demuxer probing and seeking start without waiting an extra RTT.
     let total = meta.file_size_bytes.max(0) as u64;
-    for i in 0..16u64 {
+    let warm_chunks = if total > 0 {
+        ((4 * 1024 * 1024) / chunk_sz).max(16) as u64
+    } else {
+        16
+    };
+    let mut warmed_end = 0u64;
+    for i in 0..warm_chunks {
         let off = i * (chunk_sz as u64);
         if total > 0 && off >= total {
             break;
         }
         send_stream_chunk_request(st, &meta.stream_id, off, chunk_sz);
+        warmed_end = off.saturating_add(chunk_sz as u64);
+    }
+    if total > warmed_end {
+        let total_chunks = total.div_ceil(chunk_sz as u64);
+        let tail_start = total_chunks
+            .saturating_sub(2)
+            .max(warmed_end / (chunk_sz as u64));
+        for idx in tail_start..total_chunks {
+            let tail_off = idx * (chunk_sz as u64);
+            if tail_off >= warmed_end && tail_off < total {
+                send_stream_chunk_request(st, &meta.stream_id, tail_off, chunk_sz);
+            }
+        }
     }
 
     let title = if meta.title_hint.trim().is_empty() {
@@ -5279,12 +5478,16 @@ fn send_stream_chunk_request(
     }
 }
 
-fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
+fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) -> bool {
+    let mut did_work = false;
     let mut direct_msgs = Vec::new();
     if let Some(rx) = &st.direct_rx {
         while let Ok(m) = rx.try_recv() {
             direct_msgs.push(m);
         }
+    }
+    if !direct_msgs.is_empty() {
+        did_work = true;
     }
     let mut updated_tcp = false;
     let mut updated_udp = false;
@@ -5334,12 +5537,47 @@ fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
     while let Ok(r) = st.stream_req_rx.try_recv() {
         reqs.push(r);
     }
+    if !reqs.is_empty() {
+        did_work = true;
+    }
     for (sid, off, len) in reqs {
         send_stream_chunk_request(st, &sid, off, len);
     }
 
+    let mut host_results = Vec::new();
+    if let Some(rx) = &st.host_read_rx {
+        while let Ok(r) = rx.try_recv() {
+            host_results.push(r);
+        }
+    }
+    if !host_results.is_empty() {
+        did_work = true;
+    }
+    let expected_sid = if st.active_stream_id.is_empty() {
+        st.nameplate.clone()
+    } else {
+        st.active_stream_id.clone()
+    };
+    for res in host_results {
+        if res.stream_id != expected_sid || st.local_video_path.is_none() {
+            continue;
+        }
+        if let Ok(p) = encode_cbor(&StreamChunkDataPayload {
+            stream_id: res.stream_id,
+            offset_bytes: res.offset_bytes,
+            data: res.data,
+            eof: res.eof,
+        }) {
+            let f = st.make_frame(JamFrameType::STREAM_DATA, p);
+            st.send_encrypted_to(&res.peer_id, &f);
+        }
+    }
+
     if let Some(wrtc) = st.webrtc_transport.as_mut() {
         let evs = wrtc.pump();
+        if !evs.is_empty() {
+            did_work = true;
+        }
         for ev in evs {
             match ev {
                 DesktopWebRtcEvent::SendSignal {
@@ -5384,6 +5622,7 @@ fn pump_direct_and_stream_reqs(st: &mut WorkerState, tx: &Sender<JamEvent>) {
             }
         }
     }
+    did_work
 }
 
 fn pump_ws(st: &mut WorkerState, tx: &Sender<JamEvent>) {
@@ -6035,7 +6274,7 @@ fn handle_decrypted_frame_with_origin(
                 }
                 meta.source_peer_id = peer_id.to_string();
                 st.host_stream_enabled = false;
-                st.host_stream_file = None;
+                st.host_stream_cache.reset();
                 st.local_stream_meta = None;
                 st.active_stream_id.clear();
                 st.pinned_reactions.clear();
@@ -6267,7 +6506,7 @@ fn handle_decrypted_frame_with_origin(
                         JamPhaseView::InSession | JamPhaseView::FileCheckReady(..)
                     );
                 st.host_stream_enabled = false;
-                st.host_stream_file = None;
+                st.host_stream_cache.reset();
                 st.streaming_guests.clear();
                 st.proxied_stream_waiters.clear();
                 st.active_source_peer_id = src;
@@ -6379,36 +6618,27 @@ fn handle_decrypted_frame_with_origin(
                     st.streaming_guests.insert(peer_id.to_string());
                 }
                 if let Some(path) = st.local_video_path.clone() {
-                    let need_open = st
-                        .host_stream_file
-                        .as_ref()
-                        .is_none_or(|(p, _, _)| p != &path);
-                    if need_open {
-                        if let Ok(f) = File::open(&path) {
-                            let total_len = f.metadata().map(|m| m.len()).unwrap_or(0);
-                            st.host_stream_file = Some((path, f, total_len));
-                        }
-                    }
-                    if let Some((_, ref mut file, total_len)) = st.host_stream_file {
-                        let off = req.offset_bytes as u64;
-                        if off >= total_len {
-                            return;
-                        }
-                        let req_len = (req.length_bytes as usize).min(256 * 1024);
-                        if file.seek(SeekFrom::Start(off)).is_ok() {
-                            let mut buf = vec![0u8; req_len];
-                            let n = file.read(&mut buf).unwrap_or(0);
-                            buf.truncate(n);
-                            let eof = off + (n as u64) >= total_len || n == 0;
-                            if let Ok(p) = encode_cbor(&StreamChunkDataPayload {
-                                stream_id: req.stream_id,
-                                offset_bytes: req.offset_bytes,
-                                data: buf,
-                                eof,
-                            }) {
-                                let f = st.make_frame(JamFrameType::STREAM_DATA, p);
-                                st.send_encrypted_to(peer_id, &f);
-                            }
+                    let req_len = (req.length_bytes as usize).min(256 * 1024);
+                    if let Some(ref read_tx) = st.host_read_tx {
+                        let _ = read_tx.send(HostReadReq {
+                            peer_id: peer_id.to_string(),
+                            path,
+                            stream_id: req.stream_id,
+                            offset_bytes: req.offset_bytes as u64,
+                            req_len,
+                        });
+                    } else if let Some((data, eof)) =
+                        st.host_stream_cache
+                            .read_chunk(&path, req.offset_bytes as u64, req_len)
+                    {
+                        if let Ok(p) = encode_cbor(&StreamChunkDataPayload {
+                            stream_id: req.stream_id,
+                            offset_bytes: req.offset_bytes,
+                            data,
+                            eof,
+                        }) {
+                            let f = st.make_frame(JamFrameType::STREAM_DATA, p);
+                            st.send_encrypted_to(peer_id, &f);
                         }
                     }
                 }
@@ -7034,7 +7264,9 @@ mod tests {
             stream_written_bytes: 0,
             stream_ready_emitted: false,
             auto_stream_started: false,
-            host_stream_file: None,
+            host_stream_cache: HostBlockCache::default(),
+            host_read_tx: None,
+            host_read_rx: None,
             allow_viewer_video_change: false,
             active_source_peer_id: String::new(),
             active_stream_id: String::new(),
@@ -9027,5 +9259,43 @@ mod tests {
             e,
             JamEvent::LinkStreamReady(r) if r.stream_url == "https://127.0.0.1:9/next_clip.mp4"
         )));
+    }
+
+    #[test]
+    fn host_block_cache_serves_sequential_chunks_from_readahead_and_handles_eof() {
+        let tmp = std::env::temp_dir().join("gx_jam_block_cache_test.bin");
+        let payload: Vec<u8> = (0..(600 * 1024 + 37)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&tmp, &payload).unwrap();
+
+        let mut cache = HostBlockCache::default();
+        let (c0, eof0) = cache.read_chunk(&tmp, 0, FAST_STREAM_CHUNK_BYTES).unwrap();
+        assert_eq!(c0.len(), FAST_STREAM_CHUNK_BYTES);
+        assert_eq!(c0, payload[..FAST_STREAM_CHUNK_BYTES]);
+        assert!(!eof0);
+        // Entire file fit within one 2 MiB read-ahead block.
+        assert_eq!(cache.block_data.len(), payload.len());
+
+        let (c1, eof1) = cache
+            .read_chunk(
+                &tmp,
+                FAST_STREAM_CHUNK_BYTES as u64,
+                FAST_STREAM_CHUNK_BYTES,
+            )
+            .unwrap();
+        assert_eq!(
+            c1,
+            payload[FAST_STREAM_CHUNK_BYTES..FAST_STREAM_CHUNK_BYTES * 2]
+        );
+        assert!(!eof1);
+
+        let tail_off = (FAST_STREAM_CHUNK_BYTES * 2) as u64;
+        let (c2, eof2) = cache
+            .read_chunk(&tmp, tail_off, FAST_STREAM_CHUNK_BYTES)
+            .unwrap();
+        assert_eq!(c2, payload[tail_off as usize..]);
+        assert!(eof2);
+
+        cache.reset();
+        let _ = std::fs::remove_file(&tmp);
     }
 }

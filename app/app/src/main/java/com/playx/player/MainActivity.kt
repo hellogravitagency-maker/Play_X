@@ -1425,10 +1425,11 @@ class MainActivity : FragmentActivity() {
                                     options = opts,
                                     userAgent = settings.httpUserAgent,
                                     onCompleted = {
-                                        val label = if (opts.mode == com.playx.player.download.DownloadMode.AUDIO_ONLY) {
-                                            "Audio download saved to Music/GX-Downloads"
-                                        } else {
-                                            "Video download completed"
+                                        val label = when {
+                                            opts.assetKind == com.playx.player.download.MediaAssetKind.IMAGE -> "Image saved to Pictures/GX-Downloads"
+                                            opts.assetKind == com.playx.player.download.MediaAssetKind.FILE -> "File saved to Download/GX-Downloads"
+                                            opts.mode == com.playx.player.download.DownloadMode.AUDIO_ONLY -> "Audio saved to Music/GX-Downloads"
+                                            else -> "Download completed"
                                         }
                                         Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
                                         refreshLibrary()
@@ -1484,7 +1485,18 @@ class MainActivity : FragmentActivity() {
                                 }
                             },
                             onPlayDownloadedUri = { uri, title ->
-                                startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
+                                val mime = contentResolver.getType(uri).orEmpty()
+                                if (mime.isBlank() || mime.startsWith("video/") || mime.startsWith("audio/")) {
+                                    startActivity(PlayerActivity.createIntent(this@MainActivity, uri, title))
+                                } else {
+                                    val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                        setDataAndType(uri, mime)
+                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching { startActivity(viewIntent) }.onFailure {
+                                        Toast.makeText(this@MainActivity, "Saved: $title", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             },
                             onCancelDownloadJob = { id -> linkDownloadManager.cancelJob(id) },
                             onRemoveDownloadJob = { id -> linkDownloadManager.removeJob(id) },

@@ -1,5 +1,6 @@
 pub mod ambient;
 pub mod app;
+pub mod browser_webview;
 pub mod demo;
 pub mod gx_tokens;
 pub mod hdr;

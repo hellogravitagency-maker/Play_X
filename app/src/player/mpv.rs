@@ -34,6 +34,22 @@ pub struct AmbientCapture {
     pub rgba: Vec<u8>,
 }
 
+const AMBIENT_W: i32 = 32;
+const AMBIENT_H: i32 = 24;
+const AMBIENT_BYTES: usize = (AMBIENT_W * AMBIENT_H * 4) as usize;
+
+fn flip_ambient_rgba(mut rgba: Vec<u8>) -> Vec<u8> {
+    let row_bytes = (AMBIENT_W * 4) as usize;
+    for y in 0..(AMBIENT_H as usize / 2) {
+        let top = y * row_bytes;
+        let bot = (AMBIENT_H as usize - 1 - y) * row_bytes;
+        for i in 0..row_bytes {
+            rgba.swap(top + i, bot + i);
+        }
+    }
+    rgba
+}
+
 struct GlRenderResources {
     gl: Arc<glow::Context>,
     fbo: glow::Framebuffer,
@@ -41,7 +57,12 @@ struct GlRenderResources {
     fbo_size: (i32, i32),
     ambient_fbo: glow::Framebuffer,
     ambient_tex: glow::Texture,
+    ambient_pbos: [Option<glow::Buffer>; 2],
+    ambient_pbo_idx: usize,
+    ambient_pbo_primed: [bool; 2],
     program: glow::Program,
+    u_tex_loc: Option<glow::UniformLocation>,
+    u_tint_loc: Option<glow::UniformLocation>,
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     max_tex_size: i32,
@@ -54,6 +75,9 @@ impl Drop for GlRenderResources {
             self.gl.delete_texture(self.color_tex);
             self.gl.delete_framebuffer(self.ambient_fbo);
             self.gl.delete_texture(self.ambient_tex);
+            for pbo in self.ambient_pbos.into_iter().flatten() {
+                self.gl.delete_buffer(pbo);
+            }
             self.gl.delete_program(self.program);
             self.gl.delete_vertex_array(self.vao);
             self.gl.delete_buffer(self.vbo);
@@ -194,8 +218,23 @@ impl MpvRenderHost {
             );
 
             let program = compile_quad_program(gl)?;
+            let u_tex_loc = gl.get_uniform_location(program, "u_tex");
+            let u_tint_loc = gl.get_uniform_location(program, "u_tint");
             let vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
             let vbo = gl.create_buffer().map_err(|e| e.to_string())?;
+            let mut ambient_pbos = [None, None];
+            for slot in &mut ambient_pbos {
+                if let Ok(pbo) = gl.create_buffer() {
+                    gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(pbo));
+                    gl.buffer_data_size(
+                        glow::PIXEL_PACK_BUFFER,
+                        AMBIENT_BYTES as i32,
+                        glow::STREAM_READ,
+                    );
+                    *slot = Some(pbo);
+                }
+            }
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             let stride = 4 * std::mem::size_of::<f32>() as i32;
@@ -222,7 +261,12 @@ impl MpvRenderHost {
                 fbo_size: (2, 2),
                 ambient_fbo,
                 ambient_tex,
+                ambient_pbos,
+                ambient_pbo_idx: 0,
+                ambient_pbo_primed: [false, false],
                 program,
+                u_tex_loc,
+                u_tint_loc,
                 vao,
                 vbo,
                 max_tex_size,
@@ -257,7 +301,21 @@ impl MpvRenderHost {
             let prev_vao = gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING);
             let prev_vbo = gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING);
 
-            let (w, h, color_tex, fbo, ambient_fbo, program, vao, vbo) = {
+            let (
+                w,
+                h,
+                color_tex,
+                fbo,
+                ambient_fbo,
+                ambient_pbos,
+                mut ambient_pbo_idx,
+                mut ambient_pbo_primed,
+                program,
+                u_tex_loc,
+                u_tint_loc,
+                vao,
+                vbo,
+            ) = {
                 let r = self.res.as_mut().expect("ensured");
                 let w = target_px.0.clamp(16, r.max_tex_size);
                 let h = target_px.1.clamp(16, r.max_tex_size);
@@ -282,7 +340,12 @@ impl MpvRenderHost {
                     r.color_tex,
                     r.fbo,
                     r.ambient_fbo,
+                    r.ambient_pbos,
+                    r.ambient_pbo_idx,
+                    r.ambient_pbo_primed,
                     r.program,
+                    r.u_tex_loc,
+                    r.u_tint_loc,
                     r.vao,
                     r.vbo,
                 )
@@ -318,36 +381,70 @@ impl MpvRenderHost {
                     h,
                     0,
                     0,
-                    32,
-                    24,
+                    AMBIENT_W,
+                    AMBIENT_H,
                     glow::COLOR_BUFFER_BIT,
                     glow::LINEAR,
                 );
                 gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(ambient_fbo));
-                let mut rgba = vec![0u8; 32 * 24 * 4];
-                gl.read_pixels(
-                    0,
-                    0,
-                    32,
-                    24,
-                    glow::RGBA,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelPackData::Slice(Some(&mut rgba)),
-                );
-                // Flip vertically so row 0 is the top edge (matches GL FBO convention).
-                let row_bytes = 32 * 4;
-                for y in 0..12 {
-                    let top = y * row_bytes;
-                    let bot = (23 - y) * row_bytes;
-                    for i in 0..row_bytes {
-                        rgba.swap(top + i, bot + i);
+                let write_idx = ambient_pbo_idx;
+                let read_idx = 1 - write_idx;
+                if let (Some(write_pbo), Some(read_pbo)) =
+                    (ambient_pbos[write_idx], ambient_pbos[read_idx])
+                {
+                    // Collect the previous PBO transfer without stalling the current frame's GPU work.
+                    if ambient_pbo_primed[read_idx] {
+                        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(read_pbo));
+                        let ptr = gl.map_buffer_range(
+                            glow::PIXEL_PACK_BUFFER,
+                            0,
+                            AMBIENT_BYTES as i32,
+                            glow::MAP_READ_BIT,
+                        );
+                        if !ptr.is_null() {
+                            let rgba = std::slice::from_raw_parts(ptr, AMBIENT_BYTES).to_vec();
+                            gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);
+                            self.ambient_capture = Some(AmbientCapture {
+                                width: AMBIENT_W as usize,
+                                height: AMBIENT_H as usize,
+                                rgba: flip_ambient_rgba(rgba),
+                            });
+                        }
                     }
+                    gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(write_pbo));
+                    gl.read_pixels(
+                        0,
+                        0,
+                        AMBIENT_W,
+                        AMBIENT_H,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelPackData::BufferOffset(0),
+                    );
+                    gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+                    ambient_pbo_primed[write_idx] = true;
+                    ambient_pbo_idx = read_idx;
+                    if let Some(r) = self.res.as_mut() {
+                        r.ambient_pbo_idx = ambient_pbo_idx;
+                        r.ambient_pbo_primed = ambient_pbo_primed;
+                    }
+                } else {
+                    let mut rgba = vec![0u8; AMBIENT_BYTES];
+                    gl.read_pixels(
+                        0,
+                        0,
+                        AMBIENT_W,
+                        AMBIENT_H,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelPackData::Slice(Some(&mut rgba)),
+                    );
+                    self.ambient_capture = Some(AmbientCapture {
+                        width: AMBIENT_W as usize,
+                        height: AMBIENT_H as usize,
+                        rgba: flip_ambient_rgba(rgba),
+                    });
                 }
-                self.ambient_capture = Some(AmbientCapture {
-                    width: 32,
-                    height: 24,
-                    rgba,
-                });
             }
 
             // Rebind caller's FBO (screen backbuffer or egui target) and paint textured video quad.
@@ -392,11 +489,11 @@ impl MpvRenderHost {
             gl.use_program(Some(program));
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(color_tex));
-            if let Some(loc) = gl.get_uniform_location(program, "u_tex") {
-                gl.uniform_1_i32(Some(&loc), 0);
+            if let Some(ref loc) = u_tex_loc {
+                gl.uniform_1_i32(Some(loc), 0);
             }
-            if let Some(loc) = gl.get_uniform_location(program, "u_tint") {
-                gl.uniform_4_f32_slice(Some(&loc), &tint_rgba);
+            if let Some(ref loc) = u_tint_loc {
+                gl.uniform_4_f32_slice(Some(loc), &tint_rgba);
             }
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
@@ -536,6 +633,10 @@ pub fn probe_with_mpv(source: &str, user_agent: Option<&str>) -> Option<MediaInf
         Ok(())
     })
     .ok()?;
+    let _ = mpv.set_property("cache", "no");
+    let _ = mpv.set_property("hwdec", "no");
+    let _ = mpv.set_property("demuxer-readahead-secs", 0.0_f64);
+    let _ = mpv.set_property("vd-lavc-threads", 0_i64);
     if let Some(ua) = user_agent.filter(|s| !s.is_empty()) {
         let _ = mpv.set_property("user-agent", ua);
     }
@@ -557,6 +658,10 @@ pub fn probe_with_mpv(source: &str, user_agent: Option<&str>) -> Option<MediaInf
     if !loaded {
         return None;
     }
+    Some(read_mpv_media_info(&mpv))
+}
+
+fn read_mpv_media_info(mpv: &Mpv) -> MediaInfo {
     let duration = mpv.get_property::<f64>("duration").unwrap_or(0.0).max(0.0);
     let width = mpv.get_property::<i64>("width").unwrap_or(0).max(0) as u32;
     let height = mpv.get_property::<i64>("height").unwrap_or(0).max(0) as u32;
@@ -633,7 +738,7 @@ pub fn probe_with_mpv(source: &str, user_agent: Option<&str>) -> Option<MediaInf
         chapters[i].end = next_start;
     }
 
-    Some(MediaInfo {
+    MediaInfo {
         duration,
         width,
         height,
@@ -644,7 +749,7 @@ pub fn probe_with_mpv(source: &str, user_agent: Option<&str>) -> Option<MediaInf
         audio,
         subtitles,
         chapters,
-    })
+    }
 }
 
 /// Captures a single downscaled thumbnail image from `source` at `at` seconds via `libmpv` `vo=image`.
@@ -730,6 +835,8 @@ pub struct MpvEngine {
     position_s: f64,
     paused: bool,
     idle: bool,
+    buffering: bool,
+    buffered_s: f64,
     dims: (u32, u32),
     fps: f64,
     audio_tracks: Vec<TrackDescriptor>,
@@ -771,6 +878,8 @@ impl MpvEngine {
             position_s: 0.0,
             paused: true,
             idle: true,
+            buffering: false,
+            buffered_s: 0.0,
             dims: (0, 0),
             fps: 30.0,
             audio_tracks: Vec::new(),
@@ -785,6 +894,16 @@ impl MpvEngine {
     /// Returns a cloned Arc to the OpenGL render host if initialized in GL mode.
     pub fn render_host(&self) -> Option<Arc<Mutex<MpvRenderHost>>> {
         self.render_host.as_ref().map(Arc::clone)
+    }
+
+    /// Reads full container/codec/chapter metadata from the currently loaded `mpv` instance.
+    pub fn loaded_media_info(&self) -> MediaInfo {
+        read_mpv_media_info(&self.mpv)
+    }
+
+    /// Whether the current media item has completed its initial `FileLoaded` event.
+    pub fn is_loaded(&self) -> bool {
+        self.loaded_once
     }
 
     /// Builds an `egui::PaintCallback` that renders the current video texture inside `canvas`.
@@ -983,8 +1102,24 @@ impl MpvEngine {
     pub fn unused_helper_guard(_p: Pos2) {}
 }
 
+fn configure_mpv_streaming_defaults(mpv: &Mpv) {
+    // Enable deep forward/back demuxer read-ahead without pausing initial playback start.
+    let _ = mpv.set_property("cache", "yes");
+    let _ = mpv.set_property("cache-pause", "yes");
+    let _ = mpv.set_property("cache-pause-initial", "no");
+    let _ = mpv.set_property("cache-pause-wait", 0.25_f64);
+    let _ = mpv.set_property("cache-secs", 30.0_f64);
+    let _ = mpv.set_property("demuxer-readahead-secs", 30.0_f64);
+    let _ = mpv.set_property("demuxer-max-bytes", 134_217_728_i64);
+    let _ = mpv.set_property("demuxer-max-back-bytes", 67_108_864_i64);
+    let _ = mpv.set_property("stream-buffer-size", 2_097_152_i64);
+    let _ = mpv.set_property("hr-seek-framedrop", "yes");
+    let _ = mpv.set_property("vd-lavc-threads", 0_i64);
+    let _ = mpv.set_property("network-timeout", 10.0_f64);
+}
+
 fn create_mpv_instance(vo: &str, ao: &str) -> Result<Mpv, String> {
-    Mpv::with_initializer(|init| {
+    let mpv = Mpv::with_initializer(|init| {
         init.set_option("vo", vo)?;
         init.set_option("ao", ao)?;
         init.set_option("hwdec", "auto-safe")?;
@@ -996,12 +1131,14 @@ fn create_mpv_instance(vo: &str, ao: &str) -> Result<Mpv, String> {
         init.set_option("audio-pitch-correction", "yes")?;
         init.set_option("video-sync", "audio")?;
         init.set_option("hr-seek", "yes")?;
-        init.set_option("hr-seek-framedrop", "no")?;
+        init.set_option("hr-seek-framedrop", "yes")?;
         init.set_option("terminal", "no")?;
         init.set_option("msg-level", "all=error")?;
         Ok(())
     })
-    .map_err(|e| format!("libmpv initialization failed: {e:?}"))
+    .map_err(|e| format!("libmpv initialization failed: {e:?}"))?;
+    configure_mpv_streaming_defaults(&mpv);
+    Ok(mpv)
 }
 
 impl PlayerEngine for MpvEngine {
@@ -1012,9 +1149,39 @@ impl PlayerEngine for MpvEngine {
     fn open(&mut self, req: &OpenMediaRequest) -> Result<(), String> {
         self.loaded_once = false;
         self.idle = false;
+        self.buffering = false;
+        self.buffered_s = 0.0;
         self.duration_s = 0.0;
         self.position_s = req.start_pos.max(0.0);
         self.paused = req.start_paused;
+
+        let lower_src = req.source.trim().to_ascii_lowercase();
+        let is_http = lower_src.starts_with("http://") || lower_src.starts_with("https://");
+        let is_loopback = lower_src.starts_with("http://127.0.0.1:")
+            || lower_src.starts_with("http://localhost:");
+        if is_http && !is_loopback {
+            let _ = self.mpv.set_property(
+                "stream-lavf-o",
+                "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2",
+            );
+            let _ = self.mpv.set_property("demuxer-readahead-secs", 45.0_f64);
+            let _ = self.mpv.set_property("cache-secs", 45.0_f64);
+            let _ = self.mpv.set_property("stream-buffer-size", 2_097_152_i64);
+            let _ = self.mpv.set_property("cache-pause-wait", 0.3_f64);
+        } else if is_loopback {
+            // Jam Mode B / Share local HTTP proxy: start immediately and keep deep read-ahead.
+            let _ = self.mpv.set_property("stream-lavf-o", "");
+            let _ = self.mpv.set_property("demuxer-readahead-secs", 30.0_f64);
+            let _ = self.mpv.set_property("cache-secs", 30.0_f64);
+            let _ = self.mpv.set_property("stream-buffer-size", 1_048_576_i64);
+            let _ = self.mpv.set_property("cache-pause-wait", 0.2_f64);
+        } else {
+            let _ = self.mpv.set_property("stream-lavf-o", "");
+            let _ = self.mpv.set_property("demuxer-readahead-secs", 30.0_f64);
+            let _ = self.mpv.set_property("cache-secs", 30.0_f64);
+            let _ = self.mpv.set_property("stream-buffer-size", 1_048_576_i64);
+            let _ = self.mpv.set_property("cache-pause-wait", 0.2_f64);
+        }
 
         self.mpv
             .set_property("hwdec", if req.hwdec { "auto-safe" } else { "no" })
@@ -1077,6 +1244,8 @@ impl PlayerEngine for MpvEngine {
         let _ = self.mpv.command("stop", &[]);
         self.paused = true;
         self.idle = true;
+        self.buffering = false;
+        self.buffered_s = 0.0;
         self.position_s = 0.0;
         self.duration_s = 0.0;
         self.dims = (0, 0);
@@ -1318,6 +1487,14 @@ impl PlayerEngine for MpvEngine {
         self.idle
     }
 
+    fn is_buffering(&self) -> bool {
+        self.buffering
+    }
+
+    fn buffered_secs(&self) -> f64 {
+        self.buffered_s
+    }
+
     fn video_dimensions(&self) -> (u32, u32) {
         self.dims
     }
@@ -1377,7 +1554,7 @@ impl PlayerEngine for MpvEngine {
                 Err(_) => break,
             }
         }
-        // Keep position/pause state fresh while active.
+        // Keep position/pause/cache state fresh while active.
         if self.loaded_once {
             self.position_s = self.live_position();
             self.paused = self
@@ -1388,6 +1565,20 @@ impl PlayerEngine for MpvEngine {
                 .mpv
                 .get_property::<bool>("idle-active")
                 .unwrap_or(self.idle);
+            if !self.idle {
+                self.buffering = self
+                    .mpv
+                    .get_property::<bool>("paused-for-cache")
+                    .unwrap_or(false);
+                self.buffered_s = self
+                    .mpv
+                    .get_property::<f64>("demuxer-cache-duration")
+                    .unwrap_or(0.0)
+                    .max(0.0);
+            } else {
+                self.buffering = false;
+                self.buffered_s = 0.0;
+            }
         }
         out
     }

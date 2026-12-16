@@ -116,9 +116,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.playx.player.R
 import com.playx.player.model.ProfileAvatarStyle
+import com.playx.player.ui.theme.Echo
+import com.playx.player.ui.theme.EchoShapes
+import com.playx.player.ui.theme.SquircleShape
 import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
@@ -364,17 +368,17 @@ fun Modifier.gxFloatingElevation(shape: Shape): Modifier = shadow(
 @Composable
 fun GravitGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(GxTokens.Radius.sheet),
+    shape: Shape = EchoShapes.dialog,
     fillColor: Color = GravitGlass,
     borderColor: Color = Color.Transparent,
     opaqueFallback: Boolean = false,
     shadowElevation: Dp = GxTokens.Spacing.none,
-    solidFallbackColor: Color = GravitGlassOpaque,
+    solidFallbackColor: Color = Echo.colors.surfaceRaised,
     content: @Composable BoxScope.() -> Unit
 ) {
     val reduceTransparency = rememberReduceTransparency()
     val effectiveFill = if (opaqueFallback || reduceTransparency) solidFallbackColor else fillColor
-    val effectiveBorder = if (borderColor != Color.Transparent) borderColor else null
+    val effectiveBorder = if (borderColor != Color.Transparent) borderColor else Echo.colors.separator.copy(alpha = 0.45f)
     Box(
         modifier = modifier
             .then(
@@ -386,13 +390,7 @@ fun GravitGlassSurface(
             )
             .clip(shape)
             .background(effectiveFill)
-            .then(
-                if (effectiveBorder != null) {
-                    Modifier.border(GxTokens.Spacing.hairline, effectiveBorder, shape)
-                } else {
-                    Modifier
-                }
-            ),
+            .border(Echo.spacing.hairline, effectiveBorder, shape),
         content = content
     )
 }
@@ -400,38 +398,38 @@ fun GravitGlassSurface(
 @Composable
 fun AppleGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(GxTokens.Radius.sheet),
+    shape: Shape = EchoShapes.dialog,
     fillColor: Color = GravitGlass,
     content: @Composable BoxScope.() -> Unit
-) = GravitGlassSurface(modifier = modifier, shape = shape, fillColor = fillColor, solidFallbackColor = GravitGlassOpaque, content = content)
+) = GravitGlassSurface(modifier = modifier, shape = shape, fillColor = fillColor, solidFallbackColor = Echo.colors.surfaceRaised, content = content)
 
 /**
- * Flat Apple White & Black monochrome backdrop with zero gradients.
+ * Echo Calm backdrop (`#FFFFFF` light / `#000000` dark).
  */
 @Composable
 fun GravitMeshBackground(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(GravitVoid)
+            .background(Echo.colors.bg)
     )
 }
 
 @Composable
-fun gravitSheetCardFill(): Color = if (GravitIsDark) GravitElevated else GravitVoid
+fun gravitSheetCardFill(): Color = Echo.colors.surface
 
 /**
- * Flat grouped card container (`surface`, radius 12 by default, zero shadow on flat surfaces).
+ * Echo squircle grouped container (`surface`, continuous-curvature G2 corners).
  */
 @Composable
 fun GravitBentoCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = GxTokens.Radius.card,
-    fillColor: Color = GravitTitanium,
-    borderColor: Color = Color.Transparent,
+    cornerRadius: Dp = Echo.radius.r16,
+    fillColor: Color = Echo.colors.surface,
+    borderColor: Color = Echo.colors.separator.copy(alpha = 0.45f),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = SquircleShape(cornerRadius)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -439,7 +437,7 @@ fun GravitBentoCard(
             .background(fillColor)
             .then(
                 if (borderColor != Color.Transparent) {
-                    Modifier.border(GxTokens.Spacing.hairline, borderColor, shape)
+                    Modifier.border(Echo.spacing.hairline, borderColor, shape)
                 } else {
                     Modifier
                 }
@@ -495,53 +493,74 @@ fun GravitPillButton(
     icon: ImageVector? = null,
     primary: Boolean = true,
     accentDot: Boolean = false,
-    accentColor: Color = GravitPillFill,
+    accentColor: Color = Echo.colors.accent,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val bg = if (primary) GravitPillFill else GravitElevated
-    val fg = if (primary) GravitPillText else GravitTextPrimary
-    val _unusedAccent = accentColor
+    val echo = Echo.colors
+    val effectiveAccent = if (accentColor == Color.Unspecified) echo.accent else accentColor
+    val bg = when {
+        primary -> effectiveAccent
+        echo.isDark -> echo.surfaceRaised
+        else -> echo.fill
+    }
+    val fg = if (primary) {
+        com.playx.player.ui.theme.echoContrastOn(effectiveAccent)
+    } else {
+        echo.textPrimary
+    }
+    val stroke = if (!primary) echo.separator.copy(alpha = 0.25f) else Color.Transparent
 
-    Row(
+    Box(
         modifier = modifier
-            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-            .clip(CircleShape)
-            .background(bg)
-            .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick)
-            .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+            .defaultMinSize(minWidth = Echo.spacing.minHitArea, minHeight = Echo.spacing.minHitArea)
+            .gravitPressScale(pressedScale = 0.97f, enableHaptic = true, onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        if (accentDot) {
-            Box(
-                modifier = Modifier
-                    .size(GxTokens.Spacing.s6)
-                    .clip(CircleShape)
-                    .background(fg.copy(alpha = 0.78f))
+        Row(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 40.dp)
+                .clip(EchoShapes.pill)
+                .background(bg)
+                .then(
+                    if (stroke != Color.Transparent) {
+                        Modifier.border(Echo.spacing.hairline, stroke, EchoShapes.pill)
+                    } else Modifier
+                )
+                .padding(horizontal = Echo.spacing.s4, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (accentDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(fg.copy(alpha = 0.85f))
+                )
+                Spacer(Modifier.width(Echo.spacing.s2))
+            }
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(Echo.spacing.s2))
+            }
+            Text(
+                text = text,
+                style = Echo.type.subhead.copy(fontWeight = FontWeight.SemiBold, color = fg),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.width(GxTokens.Spacing.s8))
         }
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(GxTokens.Size.iconMedium)
-            )
-            Spacer(Modifier.width(GxTokens.Spacing.s8))
-        }
-        Text(
-            text = text,
-            style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold, color = fg),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
 /**
- * Floating Segmented Switcher with spring-gliding thumb and minimum 48 dp hit height.
+ * Echo Segmented Switcher with spring-gliding thumb and minimum 48 dp hit height.
  */
 @Composable
 fun GravitSegmentedPill(
@@ -552,22 +571,21 @@ fun GravitSegmentedPill(
     icons: List<ImageVector>? = null,
     iconsOnly: Boolean = false
 ) {
+    val echo = Echo.colors
     val reduceMotion = rememberReduceMotion()
-    val trackBg = if (GravitIsDark) GravitTitanium else GravitElevated
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid),
+            .defaultMinSize(minHeight = Echo.spacing.minHitArea),
         contentAlignment = Alignment.Center
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(GxTokens.Spacing.s44)
-                .clip(CircleShape)
-                .background(trackBg)
-                .border(GxTokens.Spacing.hairline, GravitBorderSubtle.copy(alpha = 0.28f), CircleShape)
-                .padding(GxTokens.Spacing.s4)
+                .height(Echo.spacing.minHitArea)
+                .clip(EchoShapes.pill)
+                .background(echo.fill)
+                .padding(4.dp)
         ) {
             val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
             val indicatorOffset by animateDpAsState(
@@ -580,8 +598,9 @@ fun GravitSegmentedPill(
                     .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                     .width(tabWidth)
                     .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(GravitElevatedHigh)
+                    .clip(EchoShapes.pill)
+                    .background(echo.surfaceRaised)
+                    .border(Echo.spacing.hairline, echo.separator.copy(alpha = 0.35f), EchoShapes.pill)
             )
             Row(modifier = Modifier.fillMaxSize()) {
                 tabs.forEachIndexed { idx, label ->
@@ -591,7 +610,7 @@ fun GravitSegmentedPill(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(CircleShape)
+                            .clip(EchoShapes.pill)
                             .semantics {
                                 this.selected = selected
                                 role = Role.Button
@@ -605,21 +624,19 @@ fun GravitSegmentedPill(
                             Icon(
                                 imageVector = tabIcon,
                                 contentDescription = null,
-                                tint = if (selected) GravitTextPrimary else GravitTextSecondaryAccessible,
-                                modifier = Modifier.size(
-                                    if (iconsOnly) GxTokens.Size.iconStandard else GxTokens.Size.iconSmall
-                                )
+                                tint = if (selected) echo.textPrimary else echo.textSecondary,
+                                modifier = Modifier.size(if (iconsOnly) 20.dp else 16.dp)
                             )
                             if (!iconsOnly) {
-                                Spacer(Modifier.width(GxTokens.Spacing.s4))
+                                Spacer(Modifier.width(4.dp))
                             }
                         }
                         if (!iconsOnly || tabIcon == null) {
                             Text(
                                 text = label,
-                                style = GxType.Footnote.copy(
+                                style = Echo.type.footnote.copy(
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) GravitTextPrimary else GravitTextSecondaryAccessible
+                                    color = if (selected) echo.textPrimary else echo.textSecondary
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -695,9 +712,9 @@ fun GravitMonochromeSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = GravitPillFill
+    accentColor: Color = Echo.colors.accent
 ) {
-    val palette = LocalGravitColors.current
+    val echo = Echo.colors
     val reduceMotion = rememberReduceMotion()
     val knobTravel = GxTokens.Size.switchTrackWidth - GxTokens.Size.switchThumbSize - GxTokens.Spacing.s4
     val knobOffset by animateDpAsState(
@@ -705,9 +722,8 @@ fun GravitMonochromeSwitch(
         animationSpec = GravitMotion.adaptiveSpring(reduceMotion),
         label = "monoSwitch"
     )
-    val track = if (checked) palette.pillFill else palette.switchOffTrack
-    val knob = if (checked) palette.switchKnobOn else palette.switchKnobOff
-    val _unusedAccent = accentColor
+    val track = if (checked) accentColor else echo.fill
+    val knob = if (checked) echo.onAccent else Color.White
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = GxTokens.Size.touchTargetAndroid, minHeight = GxTokens.Size.touchTargetAndroid)
@@ -1013,23 +1029,26 @@ fun GravitIconTile(
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier,
-    tileSize: Dp = GxTokens.Size.avatarTopBar,
-    cornerRadius: Dp = GxTokens.Radius.chip,
-    iconSize: Dp = GxTokens.Size.iconMedium
+    tileSize: Dp = Echo.spacing.iconWellSize,
+    cornerRadius: Dp = Echo.radius.r12,
+    iconSize: Dp = 20.dp
 ) {
-    val _unusedTint = tint
-    val shape = RoundedCornerShape(cornerRadius)
+    val echo = Echo.colors
+    val shape = SquircleShape(cornerRadius)
+    val useAccent = tint == Color.Unspecified || tint == GravitTextPrimary || tint == echo.textPrimary
+    val bgColor = if (useAccent) echo.accentFill else tint.copy(alpha = 0.14f)
+    val fgColor = if (useAccent) echo.accent else tint
     Box(
         modifier = modifier
             .size(tileSize)
             .clip(shape)
-            .background(GravitElevated),
+            .background(bgColor),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = GravitTextPrimary,
+            tint = fgColor,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -1157,11 +1176,11 @@ fun GravitStatusBarBlurContainer(
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val scrimHeight = statusBarTop + GxTokens.Spacing.s16
     val washColor = if (reduceTransparency) {
-        GravitVoid
+        Echo.colors.bg
     } else if (isDark) {
-        GravitGlassOpaque
+        Echo.colors.surface
     } else {
-        Color(0xFFF2F2F7)
+        Echo.colors.bg
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -1296,14 +1315,15 @@ fun GravitTextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     leadingIcon: ImageVector? = null,
-    fillColor: Color = GravitElevated,
+    fillColor: Color = Echo.colors.fill,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
-    textStyle: TextStyle = GxType.Subhead.copy(color = GravitTextPrimary),
+    textStyle: TextStyle = Echo.type.subhead.copy(color = Echo.colors.textPrimary),
     showClearButton: Boolean = true
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(GxTokens.Radius.card)
+    val shape = SquircleShape(Echo.radius.r12)
+    val echo = Echo.colors
 
     BasicTextField(
         value = value,
@@ -1311,11 +1331,11 @@ fun GravitTextField(
         singleLine = singleLine,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
-        cursorBrush = SolidColor(GravitTextPrimary),
-        textStyle = textStyle.copy(color = GravitTextPrimary),
+        cursorBrush = SolidColor(echo.accent),
+        textStyle = textStyle.copy(color = echo.textPrimary),
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+            .defaultMinSize(minHeight = Echo.spacing.minHitArea)
             .onFocusChanged { focused = it.isFocused },
         decorationBox = { inner ->
             Row(
@@ -1323,23 +1343,28 @@ fun GravitTextField(
                     .fillMaxWidth()
                     .clip(shape)
                     .background(fillColor)
-                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s12),
+                    .border(
+                        width = if (focused) 1.dp else 0.dp,
+                        color = if (focused) echo.accent.copy(alpha = 0.55f) else Color.Transparent,
+                        shape = shape
+                    )
+                    .padding(horizontal = Echo.spacing.s3, vertical = Echo.spacing.s3),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                horizontalArrangement = Arrangement.spacedBy(Echo.spacing.s2)
             ) {
                 if (leadingIcon != null) {
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = if (focused) GravitTextPrimary else GravitTextSecondaryAccessible,
-                        modifier = Modifier.size(GxTokens.Size.iconMedium)
+                        tint = if (focused) echo.accent else echo.textSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) {
                         Text(
                             text = placeholder,
-                            style = textStyle.copy(color = GravitTextSecondaryAccessible),
+                            style = textStyle.copy(color = echo.textTertiary),
                             maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                             overflow = TextOverflow.Ellipsis
                         )

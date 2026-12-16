@@ -73,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.playx.player.data.SettingsRepository
 import com.playx.player.model.ABLoopState
 import com.playx.player.model.AspectMode
@@ -94,6 +95,10 @@ import com.playx.player.player.GestureEngine
 import com.playx.player.subtitles.AiSubtitleStage
 import com.playx.player.subtitles.AiSubtitleState
 import com.playx.player.subtitles.WhisperSubtitleGenerator
+import com.playx.player.ui.theme.Echo
+import com.playx.player.ui.theme.EchoDivider
+import com.playx.player.ui.theme.EchoShapes
+import com.playx.player.ui.theme.tabularFigures
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
@@ -254,12 +259,8 @@ fun PlayerSideSettingsPanel(
                 .padding(end = GxTokens.Spacing.s12, top = GxTokens.Spacing.s12, bottom = GxTokens.Spacing.s12)
         ) {
             val currentTab = activeTab ?: PlayerSideTab.PLAYBACK
-            val panelShape = RoundedCornerShape(GxTokens.Radius.sheet)
-            val panelFill = if (reduceTransparency) {
-                if (isDark) GravitSidebar else GxTokens.Colors.Light.surface
-            } else {
-                if (isDark) GravitSidebar.copy(alpha = 0.96f) else GravitGlassOpaque
-            }
+            val panelShape = EchoShapes.dialog
+            val panelFill = Echo.colors.surface
 
             Column(
                 modifier = Modifier
@@ -268,6 +269,7 @@ fun PlayerSideSettingsPanel(
                     .gxFloatingElevation(panelShape)
                     .clip(panelShape)
                     .background(panelFill)
+                    .border(Echo.spacing.hairline, Echo.colors.separator.copy(alpha = 0.45f), panelShape)
                     .testTag("player_side_panel")
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -323,59 +325,58 @@ fun PlayerSideSettingsPanel(
 
                 Spacer(Modifier.height(GxTokens.Spacing.s8))
 
-                // 4-Tab Row (Playback · Audio · Subtitles · Queue)
+                // Clean borderless underline 4-Tab Row (Playback · Audio · Subtitles · Queue)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(GxTokens.Radius.card))
-                        .background(GravitTitanium)
-                        .padding(GxTokens.Spacing.s4),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     PlayerSideTab.entries.forEach { entry ->
                         val selected = currentTab == entry
+                        val tint = if (selected) Echo.colors.accent else Echo.colors.textSecondary
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                                .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                                .background(
-                                    if (selected) SolidColor(GravitPillFill)
-                                    else SolidColor(Color.Transparent)
-                                )
+                                .defaultMinSize(minHeight = Echo.spacing.minHitArea)
                                 .testTag("side_tab_${entry.name.lowercase()}")
-                                .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.chip))
+                                .gxDpadFocusable(EchoShapes.badge)
                                 .semantics {
                                     this.selected = selected
                                     role = Role.Tab
                                 }
                                 .clickable { onSelectTab(entry) }
-                                .padding(horizontal = GxTokens.Spacing.s2, vertical = GxTokens.Spacing.s6),
+                                .padding(top = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = entry.icon,
                                 contentDescription = null,
-                                tint = if (selected) GravitPillText else GravitTextSecondaryAccessible,
-                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                                tint = tint,
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.height(GxTokens.Spacing.s2))
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 text = entry.label,
-                                style = GxType.Caption,
-                                color = if (selected) GravitPillText else GravitTextSecondaryAccessible,
+                                style = Echo.type.caption1.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = tint,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.65f)
+                                    .height(2.dp)
+                                    .clip(EchoShapes.pill)
+                                    .background(if (selected) Echo.colors.accent else Color.Transparent)
+                            )
                         }
                     }
                 }
-
-                Spacer(Modifier.height(GxTokens.Spacing.s8))
-                HorizontalDivider(thickness = GxTokens.Spacing.hairline, color = GravitBorderSubtle)
+                HorizontalDivider(thickness = 0.5.dp, color = Echo.colors.separator)
 
                 Column(
                     modifier = Modifier
@@ -475,12 +476,21 @@ fun PlayerSideSettingsPanel(
                             }
                             if (onDownloadCurrentStream != null) {
                                 SideDivider()
-                                GravitPillButton(
-                                    text = "Download Stream Video",
-                                    primary = true,
-                                    onClick = onDownloadCurrentStream,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = Echo.spacing.minHitArea)
+                                        .clickable(onClick = onDownloadCurrentStream)
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Download stream video",
+                                        style = Echo.type.subhead.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Echo.colors.accent
+                                    )
+                                }
                             }
                             SideToggle("Shuffle playlist", settings.shuffleEnabled) { c ->
                                 onUpdateSettings { it.copy(shuffleEnabled = c) }
@@ -497,29 +507,27 @@ fun PlayerSideSettingsPanel(
                             }
 
                             SideDivider()
-                            // Playback > Advanced (collapsed by default)
+                            // Playback > Advanced (clean cardless hairline row)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                                    .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                    .background(GravitTitanium)
+                                    .defaultMinSize(minHeight = Echo.spacing.minHitArea)
                                     .testTag("side_panel_advanced_toggle")
                                     .clickable { advancedExpanded = !advancedExpanded }
-                                    .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s10),
+                                    .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
                                     text = "Advanced",
-                                    style = GxType.Subhead.copy(fontWeight = FontWeight.SemiBold),
-                                    color = GravitTextPrimary
+                                    style = Echo.type.subhead.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Echo.colors.textPrimary
                                 )
                                 Icon(
                                     imageVector = if (advancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = if (advancedExpanded) "Collapse advanced options" else "Expand advanced options",
-                                    tint = GravitTextSecondaryAccessible,
-                                    modifier = Modifier.size(GxTokens.Size.iconStandard)
+                                    tint = Echo.colors.textSecondary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
 
@@ -675,19 +683,18 @@ fun PlayerSideSettingsPanel(
                                     }
                                     SideToggle("Audio only", videoTrackOff, onToggleVideoTrackOff)
 
+                                    SideDivider()
                                     SideLabel("Media details")
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                            .background(GravitTitanium)
-                                            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s10),
-                                        verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                                            .padding(vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Text(
                                             text = title,
-                                            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-                                            color = GravitTextPrimary,
+                                            style = Echo.type.footnote.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Echo.colors.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -698,8 +705,8 @@ fun PlayerSideSettingsPanel(
                                         )
                                         Text(
                                             text = "${audioTracks.size} audio · ${embeddedSubTracks.size} embedded subtitles",
-                                            style = GxType.Caption,
-                                            color = GravitTextSecondaryAccessible
+                                            style = Echo.type.caption1,
+                                            color = Echo.colors.textSecondary
                                         )
                                     }
                                 }
@@ -937,20 +944,15 @@ fun PlayerSideSettingsPanel(
                                     }
                                 }
                                 Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                        .background(GravitTitanium)
-                                        .border(GxTokens.Spacing.hairline, GravitBorderSubtle, RoundedCornerShape(GxTokens.Radius.card))
-                                        .padding(GxTokens.Spacing.s6),
-                                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     if (visibleCues.isEmpty()) {
                                         Text(
                                             text = "No matching subtitle lines.",
-                                            style = GxType.Footnote,
-                                            color = GravitTextSecondaryAccessible,
-                                            modifier = Modifier.padding(GxTokens.Spacing.s8)
+                                            style = Echo.type.footnote,
+                                            color = Echo.colors.textSecondary,
+                                            modifier = Modifier.padding(vertical = 8.dp)
                                         )
                                     }
                                     visibleCues.forEachIndexed { idx, cue ->
@@ -958,29 +960,32 @@ fun PlayerSideSettingsPanel(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                                                .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                                                .background(if (isActive) GravitPillFill else Color.Transparent)
+                                                .defaultMinSize(minHeight = Echo.spacing.minHitArea)
+                                                .clip(EchoShapes.art)
+                                                .background(if (isActive) Echo.colors.accentFill else Color.Transparent)
                                                 .testTag("transcript_result_$idx")
                                                 .clickable { onSeekToMs(cue.startMs) }
-                                                .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s6),
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
                                                 text = formatTimeMs(cue.startMs),
-                                                style = GxType.Caption,
-                                                color = if (isActive) GravitPillText else GravitTextSecondaryAccessible,
-                                                modifier = Modifier.width(GxTokens.Spacing.s48)
+                                                style = Echo.type.caption1.tabularFigures(),
+                                                color = if (isActive) Echo.colors.accent else Echo.colors.textSecondary,
+                                                modifier = Modifier.width(48.dp)
                                             )
-                                            Spacer(Modifier.width(GxTokens.Spacing.s6))
+                                            Spacer(Modifier.width(6.dp))
                                             Text(
                                                 text = cue.text.replace("\n", " "),
-                                                style = GxType.Footnote,
-                                                color = if (isActive) GravitPillText else GravitTextPrimary,
+                                                style = Echo.type.footnote,
+                                                color = if (isActive) Echo.colors.accent else Echo.colors.textPrimary,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
+                                        }
+                                        if (idx < visibleCues.lastIndex) {
+                                            EchoDivider(leadingInset = 54.dp)
                                         }
                                     }
                                 }
@@ -990,11 +995,9 @@ fun PlayerSideSettingsPanel(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                    .background(GravitTitanium)
-                                    .padding(GxTokens.Spacing.s12)
+                                    .padding(vertical = 4.dp)
                                     .testTag("ai_subtitles_card"),
-                                verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s8)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SideLabel("Offline AI subtitles (whisper.cpp)")
                                 Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
@@ -1197,31 +1200,34 @@ fun PlayerSideSettingsPanel(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                            .background(if (isCurrent) GravitPillFill else GravitTitanium)
+                                            .defaultMinSize(minHeight = Echo.spacing.minHitArea)
+                                            .clip(EchoShapes.art)
+                                            .background(if (isCurrent) Echo.colors.accentFill else Color.Transparent)
                                             .clickable {
                                                 onSeekToMs(ch.startMs)
                                                 onDismiss()
                                             }
                                             .testTag("side_panel_chapter_$idx")
-                                            .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s8),
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
                                             text = formatTimeMs(ch.startMs),
-                                            style = GxType.Caption,
-                                            color = if (isCurrent) GravitPillText else GravitTextPrimary
+                                            style = Echo.type.caption1.tabularFigures(),
+                                            color = if (isCurrent) Echo.colors.accent else Echo.colors.textSecondary
                                         )
-                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
                                             text = ch.title,
-                                            style = GxType.Footnote,
-                                            color = if (isCurrent) GravitPillText else GravitTextSecondaryAccessible,
+                                            style = Echo.type.footnote.copy(fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal),
+                                            color = if (isCurrent) Echo.colors.accent else Echo.colors.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+                                    if (idx < chapters.lastIndex) {
+                                        EchoDivider(leadingInset = 0.dp)
                                     }
                                 }
                                 SideDivider()
@@ -1237,32 +1243,30 @@ fun PlayerSideSettingsPanel(
                             if (bookmarks.isEmpty()) {
                                 Text(
                                     text = "No bookmarks yet. Tap Mark to save the current position.",
-                                    style = GxType.Footnote,
-                                    color = GravitTextSecondaryAccessible
+                                    style = Echo.type.footnote,
+                                    color = Echo.colors.textSecondary
                                 )
                             } else {
-                                bookmarks.forEach { bm ->
+                                bookmarks.forEachIndexed { idx, bm ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                            .background(GravitTitanium)
+                                            .defaultMinSize(minHeight = Echo.spacing.minHitArea)
                                             .clickable {
                                                 onSeekToBookmark(bm)
                                                 onDismiss()
                                             }
-                                            .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s8),
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.Bookmark, contentDescription = null, tint = GravitTextPrimary, modifier = Modifier.size(GxTokens.Size.iconSmall))
-                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
-                                        Text(formatTimeMs(bm.positionMs), style = GxType.Caption, color = GravitTextPrimary)
-                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
-                                        Text(bm.label, style = GxType.Footnote, color = GravitTextSecondaryAccessible, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Icon(Icons.Default.Bookmark, contentDescription = null, tint = Echo.colors.accent, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(formatTimeMs(bm.positionMs), style = Echo.type.caption1.tabularFigures(), color = Echo.colors.textPrimary)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(bm.label, style = Echo.type.footnote, color = Echo.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         Box(
                                             modifier = Modifier
-                                                .size(GxTokens.Size.touchTargetAndroid)
+                                                .size(Echo.spacing.minHitArea)
                                                 .clip(CircleShape)
                                                 .clickable { onDeleteBookmark(bm) },
                                             contentAlignment = Alignment.Center
@@ -1270,10 +1274,13 @@ fun PlayerSideSettingsPanel(
                                             Icon(
                                                 Icons.Default.Delete,
                                                 contentDescription = "Delete bookmark",
-                                                tint = GravitTextSecondaryAccessible,
-                                                modifier = Modifier.size(GxTokens.Size.iconMedium)
+                                                tint = Echo.colors.textSecondary,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
+                                    }
+                                    if (idx < bookmarks.lastIndex) {
+                                        EchoDivider(leadingInset = 0.dp)
                                     }
                                 }
                             }
@@ -1281,42 +1288,45 @@ fun PlayerSideSettingsPanel(
                             SideDivider()
                             SideLabel("Up next (${playlistTitles.size})")
                             if (playlistTitles.isEmpty()) {
-                                Text("Single item playback", style = GxType.Footnote, color = GravitTextSecondaryAccessible)
+                                Text("Single item playback", style = Echo.type.footnote, color = Echo.colors.textSecondary)
                             } else {
                                 playlistTitles.forEachIndexed { idx, itemTitle ->
                                     val active = idx == currentIndex
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-                                            .clip(RoundedCornerShape(GxTokens.Radius.card))
-                                            .background(if (active) GravitPillFill else GravitTitanium)
+                                            .defaultMinSize(minHeight = Echo.spacing.minHitArea)
+                                            .clip(EchoShapes.art)
+                                            .background(if (active) Echo.colors.accentFill else Color.Transparent)
                                             .clickable {
                                                 onSelectPlaylistIndex(idx)
                                                 onDismiss()
                                             }
-                                            .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         if (active) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GravitPillText, modifier = Modifier.size(GxTokens.Size.iconSmall))
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Echo.colors.accent, modifier = Modifier.size(16.dp))
                                         } else {
                                             Text(
                                                 text = "${idx + 1}",
-                                                style = GxType.Caption,
-                                                color = GravitTextSecondaryAccessible,
-                                                modifier = Modifier.width(GxTokens.Spacing.s18)
+                                                style = Echo.type.caption1.tabularFigures(),
+                                                color = Echo.colors.textSecondary,
+                                                modifier = Modifier.width(18.dp)
                                             )
                                         }
-                                        Spacer(Modifier.width(GxTokens.Spacing.s8))
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
                                             text = itemTitle,
-                                            style = GxType.Footnote.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
-                                            color = if (active) GravitPillText else GravitTextPrimary,
+                                            style = Echo.type.footnote.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                                            color = if (active) Echo.colors.accent else Echo.colors.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+                                    if (idx < playlistTitles.lastIndex) {
+                                        EchoDivider(leadingInset = 0.dp)
                                     }
                                 }
                             }
@@ -1339,7 +1349,11 @@ private fun SideLabel(text: String) {
 
 @Composable
 private fun SideDivider() {
-    Spacer(Modifier.height(GxTokens.Spacing.s2))
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 2.dp),
+        thickness = 0.5.dp,
+        color = Echo.colors.separator
+    )
 }
 
 @Composable
@@ -1349,24 +1363,25 @@ private fun SideChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val accent = Echo.colors.accent
     Box(
         modifier = modifier
-            .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
-            .clip(RoundedCornerShape(GxTokens.Radius.chip))
-            .background(if (selected) GravitPillFill else GravitElevated)
-            .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.chip))
+            .defaultMinSize(minHeight = Echo.spacing.minHitArea)
+            .clip(EchoShapes.pill)
+            .background(if (selected) Echo.colors.accentFill else Color.Transparent)
+            .gxDpadFocusable(EchoShapes.pill)
             .semantics {
                 this.selected = selected
                 role = Role.Button
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = GxTokens.Spacing.s10, vertical = GxTokens.Spacing.s8),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = GxType.Footnote.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-            color = if (selected) GravitPillText else GravitTextPrimary,
+            style = Echo.type.footnote.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            color = if (selected) accent else Echo.colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

@@ -4,12 +4,12 @@ use crate::protocol::StreamChunkDataPayload;
 
 pub const DEFAULT_CHUNK_BYTES: usize = 64 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 256 * 1024;
-pub const MAX_CACHED_CHUNKS: usize = 512;
+pub const MAX_CACHED_CHUNKS: usize = 1024;
 pub const PINNED_EDGE_CHUNKS: u64 = 16;
-pub const PREFETCH_ANDROID: usize = 12;
-pub const PREFETCH_WINDOWS: usize = 32;
-pub const RETRY_ANDROID_MS: i64 = 650;
-pub const RETRY_WINDOWS_MS: i64 = 900;
+pub const PREFETCH_ANDROID: usize = 24;
+pub const PREFETCH_WINDOWS: usize = 48;
+pub const RETRY_ANDROID_MS: i64 = 450;
+pub const RETRY_WINDOWS_MS: i64 = 500;
 pub const CHUNK_WAIT_TIMEOUT_MS: i64 = 15_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,8 +126,10 @@ impl ChunkStore {
                 if let Some(ev) = self.lru.pop_front() {
                     if self.is_pinned(ev) {
                         self.lru.push_back(ev);
-                    } else {
-                        self.chunks.remove(&ev);
+                    } else if let Some(removed) = self.chunks.remove(&ev) {
+                        self.total_received_bytes = self
+                            .total_received_bytes
+                            .saturating_sub(removed.len() as u64);
                     }
                 }
             }
@@ -147,14 +149,30 @@ impl ChunkStore {
             return Some(Vec::new());
         }
         let cs = self.chunk_size as u64;
-        let idx = offset / cs;
+        let mut idx = offset / cs;
         let data = self.chunks.get(&idx)?;
         let intra = (offset % cs) as usize;
         if intra >= data.len() {
             return Some(Vec::new());
         }
-        let avail = (data.len() - intra).min(max_len);
-        Some(data[intra..intra + avail].to_vec())
+        let first_avail = (data.len() - intra).min(max_len);
+        let mut out = Vec::with_capacity(first_avail);
+        out.extend_from_slice(&data[intra..intra + first_avail]);
+        let mut can_continue = data.len() == self.chunk_size;
+        idx += 1;
+        while can_continue && out.len() < max_len {
+            let Some(next_chunk) = self.chunks.get(&idx) else {
+                break;
+            };
+            let take = (max_len - out.len()).min(next_chunk.len());
+            if take == 0 {
+                break;
+            }
+            out.extend_from_slice(&next_chunk[..take]);
+            can_continue = next_chunk.len() == self.chunk_size;
+            idx += 1;
+        }
+        Some(out)
     }
 
     /// Plans missing chunk requests starting from `offset` across `prefetch_ahead + 1` chunks,
@@ -197,5 +215,102 @@ impl ChunkStore {
             });
         }
         out
+    }
+
+    /// Plans an initial edge warm-up covering the opening `head_bytes` plus the final `tail_chunks`
+    /// (for MP4 `moov`-at-end and MKV `Cues` index tables).
+    pub fn plan_edge_warmup(
+        &mut self,
+        head_bytes: u64,
+        tail_chunks: u64,
+        now_ms: i64,
+    ) -> Vec<ChunkRequestPlan> {
+        if self.closed {
+            return Vec::new();
+        }
+        let cs = self.chunk_size as u64;
+        let head_count = head_bytes.div_ceil(cs).max(1);
+        let total_chunks = if self.file_size_bytes > 0 {
+            self.file_size_bytes.div_ceil(cs)
+        } else {
+            head_count
+        };
+        let mut out = Vec::new();
+        let head_end = head_count.min(total_chunks);
+        for idx in 0..head_end {
+            let off = idx * cs;
+            if self.chunks.contains_key(&idx) {
+                continue;
+            }
+            self.in_flight.insert(idx, now_ms);
+            let len = if self.file_size_bytes > 0 {
+                (self.file_size_bytes - off).min(cs) as usize
+            } else {
+                self.chunk_size
+            };
+            out.push(ChunkRequestPlan {
+                offset_bytes: off,
+                length_bytes: len,
+            });
+        }
+        if self.file_size_bytes > 0 && tail_chunks > 0 && total_chunks > head_end {
+            let tail_start = total_chunks.saturating_sub(tail_chunks).max(head_end);
+            for idx in tail_start..total_chunks {
+                let off = idx * cs;
+                if self.chunks.contains_key(&idx) {
+                    continue;
+                }
+                self.in_flight.insert(idx, now_ms);
+                let len = (self.file_size_bytes - off).min(cs) as usize;
+                out.push(ChunkRequestPlan {
+                    offset_bytes: off,
+                    length_bytes: len,
+                });
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_read_spans_contiguous_cached_chunks_and_plans_edge_warmup() {
+        let cs = 4096usize;
+        let total = (cs as u64) * 32 + 100;
+        let mut store = ChunkStore::new(
+            "s-fast".into(),
+            total,
+            cs,
+            PREFETCH_WINDOWS,
+            RETRY_WINDOWS_MS,
+        );
+        let warmup = store.plan_edge_warmup(16 * 1024, 2, 1000);
+        // 4 head chunks (16 KiB / 4 KiB) + 2 tail chunks (#31, #32)
+        assert_eq!(warmup.len(), 6);
+        assert_eq!(warmup[0].offset_bytes, 0);
+        assert_eq!(warmup[4].offset_bytes, 31 * (cs as u64));
+        assert_eq!(warmup[5].offset_bytes, 32 * (cs as u64));
+        assert_eq!(warmup[5].length_bytes, 100);
+
+        store.on_chunk_received(&StreamChunkDataPayload {
+            stream_id: "s-fast".into(),
+            offset_bytes: 0,
+            data: vec![0xAA; cs],
+            eof: false,
+        });
+        store.on_chunk_received(&StreamChunkDataPayload {
+            stream_id: "s-fast".into(),
+            offset_bytes: cs as i64,
+            data: vec![0xBB; cs],
+            eof: false,
+        });
+
+        let spanned = store.try_read((cs - 8) as u64, 24).unwrap();
+        assert_eq!(spanned.len(), 24);
+        assert_eq!(&spanned[..8], &[0xAA; 8]);
+        assert_eq!(&spanned[8..], &[0xBB; 16]);
     }
 }

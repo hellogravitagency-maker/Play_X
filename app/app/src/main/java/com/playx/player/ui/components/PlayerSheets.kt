@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.playx.player.data.SettingsRepository
 import com.playx.player.model.ABLoopState
@@ -79,6 +80,9 @@ import com.playx.player.model.SubtitleAlignment
 import com.playx.player.model.SubtitleCue
 import com.playx.player.model.TrackOption
 import com.playx.player.model.VideoBookmark
+import com.playx.player.ui.theme.Echo
+import com.playx.player.ui.theme.EchoShapes
+import com.playx.player.ui.theme.eyebrow
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitMonoStyle
@@ -110,10 +114,10 @@ fun GravitModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GravitGlassOpaque,
-        contentColor = GravitTextPrimary,
-        scrimColor = GravitScrim,
-        shape = RoundedCornerShape(topStart = GxTokens.Radius.sheet, topEnd = GxTokens.Radius.sheet),
+        containerColor = Echo.colors.surface,
+        contentColor = Echo.colors.textPrimary,
+        scrimColor = Echo.colors.scrim,
+        shape = EchoShapes.sheetTop,
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { AppleSheetDragHandle() }
     ) {
@@ -122,12 +126,12 @@ fun GravitModalSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = GxTokens.Spacing.s20, vertical = GxTokens.Spacing.s6)
+                .padding(horizontal = Echo.spacing.screenMargin, vertical = 6.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = GxTokens.Spacing.s12),
+                    .padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -135,36 +139,35 @@ fun GravitModalSheet(
                     if (!eyebrow.isNullOrBlank()) {
                         Text(
                             text = eyebrow,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = GravitTextMuted
+                            style = Echo.type.caption2.eyebrow(),
+                            color = Echo.colors.textSecondary
                         )
-                        Spacer(Modifier.height(GxTokens.Spacing.s2))
+                        Spacer(Modifier.height(2.dp))
                     }
-                    Text(title, style = MaterialTheme.typography.headlineSmall)
+                    Text(title, style = Echo.type.title2, color = Echo.colors.textPrimary)
                     if (subtitle.isNotBlank()) {
-                        Spacer(Modifier.height(GxTokens.Spacing.s3))
-                        Text(subtitle, style = MaterialTheme.typography.labelMedium, color = GravitTextSecondary)
+                        Spacer(Modifier.height(3.dp))
+                        Text(subtitle, style = Echo.type.footnote, color = Echo.colors.textSecondary)
                     }
                 }
                 if (trailing != null) {
-                    Spacer(Modifier.width(GxTokens.Spacing.s12))
+                    Spacer(Modifier.width(12.dp))
                     trailing()
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(GxTokens.Size.touchTargetAndroid)
+                            .size(Echo.spacing.minHitArea)
                             .clip(CircleShape)
-                            .background(GravitElevated)
+                            .background(Echo.colors.fill)
                             .gravitPressScale(pressedScale = 0.9f, enableHaptic = true, onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = GravitTextSecondary, modifier = Modifier.size(GxTokens.Spacing.s18))
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Echo.colors.textSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
             content()
-            Spacer(Modifier.height(GxTokens.Spacing.s28))
+            Spacer(Modifier.height(28.dp))
         }
     }
 }

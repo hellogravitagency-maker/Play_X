@@ -1,31 +1,31 @@
 {
-  "versionCode": 15,
-  "versionName": "1.0.14",
-  "releaseTitle": "GX Player v1.0.14",
-  "releaseNotes": "• Cross-Platform UI & Overlay Fixes: Fixed player top-bar Jam HUD overlap, zoom pill/picker collisions, Storage Explorer scroll layout, desktop left-rail spacing, and modal Escape handling\n• Media Muxing & Stability: Fixed Android MediaExtractor flag translation during link downloads and desktop list-selection highlighting\n• Gravit Legal & Policies: Copyright assigned to Gravit with in-app About, Terms & Conditions, Privacy Policy, and Open-Source Notices",
-  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.14/GX-Player.apk",
-  "apkSize": 37007796,
-  "sha256": "7a54e9f1691392406e42e56c1ff768e3f8b6026496a2f4c485b68ae567e92117",
+  "versionCode": 16,
+  "versionName": "1.0.15",
+  "releaseTitle": "GX Player v1.0.15",
+  "releaseNotes": "• Buffer-Free Playback & Instant Start: Eliminated double-open synchronous probes in libmpv, tuned 128 MiB forward / 64 MiB back read-ahead caches with instant startup, added async GL PBO ambient capture, cached LegacyEngine seeks, upgraded Android Media3 buffering, and added background 512 KiB SMB read-ahead blocks\n• High-Speed GX Jam Mode B Share: Upgraded chunk streaming to 256 KiB with 24–48 chunk pipelined prefetch and head + tail (moov/Cues) warmup, added 1–2 MiB host disk read-ahead workers off the signaling loop, batched Direct TCP flushes, and parallelized STUN & UDP writers\n• Echo UI & Browser Sniffer Updates: Refined Material Echo visual styling, library/player polish, and downloader web browser inspection",
+  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player.apk",
+  "apkSize": 37527303,
+  "sha256": "ff32708e70033fb5571bbffd75535a3ed4861bc08f95e43905526751050c7a6e",
   "apkAbis": {
     "arm64-v8a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.14/GX-Player-arm64-v8a.apk",
-      "apkSize": 16857538,
-      "sha256": "cbfb577553093e2047b856143b729cd81cace523544fbac02f5c8c9ba536a70f"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player-arm64-v8a.apk",
+      "apkSize": 17377277,
+      "sha256": "8548838d67e6ef06ffbed23f3ee93b606c0826599e2ecc0519350eaa96eaeb18"
     },
     "armeabi-v7a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.14/GX-Player-armeabi-v7a.apk",
-      "apkSize": 14914680,
-      "sha256": "de9a9f19e031337bc6b3c738c9b5dd1bb5ad142769801ad333a96aac0c246223"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player-armeabi-v7a.apk",
+      "apkSize": 15435431,
+      "sha256": "2240b6a9416126bda92d8a581d48d78ff510ed47d9f477a801ce9f6f83968c6a"
     },
     "x86_64": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.14/GX-Player-x86_64.apk",
-      "apkSize": 16955371,
-      "sha256": "f71fa0b723709834207ab191c54dfd7e5732d8d4ff79f905a5ef1301ab7b7a27"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player-x86_64.apk",
+      "apkSize": 17475690,
+      "sha256": "6c4dd6974b8c897933513b9fd78fa0dbe7b8ccafb9d31ce07426571cf3e97de9"
     }
   },
-  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.14/GX-Player.exe",
-  "windowsExeSize": 27022176,
-  "windowsSha256": "4517fa5297edaf14db158edc1627633adc2c4328640d5ec08c79517d56934d74",
+  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player.exe",
+  "windowsExeSize": 36862197,
+  "windowsSha256": "a8b31090137f7f899abbde53c8ed5f745c3ea826356dfd831bac11dcbb607369",
   "mandatory": false,
-  "publishedAt": "2026-12-15T20:24:27Z"
+  "publishedAt": "2026-12-16T17:07:16Z"
 }

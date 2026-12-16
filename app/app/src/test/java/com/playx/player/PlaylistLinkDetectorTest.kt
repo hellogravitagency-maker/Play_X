@@ -1,7 +1,10 @@
 package com.playx.player
 
+import com.playx.player.download.MediaAssetKind
 import com.playx.player.download.PlatformKind
 import com.playx.player.download.PlaylistLinkDetector
+import com.playx.player.ui.components.normalizeBrowserInput
+import com.playx.player.ui.components.parseBrowserAssetsJson
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -196,5 +199,57 @@ class PlaylistLinkDetectorTest {
             PlaylistLinkDetector.normalizeStreamUrl("Watch: https://example.com/movie.m3u8")
         )
         assertEquals(null, PlaylistLinkDetector.normalizeStreamUrl("not a url"))
+    }
+
+    @Test
+    fun classifiesImagesAndFilesAndExtractsAllHtmlAssets() {
+        assertEquals(PlatformKind.DIRECT_IMAGE, PlaylistLinkDetector.classifyUrl("https://cdn.example.com/photo.jpg?w=1200"))
+        assertEquals(PlatformKind.DIRECT_FILE, PlaylistLinkDetector.classifyUrl("https://docs.example.com/manual.pdf"))
+        assertEquals(MediaAssetKind.IMAGE, PlaylistLinkDetector.classifyAssetKind("https://pbs.twimg.com/media/abc?format=png&name=orig"))
+
+        val html = """
+            <html><head>
+              <title>Gallery &amp; Resources</title>
+              <meta property="og:image" content="https://cdn.example.com/hero.jpg"/>
+            </head><body>
+              <img src="/thumb.png" srcset="/img-400.webp 400w, https://cdn.example.com/img-1600.webp 1600w" alt="Main Photo"/>
+              <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width="1" height="1"/>
+              <video poster="/poster.jpg" src="https://cdn.example.com/clip.mp4"></video>
+              <audio src="https://cdn.example.com/theme.mp3"></audio>
+              <a href="/files/brochure.pdf">Download Brochure</a>
+              <a href="/bundles/assets.zip" download>Pack</a>
+            </body></html>
+        """.trimIndent()
+        val extracted = PlaylistLinkDetector.extractHtmlAllAssets("https://site.example.com/gallery/post", html)
+        assertEquals("Gallery & Resources", extracted.title)
+        assertTrue(extracted.assets.any { it.kind == MediaAssetKind.VIDEO && it.url == "https://cdn.example.com/clip.mp4" })
+        assertTrue(extracted.assets.any { it.kind == MediaAssetKind.IMAGE && it.url == "https://cdn.example.com/img-1600.webp" })
+        assertTrue(extracted.assets.any { it.kind == MediaAssetKind.IMAGE && it.url == "https://site.example.com/poster.jpg" })
+        assertFalse(extracted.assets.any { it.url.startsWith("data:") })
+        assertTrue(extracted.assets.any { it.kind == MediaAssetKind.AUDIO && it.url == "https://cdn.example.com/theme.mp3" })
+        assertTrue(extracted.assets.any { it.kind == MediaAssetKind.FILE && it.url == "https://site.example.com/files/brochure.pdf" })
+        assertTrue(extracted.assets.any { it.kind == MediaAssetKind.FILE && it.url == "https://site.example.com/bundles/assets.zip" })
+    }
+
+    @Test
+    fun normalizesBrowserInputAndParsesSnifferJson() {
+        assertEquals("https://pinterest.com/ideas", normalizeBrowserInput("pinterest.com/ideas"))
+        assertEquals("https://duckduckgo.com/?q=4k+nature", normalizeBrowserInput("4k nature"))
+
+        val json = """
+            {"items":[
+              {"kind":"video","url":"https://cdn.example.com/v.mp4","title":"Clip","width":1920,"height":1080,"source":"DOM <video>"},
+              {"kind":"image","url":"https://cdn.example.com/wall.webp","title":"Wallpaper","width":3840,"height":2160,"source":"DOM <img>"},
+              {"kind":"file","url":"https://cdn.example.com/guide.pdf","title":"Guide","source":"DOM Link"}
+            ]}
+        """.trimIndent()
+        val parsed = parseBrowserAssetsJson(json, "https://example.com/page", "sid=123", "GXPlayer")
+        assertEquals(3, parsed.size)
+        assertEquals(MediaAssetKind.VIDEO, parsed[0].kind)
+        assertEquals(MediaAssetKind.IMAGE, parsed[1].kind)
+        assertEquals(MediaAssetKind.FILE, parsed[2].kind)
+        assertEquals("pdf", parsed[2].ext)
+        assertEquals("sid=123", parsed[0].httpHeaders["Cookie"])
+        assertEquals("https://example.com/page", parsed[0].httpHeaders["Referer"])
     }
 }

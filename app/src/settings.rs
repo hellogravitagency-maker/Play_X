@@ -284,6 +284,10 @@ pub struct Settings {
     pub show_continue_watching: bool,
     pub theme_mode: ThemeMode,
     #[serde(default)]
+    pub accent_color: u32,
+    #[serde(default)]
+    pub card_color: u32,
+    #[serde(default)]
     pub jam_relay_only: bool,
     #[serde(default = "default_true")]
     pub jam_host_stream: bool,
@@ -410,6 +414,8 @@ impl Default for Settings {
             whisper_translate_english: false,
             show_continue_watching: true,
             theme_mode: ThemeMode::Dark,
+            accent_color: 0,
+            card_color: 0,
             jam_relay_only: false,
             jam_host_stream: true,
             jam_stream_default_v2: true,
@@ -429,6 +435,45 @@ impl Default for Settings {
             download_dir: None,
         }
     }
+}
+
+pub const ACCENT_SWATCHES: &[(&str, u32)] = &[
+    ("Monochrome", 0),
+    ("Silver", 0xFFA1_A1A6),
+    ("Blue", 0xFF0A_84FF),
+    ("Teal", 0xFF14_B8A6),
+    ("Emerald", 0xFF22_C55E),
+    ("Amber", 0xFFF5_9E0B),
+    ("Coral", 0xFFFF_6B4A),
+    ("Rose", 0xFFE1_1D48),
+    ("Cyan", 0xFF06_B6D4),
+];
+
+pub fn accent_swatch_label(argb: u32) -> &'static str {
+    ACCENT_SWATCHES
+        .iter()
+        .find(|(_, code)| *code == argb)
+        .map(|(lbl, _)| *lbl)
+        .unwrap_or("Custom")
+}
+
+pub const CARD_SWATCHES: &[(&str, u32)] = &[
+    ("Obsidian", 0),
+    ("Charcoal", 0xFF1C_1C1E),
+    ("Midnight", 0xFF11_1827),
+    ("Steel", 0xFF14_1D24),
+    ("Espresso", 0xFF1B_1714),
+    ("Forest", 0xFF11_1D17),
+    ("Crimson", 0xFF20_1416),
+    ("Accent Tint", 0xFFFF_FFFF),
+];
+
+pub fn card_swatch_label(argb: u32) -> &'static str {
+    CARD_SWATCHES
+        .iter()
+        .find(|(_, code)| *code == argb)
+        .map(|(lbl, _)| *lbl)
+        .unwrap_or("Custom")
 }
 
 pub fn default_folders() -> Vec<PathBuf> {

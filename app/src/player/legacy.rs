@@ -17,6 +17,7 @@ pub struct LegacyEngine {
     pub paused: bool,
     pub dims: (u32, u32),
     pub last_req: Option<OpenMediaRequest>,
+    pub cached_info: Option<(String, crate::media::MediaInfo)>,
 }
 
 impl LegacyEngine {
@@ -30,7 +31,13 @@ impl LegacyEngine {
             paused: true,
             dims: (0, 0),
             last_req: None,
+            cached_info: None,
         }
+    }
+
+    /// Seeds cached metadata so opening or seeking avoids redundant `ffprobe` launches.
+    pub fn set_cached_info(&mut self, source: String, info: crate::media::MediaInfo) {
+        self.cached_info = Some((source, info));
     }
 
     pub fn try_recv_frame(&self) -> Result<VideoFrame, std::sync::mpsc::TryRecvError> {
@@ -52,7 +59,19 @@ impl PlayerEngine for LegacyEngine {
             .as_ref()
             .ok_or_else(|| "FFmpeg tools are required for legacy engine".to_string())?;
         self.last_req = Some(req.clone());
-        let info = media::probe_with_ua(tools, &req.source, req.http_user_agent.as_deref());
+        let info = self
+            .cached_info
+            .as_ref()
+            .filter(|(src, _)| src == &req.source)
+            .map(|(_, info)| info.clone())
+            .or_else(|| {
+                let probed =
+                    media::probe_with_ua(tools, &req.source, req.http_user_agent.as_deref());
+                if let Some(ref info) = probed {
+                    self.cached_info = Some((req.source.clone(), info.clone()));
+                }
+                probed
+            });
         self.duration_s = info.as_ref().map_or(0.0, |i| i.duration);
         self.dims = info.as_ref().map_or((0, 0), |i| (i.width, i.height));
         self.position_s = req.start_pos.max(0.0);
@@ -230,5 +249,30 @@ impl PlayerEngine for LegacyEngine {
 
     fn poll_events(&mut self) -> Vec<EngineEvent> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_info_seeds_legacy_engine_without_reprobing() {
+        let mut eng = LegacyEngine::new(None, None);
+        let info = crate::media::MediaInfo {
+            duration: 123.4,
+            width: 1920,
+            height: 1080,
+            fps: 24.0,
+            video_codec: "h264".into(),
+            container: "mkv".into(),
+            bit_rate: 8_000_000,
+            ..Default::default()
+        };
+        eng.set_cached_info("sample.mkv".into(), info);
+        assert_eq!(eng.cached_info.as_ref().unwrap().0, "sample.mkv");
+        assert_eq!(eng.cached_info.as_ref().unwrap().1.width, 1920);
+        // Seeking when no active open request occurred returns cleanly without launching ffprobe.
+        assert!(eng.seek_exact(12.5).is_ok());
     }
 }

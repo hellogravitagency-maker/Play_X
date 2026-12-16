@@ -197,6 +197,8 @@ import com.playx.player.ui.components.sampleAmbientFogFromArgb
 import com.playx.player.ui.components.stepCriticallyDamped
 import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitMonoStyle
+import com.playx.player.ui.theme.Echo
+import com.playx.player.ui.theme.EchoShapes
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPitch
 import com.playx.player.ui.theme.GravitTextPrimary
@@ -426,6 +428,21 @@ fun PlayerScreen(
     var tapFeedbackZone by remember { mutableStateOf(TapZone.NONE) }
     var tapFeedbackCumulativeSec by remember { mutableIntStateOf(0) }
     var tapFeedbackJob by remember { mutableStateOf<Job?>(null) }
+    var lingerSideMode by remember { mutableStateOf(ActiveGestureMode.NONE) }
+    var lingerSideJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(activeMode) {
+        if (activeMode == ActiveGestureMode.BRIGHTNESS || activeMode == ActiveGestureMode.VOLUME) {
+            lingerSideJob?.cancel()
+            lingerSideMode = activeMode
+        } else if (lingerSideMode != ActiveGestureMode.NONE) {
+            lingerSideJob?.cancel()
+            lingerSideJob = scope.launch {
+                delay(950L)
+                lingerSideMode = ActiveGestureMode.NONE
+            }
+        }
+    }
 
     LaunchedEffect(isEnded) {
         if (isEnded) {
@@ -1222,30 +1239,44 @@ fun PlayerScreen(
                 }
             }
 
-            if (activeMode == ActiveGestureMode.BRIGHTNESS) {
+            val shownSideMode = when (activeMode) {
+                ActiveGestureMode.BRIGHTNESS, ActiveGestureMode.VOLUME -> activeMode
+                else -> lingerSideMode
+            }
+            if (shownSideMode == ActiveGestureMode.BRIGHTNESS) {
                 GravitVerticalHudPill(
                     icon = Icons.Default.BrightnessHigh,
                     label = "${(brightnessNormalized * 100).roundToInt()}%",
                     progress = brightnessNormalized,
-                    accent = CinemaInk,
-                    reduceMotion = reduceMotion,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = GxTokens.Spacing.s24)
-                )
-            }
-
-            if (activeMode == ActiveGestureMode.VOLUME) {
-                val isBoost = volumePercent > 100
-                GravitVerticalHudPill(
-                    icon = Icons.AutoMirrored.Filled.VolumeUp,
-                    label = if (isBoost) "$volumePercent% Boost" else "$volumePercent%",
-                    progress = (volumePercent / 200f).coerceIn(0f, 1f),
-                    accent = CinemaInk,
+                    accent = Color(0xFFFCD34D),
                     reduceMotion = reduceMotion,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = GxTokens.Spacing.s24)
+                        .displayCutoutPadding()
+                        .padding(end = 18.dp)
+                )
+            }
+
+            if (shownSideMode == ActiveGestureMode.VOLUME) {
+                val boostEnabled = settings.audioBoostEnabled
+                val isBoost = volumePercent > 100
+                val maxVol = if (boostEnabled) 200f else 100f
+                val volAccent = when {
+                    volumePercent == 0 || muted -> CinemaInk.copy(alpha = 0.45f)
+                    isBoost -> Color(0xFFFBBF24)
+                    else -> com.playx.player.ui.theme.echoAccentSpecForArgb(settings.accentColorArgb).dark
+                }
+                GravitVerticalHudPill(
+                    icon = if (volumePercent == 0 || muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    label = if (volumePercent == 0 || muted) "Mute" else if (isBoost) "$volumePercent%" else "$volumePercent%",
+                    progress = (volumePercent / maxVol).coerceIn(0f, 1f),
+                    thresholdFraction = if (boostEnabled) 0.5f else null,
+                    accent = volAccent,
+                    reduceMotion = reduceMotion,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .displayCutoutPadding()
+                        .padding(start = 18.dp)
                 )
             }
 
@@ -1300,29 +1331,15 @@ fun PlayerScreen(
             }
 
             if (isBuffering && activeMode == ActiveGestureMode.NONE && !videoTrackOff) {
-                GravitGlassSurface(
-                    shape = CircleShape,
-                    fillColor = CinemaGlass,
-                    borderColor = CinemaBorder,
-                    modifier = Modifier.align(Alignment.Center)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s10),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
-                    ) {
-                        CircularProgressIndicator(
-                            color = CinemaInk,
-                            strokeWidth = GxTokens.Spacing.s2,
-                            modifier = Modifier.size(GxTokens.Size.iconSmall)
-                        )
-                        Text(
-                            "Buffering…",
-                            style = GxType.Footnote.copy(fontWeight = FontWeight.Medium),
-                            color = CinemaInk
-                        )
-                    }
-                }
+                CircularProgressIndicator(
+                    color = CinemaInk,
+                    trackColor = CinemaInk.copy(alpha = 0.22f),
+                    strokeWidth = GxTokens.Spacing.s3,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(GxTokens.Spacing.s40)
+                        .testTag("player_buffering_spinner")
+                )
             }
 
             if (activeMode == ActiveGestureMode.LONG_PRESS_2X || activeMode == ActiveGestureMode.SPEED_2F) {
@@ -1702,6 +1719,15 @@ fun PlayerScreen(
                     }
                     if (!jamSessionState.active) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            GravitHudIconButton(
+                                icon = Icons.Default.MusicNote,
+                                contentDescription = "Audio & Equalizer",
+                                onClick = onOpenAudioSheet,
+                                buttonSize = GxTokens.Size.hudSecondaryButton,
+                                iconSize = GxTokens.Size.iconMedium,
+                                iconTint = CinemaInk.copy(alpha = 0.90f),
+                                modifier = Modifier.testTag("player_audio_button")
+                            )
                             Box(contentAlignment = Alignment.Center) {
                                 GravitHudIconButton(
                                     icon = Icons.Default.ScreenRotation,
@@ -2790,6 +2816,7 @@ private fun GravitCapsuleScrubber(
     )
     val safeDur = durationMs.coerceAtLeast(1L).toFloat()
     val frac = (positionMs.toFloat() / safeDur).coerceIn(0f, 1f)
+    val accentFill = if (Echo.colors.isDark) Echo.colors.accent else Color(0xFFF2F2F7)
 
     Box(
         modifier = modifier
@@ -2858,7 +2885,7 @@ private fun GravitCapsuleScrubber(
             val fillW = (size.width * frac).coerceIn(0f, size.width)
             if (fillW > 0f) {
                 drawRoundRect(
-                    color = CinemaInk,
+                    color = accentFill,
                     topLeft = Offset(0f, top),
                     size = Size(fillW, th),
                     cornerRadius = corner
@@ -3013,7 +3040,7 @@ private fun PlaybackErrorOverlay(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(GxTokens.Radius.sheet)
+    val shape = EchoShapes.dialog
     GravitGlassSurface(
         shape = shape,
         fillColor = CinemaGlass,
@@ -3093,19 +3120,27 @@ private fun MxBottomTransport(
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (isEnded) {
-                Icon(
-                    imageVector = Icons.Default.Replay,
-                    contentDescription = "Replay",
-                    tint = CinemaInk,
-                    modifier = Modifier.size(GxTokens.Size.iconStandard + GxTokens.Spacing.s6)
-                )
-            } else {
-                AppleAnimatedPlayPauseIcon(
-                    isPlaying = isPlaying,
-                    tint = CinemaInk,
-                    modifier = Modifier.size(GxTokens.Size.iconStandard + GxTokens.Spacing.s6)
-                )
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isEnded) {
+                    Icon(
+                        imageVector = Icons.Default.Replay,
+                        contentDescription = "Replay",
+                        tint = CinemaInk,
+                        modifier = Modifier.size(26.dp)
+                    )
+                } else {
+                    AppleAnimatedPlayPauseIcon(
+                        isPlaying = isPlaying,
+                        tint = CinemaInk,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
         }
         GravitHudIconButton(
@@ -3481,6 +3516,7 @@ private fun GravitVerticalHudPill(
     progress: Float,
     accent: Color,
     reduceMotion: Boolean,
+    thresholdFraction: Float? = null,
     modifier: Modifier = Modifier
 ) {
     val animatedProgress by animateFloatAsState(
@@ -3488,32 +3524,51 @@ private fun GravitVerticalHudPill(
         animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
         label = "hudBarSpring"
     )
-    GravitGlassSurface(shape = RoundedCornerShape(GxTokens.Radius.sheet), fillColor = CinemaGlass, borderColor = CinemaBorder, modifier = modifier) {
-        Column(
-            modifier = Modifier.padding(horizontal = GxTokens.Spacing.s14, vertical = GxTokens.Spacing.s14),
-            horizontalAlignment = Alignment.CenterHorizontally
+    Column(
+        modifier = modifier
+            .width(42.dp)
+            .clip(EchoShapes.pill)
+            .background(Color.Black.copy(alpha = 0.62f))
+            .padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = GravitMotion.TabularStyle,
+            color = CinemaInk,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .width(5.dp)
+                .height(112.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.20f))
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(GxTokens.Size.iconMedium))
-            Spacer(Modifier.height(GxTokens.Spacing.s10))
-            Box(
-                modifier = Modifier
-                    .width(GxTokens.Spacing.s8)
-                    .height(GxTokens.Spacing.s92 + GxTokens.Spacing.s22)
-                    .clip(CircleShape)
-                    .background(GxTokens.Colors.VideoHud.trackNeutral)
-            ) {
+            if (thresholdFraction != null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .padding(bottom = (112f * thresholdFraction).dp)
                         .fillMaxWidth()
-                        .fillMaxHeight(animatedProgress)
-                        .clip(CircleShape)
-                        .background(accent)
+                        .height(1.5.dp)
+                        .background(Color.White.copy(alpha = 0.55f))
                 )
             }
-            Spacer(Modifier.height(GxTokens.Spacing.s10))
-            Text(label, style = GravitMotion.TabularStyle, color = CinemaInk, fontSize = GxTokens.Type.captionSize, fontWeight = FontWeight.SemiBold)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(animatedProgress)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
         }
+        Spacer(Modifier.height(10.dp))
+        Icon(icon, contentDescription = null, tint = CinemaInk, modifier = Modifier.size(18.dp))
     }
 }
 

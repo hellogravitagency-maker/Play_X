@@ -65,9 +65,14 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -101,6 +106,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.playx.player.BuildConfig
 import com.playx.player.data.AppStorageStats
 import com.playx.player.data.StorageOptimizer
@@ -135,6 +141,13 @@ import com.playx.player.ui.components.gxDpadFocusable
 import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.components.rememberReduceTransparency
 import com.playx.player.ui.components.rememberStatusBarScrollProgress
+import com.playx.player.ui.theme.Echo
+import com.playx.player.ui.theme.EchoDivider
+import com.playx.player.ui.theme.EchoEmptyState
+import com.playx.player.ui.theme.EchoSearchField
+import com.playx.player.ui.theme.EchoShapes
+import com.playx.player.ui.theme.SquircleShape
+import com.playx.player.ui.theme.eyebrow
 import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitElevated
@@ -205,10 +218,11 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val reduceMotion = rememberReduceMotion()
     val isDark = GravitIsDark
-    val backgroundColor = GravitVoid
-    val surfaceColor = GravitTitanium
+    val backgroundColor = Echo.colors.bgGrouped
+    val surfaceColor = Echo.colors.surface
 
     var activeRoute by remember { mutableStateOf<SettingsDetailRoute?>(null) }
+    var settingsSearchQuery by remember { mutableStateOf("") }
     var uaInput by remember(settings.httpUserAgent) { mutableStateOf(settings.httpUserAgent) }
     var jamNameInput by remember(settings.jamDisplayName) { mutableStateOf(settings.jamDisplayName) }
     var profileBioInput by remember(settings.profileBio) { mutableStateOf(settings.profileBio) }
@@ -346,8 +360,6 @@ fun SettingsScreen(
                                                     minHeight = GxTokens.Size.touchTargetAndroid
                                                 )
                                                 .clip(CircleShape)
-                                                .background(navPillFill)
-                                                .border(GxTokens.Spacing.hairline, navPillBorder, CircleShape)
                                                 .gxDpadFocusable(CircleShape)
                                                 .semantics {
                                                     role = Role.Button
@@ -359,12 +371,20 @@ fun SettingsScreen(
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                                                contentDescription = null,
-                                                tint = GravitTextPrimary,
-                                                modifier = Modifier.size(GxTokens.Size.iconMedium)
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Echo.colors.accentFill),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                                    contentDescription = null,
+                                                    tint = Echo.colors.accent,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     SettingsDetailRoute.PLAYBACK -> {
@@ -374,10 +394,6 @@ fun SettingsScreen(
                                                     minWidth = GxTokens.Size.touchTargetAndroid,
                                                     minHeight = GxTokens.Size.touchTargetAndroid
                                                 )
-                                                .clip(CircleShape)
-                                                .background(navPillFill)
-                                                .border(GxTokens.Spacing.hairline, navPillBorder, CircleShape)
-                                                .gxDpadFocusable(CircleShape)
                                                 .semantics {
                                                     role = Role.Button
                                                     contentDescription = "Cycle decoder"
@@ -386,15 +402,23 @@ fun SettingsScreen(
                                                     val modes = DecoderMode.entries
                                                     val next = modes[(modes.indexOf(settings.defaultDecoderMode) + 1) % modes.size]
                                                     onUpdateSettings { it.copy(defaultDecoderMode = next) }
-                                                }
-                                                .padding(horizontal = GxTokens.Spacing.s12),
+                                                },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(
-                                                text = settings.defaultDecoderMode.label,
-                                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                                color = GravitTextPrimary
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Echo.colors.accentFill)
+                                                    .padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = settings.defaultDecoderMode.label,
+                                                    style = Echo.type.caption1.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = Echo.colors.accent
+                                                )
+                                            }
                                         }
                                     }
                                     SettingsDetailRoute.EQUALIZER -> {
@@ -404,29 +428,29 @@ fun SettingsScreen(
                                                     minWidth = GxTokens.Size.touchTargetAndroid,
                                                     minHeight = GxTokens.Size.touchTargetAndroid
                                                 )
-                                                .clip(CircleShape)
-                                                .background(if (settings.eqEnabled) GravitPillFill else navPillFill)
-                                                .border(
-                                                    GxTokens.Spacing.hairline,
-                                                    if (settings.eqEnabled) GravitPillFill else navPillBorder,
-                                                    CircleShape
-                                                )
-                                                .gxDpadFocusable(CircleShape)
                                                 .semantics {
                                                     role = Role.Button
                                                     contentDescription = "Toggle equalizer"
                                                 }
                                                 .gravitPressScale(pressedScale = 0.94f, enableHaptic = true) {
                                                     onUpdateSettings { it.copy(eqEnabled = !it.eqEnabled) }
-                                                }
-                                                .padding(horizontal = GxTokens.Spacing.s12),
+                                                },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(
-                                                text = if (settings.eqEnabled) "EQ On" else "EQ Off",
-                                                style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (settings.eqEnabled) GravitPillText else GravitTextPrimary
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (settings.eqEnabled) Echo.colors.accent else Echo.colors.fill)
+                                                    .padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (settings.eqEnabled) "EQ On" else "EQ Off",
+                                                    style = Echo.type.caption1.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = if (settings.eqEnabled) Echo.colors.onAccent else Echo.colors.textPrimary
+                                                )
+                                            }
                                         }
                                     }
                                     SettingsDetailRoute.FOLDERS_STORAGE -> {
@@ -437,8 +461,6 @@ fun SettingsScreen(
                                                     minHeight = GxTokens.Size.touchTargetAndroid
                                                 )
                                                 .clip(CircleShape)
-                                                .background(navPillFill)
-                                                .border(GxTokens.Spacing.hairline, navPillBorder, CircleShape)
                                                 .gxDpadFocusable(CircleShape)
                                                 .semantics {
                                                     role = Role.Button
@@ -447,12 +469,20 @@ fun SettingsScreen(
                                                 .gravitPressScale(pressedScale = 0.94f, enableHaptic = true, onClick = onRefreshLibrary),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Refresh,
-                                                contentDescription = null,
-                                                tint = GravitTextPrimary,
-                                                modifier = Modifier.size(GxTokens.Size.iconMedium)
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Echo.colors.accentFill),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Refresh,
+                                                    contentDescription = null,
+                                                    tint = Echo.colors.accent,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     else -> {
@@ -496,21 +526,16 @@ fun SettingsScreen(
                                         modifier = Modifier
                                             .height(GxTokens.Spacing.s32)
                                             .clip(CircleShape)
-                                            .background(if (selected) GravitPillFill else navPillFill)
-                                            .border(
-                                                GxTokens.Spacing.hairline,
-                                                if (selected) GravitPillFill else navPillBorder,
-                                                CircleShape
-                                            )
+                                            .background(if (selected) Echo.colors.accent else Echo.colors.fill)
                                             .padding(horizontal = GxTokens.Spacing.s12),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = itemRoute.shortLabel,
-                                            style = GxType.Caption.copy(
+                                            style = Echo.type.caption1.copy(
                                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                             ),
-                                            color = if (selected) GravitPillText else GravitTextSecondaryAccessible,
+                                            color = if (selected) Echo.colors.onAccent else Echo.colors.textSecondary,
                                             maxLines = 1
                                         )
                                     }
@@ -564,276 +589,388 @@ fun SettingsScreen(
                                         modifier = Modifier.testTag("settings_back_button")
                                     )
 
-                                    Row(
+                                    Box(
                                         modifier = Modifier
+                                            .defaultMinSize(
+                                                minWidth = GxTokens.Size.touchTargetAndroid,
+                                                minHeight = GxTokens.Size.touchTargetAndroid
+                                            )
                                             .clip(CircleShape)
-                                            .background(navPillFill)
-                                            .border(GxTokens.Spacing.hairline, navPillBorder, CircleShape)
-                                            .padding(start = GxTokens.Spacing.s2, end = GxTokens.Spacing.s12),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                                            .gxDpadFocusable(CircleShape)
+                                            .testTag("settings_nav_theme_toggle")
+                                            .semantics {
+                                                role = Role.Button
+                                                contentDescription = if (isDarkTheme) "Switch to white theme" else "Switch to dark theme"
+                                            }
+                                            .clickable {
+                                                val next = if (isDarkTheme) AppThemeMode.WHITE else AppThemeMode.DARK
+                                                onUpdateSettings { it.copy(themeMode = next) }
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .defaultMinSize(
-                                                    minWidth = GxTokens.Size.touchTargetAndroid,
-                                                    minHeight = GxTokens.Size.touchTargetAndroid
-                                                )
+                                                .size(36.dp)
                                                 .clip(CircleShape)
-                                                .gxDpadFocusable(CircleShape)
-                                                .testTag("settings_nav_theme_toggle")
-                                                .semantics {
-                                                    role = Role.Button
-                                                    contentDescription = if (isDarkTheme) "Switch to white theme" else "Switch to dark theme"
-                                                }
-                                                .clickable {
-                                                    val next = if (isDarkTheme) AppThemeMode.WHITE else AppThemeMode.DARK
-                                                    onUpdateSettings { it.copy(themeMode = next) }
-                                                },
+                                                .background(Echo.colors.accentFill),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                                                 contentDescription = null,
-                                                tint = GravitTextPrimary,
-                                                modifier = Modifier.size(GxTokens.Size.iconMedium)
+                                                tint = Echo.colors.accent,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                        GravitBrandBadge(size = GxTokens.Spacing.s22)
-                                        Text(
-                                            text = "v$installedName",
-                                            style = GxType.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                            color = GravitTextSecondaryAccessible,
-                                            maxLines = 1
-                                        )
                                     }
                                 }
                             }
                             item(key = "large_title") {
                                 Column(
-                                    modifier = Modifier.padding(bottom = GxTokens.Spacing.s4),
-                                    verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s2)
+                                    verticalArrangement = Arrangement.spacedBy(Echo.spacing.s3)
                                 ) {
                                     Text(
                                         text = "Settings",
-                                        style = GxType.LargeTitle,
-                                        color = GravitTextPrimary,
+                                        style = Echo.type.largeTitle,
+                                        color = Echo.colors.textPrimary,
                                         modifier = Modifier.semantics { heading() }
                                     )
-                                    Text(
-                                        text = "Preferences, playback & privacy",
-                                        style = GxType.Footnote,
-                                        color = GravitTextSecondaryAccessible
+                                    EchoSearchField(
+                                        query = settingsSearchQuery,
+                                        onQueryChange = { settingsSearchQuery = it },
+                                        placeholder = "Search settings"
                                     )
                                 }
                             }
 
-                            // 1. Account & App
-                            item(key = "section_profile") {
-                                SettingsSection(title = "Account & app", surfaceColor = surfaceColor) {
-                                    SettingsProfileSummaryRow(
-                                        settings = settings,
-                                        onClick = { activeRoute = SettingsDetailRoute.PROFILE_EDIT }
-                                    )
-                                    if (resolvedFriendId.isNotBlank()) {
-                                        SettingsInsetDivider()
-                                        SettingsActionRow(
-                                            title = "Friend ID",
-                                            description = resolvedFriendId,
-                                            trailingIcon = Icons.Default.ContentCopy,
-                                            trailingLabel = "Copy friend ID",
-                                            onClick = {
-                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                cm.setPrimaryClip(ClipData.newPlainText("Friend ID", resolvedFriendId))
-                                                Toast.makeText(context, "Friend ID copied", Toast.LENGTH_SHORT).show()
-                                            }
+                            val queryTrimmed = settingsSearchQuery.trim().lowercase(Locale.ROOT)
+                            fun matchesFilter(vararg terms: String): Boolean {
+                                if (queryTrimmed.isEmpty()) return true
+                                return terms.any { it.lowercase(Locale.ROOT).contains(queryTrimmed) }
+                            }
+
+                            val speedLabel = if (settings.longPressFastSpeed == 2.0f || settings.longPressFastSpeed == 3.0f) {
+                                "${settings.longPressFastSpeed.toInt()}×"
+                            } else {
+                                "${settings.longPressFastSpeed}×"
+                            }
+
+                            val showProfile = matchesFilter(settings.jamDisplayName, settings.profileBio, "profile", "account", "avatar", "badge", "accent", "edit")
+                            val showAppearance = matchesFilter("Appearance", "theme", "dark", "white", "library view", settings.themeMode.label)
+                            val showPlayback = matchesFilter("Playback", "video", "decoder", "skip", "speed", settings.defaultDecoderMode.label)
+                            val showGestures = matchesFilter("Gestures", "swipe", "pinch", "drag", "tap", "double tap")
+                            val showEqualizer = matchesFilter("Audio", "equalizer", "EQ", settings.stereoMode.label, settings.eqPresetName)
+                            val showSubtitles = matchesFilter("Subtitles", "AI", "Whisper", settings.whisperModel.pickerLabel)
+
+                            val showContinueWatching = matchesFilter("Continue watching", "Videos", "resume")
+                            val showContinueOther = matchesFilter("Continue on another device", "sync", "mailbox", "handoff")
+                            val showHdr = matchesFilter("HDR", "output", "tone-map", "SDR", "display")
+
+                            val showTogether = matchesFilter("Watch Together", "jam", "relay", "P2P", "party")
+                            val showFriendId = resolvedFriendId.isNotBlank() && matchesFilter("Friend ID", resolvedFriendId, "copy", "identity")
+                            val showPrivateFolder = onOpenPrivateFolder != null && matchesFilter("Private folder", "vault", "biometric", "lock")
+                            val showRecycleBin = onOpenRecycleBin != null && matchesFilter("Recycle Bin", "deleted", "recover", "trash")
+                            val showStorage = matchesFilter("Folders & storage", "custom folders", "videos", "storage")
+                            val showRestoreExcluded = settings.excludedFolderPaths.isNotEmpty() && matchesFilter("Restore excluded folders", "hidden", "excluded")
+
+                            val showUpdate = matchesFilter("Software update", "Install update", "version", installedName)
+                            val showAbout = matchesFilter("Copyright", "terms", "privacy", "legal", "about", "GX Player")
+
+                            val hasAnyMatch = showProfile || showAppearance || showPlayback || showGestures ||
+                                showEqualizer || showSubtitles || showContinueWatching || showContinueOther ||
+                                showHdr || showTogether || showFriendId || showPrivateFolder || showRecycleBin ||
+                                showStorage || showRestoreExcluded || showUpdate || showAbout
+
+                            // 1. Profile Cell (Echo style)
+                            if (showProfile) {
+                                item(key = "section_profile") {
+                                    SettingsSection(title = null, surfaceColor = surfaceColor) {
+                                        SettingsProfileSummaryRow(
+                                            settings = settings,
+                                            onClick = { activeRoute = SettingsDetailRoute.PROFILE_EDIT }
                                         )
                                     }
-                                    SettingsInsetDivider()
-                                    SettingsActionRow(
-                                        title = if (availableUpdate != null) "Install update" else "Software update",
-                                        description = otaStatus,
-                                        leadingIcon = Icons.Outlined.SystemUpdate,
-                                        trailingLabel = "Software update v$installedName",
-                                        onClick = {
-                                            if (availableUpdate != null) {
-                                                otaUpdate = availableUpdate
-                                            } else if (!checkingOta) {
-                                                checkingOta = true
-                                                otaStatus = "Checking for updates..."
-                                                scope.launch {
-                                                    val result = AppUpdateManager.checkForUpdates(
-                                                        context = context,
-                                                        currentVersion = installedName,
-                                                        forceCheck = true
-                                                    )
-                                                    checkingOta = false
-                                                    result.onSuccess { found ->
-                                                        onUpdateFound(found)
-                                                        if (found != null) {
-                                                            otaStatus = "Update available: v${found.versionName}"
-                                                            otaUpdate = found
-                                                        } else {
-                                                            otaStatus = "Up to date (v$installedName)"
-                                                            showCurrentUpdate = true
+                                }
+                            }
+
+                            // 2. Playback & appearance
+                            if (showAppearance || showPlayback || showGestures || showEqualizer || showSubtitles) {
+                                item(key = "section_preferences") {
+                                    SettingsSection(title = "Playback & appearance", surfaceColor = surfaceColor) {
+                                        var anyBefore = false
+                                        if (showAppearance) {
+                                            SettingsNavigationRow(
+                                                title = "Appearance",
+                                                description = "${settings.themeMode.label} · ${settings.libraryViewMode.label} · ${GravitProfileColors.swatchLabel(settings.accentColorArgb)}",
+                                                leadingIcon = Icons.Outlined.Palette,
+                                                onClick = { activeRoute = SettingsDetailRoute.APPEARANCE }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showPlayback) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsNavigationRow(
+                                                title = "Playback & video",
+                                                description = "${settings.defaultDecoderMode.label} · ${settings.doubleTapSeekSeconds}s skip · $speedLabel hold",
+                                                leadingIcon = Icons.Outlined.PlayCircleOutline,
+                                                onClick = { activeRoute = SettingsDetailRoute.PLAYBACK }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showGestures) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsNavigationRow(
+                                                title = "Gestures",
+                                                description = "Speed swipe, subtitle pinch, drag & tap",
+                                                valueLabel = enabledGestureCountText(settings.gestureFlags),
+                                                leadingIcon = Icons.Outlined.TouchApp,
+                                                testTag = "settings_playback_gestures_row",
+                                                onClick = { activeRoute = SettingsDetailRoute.GESTURES }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showEqualizer) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsNavigationRow(
+                                                title = "Audio & equalizer",
+                                                description = "${settings.stereoMode.label} · ${if (settings.eqEnabled) settings.eqPresetName else "EQ off"}",
+                                                leadingIcon = Icons.Outlined.GraphicEq,
+                                                testTag = "settings_equalizer_row",
+                                                onClick = { activeRoute = SettingsDetailRoute.EQUALIZER }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showSubtitles) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsNavigationRow(
+                                                title = "Subtitles & AI",
+                                                description = "${settings.subtitleStyle.textSizeSp.roundToInt()} sp · ${settings.whisperModel.pickerLabel}",
+                                                leadingIcon = Icons.Outlined.ClosedCaption,
+                                                onClick = { activeRoute = SettingsDetailRoute.SUBTITLES }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 3. Sync & display
+                            if (showContinueWatching || showContinueOther || showHdr) {
+                                item(key = "section_sync_hdr") {
+                                    SettingsSection(title = "Sync & display", surfaceColor = surfaceColor) {
+                                        var anyBefore = false
+                                        if (showContinueWatching) {
+                                            SettingsToggleRow(
+                                                title = "Continue watching in Videos",
+                                                description = "Show the Continue watching video cards on the Videos tab",
+                                                leadingIcon = Icons.Outlined.VideoLibrary,
+                                                checked = settings.showContinueWatching,
+                                                testTag = "settings_continue_watching_toggle",
+                                                onCheckedChange = { c -> onUpdateSettings { it.copy(showContinueWatching = c) } }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showContinueOther) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsToggleRow(
+                                                title = "Continue on another device",
+                                                description = "Sync resume positions via encrypted mailbox",
+                                                leadingIcon = Icons.Outlined.Sync,
+                                                checked = settings.continueOnOtherDeviceEnabled,
+                                                testTag = "settings_continue_other_device_toggle",
+                                                onCheckedChange = { c -> onUpdateSettings { it.copy(continueOnOtherDeviceEnabled = c) } }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showHdr) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsPickerRow(
+                                                title = "HDR output",
+                                                description = "Pass HDR through on HDR displays or tone-map to SDR",
+                                                options = HdrMode.entries,
+                                                selected = settings.hdrMode,
+                                                labelOf = { it.label },
+                                                testTag = "settings_hdr_mode_row",
+                                                onSelect = { mode -> onUpdateSettings { it.copy(hdrMode = mode) } }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 4. Watch Together & storage
+                            if (showTogether || showFriendId || showPrivateFolder || showRecycleBin || showStorage || showRestoreExcluded) {
+                                item(key = "section_together_storage") {
+                                    SettingsSection(title = "Watch Together & storage", surfaceColor = surfaceColor) {
+                                        var anyBefore = false
+                                        if (showTogether) {
+                                            SettingsNavigationRow(
+                                                title = "Watch Together",
+                                                description = if (settings.jamRelayOnly) "Relay only (IP hidden)" else "Direct LAN/P2P · Sync & reactions",
+                                                leadingIcon = Icons.Outlined.Group,
+                                                onClick = { activeRoute = SettingsDetailRoute.TOGETHER }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showFriendId) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsActionRow(
+                                                title = "Friend ID",
+                                                description = resolvedFriendId,
+                                                leadingIcon = Icons.Outlined.Person,
+                                                trailingIcon = Icons.Default.ContentCopy,
+                                                trailingLabel = "Copy friend ID",
+                                                onClick = {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    cm.setPrimaryClip(ClipData.newPlainText("Friend ID", resolvedFriendId))
+                                                    Toast.makeText(context, "Friend ID copied", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showPrivateFolder) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsActionRow(
+                                                title = "Private folder",
+                                                description = "Biometric-locked vault with encrypted thumbnails",
+                                                leadingIcon = Icons.Outlined.Lock,
+                                                trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                trailingLabel = "Open",
+                                                modifier = Modifier.testTag("settings_private_folder_row"),
+                                                onClick = onOpenPrivateFolder!!
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showRecycleBin) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsActionRow(
+                                                title = "Recycle Bin",
+                                                description = if (recycleBinCount > 0) "$recycleBinCount recoverable item(s)" else "Empty · ${settings.recycleBinRetentionDays}-day recovery",
+                                                leadingIcon = Icons.Outlined.DeleteOutline,
+                                                trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                trailingLabel = "Open",
+                                                modifier = Modifier.testTag("settings_recycle_bin_row"),
+                                                onClick = onOpenRecycleBin!!
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showStorage) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsNavigationRow(
+                                                title = "Folders & storage",
+                                                description = "$totalVideos videos indexed · ${settings.customFolders.size} custom folders",
+                                                leadingIcon = Icons.Outlined.FolderOpen,
+                                                testTag = "settings_storage_row",
+                                                onClick = { activeRoute = SettingsDetailRoute.FOLDERS_STORAGE }
+                                            )
+                                            anyBefore = true
+                                        }
+                                        if (showRestoreExcluded) {
+                                            if (anyBefore) SettingsInsetDivider()
+                                            SettingsActionRow(
+                                                title = "Restore excluded folders",
+                                                description = "${settings.excludedFolderPaths.size} hidden folder(s) excluded from library",
+                                                leadingIcon = Icons.Outlined.FolderOpen,
+                                                trailingLabel = "Restore all",
+                                                onClick = {
+                                                    onUpdateSettings { s -> s.copy(excludedFolderPaths = emptySet()) }
+                                                    onRefreshLibrary()
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 5. About & updates
+                            if (showUpdate || showAbout) {
+                                item(key = "section_about_legal") {
+                                    SettingsSection(title = "About & updates", surfaceColor = surfaceColor) {
+                                        if (showUpdate) {
+                                            SettingsActionRow(
+                                                title = if (availableUpdate != null) "Install update" else "Software update",
+                                                description = otaStatus,
+                                                leadingIcon = Icons.Outlined.SystemUpdate,
+                                                trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                trailingLabel = "Software update v$installedName",
+                                                onClick = {
+                                                    if (availableUpdate != null) {
+                                                        otaUpdate = availableUpdate
+                                                    } else if (!checkingOta) {
+                                                        checkingOta = true
+                                                        otaStatus = "Checking for updates..."
+                                                        scope.launch {
+                                                            val result = AppUpdateManager.checkForUpdates(
+                                                                context = context,
+                                                                currentVersion = installedName,
+                                                                forceCheck = true
+                                                            )
+                                                            checkingOta = false
+                                                            result.onSuccess { found ->
+                                                                onUpdateFound(found)
+                                                                if (found != null) {
+                                                                    otaStatus = "Update available: v${found.versionName}"
+                                                                    otaUpdate = found
+                                                                } else {
+                                                                    otaStatus = "Up to date (v$installedName)"
+                                                                    showCurrentUpdate = true
+                                                                }
+                                                            }.onFailure { err ->
+                                                                val msg = AppUpdateManager.describeCheckError(err)
+                                                                otaStatus = msg
+                                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                            }
                                                         }
-                                                    }.onFailure { err ->
-                                                        val msg = AppUpdateManager.describeCheckError(err)
-                                                        otaStatus = msg
-                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
-                                            }
+                                            )
+                                            if (showAbout) SettingsInsetDivider()
                                         }
-                                    )
-                                }
-                            }
-
-                            // 2. Preferences
-                            item(key = "section_preferences") {
-                                SettingsSection(title = "Preferences", surfaceColor = surfaceColor) {
-                                    SettingsNavigationRow(
-                                        title = "Appearance",
-                                        description = "${settings.themeMode.label} · ${settings.libraryViewMode.label} view",
-                                        leadingIcon = Icons.Outlined.Palette,
-                                        onClick = { activeRoute = SettingsDetailRoute.APPEARANCE }
-                                    )
-                                    SettingsInsetDivider()
-                                    val speedLabel = if (settings.longPressFastSpeed == 2.0f || settings.longPressFastSpeed == 3.0f) {
-                                        "${settings.longPressFastSpeed.toInt()}×"
-                                    } else {
-                                        "${settings.longPressFastSpeed}×"
+                                        if (showAbout) {
+                                            SettingsNavigationRow(
+                                                title = "Copyright, terms & privacy",
+                                                description = "GX Player v$installedName · Copyright © 2026 Gravit",
+                                                leadingIcon = Icons.Outlined.Info,
+                                                testTag = "settings_about_legal_row",
+                                                onClick = { activeRoute = SettingsDetailRoute.ABOUT_LEGAL }
+                                            )
+                                        }
                                     }
-                                    SettingsNavigationRow(
-                                        title = "Playback & video",
-                                        description = "${settings.defaultDecoderMode.label} · ${settings.doubleTapSeekSeconds}s skip · $speedLabel hold",
-                                        leadingIcon = Icons.Outlined.PlayCircleOutline,
-                                        onClick = { activeRoute = SettingsDetailRoute.PLAYBACK }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsNavigationRow(
-                                        title = "Gestures",
-                                        description = "Speed swipe, subtitle pinch, drag & tap",
-                                        valueLabel = enabledGestureCountText(settings.gestureFlags),
-                                        leadingIcon = Icons.Outlined.TouchApp,
-                                        testTag = "settings_playback_gestures_row",
-                                        onClick = { activeRoute = SettingsDetailRoute.GESTURES }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsNavigationRow(
-                                        title = "Audio & equalizer",
-                                        description = "${settings.stereoMode.label} · ${if (settings.eqEnabled) settings.eqPresetName else "EQ off"}",
-                                        leadingIcon = Icons.Outlined.GraphicEq,
-                                        testTag = "settings_equalizer_row",
-                                        onClick = { activeRoute = SettingsDetailRoute.EQUALIZER }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsNavigationRow(
-                                        title = "Subtitles & AI",
-                                        description = "${settings.subtitleStyle.textSizeSp.roundToInt()} sp · ${settings.whisperModel.pickerLabel}",
-                                        leadingIcon = Icons.Outlined.ClosedCaption,
-                                        onClick = { activeRoute = SettingsDetailRoute.SUBTITLES }
-                                    )
                                 }
                             }
 
-                            // 3. Sync & HDR
-                            item(key = "section_sync_hdr") {
-                                SettingsSection(title = "Sync & display", surfaceColor = surfaceColor) {
-                                    SettingsToggleRow(
-                                        title = "Continue watching in Videos",
-                                        description = "Show the Continue watching video cards on the Videos tab",
-                                        checked = settings.showContinueWatching,
-                                        testTag = "settings_continue_watching_toggle",
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(showContinueWatching = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsToggleRow(
-                                        title = "Continue on another device",
-                                        description = "Sync resume positions via encrypted mailbox",
-                                        checked = settings.continueOnOtherDeviceEnabled,
-                                        testTag = "settings_continue_other_device_toggle",
-                                        onCheckedChange = { c -> onUpdateSettings { it.copy(continueOnOtherDeviceEnabled = c) } }
-                                    )
-                                    SettingsInsetDivider()
-                                    SettingsPickerRow(
-                                        title = "HDR output",
-                                        description = "Pass HDR through on HDR displays or tone-map to SDR",
-                                        options = HdrMode.entries,
-                                        selected = settings.hdrMode,
-                                        labelOf = { it.label },
-                                        testTag = "settings_hdr_mode_row",
-                                        onSelect = { mode -> onUpdateSettings { it.copy(hdrMode = mode) } }
+                            if (!hasAnyMatch) {
+                                item(key = "settings_search_empty") {
+                                    EchoEmptyState(
+                                        icon = Icons.Outlined.Search,
+                                        title = "No matching settings",
+                                        subtitle = "Try searching for playback, gestures, HDR, or storage.",
+                                        actionLabel = "Clear search",
+                                        onAction = { settingsSearchQuery = "" }
                                     )
                                 }
-                            }
-
-                            // 4. Watch Together & Storage
-                            item(key = "section_together_storage") {
-                                SettingsSection(title = "Watch Together & storage", surfaceColor = surfaceColor) {
-                                    SettingsNavigationRow(
-                                        title = "Watch Together",
-                                        description = if (settings.jamRelayOnly) "Relay only (IP hidden)" else "Direct LAN/P2P · Sync & reactions",
-                                        leadingIcon = Icons.Outlined.Group,
-                                        onClick = { activeRoute = SettingsDetailRoute.TOGETHER }
-                                    )
-                                    if (onOpenPrivateFolder != null) {
-                                        SettingsInsetDivider()
-                                        SettingsActionRow(
-                                            title = "Private folder",
-                                            description = "Biometric-locked vault with encrypted thumbnails",
-                                            leadingIcon = Icons.Outlined.Lock,
-                                            trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            trailingLabel = "Open",
-                                            modifier = Modifier.testTag("settings_private_folder_row"),
-                                            onClick = onOpenPrivateFolder
+                            } else if (queryTrimmed.isEmpty()) {
+                                item(key = "settings_footer") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = Echo.spacing.s2, bottom = Echo.spacing.s4),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(Echo.spacing.s2)
+                                    ) {
+                                        GravitBrandBadge(size = 36.dp)
+                                        Text(
+                                            text = "GX Player · v$installedName ($installedCode)",
+                                            style = Echo.type.footnote,
+                                            color = Echo.colors.textSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "Echo Calm · Copyright © 2026 Gravit",
+                                            style = Echo.type.caption1,
+                                            color = Echo.colors.textTertiary,
+                                            textAlign = TextAlign.Center
                                         )
                                     }
-                                    if (onOpenRecycleBin != null) {
-                                        SettingsInsetDivider()
-                                        SettingsActionRow(
-                                            title = "Recycle Bin",
-                                            description = if (recycleBinCount > 0) "$recycleBinCount recoverable item(s)" else "Empty · ${settings.recycleBinRetentionDays}-day recovery",
-                                            leadingIcon = Icons.Outlined.DeleteOutline,
-                                            trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            trailingLabel = "Open",
-                                            modifier = Modifier.testTag("settings_recycle_bin_row"),
-                                            onClick = onOpenRecycleBin
-                                        )
-                                    }
-                                    SettingsInsetDivider()
-                                    SettingsNavigationRow(
-                                        title = "Folders & storage",
-                                        description = "$totalVideos videos indexed · ${settings.customFolders.size} custom folders",
-                                        leadingIcon = Icons.Outlined.FolderOpen,
-                                        testTag = "settings_storage_row",
-                                        onClick = { activeRoute = SettingsDetailRoute.FOLDERS_STORAGE }
-                                    )
-                                    if (settings.excludedFolderPaths.isNotEmpty()) {
-                                        SettingsInsetDivider()
-                                        SettingsActionRow(
-                                            title = "Restore excluded folders",
-                                            description = "${settings.excludedFolderPaths.size} hidden folder(s) excluded from library",
-                                            trailingLabel = "Restore all",
-                                            onClick = {
-                                                onUpdateSettings { s -> s.copy(excludedFolderPaths = emptySet()) }
-                                                onRefreshLibrary()
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 5. About, Copyright & Policies
-                            item(key = "section_about_legal") {
-                                SettingsSection(title = "About & legal", surfaceColor = surfaceColor) {
-                                    SettingsNavigationRow(
-                                        title = "Copyright, terms & privacy",
-                                        description = "GX Player v$installedName · Copyright © 2026 Gravit",
-                                        leadingIcon = Icons.Outlined.Info,
-                                        testTag = "settings_about_legal_row",
-                                        onClick = { activeRoute = SettingsDetailRoute.ABOUT_LEGAL }
-                                    )
                                 }
                             }
                         }
@@ -1027,6 +1164,50 @@ private fun SettingsSubpageContent(
             }
 
             SettingsDetailRoute.APPEARANCE -> {
+                item {
+                    SettingsSection(title = "App color", surfaceColor = surfaceColor) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(GxTokens.Spacing.s16),
+                            verticalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Accent color",
+                                        style = Echo.type.callout.copy(fontWeight = FontWeight.Medium),
+                                        color = Echo.colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "Active: ${GravitProfileColors.swatchLabel(settings.accentColorArgb)}",
+                                        style = Echo.type.footnote,
+                                        color = Echo.colors.textSecondary
+                                    )
+                                }
+                                if (settings.accentColorArgb != 0L) {
+                                    Text(
+                                        text = "Reset",
+                                        style = Echo.type.subhead.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Echo.colors.accent,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onUpdateSettings { it.copy(accentColorArgb = 0L) } }
+                                            .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4)
+                                    )
+                                }
+                            }
+                            ProfileColorSwatchRow(
+                                selectedArgb = settings.accentColorArgb,
+                                onSelect = { argb -> onUpdateSettings { it.copy(accentColorArgb = argb) } }
+                            )
+                        }
+                    }
+                }
                 item {
                     SettingsSection(title = "Theme & layout", surfaceColor = surfaceColor) {
                         SettingsPickerRow(
@@ -1816,26 +1997,28 @@ private fun SettingsSubpageContent(
 
 @Composable
 private fun SettingsSection(
-    title: String,
+    title: String?,
     surfaceColor: Color,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(GxTokens.Radius.card)
+    val shape = EchoShapes.card
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = GxType.Footnote.copy(fontWeight = FontWeight.SemiBold),
-            color = GravitTextSecondaryAccessible,
-            modifier = Modifier
-                .padding(horizontal = GxTokens.Spacing.s4, vertical = GxTokens.Spacing.s6)
-                .semantics { heading() }
-        )
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title.uppercase(),
+                style = Echo.type.caption1.eyebrow(),
+                color = Echo.colors.textSecondary,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .semantics { heading() }
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(surfaceColor)
-                .border(GxTokens.Spacing.hairline, GravitBorderSubtle.copy(alpha = 0.22f), shape),
+                .border(Echo.spacing.hairline, Echo.colors.separator.copy(alpha = 0.45f), shape),
             content = content
         )
     }
@@ -1843,11 +2026,7 @@ private fun SettingsSection(
 
 @Composable
 private fun SettingsInsetDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = GxTokens.Spacing.separatorInset),
-        thickness = Dp.Hairline,
-        color = GravitBorderSubtle.copy(alpha = 0.25f)
-    )
+    EchoDivider(leadingInset = 60.dp)
 }
 
 @Composable
@@ -1863,37 +2042,38 @@ private fun SettingsProfileSummaryRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .clickable(onClick = onClick)
-            .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         GravitProfileAvatar(
             displayName = settings.jamDisplayName,
             avatarStyle = settings.profileAvatarStyle,
             colorArgb = settings.profileColorArgb,
-            size = GxTokens.Spacing.s48,
+            size = 52.dp,
             ringColor = ringCol
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = settings.jamDisplayName,
-                style = GxType.Body,
-                color = GravitTextPrimary,
+                style = Echo.type.title3,
+                color = Echo.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = settings.profileBio.ifBlank { "Edit display name, bio, avatar, and app accent" },
-                style = GxType.Footnote,
-                color = GravitTextSecondaryAccessible,
+                text = settings.profileBio.ifBlank { "Display name, bio & badge color" },
+                style = Echo.type.footnote,
+                color = Echo.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = GravitTextSecondaryAccessible
+        Text(
+            text = "Edit",
+            style = Echo.type.subhead.copy(fontWeight = FontWeight.SemiBold),
+            color = Echo.colors.accent
         )
     }
 }
@@ -1902,6 +2082,7 @@ private fun SettingsProfileSummaryRow(
 private fun SettingsToggleRow(
     title: String,
     description: String? = null,
+    leadingIcon: ImageVector? = null,
     checked: Boolean,
     testTag: String? = null,
     onCheckedChange: (Boolean) -> Unit
@@ -1912,20 +2093,36 @@ private fun SettingsToggleRow(
         .let { if (testTag != null) it.testTag(testTag) else it }
         .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
         .clickable { onCheckedChange(!checked) }
-        .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12)
+        .padding(horizontal = 16.dp, vertical = 12.dp)
 
     Row(
         modifier = mod,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = GxTokens.Spacing.s12)) {
-            Text(text = title, style = GxType.Body, color = GravitTextPrimary)
+        if (leadingIcon != null) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(EchoShapes.squircle(8.dp))
+                    .background(Echo.colors.accentFill),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = Echo.colors.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = Echo.type.callout.copy(fontWeight = FontWeight.Medium), color = Echo.colors.textPrimary)
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
-                    style = GxType.Footnote,
-                    color = GravitTextSecondaryAccessible,
+                    style = Echo.type.footnote,
+                    color = Echo.colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1950,29 +2147,36 @@ private fun SettingsNavigationRow(
         .let { if (testTag != null) it.testTag(testTag) else it }
         .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
         .clickable(onClick = onClick)
-        .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12)
+        .padding(horizontal = 16.dp, vertical = 12.dp)
 
     Row(
         modifier = mod,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (leadingIcon != null) {
-            GravitIconTile(
-                icon = leadingIcon,
-                tint = GravitTextPrimary,
-                tileSize = GxTokens.Size.avatarTopBar,
-                cornerRadius = GxTokens.Radius.chip,
-                iconSize = GxTokens.Size.iconMedium
-            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(EchoShapes.squircle(8.dp))
+                    .background(Echo.colors.accentFill),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = Echo.colors.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = GxType.Body, color = GravitTextPrimary)
+            Text(text = title, style = Echo.type.callout.copy(fontWeight = FontWeight.Medium), color = Echo.colors.textPrimary)
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
-                    style = GxType.Footnote,
-                    color = GravitTextSecondaryAccessible,
+                    style = Echo.type.footnote,
+                    color = Echo.colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1981,8 +2185,8 @@ private fun SettingsNavigationRow(
         if (!valueLabel.isNullOrBlank()) {
             Text(
                 text = valueLabel,
-                style = GxType.Footnote,
-                color = GravitTextSecondaryAccessible,
+                style = Echo.type.subhead,
+                color = Echo.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1990,7 +2194,7 @@ private fun SettingsNavigationRow(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = GravitTextSecondaryAccessible
+            tint = Echo.colors.textTertiary
         )
     }
 }
@@ -2011,26 +2215,33 @@ private fun SettingsActionRow(
             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
             .gxDpadFocusable(RoundedCornerShape(GxTokens.Radius.card))
             .clickable(onClick = onClick)
-            .padding(horizontal = GxTokens.Spacing.s16, vertical = GxTokens.Spacing.s12),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s12)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (leadingIcon != null) {
-            GravitIconTile(
-                icon = leadingIcon,
-                tint = GravitTextPrimary,
-                tileSize = GxTokens.Size.avatarTopBar,
-                cornerRadius = GxTokens.Radius.chip,
-                iconSize = GxTokens.Size.iconMedium
-            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(EchoShapes.squircle(8.dp))
+                    .background(Echo.colors.accentFill),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = Echo.colors.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = GxType.Body, color = GravitTextPrimary)
+            Text(text = title, style = Echo.type.callout.copy(fontWeight = FontWeight.Medium), color = Echo.colors.textPrimary)
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
-                    style = GxType.Footnote,
-                    color = GravitTextSecondaryAccessible,
+                    style = Echo.type.footnote,
+                    color = Echo.colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2040,7 +2251,13 @@ private fun SettingsActionRow(
             Icon(
                 imageVector = trailingIcon,
                 contentDescription = trailingLabel,
-                tint = GravitTextSecondaryAccessible
+                tint = if (trailingIcon == Icons.Default.ContentCopy) Echo.colors.accent else Echo.colors.textTertiary
+            )
+        } else if (!trailingLabel.isNullOrBlank()) {
+            Text(
+                text = trailingLabel,
+                style = Echo.type.subhead.copy(fontWeight = FontWeight.Medium),
+                color = Echo.colors.accent
             )
         }
     }
@@ -2083,12 +2300,12 @@ private fun <T> SettingsPickerRow(
             options.forEach { option ->
                 val isSelected = option == selected
                 val bg by animateColorAsState(
-                    targetValue = if (isSelected) GravitPillFill else if (GravitIsDark) GravitElevated else GxTokens.Colors.Light.background,
+                    targetValue = if (isSelected) Echo.colors.accent else Echo.colors.fill,
                     animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
                     label = "settingsOptionBg"
                 )
                 val fg by animateColorAsState(
-                    targetValue = if (isSelected) GravitPillText else GravitTextPrimary,
+                    targetValue = if (isSelected) Echo.colors.onAccent else Echo.colors.textPrimary,
                     animationSpec = if (reduceMotion) snap() else GravitMotion.microSpring(),
                     label = "settingsOptionFg"
                 )
@@ -2159,7 +2376,11 @@ private fun ProfileColorSwatchRow(
             val argb = swatch.argb
             val label = swatch.label
             val selected = selectedArgb == argb
-            val swatchColor = if (argb == 0L) GravitPillFill else Color(argb)
+            val swatchColor = if (argb == 0L) {
+                if (Echo.colors.isDark) Color(0xFFF2F2F7) else Color(0xFF1D1D1F)
+            } else {
+                Color(argb)
+            }
             Box(
                 modifier = Modifier
                     .size(GxTokens.Size.touchTargetAndroid)
@@ -2173,14 +2394,14 @@ private fun ProfileColorSwatchRow(
                         .clip(CircleShape)
                         .background(swatchColor)
                         .border(
-                            width = if (selected) GxTokens.Spacing.s4 / 2 else Dp.Hairline,
-                            color = if (selected) GravitTextPrimary else GravitBorderSubtle,
+                            width = if (selected) 2.5.dp else Dp.Hairline,
+                            color = if (selected) Echo.colors.textPrimary else Echo.colors.separator,
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (selected) {
-                        val iconTint = if (argb == 0L) GravitPillText else GxTokens.Colors.VideoHud.text
+                        val iconTint = com.playx.player.ui.theme.echoContrastOn(swatchColor)
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = "$label selected",

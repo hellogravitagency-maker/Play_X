@@ -1823,6 +1823,102 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w411dp-h1600dp-xxhdpi")
+    fun ui_downloader_renders_all_asset_categories_and_browser_tab() {
+        val downloadedAssets = mutableListOf<com.playx.player.download.DownloadRequestOptions>()
+        val mixedInspection = com.playx.player.download.UrlInspectionResult(
+            sourceUrl = "https://gallery.example.com/post",
+            platform = com.playx.player.download.PlatformKind.WEB_PAGE,
+            title = "Mixed Browser Assets",
+            isPlaylist = false,
+            directMediaUrl = "https://cdn.example.com/clip.mp4",
+            entries = emptyList(),
+            detectedAssets = listOf(
+                com.playx.player.download.DetectedAsset(
+                    id = "a1",
+                    kind = com.playx.player.download.MediaAssetKind.VIDEO,
+                    title = "Hero Clip",
+                    url = "https://cdn.example.com/clip.mp4",
+                    ext = "mp4",
+                    width = 1920,
+                    height = 1080,
+                    source = "HTML Video"
+                ),
+                com.playx.player.download.DetectedAsset(
+                    id = "a2",
+                    kind = com.playx.player.download.MediaAssetKind.IMAGE,
+                    title = "Cover Wallpaper",
+                    url = "https://cdn.example.com/wall.webp",
+                    ext = "webp",
+                    width = 3840,
+                    height = 2160,
+                    source = "HTML <img>"
+                ),
+                com.playx.player.download.DetectedAsset(
+                    id = "a3",
+                    kind = com.playx.player.download.MediaAssetKind.AUDIO,
+                    title = "Soundtrack",
+                    url = "https://cdn.example.com/track.mp3",
+                    ext = "mp3",
+                    source = "HTML <audio>"
+                ),
+                com.playx.player.download.DetectedAsset(
+                    id = "a4",
+                    kind = com.playx.player.download.MediaAssetKind.FILE,
+                    title = "Archive Bundle",
+                    url = "https://cdn.example.com/pack.zip",
+                    ext = "zip",
+                    source = "HTML Link"
+                )
+            )
+        )
+
+        composeRule.setContent {
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    com.playx.player.ui.components.UniversalLinkDownloaderPanel(
+                        inlineMode = true,
+                        inspecting = false,
+                        inspectionResult = mixedInspection,
+                        inspectionError = null,
+                        jobs = emptyList(),
+                        onInspectUrl = {},
+                        onDismissInspection = {},
+                        onDownloadWithOptions = { opts -> downloadedAssets += opts },
+                        onStreamWithOptions = { _, _, _, _, _ -> },
+                        onPlayDownloadedUri = { _, _ -> },
+                        onCancelJob = {},
+                        onRemoveJob = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Link / Paste").assertIsDisplayed()
+        composeRule.onNodeWithText("Browser").assertIsDisplayed()
+        composeRule.onNodeWithText("Detected Media & Files (4)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("All (4)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Videos (1)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Images (1)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Audio (1)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Files (1)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Cover Wallpaper").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Archive Bundle").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Download Archive Bundle").performScrollTo().assertIsDisplayed()
+        assertTouchTargetsAndButtonLabels(composeRule)
+
+        composeRule.onNodeWithText("Download All (4)").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(4, downloadedAssets.size)
+        assertEquals(com.playx.player.download.MediaAssetKind.IMAGE, downloadedAssets[1].assetKind)
+        assertEquals(com.playx.player.download.MediaAssetKind.FILE, downloadedAssets[3].assetKind)
+    }
+
+    @Test
     fun ui_transcript_search_filters_cues_and_seeks_to_timestamp() {
         var soughtToMs = -1L
         val cues = listOf(

@@ -17,7 +17,7 @@ pub const VOICE_DUCK_FACTOR: f32 = 0.60;
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_GUESTS: usize = MAX_PARTICIPANTS - 1;
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
-pub const FAST_STREAM_CHUNK_BYTES: usize = 128 * 1024;
+pub const FAST_STREAM_CHUNK_BYTES: usize = 256 * 1024;
 pub const MAX_STREAM_GUESTS: usize = 4;
 
 pub const MAX_SUBTITLE_SHARE_BYTES: usize = 2 * 1024 * 1024;

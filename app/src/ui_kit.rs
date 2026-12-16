@@ -1,4 +1,4 @@
-//! Simple Apple-level White & Black monochrome design system for GX Player.
+//! Echo Calm design system for Play-x Windows (Inter + pure canvas + Echo Indigo accent).
 
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, ColorImage, FontFamily, FontId, Id, Margin, Mesh, Painter,
@@ -6,16 +6,19 @@ use eframe::egui::{
     TextureOptions, Ui,
 };
 use std::f32::consts::PI;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 const BRAND_LOGO_DARK_PNG: &[u8] = include_bytes!("../assets/playx_icon.png");
 const BRAND_LOGO_LIGHT_PNG: &[u8] = include_bytes!("../assets/playx_icon_white.png");
 const BRAND_MARK_PNG: &[u8] = include_bytes!("../assets/gx_mark.png");
+const INTER_VARIABLE_TTF: &[u8] = include_bytes!("../assets/fonts/inter_variable.ttf");
 
 use crate::gx_tokens::{self as tok, colors, elevation, radius, spacing, typography};
 
 static DARK_THEME: AtomicBool = AtomicBool::new(true);
+static ACCENT_COLOR: AtomicU32 = AtomicU32::new(0);
+static CARD_COLOR: AtomicU32 = AtomicU32::new(0);
 static REDUCE_TRANSPARENCY: AtomicBool = AtomicBool::new(false);
 
 #[inline]
@@ -39,17 +42,63 @@ const fn const_tok_c(c: [u8; 4]) -> Color32 {
     }
 }
 
-const DARK_SIDEBAR: Color32 = Color32::from_rgb(7, 7, 9);
-const DARK_SIDEBAR_HOVER: Color32 = Color32::from_rgb(13, 13, 16);
-const DARK_SIDEBAR_ACTIVE: Color32 = Color32::from_rgb(17, 17, 20);
-const DARK_CARD: Color32 = Color32::from_rgb(12, 12, 14);
-const DARK_CARD_HI: Color32 = Color32::from_rgb(18, 18, 21);
-const DARK_CARD_MAX: Color32 = Color32::from_rgb(24, 24, 28);
-const DARK_SHEET: Color32 = Color32::from_rgb(16, 16, 19);
-const DARK_GLASS: Color32 = Color32::from_rgba_premultiplied(10, 10, 12, 218);
-const DARK_HUD_GLASS: Color32 = Color32::from_rgba_premultiplied(10, 10, 13, 212);
-const DARK_SEPARATOR: Color32 = Color32::from_rgba_premultiplied(24, 24, 27, 140);
-const DARK_TRACK: Color32 = Color32::from_rgba_premultiplied(30, 30, 33, 175);
+const DARK_SIDEBAR: Color32 = Color32::from_rgb(10, 10, 12);
+const DARK_SIDEBAR_HOVER: Color32 = Color32::from_rgb(24, 24, 28);
+const DARK_CARD: Color32 = Color32::from_rgb(18, 19, 24);
+const DARK_CARD_HI: Color32 = Color32::from_rgb(28, 30, 38);
+const DARK_SHEET: Color32 = Color32::from_rgb(18, 19, 24);
+const DARK_GLASS: Color32 = Color32::from_rgba_premultiplied(20, 21, 26, 216);
+const DARK_HUD_GLASS: Color32 = Color32::from_rgba_premultiplied(16, 16, 20, 212);
+const DARK_SEPARATOR: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 30);
+const DARK_TRACK: Color32 = Color32::from_rgba_premultiplied(120, 120, 128, 56);
+
+const LIGHT_CARD_BASE: Color32 = Color32::from_rgb(245, 246, 250);
+
+const MONO_LIGHT: Color32 = Color32::from_rgb(29, 29, 31);
+const MONO_DARK: Color32 = Color32::from_rgb(242, 242, 247);
+const ON_MONO_DARK: Color32 = Color32::from_rgb(20, 20, 22);
+
+pub fn set_accent_color(argb: u32) {
+    ACCENT_COLOR.store(argb, Ordering::Relaxed);
+}
+
+pub fn accent_color_argb() -> u32 {
+    ACCENT_COLOR.load(Ordering::Relaxed)
+}
+
+pub fn set_card_color(argb: u32) {
+    CARD_COLOR.store(argb, Ordering::Relaxed);
+}
+
+pub fn card_color_argb() -> u32 {
+    CARD_COLOR.load(Ordering::Relaxed)
+}
+
+fn srgb_channel(v: u8) -> f32 {
+    let x = v as f32 / 255.0;
+    if x <= 0.03928 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+pub fn color_luminance(c: Color32) -> f32 {
+    0.2126 * srgb_channel(c.r()) + 0.7152 * srgb_channel(c.g()) + 0.0722 * srgb_channel(c.b())
+}
+
+pub fn contrast_on(bg: Color32) -> Color32 {
+    let dark_ink = Color32::from_rgb(17, 18, 20);
+    let l_bg = color_luminance(bg);
+    let l_dark = color_luminance(dark_ink);
+    let r_dark = (l_bg.max(l_dark) + 0.05) / (l_bg.min(l_dark) + 0.05);
+    let r_white = (1.0 + 0.05) / (l_bg + 0.05);
+    if r_dark >= r_white {
+        dark_ink
+    } else {
+        Color32::WHITE
+    }
+}
 
 pub const PITCH: Color32 = const_tok_c(colors::dark::BACKGROUND);
 pub const CINEMA_GLASS: Color32 = DARK_HUD_GLASS;
@@ -87,13 +136,21 @@ pub fn cinema_glass_stroke() -> Stroke {
     }
 }
 
-// ---------- Phase 0 Design System Token Accessors ----------
+// ---------- Echo Calm Design System Token Accessors ----------
 
 pub fn bg() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::BACKGROUND)
+        Color32::BLACK
     } else {
-        tok_c(colors::light::BACKGROUND)
+        Color32::WHITE
+    }
+}
+
+pub fn bg_grouped() -> Color32 {
+    if is_dark() {
+        Color32::BLACK
+    } else {
+        Color32::from_rgb(236, 238, 244)
     }
 }
 
@@ -101,7 +158,7 @@ pub fn sidebar() -> Color32 {
     if is_dark() {
         DARK_SIDEBAR
     } else {
-        tok_c(colors::light::SURFACE)
+        Color32::from_rgb(248, 248, 250)
     }
 }
 
@@ -114,11 +171,7 @@ pub fn sidebar_row_hover() -> Color32 {
 }
 
 pub fn sidebar_row_active() -> Color32 {
-    if is_dark() {
-        DARK_SIDEBAR_ACTIVE
-    } else {
-        Color32::from_black_alpha(16)
-    }
+    accent_fill()
 }
 
 pub fn cinema_sidebar() -> Color32 {
@@ -126,26 +179,55 @@ pub fn cinema_sidebar() -> Color32 {
 }
 
 pub fn card() -> Color32 {
+    let argb = card_color_argb();
+    if argb == 0 {
+        return if is_dark() {
+            DARK_CARD
+        } else {
+            LIGHT_CARD_BASE
+        };
+    }
+    if argb == 0xFFFF_FFFF {
+        let a = accent();
+        return if is_dark() {
+            mix(DARK_CARD, a, 0.11)
+        } else {
+            mix(LIGHT_CARD_BASE, a, 0.08)
+        };
+    }
+    let raw = Color32::from_rgb(
+        ((argb >> 16) & 0xFF) as u8,
+        ((argb >> 8) & 0xFF) as u8,
+        (argb & 0xFF) as u8,
+    );
     if is_dark() {
-        DARK_CARD
+        if color_luminance(raw) > 0.06 {
+            mix(DARK_CARD, raw, 0.25)
+        } else {
+            raw
+        }
     } else {
-        tok_c(colors::light::SURFACE)
+        // Derive a soft tinted light surface from the chosen preset so dark text remains crisp.
+        let boosted = mix(raw, Color32::WHITE, 0.52);
+        mix(LIGHT_CARD_BASE, boosted, 0.22)
     }
 }
 
 pub fn card_hi() -> Color32 {
+    let base = card();
     if is_dark() {
-        DARK_CARD_HI
+        mix(base, Color32::WHITE, 0.075)
     } else {
-        tok_c(colors::light::FILL_SUBTLE)
+        mix(base, Color32::BLACK, 0.045)
     }
 }
 
 pub fn card_max() -> Color32 {
+    let base = card();
     if is_dark() {
-        DARK_CARD_MAX
+        mix(base, Color32::WHITE, 0.145)
     } else {
-        tok_c(colors::light::ELEVATED_SURFACE)
+        mix(base, Color32::BLACK, 0.09)
     }
 }
 
@@ -153,7 +235,7 @@ pub fn border_subtle() -> Color32 {
     if is_dark() {
         DARK_SEPARATOR
     } else {
-        tok_c(colors::light::SEPARATOR)
+        Color32::from_rgba_unmultiplied(60, 60, 67, 42)
     }
 }
 
@@ -163,38 +245,76 @@ pub fn border() -> Color32 {
 
 pub fn text() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::LABEL)
+        Color32::from_rgb(245, 245, 247)
     } else {
-        tok_c(colors::light::LABEL)
+        Color32::from_rgb(29, 29, 31)
     }
 }
 
 pub fn text2() -> Color32 {
     if is_dark() {
-        tok_c(colors::dark::SECONDARY_LABEL)
+        Color32::from_rgb(161, 161, 166)
     } else {
-        tok_c(colors::light::SECONDARY_LABEL)
+        Color32::from_rgb(110, 110, 115)
     }
 }
 
 pub fn text3() -> Color32 {
-    if is_dark() {
-        tok_c(colors::dark::TERTIARY_LABEL)
-    } else {
-        tok_c(colors::light::TERTIARY_LABEL)
-    }
+    Color32::from_rgb(142, 142, 147)
 }
 
 pub fn pill_fill() -> Color32 {
-    text()
+    accent()
 }
 
 pub fn pill_text() -> Color32 {
-    bg()
+    let argb = accent_color_argb();
+    if argb == 0 || argb == 0xFFA1_A1A6 || argb == 0xFF3A_3A3C {
+        if is_dark() {
+            ON_MONO_DARK
+        } else {
+            Color32::WHITE
+        }
+    } else {
+        contrast_on(pill_fill())
+    }
 }
 
 pub fn accent() -> Color32 {
-    pill_fill()
+    let argb = accent_color_argb();
+    if argb == 0 || argb == 0xFFA1_A1A6 || argb == 0xFF3A_3A3C {
+        return if is_dark() { MONO_DARK } else { MONO_LIGHT };
+    }
+    let raw = Color32::from_rgb(
+        ((argb >> 16) & 0xFF) as u8,
+        ((argb >> 8) & 0xFF) as u8,
+        (argb & 0xFF) as u8,
+    );
+    let lum = color_luminance(raw);
+    if is_dark() {
+        if lum < 0.25 {
+            mix(raw, Color32::WHITE, 0.28)
+        } else {
+            raw
+        }
+    } else if lum > 0.44 {
+        mix(raw, Color32::BLACK, 0.24)
+    } else {
+        raw
+    }
+}
+
+pub fn accent_fill() -> Color32 {
+    let argb = accent_color_argb();
+    let is_mono = argb == 0 || argb == 0xFFA1_A1A6 || argb == 0xFF3A_3A3C;
+    let a = accent();
+    let alpha = match (is_dark(), is_mono) {
+        (true, true) => 26,
+        (false, true) => 18,
+        (true, false) => 40,
+        (false, false) => 26,
+    };
+    Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), alpha)
 }
 
 pub fn sys_blue() -> Color32 {
@@ -289,40 +409,48 @@ pub fn reduce_motion(ctx: &egui::Context) -> bool {
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let read = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
-    let regular = read(&[
+    fonts.font_data.insert(
+        "inter".into(),
+        std::sync::Arc::new(egui::FontData::from_static(INTER_VARIABLE_TTF)),
+    );
+    let fallback_reg = read(&[
         r"C:\Windows\Fonts\SegUIVar.ttf",
         r"C:\Windows\Fonts\segoeui.ttf",
         "/System/Library/Fonts/SFNS.ttf",
-        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
     ]);
     let semi = read(&[
         r"C:\Windows\Fonts\seguisb.ttf",
         r"C:\Windows\Fonts\segoeuib.ttf",
         "/System/Library/Fonts/SFNS.ttf",
-        "/usr/share/fonts/truetype/inter/Inter-SemiBold.ttf",
     ]);
     let mut prop = fonts
         .families
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    if let Some(bytes) = regular {
+    if let Some(bytes) = fallback_reg {
         fonts.font_data.insert(
             "ui".into(),
             std::sync::Arc::new(egui::FontData::from_owned(bytes)),
         );
         prop.insert(0, "ui".into());
-        fonts
-            .families
-            .insert(FontFamily::Proportional, prop.clone());
     }
+    prop.insert(0, "inter".into());
+    fonts
+        .families
+        .insert(FontFamily::Proportional, prop.clone());
     let mut semi_family = prop;
     if let Some(bytes) = semi {
         fonts.font_data.insert(
             "ui-semibold".into(),
             std::sync::Arc::new(egui::FontData::from_owned(bytes)),
         );
-        semi_family.insert(0, "ui-semibold".into());
+        // Keep Inter as primary family; Segoe UI SemiBold sits right after for missing glyphs.
+        if semi_family.len() > 1 {
+            semi_family.insert(1, "ui-semibold".into());
+        } else {
+            semi_family.push("ui-semibold".into());
+        }
     }
     fonts.families.insert(semibold(), semi_family);
     ctx.set_fonts(fonts);
@@ -347,12 +475,20 @@ pub fn setup_style(ctx: &egui::Context) {
 }
 
 pub fn apply_theme(ctx: &egui::Context, dark: bool) {
-    let prev = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("gravit-applied-dark")));
+    let accent_argb = accent_color_argb();
+    let card_argb = card_color_argb();
+    let prev_dark = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("gravit-applied-dark")));
+    let prev_acc = ctx.data(|d| d.get_temp::<u32>(egui::Id::new("gravit-applied-accent")));
+    let prev_card = ctx.data(|d| d.get_temp::<u32>(egui::Id::new("gravit-applied-card")));
     DARK_THEME.store(dark, Ordering::Relaxed);
-    if prev == Some(dark) {
+    if prev_dark == Some(dark) && prev_acc == Some(accent_argb) && prev_card == Some(card_argb) {
         return;
     }
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("gravit-applied-dark"), dark));
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new("gravit-applied-dark"), dark);
+        d.insert_temp(egui::Id::new("gravit-applied-accent"), accent_argb);
+        d.insert_temp(egui::Id::new("gravit-applied-card"), card_argb);
+    });
 
     let mut style = (*ctx.global_style()).clone();
     style.visuals = if dark {
@@ -673,21 +809,23 @@ pub fn paint_brand_badge(p: &Painter, rect: Rect) {
     );
 }
 
-/// Paints a sleek, borderless theme-matched squircle icon well.
-pub fn paint_icon_tile(p: &Painter, rect: Rect, radius: f32, icon: Icon, _tint: Color32) {
-    let dark = is_dark();
-    let bg_col = if dark {
-        Color32::from_rgb(16, 16, 19)
+/// Paints a sleek, borderless Echo squircle icon well using unified Echo accent styling.
+pub fn paint_icon_tile(p: &Painter, rect: Rect, radius: f32, icon: Icon, tint: Color32) {
+    let use_accent =
+        tint == Color32::TRANSPARENT || tint == text() || tint == accent() || tint == pill_fill();
+    let bg_col = if use_accent {
+        accent_fill()
     } else {
-        Color32::from_rgb(240, 240, 246)
+        Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 34)
     };
     p.rect_filled(rect, radius, bg_col);
-    let ic_sz = rect.width().min(rect.height()) * 0.54;
+    let ic_sz = rect.width().min(rect.height()) * 0.52;
+    let fg = if use_accent { accent() } else { tint };
     paint_icon(
         p,
         icon,
         Rect::from_center_size(rect.center(), vec2(ic_sz, ic_sz)),
-        text(),
+        fg,
     );
 }
 
@@ -741,19 +879,41 @@ pub fn sheet_frame() -> egui::Frame {
 pub fn bento_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(card())
-        .stroke(Stroke::NONE)
-        .corner_radius(radius::CARD)
+        .stroke(Stroke::new(0.5, border_subtle()))
+        .corner_radius(16.0)
         .inner_margin(Margin::same(spacing::S16 as i8))
         .shadow(card_shadow())
 }
 
-/// Flat, elevated Apple-style grouped card for scrollable settings/inspector panels (no clipped shadows).
+/// Echo inset-grouped surface card for Settings, Tools, and Inspector panels.
 pub fn clean_card_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(card_hi())
-        .stroke(Stroke::new(1.0, border_subtle().gamma_multiply(0.42)))
-        .corner_radius(14.0)
-        .inner_margin(Margin::same(12))
+        .fill(card())
+        .stroke(Stroke::new(0.5, border_subtle()))
+        .corner_radius(16.0)
+        .inner_margin(Margin::same(14))
+}
+
+pub fn echo_hairline(ui: &mut Ui, indent: f32) {
+    let avail = ui.available_width().max(24.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(avail, 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            pos2(rect.left() + indent, rect.center().y),
+            pos2(rect.right(), rect.center().y),
+        ],
+        Stroke::new(0.75, border_subtle()),
+    );
+}
+
+#[allow(dead_code)]
+pub fn echo_section_eyebrow(ui: &mut Ui, label: &str) {
+    ui.label(
+        RichText::new(label.to_uppercase())
+            .size(11.0)
+            .family(semibold())
+            .color(text2()),
+    );
 }
 
 pub fn popover_frame() -> egui::Frame {
@@ -767,23 +927,17 @@ pub fn popover_frame() -> egui::Frame {
 
 #[allow(dead_code)]
 pub fn two_tone_heading(ui: &mut Ui, primary: &str, secondary: &str, size: f32) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.0;
-        ui.label(
-            RichText::new(primary)
-                .size(size)
-                .family(semibold())
-                .color(text()),
-        );
-        if !secondary.is_empty() {
-            ui.label(
-                RichText::new(secondary)
-                    .size(size)
-                    .family(semibold())
-                    .color(text2()),
-            );
-        }
-    });
+    let full = if secondary.is_empty() {
+        primary.to_string()
+    } else {
+        format!("{primary} {secondary}")
+    };
+    ui.label(
+        RichText::new(full)
+            .size(size)
+            .family(semibold())
+            .color(text()),
+    );
 }
 
 pub fn paint_vertical_scrim(p: &Painter, rect: Rect, top_to_bottom: bool, max_alpha: u8) {
@@ -2190,7 +2344,7 @@ pub fn icon_button_live(
         };
         paint_icon_live(p, icon, r, color, spin);
     } else {
-        let glyph_dark = if on > 0.5 { !dark } else { dark };
+        let glyph_dark = color_luminance(bg_col) < 0.45;
         paint_icon_themed(p, icon, r, color, glyph_dark);
     }
     paint_focus_ring(ui, &resp, rad);
@@ -2259,7 +2413,7 @@ pub fn cinema_icon_button(ui: &mut Ui, icon: Icon, size: f32, active: bool, tip:
     let pulse = click_pulse(ui, resp.id, 0.32);
     let p = ui.painter();
     let idle_bg = Color32::from_rgba_unmultiplied(12, 12, 15, (64.0 + 78.0 * hover) as u8);
-    let bg_col = mix(idle_bg, CINEMA_INK, on);
+    let bg_col = mix(idle_bg, accent_fill(), on);
     let rad = size * 0.5 * (0.94 + 0.06 * hover.max(on)) * (1.0 - 0.06 * press);
     p.circle_filled(rect.center(), rad, bg_col);
     let scale = (1.0 - 0.11 * press + (pulse * PI).sin() * 0.08) * (1.0 + 0.04 * hover);
@@ -2267,7 +2421,7 @@ pub fn cinema_icon_button(ui: &mut Ui, icon: Icon, size: f32, active: bool, tip:
         rect.center(),
         vec2(size * 0.46 * scale, size * 0.46 * scale),
     );
-    let color = mix(CINEMA_INK, PITCH, on);
+    let color = mix(CINEMA_INK, accent(), on);
     paint_icon_themed(p, icon, r, color, on < 0.5);
     paint_focus_ring(ui, &resp, rad);
     resp.on_hover_text(tip)
@@ -2343,17 +2497,9 @@ pub fn cinema_chip(ui: &mut Ui, text_str: &str, active: bool) -> Response {
     let r = Rect::from_center_size(rect.center(), rect.size() * press);
     let idle_fill = Color32::from_rgba_unmultiplied(14, 14, 17, 196);
     let hover_fill = Color32::from_rgba_unmultiplied(26, 26, 30, 228);
-    let bg_col = mix(
-        mix(idle_fill, hover_fill, hover),
-        Color32::from_rgb(245, 245, 247),
-        on,
-    );
+    let bg_col = mix(mix(idle_fill, hover_fill, hover), accent_fill(), on);
     ui.painter().rect_filled(r, r.height() / 2.0, bg_col);
-    let col = mix(
-        mix(CINEMA_INK2, CINEMA_INK, hover),
-        Color32::from_rgb(11, 12, 16),
-        on,
-    );
+    let col = mix(mix(CINEMA_INK2, CINEMA_INK, hover), accent(), on);
     ui.painter()
         .galley_with_override_text_color(r.center() - galley.size() * 0.5, galley, col);
     resp
@@ -2415,13 +2561,21 @@ pub fn chip_colored(
     let base = card_hi();
     let hover_bg = card_max();
     let idle = mix(base, hover_bg, hover);
-    let bg_col = mix(idle, pill_fill(), on);
+    let bg_col = mix(idle, mix(pill_fill(), pill_text(), hover * 0.12), on);
     ui.painter().rect_filled(r, r.height() / 2.0, bg_col);
+    if !is_dark() && on < 0.5 {
+        ui.painter().rect_stroke(
+            r,
+            r.height() / 2.0,
+            Stroke::new(0.75, border_subtle()),
+            StrokeKind::Inside,
+        );
+    }
     let fg_col = mix(mix(text2(), text(), hover), pill_text(), on);
     let start_x = r.center().x - (galley.size().x + icon_w) * 0.5;
     if let Some(ic) = icon {
         let ic_col = mix(text2(), pill_text(), on);
-        let glyph_dark = if on > 0.5 { !is_dark() } else { is_dark() };
+        let glyph_dark = color_luminance(bg_col) < 0.45;
         paint_icon_themed(
             ui.painter(),
             ic,
@@ -2486,13 +2640,13 @@ pub fn chip_fixed_icon(
     };
     let r = Rect::from_center_size(rect.center(), rect.size() * press);
     let idle = mix(card_hi(), card_max(), hover);
-    let bg_col = mix(idle, pill_fill(), on);
+    let bg_col = mix(idle, mix(pill_fill(), pill_text(), hover * 0.12), on);
     ui.painter().rect_filled(r, r.height() / 2.0, bg_col);
     let color = mix(mix(text2(), text(), hover), pill_text(), on);
     let cp = ui.painter().with_clip_rect(r.shrink2(vec2(5.0, 2.0)));
     let start_x = (r.center().x - (galley.size().x + icon_w) * 0.5).max(r.left() + 6.0);
     if let Some(ic) = icon {
-        let glyph_dark = if on > 0.5 { !is_dark() } else { is_dark() };
+        let glyph_dark = color_luminance(bg_col) < 0.45;
         paint_icon_themed(
             &cp,
             ic,
@@ -2793,23 +2947,28 @@ pub fn pill_button_colored(
     };
     let r = Rect::from_center_size(rect.center(), rect.size() * press);
     let p = ui.painter();
-    if primary {
+    let bg_col = if primary {
         let base_c = pill_fill();
-        let hov_c = if is_dark() {
-            Color32::from_rgb(228, 228, 232)
-        } else {
-            Color32::from_rgb(38, 38, 42)
-        };
-        p.rect_filled(r, r.height() / 2.0, mix(base_c, hov_c, hover));
+        let hov_c = mix(base_c, pill_text(), 0.14);
+        let c = mix(base_c, hov_c, hover);
+        p.rect_filled(r, r.height() / 2.0, c);
+        c
     } else {
-        let bg_col = mix(card(), card_hi(), hover);
+        let bg_col = mix(card_hi(), card_max(), hover);
         p.rect_filled(r, r.height() / 2.0, bg_col);
-    }
+        p.rect_stroke(
+            r,
+            r.height() / 2.0,
+            Stroke::new(0.9, border_subtle()),
+            StrokeKind::Inside,
+        );
+        bg_col
+    };
     let fg = if primary { pill_text() } else { text() };
     let start_x = r.center().x - (galley.size().x + icon_w) / 2.0;
     if let Some(ic) = icon {
         let ir = Rect::from_center_size(pos2(start_x + 7.0, r.center().y), vec2(14.0, 14.0));
-        paint_icon_themed(p, ic, ir, fg, if primary { !is_dark() } else { is_dark() });
+        paint_icon_themed(p, ic, ir, fg, color_luminance(bg_col) < 0.45);
     }
     p.galley_with_override_text_color(
         pos2(start_x + icon_w, r.center().y - galley.size().y / 2.0),
@@ -3408,7 +3567,7 @@ pub fn settings_nav_row(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str) ->
 pub fn settings_nav_row_colored(
     ui: &mut Ui,
     icon: Icon,
-    _tint: Color32,
+    tint: Color32,
     title: &str,
     subtitle: &str,
 ) -> Response {
@@ -3428,7 +3587,7 @@ pub fn settings_nav_row_colored(
     }
     let icon_bg =
         Rect::from_center_size(pos2(rect.left() + 23.0, rect.center().y), vec2(34.0, 34.0));
-    paint_icon_tile(p, icon_bg, 9.0, icon, text());
+    paint_icon_tile(p, icon_bg, 9.0, icon, tint);
 
     let tx = icon_bg.right() + 12.0;
     let max_chars = ((rect.right() - 28.0 - tx) / 7.2).max(12.0) as usize;
@@ -3592,8 +3751,11 @@ pub fn window_controls_bar(
 mod tests {
     use super::*;
 
+    static TEST_THEME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn brand_logos_decode_and_render_for_both_themes() {
+        let _guard = TEST_THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dark_img = brand_color_image(true).expect("dark brand logo PNG must decode");
         let light_img = brand_color_image(false).expect("light brand logo PNG must decode");
         assert_eq!(dark_img.size, [256, 256]);
@@ -3618,6 +3780,7 @@ mod tests {
 
     #[test]
     fn all_icons_render_cleanly_in_dark_and_light_themes() {
+        let _guard = TEST_THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let icons = [
             Icon::Play,
             Icon::Pause,
@@ -3719,6 +3882,7 @@ mod tests {
 
     #[test]
     fn window_controls_bar_renders_all_three_buttons_across_themes() {
+        let _guard = TEST_THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
         setup_style(&ctx);
         for dark in [true, false] {
@@ -3739,5 +3903,66 @@ mod tests {
                 out.textures_delta.clear();
             }
         }
+    }
+
+    #[test]
+    fn accent_presets_preserve_contrast_and_neutral_default() {
+        let _guard = TEST_THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = egui::Context::default();
+        setup_style(&ctx);
+        set_accent_color(0);
+        for dark in [true, false] {
+            apply_theme(&ctx, dark);
+            let def = accent();
+            assert!(def.r().abs_diff(def.g()) <= 6 && def.g().abs_diff(def.b()) <= 6);
+        }
+        for &(_, argb) in crate::settings::ACCENT_SWATCHES {
+            set_accent_color(argb);
+            for dark in [true, false] {
+                apply_theme(&ctx, dark);
+                let fill = pill_fill();
+                let fg = pill_text();
+                let l1 = color_luminance(fill);
+                let l2 = color_luminance(fg);
+                let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+                assert!(
+                    ratio >= 4.2,
+                    "accent 0x{argb:08X} dark={dark} contrast too low: {ratio:.2}"
+                );
+            }
+        }
+        set_accent_color(0);
+    }
+
+    #[test]
+    fn card_presets_preserve_contrast_and_distinct_levels() {
+        let _guard = TEST_THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = egui::Context::default();
+        setup_style(&ctx);
+        for &(_, argb) in crate::settings::CARD_SWATCHES {
+            set_card_color(argb);
+            for dark in [true, false] {
+                apply_theme(&ctx, dark);
+                let c = card();
+                let hi = card_hi();
+                let max = card_max();
+                assert_ne!(
+                    c, hi,
+                    "card and card_hi must differ for 0x{argb:08X} dark={dark}"
+                );
+                assert_ne!(
+                    hi, max,
+                    "card_hi and card_max must differ for 0x{argb:08X} dark={dark}"
+                );
+                let l_bg = color_luminance(c);
+                let l_fg = color_luminance(text());
+                let ratio = (l_bg.max(l_fg) + 0.05) / (l_bg.min(l_fg) + 0.05);
+                assert!(
+                    ratio >= 7.0,
+                    "card 0x{argb:08X} dark={dark} text contrast too low: {ratio:.2}"
+                );
+            }
+        }
+        set_card_color(0);
     }
 }

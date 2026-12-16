@@ -122,6 +122,8 @@ import com.playx.player.ui.components.formatTimeMs
 import com.playx.player.ui.components.gravitSheetCardFill
 import com.playx.player.ui.theme.GravitCodeStyle
 import com.playx.player.ui.theme.GravitElevated
+import com.playx.player.ui.theme.Echo
+import com.playx.player.ui.theme.EchoShapes
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
@@ -152,16 +154,15 @@ fun JamRolePill(
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(if (prominent) GravitPillFill else GravitTitanium)
-            .padding(horizontal = GxTokens.Spacing.s8, vertical = GxTokens.Spacing.s4),
+            .background(if (prominent) Echo.colors.accentFill else Echo.colors.fill)
+            .padding(horizontal = Echo.spacing.s2, vertical = Echo.spacing.s1),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            style = GravitMonoStyle,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (prominent) GravitPillText else GravitTextPrimary
+            style = Echo.type.caption2,
+            fontWeight = FontWeight.SemiBold,
+            color = if (prominent) Echo.colors.accent else Echo.colors.textPrimary
         )
     }
 }
@@ -179,10 +180,10 @@ fun JamModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GravitGlassOpaque,
-        contentColor = GravitTextPrimary,
-        scrimColor = GravitScrim,
-        shape = RoundedCornerShape(topStart = GxTokens.Radius.sheet, topEnd = GxTokens.Radius.sheet),
+        containerColor = Echo.colors.surface,
+        contentColor = Echo.colors.textPrimary,
+        scrimColor = Echo.colors.scrim,
+        shape = EchoShapes.sheetTop,
         contentWindowInsets = { WindowInsets.safeDrawing },
         dragHandle = { AppleSheetDragHandle() }
     ) {

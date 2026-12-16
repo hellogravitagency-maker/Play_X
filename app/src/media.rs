@@ -219,6 +219,9 @@ fn is_http_source(source: &str) -> bool {
 
 pub fn append_fast_http_args(cmd: &mut Command, source: &str, user_agent: Option<&str>) {
     if is_http_source(source) {
+        let lower = source.trim().to_ascii_lowercase();
+        let is_loopback =
+            lower.starts_with("http://127.0.0.1") || lower.starts_with("http://localhost");
         cmd.args([
             "-fflags",
             "+nobuffer+fastseek",
@@ -227,6 +230,16 @@ pub fn append_fast_http_args(cmd: &mut Command, source: &str, user_agent: Option
             "-analyzeduration",
             "1500000",
         ]);
+        if !is_loopback {
+            cmd.args([
+                "-reconnect",
+                "1",
+                "-reconnect_streamed",
+                "1",
+                "-reconnect_delay_max",
+                "2",
+            ]);
+        }
         if let Some(ua) = user_agent.map(str::trim).filter(|s| !s.is_empty()) {
             cmd.args(["-user_agent", ua]);
         }
@@ -630,12 +643,18 @@ impl AudioOut {
             ended.clone(),
         );
         thread::spawn(move || {
+            // Emit a small opening frame immediately for low-latency start, then buffer 0.1 s chunks
+            // with deeper queue headroom so 2x-4x speed playback never hits audio underruns.
+            const FIRST_CHUNK: usize = 1024 * 4;
             const CHUNK: usize = 4800 * 4; // 0.1 s of 48 kHz stereo s16
             let mut buf = vec![0u8; CHUNK];
+            let mut first_chunk = true;
             while !stop.load(Ordering::SeqCst) {
+                let target = if first_chunk { FIRST_CHUNK } else { CHUNK };
+                first_chunk = false;
                 let mut filled = 0;
-                while filled < CHUNK {
-                    match out.read(&mut buf[filled..]) {
+                while filled < target {
+                    match out.read(&mut buf[filled..target]) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => filled += n,
                     }
@@ -650,11 +669,11 @@ impl AudioOut {
                     s2.append(rodio::buffer::SamplesBuffer::new(2, 48000, samples));
                     r2.store(true, Ordering::SeqCst);
                 }
-                if filled < CHUNK {
+                if filled < target {
                     break;
                 }
-                while s2.len() > 3 && !stop.load(Ordering::SeqCst) {
-                    thread::sleep(Duration::from_millis(8));
+                while s2.len() > 6 && !stop.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(4));
                 }
             }
             r2.store(true, Ordering::SeqCst);

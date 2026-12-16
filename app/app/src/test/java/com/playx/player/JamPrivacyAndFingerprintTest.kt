@@ -456,6 +456,30 @@ class JamPrivacyAndFingerprintTest {
         }
         assertTrue("Expected bounded chunk count <= MAX_CACHED_CHUNKS, got ${store.chunkCount()}",
             store.chunkCount() <= HostStreamChunkStore.MAX_CACHED_CHUNKS)
+        assertTrue(
+            "Expected bounded byte count after LRU eviction, got ${store.bufferedByteCount()}",
+            store.bufferedByteCount() <= HostStreamChunkStore.MAX_CACHED_CHUNKS.toLong() * chunkSize
+        )
         store.close()
+
+        // Verify readAt coalesces adjacent already-cached chunks into a single read call.
+        val multiStore = HostStreamChunkStore("s-span", fileSizeBytes = 64L, chunkSizeBytes = 16)
+        for (idx in 0L until 4L) {
+            multiStore.onChunkReceived(
+                StreamChunkDataPayload(
+                    streamId = "s-span",
+                    offsetBytes = idx * 16L,
+                    data = ByteArray(16) { (idx.toInt() * 10 + it).toByte() },
+                    eof = idx == 3L
+                )
+            )
+        }
+        val spanned = ByteArray(32)
+        val nSpan = multiStore.readAt(8L, spanned, 0, 32) { _, _ -> }
+        assertEquals(32, nSpan)
+        assertEquals(8.toByte(), spanned[0])
+        assertEquals((10 + 0).toByte(), spanned[8])
+        assertEquals((20 + 0).toByte(), spanned[24])
+        multiStore.close()
     }
 }

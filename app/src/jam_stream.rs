@@ -5,7 +5,7 @@ use base64::Engine as _;
 use gx_crypto::channel::{create_stream_cipher, JamRole, JamSessionCrypto};
 use gx_crypto::code::generate_nonce_hex;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -134,7 +134,10 @@ impl DesktopStreamStore {
                 while g.chunks.len() > MAX_CACHED_CHUNKS {
                     if let Some(evict) = g.lru.pop_front() {
                         if evict != chunk_idx && !self.is_pinned(evict) {
-                            g.chunks.remove(&evict);
+                            if let Some(removed) = g.chunks.remove(&evict) {
+                                g.total_received_bytes =
+                                    g.total_received_bytes.saturating_sub(removed.len() as u64);
+                            }
                         }
                     } else {
                         break;
@@ -225,9 +228,24 @@ impl DesktopStreamStore {
                 if in_chunk >= chunk.len() {
                     return Ok(0);
                 }
-                let n = dst.len().min(chunk.len() - in_chunk);
-                dst[..n].copy_from_slice(&chunk[in_chunk..in_chunk + n]);
-                return Ok(n);
+                let mut copied = dst.len().min(chunk.len() - in_chunk);
+                dst[..copied].copy_from_slice(&chunk[in_chunk..in_chunk + copied]);
+                let mut can_continue = chunk.len() == self.chunk_size;
+                let mut next_idx = chunk_idx + 1;
+                while can_continue && copied < dst.len() {
+                    let Some(adj) = g.chunks.get(&next_idx) else {
+                        break;
+                    };
+                    let take = (dst.len() - copied).min(adj.len());
+                    if take == 0 {
+                        break;
+                    }
+                    dst[copied..copied + take].copy_from_slice(&adj[..take]);
+                    copied += take;
+                    can_continue = adj.len() == self.chunk_size;
+                    next_idx += 1;
+                }
+                return Ok(copied);
             }
 
             let rem = deadline.saturating_duration_since(Instant::now());
@@ -296,6 +314,7 @@ impl LocalLoopbackStreamServer {
             while !stop_loop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        let _ = stream.set_nodelay(true);
                         let st = store.clone();
                         let exp = path_expected.clone();
                         let m = mime.clone();
@@ -306,7 +325,7 @@ impl LocalLoopbackStreamServer {
                         });
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(10));
+                        thread::sleep(Duration::from_millis(2));
                     }
                     Err(_) => break,
                 }
@@ -424,7 +443,7 @@ where
         if method == "GET" {
             let mut pos = start;
             let mut remaining = content_len;
-            let mut buf = vec![0u8; 64 * 1024];
+            let mut buf = vec![0u8; 256 * 1024];
             while remaining > 0 && !stop.load(Ordering::Relaxed) {
                 let to_read = (remaining as usize).min(buf.len());
                 let n = store.read_at(pos, &mut buf[..to_read], request_chunk)?;
@@ -494,16 +513,22 @@ struct TcpPeerConn {
     closed: Arc<AtomicBool>,
 }
 
+struct UdpOutboundMsg {
+    plain: Vec<u8>,
+    override_targets: Option<Vec<SocketAddr>>,
+    pace_pause_ms: u64,
+}
+
 struct UdpPeerState {
-    send_cipher: Arc<JamSessionCrypto>,
+    udp_tx: mpsc::Sender<UdpOutboundMsg>,
     recv_cipher: Arc<JamSessionCrypto>,
     peer_auth_token: String,
     stream_secret_b64: String,
     known_endpoints: Mutex<HashSet<String>>,
-    send_lock: Mutex<()>,
     target: Mutex<Option<SocketAddr>>,
     authenticated: AtomicBool,
     last_auth_reply: Mutex<Option<Instant>>,
+    closed: Arc<AtomicBool>,
 }
 
 struct UdpFragBuf {
@@ -582,7 +607,7 @@ impl DesktopDirectTransport {
                                     });
                                 }
                                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                                    thread::sleep(Duration::from_millis(20));
+                                    thread::sleep(Duration::from_millis(2));
                                 }
                                 Err(_) => break,
                             }
@@ -630,14 +655,17 @@ impl DesktopDirectTransport {
                                     0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42,
                                 ]);
                                 req.extend_from_slice(&stun_txn);
-                                let _ = s.send_to(&req, "stun.l.google.com:19302");
-                                thread::sleep(Duration::from_millis(250));
-                                if stun_ep_probe.lock().ok().and_then(|g| g.clone()).is_none() {
-                                    let _ = s.send_to(&req, "stun.cloudflare.com:3478");
-                                    thread::sleep(Duration::from_millis(250));
-                                }
-                                if stun_ep_probe.lock().ok().and_then(|g| g.clone()).is_none() {
-                                    let _ = s.send_to(&req, "stun1.l.google.com:19302");
+                                // Query all STUN servers concurrently so public endpoint resolution
+                                // does not wait through sequential 250ms delays.
+                                for srv in [
+                                    "stun.l.google.com:19302",
+                                    "stun.cloudflare.com:3478",
+                                    "stun1.l.google.com:19302",
+                                ] {
+                                    if stun_ep_probe.lock().ok().and_then(|g| g.clone()).is_some() {
+                                        break;
+                                    }
+                                    let _ = s.send_to(&req, srv);
                                 }
                             }
                         });
@@ -759,7 +787,7 @@ impl DesktopDirectTransport {
 
         thread::spawn(move || {
             if is_host {
-                thread::sleep(Duration::from_millis(350));
+                thread::sleep(Duration::from_millis(100));
             }
             if cl.load(Ordering::Relaxed) {
                 return;
@@ -815,7 +843,7 @@ impl DesktopDirectTransport {
                     let Ok(enc_auth) = cipher.encrypt_frame(auth_msg.into_bytes()) else {
                         return;
                     };
-                    if write_tcp_packet(&mut writer, &enc_auth).is_err() {
+                    if write_tcp_packet(&mut writer, &enc_auth, true).is_err() {
                         return;
                     }
                     let Ok(Some(resp_enc)) = read_tcp_packet(&mut reader) else {
@@ -874,19 +902,59 @@ impl DesktopDirectTransport {
             else {
                 return;
             };
+            let (udp_tx, udp_rx) = mpsc::channel::<UdpOutboundMsg>();
+            let peer_closed = Arc::new(AtomicBool::new(false));
             let st = Arc::new(UdpPeerState {
-                send_cipher,
+                udp_tx,
                 recv_cipher,
                 peer_auth_token: offer.auth_token_hex.clone(),
                 stream_secret_b64: offer.stream_secret_b64.clone(),
                 known_endpoints: Mutex::new(HashSet::new()),
-                send_lock: Mutex::new(()),
                 target: Mutex::new(None),
                 authenticated: AtomicBool::new(false),
                 last_auth_reply: Mutex::new(None),
+                closed: peer_closed.clone(),
             });
+            if let Ok(ds_w) = ds.try_clone() {
+                let st_w = st.clone();
+                let cl_w = self.closed.clone();
+                thread::spawn(move || {
+                    while !cl_w.load(Ordering::Relaxed) && !st_w.closed.load(Ordering::Relaxed) {
+                        match udp_rx.recv_timeout(Duration::from_millis(250)) {
+                            Ok(msg) => {
+                                let targets = match msg.override_targets {
+                                    Some(list) => list,
+                                    None => st_w
+                                        .target
+                                        .lock()
+                                        .ok()
+                                        .and_then(|g| *g)
+                                        .map(|a| vec![a])
+                                        .unwrap_or_default(),
+                                };
+                                if targets.is_empty() {
+                                    continue;
+                                }
+                                let Ok(enc) = send_cipher.encrypt_frame(msg.plain) else {
+                                    continue;
+                                };
+                                for addr in targets {
+                                    let _ = ds_w.send_to(&enc, addr);
+                                }
+                                if msg.pace_pause_ms > 0 {
+                                    thread::sleep(Duration::from_millis(msg.pace_pause_ms));
+                                }
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                });
+            }
             if let Ok(mut g) = self.udp_peers.lock() {
-                g.insert(peer_id.to_string(), st.clone());
+                if let Some(prev) = g.insert(peer_id.to_string(), st.clone()) {
+                    prev.closed.store(true, Ordering::Relaxed);
+                }
             }
             st
         };
@@ -931,12 +999,16 @@ impl DesktopDirectTransport {
                 {
                     break;
                 }
-                if let Ok(_guard) = state.send_lock.lock() {
-                    if let Ok(enc) = state.send_cipher.encrypt_frame(punch.clone()) {
-                        for addr in &addrs {
-                            let _ = ds.send_to(&enc, addr);
-                        }
-                    }
+                if state
+                    .udp_tx
+                    .send(UdpOutboundMsg {
+                        plain: punch.clone(),
+                        override_targets: Some(addrs.clone()),
+                        pace_pause_ms: 0,
+                    })
+                    .is_err()
+                {
+                    break;
                 }
                 thread::sleep(Duration::from_millis(180));
             }
@@ -978,10 +1050,11 @@ impl DesktopDirectTransport {
             .lock()
             .ok()
             .and_then(|g| g.get(peer_id).cloned());
-        if let (Some(ds), Some(st)) = (&self.udp_socket, udp_state) {
-            if st.authenticated.load(Ordering::Relaxed) {
-                let target = st.target.lock().ok().and_then(|g| *g);
-                if let Some(addr) = target {
+        if self.udp_socket.is_some() {
+            if let Some(st) = udp_state {
+                if st.authenticated.load(Ordering::Relaxed)
+                    && st.target.lock().ok().and_then(|g| *g).is_some()
+                {
                     if frame.frame_type == JamFrameType::STREAM_DATA {
                         if let Ok(chunk) = decode_cbor::<StreamChunkDataPayload>(&frame.payload) {
                             if chunk.data.len() > UDP_FRAG_BYTES {
@@ -1001,20 +1074,17 @@ impl DesktopDirectTransport {
                                     let mut msg = Vec::with_capacity(1 + fp.len());
                                     msg.push(UDP_MAGIC_FRAG);
                                     msg.extend_from_slice(&fp);
-                                    let send_res = {
-                                        let Ok(_guard) = st.send_lock.lock() else {
-                                            return false;
-                                        };
-                                        let Ok(enc) = st.send_cipher.encrypt_frame(msg) else {
-                                            return false;
-                                        };
-                                        ds.send_to(&enc, addr)
-                                    };
-                                    if send_res.is_err() {
+                                    let pace_pause_ms = if (idx + 1) % 24 == 0 { 1 } else { 0 };
+                                    if st
+                                        .udp_tx
+                                        .send(UdpOutboundMsg {
+                                            plain: msg,
+                                            override_targets: None,
+                                            pace_pause_ms,
+                                        })
+                                        .is_err()
+                                    {
                                         return false;
-                                    }
-                                    if (idx + 1) % 12 == 0 {
-                                        thread::sleep(Duration::from_millis(1));
                                     }
                                 }
                                 return true;
@@ -1024,11 +1094,14 @@ impl DesktopDirectTransport {
                     let mut msg = Vec::with_capacity(1 + cbor.len());
                     msg.push(UDP_MAGIC_DATA);
                     msg.extend_from_slice(&cbor);
-                    if let Ok(_guard) = st.send_lock.lock() {
-                        if let Ok(enc) = st.send_cipher.encrypt_frame(msg) {
-                            return ds.send_to(&enc, addr).is_ok();
-                        }
-                    }
+                    return st
+                        .udp_tx
+                        .send(UdpOutboundMsg {
+                            plain: msg,
+                            override_targets: None,
+                            pace_pause_ms: 0,
+                        })
+                        .is_ok();
                 }
             }
         }
@@ -1054,7 +1127,9 @@ impl DesktopDirectTransport {
             }
         }
         if let Ok(mut g) = self.udp_peers.lock() {
-            g.clear();
+            for (_, st) in g.drain() {
+                st.closed.store(true, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -1104,7 +1179,7 @@ fn handle_incoming_tcp(
     let Ok(ok_enc) = cipher.encrypt_frame(b"GX_TCP_OK".to_vec()) else {
         return;
     };
-    if write_tcp_packet(&mut writer, &ok_enc).is_err() {
+    if write_tcp_packet(&mut writer, &ok_enc, true).is_err() {
         return;
     }
     let _ = reader.set_read_timeout(None);
@@ -1130,8 +1205,8 @@ fn handle_incoming_tcp(
 #[allow(clippy::too_many_arguments)]
 fn spawn_tcp_peer_io(
     peer_id: String,
-    mut writer: TcpStream,
-    mut reader: TcpStream,
+    writer: TcpStream,
+    reader: TcpStream,
     cipher: Arc<JamSessionCrypto>,
     label: String,
     tp: Arc<Mutex<HashMap<String, TcpPeerConn>>>,
@@ -1165,13 +1240,24 @@ fn spawn_tcp_peer_io(
     let cl_w = cl.clone();
     let cc_w = conn_closed.clone();
     thread::spawn(move || {
+        let mut buf_writer = BufWriter::with_capacity(262_144, writer);
         while !cl_w.load(Ordering::Relaxed) && !cc_w.load(Ordering::Relaxed) {
             match rx.recv_timeout(Duration::from_millis(250)) {
-                Ok(plain) => {
-                    let Ok(enc) = c_w.encrypt_frame(plain) else {
-                        break;
-                    };
-                    if write_tcp_packet(&mut writer, &enc).is_err() {
+                Ok(first_plain) => {
+                    let mut cur = Some(first_plain);
+                    let mut write_ok = true;
+                    while let Some(plain) = cur {
+                        let Ok(enc) = c_w.encrypt_frame(plain) else {
+                            write_ok = false;
+                            break;
+                        };
+                        if write_tcp_packet(&mut buf_writer, &enc, false).is_err() {
+                            write_ok = false;
+                            break;
+                        }
+                        cur = rx.try_recv().ok();
+                    }
+                    if !write_ok || buf_writer.flush().is_err() {
                         break;
                     }
                 }
@@ -1183,8 +1269,9 @@ fn spawn_tcp_peer_io(
     });
 
     thread::spawn(move || {
+        let mut buf_reader = BufReader::with_capacity(262_144, reader);
         while !cl.load(Ordering::Relaxed) && !conn_closed.load(Ordering::Relaxed) {
-            match read_tcp_packet(&mut reader) {
+            match read_tcp_packet(&mut buf_reader) {
                 Ok(Some(enc)) => {
                     if let Ok(dec) = cipher.decrypt_frame(enc) {
                         let _ = ev.send(DirectTransportMsg::Frame {
@@ -1220,6 +1307,7 @@ fn udp_recv_loop(
 ) {
     let mut buf = [0u8; 2048];
     let mut frags: HashMap<String, UdpFragBuf> = HashMap::new();
+    let mut addr_cache: HashMap<SocketAddr, (String, Arc<UdpPeerState>)> = HashMap::new();
     while !cl.load(Ordering::Relaxed) {
         let Ok((n, sender)) = ds.recv_from(&mut buf) else {
             continue;
@@ -1236,18 +1324,38 @@ fn udp_recv_loop(
             }
             continue;
         }
-        let peers_snapshot: Vec<(String, Arc<UdpPeerState>)> = udp_peers
-            .lock()
-            .map(|g| g.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-            .unwrap_or_default();
-        for (peer_id, st) in peers_snapshot {
-            let Ok(dec) = st.recv_cipher.decrypt_frame(pkt.to_vec()) else {
-                continue;
-            };
-            let plain = dec.plaintext;
-            if plain.is_empty() {
-                continue;
+
+        let mut matched: Option<(String, Arc<UdpPeerState>, Vec<u8>)> = None;
+        if let Some((cached_pid, cached_st)) = addr_cache.get(&sender) {
+            if !cached_st.closed.load(Ordering::Relaxed) {
+                if let Ok(dec) = cached_st.recv_cipher.decrypt_frame(pkt.to_vec()) {
+                    if !dec.plaintext.is_empty() {
+                        matched = Some((cached_pid.clone(), cached_st.clone(), dec.plaintext));
+                    }
+                }
             }
+            if matched.is_none() {
+                addr_cache.remove(&sender);
+            }
+        }
+        if matched.is_none() {
+            let peers_snapshot: Vec<(String, Arc<UdpPeerState>)> = udp_peers
+                .lock()
+                .map(|g| g.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
+            for (peer_id, st) in peers_snapshot {
+                let Ok(dec) = st.recv_cipher.decrypt_frame(pkt.to_vec()) else {
+                    continue;
+                };
+                if dec.plaintext.is_empty() {
+                    continue;
+                }
+                addr_cache.insert(sender, (peer_id.clone(), st.clone()));
+                matched = Some((peer_id, st, dec.plaintext));
+                break;
+            }
+        }
+        if let Some((peer_id, st, plain)) = matched {
             match plain[0] {
                 UDP_MAGIC_AUTH => {
                     if let Ok(tok) = std::str::from_utf8(&plain[1..]) {
@@ -1271,11 +1379,11 @@ fn udp_recv_loop(
                                 let mut reply = Vec::with_capacity(1 + st.peer_auth_token.len());
                                 reply.push(UDP_MAGIC_AUTH);
                                 reply.extend_from_slice(st.peer_auth_token.as_bytes());
-                                if let Ok(_guard) = st.send_lock.lock() {
-                                    if let Ok(enc) = st.send_cipher.encrypt_frame(reply) {
-                                        let _ = ds.send_to(&enc, sender);
-                                    }
-                                }
+                                let _ = st.udp_tx.send(UdpOutboundMsg {
+                                    plain: reply,
+                                    override_targets: Some(vec![sender]),
+                                    pace_pause_ms: 0,
+                                });
                             }
                             if first_auth {
                                 let _ = ev.send(DirectTransportMsg::Connected {
@@ -1311,58 +1419,57 @@ fn udp_recv_loop(
                             label: "Direct E2EE · UDP P2P".into(),
                         });
                     }
-                    let Ok(frag) = decode_cbor::<UdpChunkFragmentPayload>(&plain[1..]) else {
-                        break;
-                    };
-                    let fc = frag.frag_count as usize;
-                    let fi = frag.frag_idx as usize;
-                    if frag.frag_count <= 0
-                        || fc > 2048
-                        || frag.frag_idx < 0
-                        || fi >= fc
-                        || frag.total_len <= 0
-                        || (frag.total_len as usize) > MAX_TCP_FRAME_BYTES
-                    {
-                        break;
-                    }
-                    if frags.len() > 512 {
-                        frags.retain(|_, v| v.created.elapsed() < Duration::from_secs(4));
-                    }
-                    let key = format!("{peer_id}|{}|{}", frag.stream_id, frag.offset_bytes);
-                    let entry = frags.entry(key.clone()).or_insert_with(|| UdpFragBuf {
-                        total_len: frag.total_len as usize,
-                        frag_count: fc,
-                        eof: frag.eof,
-                        created: Instant::now(),
-                        parts: vec![None; fc],
-                        received: 0,
-                    });
-                    if entry.parts[fi].is_none() {
-                        entry.parts[fi] = Some(frag.data);
-                        entry.received += 1;
-                    }
-                    if entry.received >= entry.frag_count {
-                        if let Some(done) = frags.remove(&key) {
-                            let mut assembled = Vec::with_capacity(done.total_len);
-                            for p in done.parts.into_iter().flatten() {
-                                assembled.extend_from_slice(&p);
+                    if let Ok(frag) = decode_cbor::<UdpChunkFragmentPayload>(&plain[1..]) {
+                        let fc = frag.frag_count as usize;
+                        let fi = frag.frag_idx as usize;
+                        if frag.frag_count > 0
+                            && fc <= 2048
+                            && frag.frag_idx >= 0
+                            && fi < fc
+                            && frag.total_len > 0
+                            && (frag.total_len as usize) <= MAX_TCP_FRAME_BYTES
+                        {
+                            if frags.len() > 512 {
+                                frags.retain(|_, v| v.created.elapsed() < Duration::from_secs(4));
                             }
-                            assembled.truncate(done.total_len);
-                            if let Ok(cp) = encode_cbor(&StreamChunkDataPayload {
-                                stream_id: frag.stream_id,
-                                offset_bytes: frag.offset_bytes,
-                                data: assembled,
-                                eof: done.eof,
-                            }) {
-                                let frame = JamFrame {
-                                    v: 1,
-                                    seq: 0,
-                                    frame_type: JamFrameType::STREAM_DATA,
-                                    sent_at: 0,
-                                    payload: cp,
-                                };
-                                if let Ok(cbor) = encode_cbor(&frame) {
-                                    let _ = ev.send(DirectTransportMsg::Frame { peer_id, cbor });
+                            let key = format!("{peer_id}|{}|{}", frag.stream_id, frag.offset_bytes);
+                            let entry = frags.entry(key.clone()).or_insert_with(|| UdpFragBuf {
+                                total_len: frag.total_len as usize,
+                                frag_count: fc,
+                                eof: frag.eof,
+                                created: Instant::now(),
+                                parts: vec![None; fc],
+                                received: 0,
+                            });
+                            if entry.parts[fi].is_none() {
+                                entry.parts[fi] = Some(frag.data);
+                                entry.received += 1;
+                            }
+                            if entry.received >= entry.frag_count {
+                                if let Some(done) = frags.remove(&key) {
+                                    let mut assembled = Vec::with_capacity(done.total_len);
+                                    for p in done.parts.into_iter().flatten() {
+                                        assembled.extend_from_slice(&p);
+                                    }
+                                    assembled.truncate(done.total_len);
+                                    if let Ok(cp) = encode_cbor(&StreamChunkDataPayload {
+                                        stream_id: frag.stream_id,
+                                        offset_bytes: frag.offset_bytes,
+                                        data: assembled,
+                                        eof: done.eof,
+                                    }) {
+                                        let frame = JamFrame {
+                                            v: 1,
+                                            seq: 0,
+                                            frame_type: JamFrameType::STREAM_DATA,
+                                            sent_at: 0,
+                                            payload: cp,
+                                        };
+                                        if let Ok(cbor) = encode_cbor(&frame) {
+                                            let _ = ev
+                                                .send(DirectTransportMsg::Frame { peer_id, cbor });
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1370,19 +1477,21 @@ fn udp_recv_loop(
                 }
                 _ => {}
             }
-            break;
         }
     }
 }
 
-fn write_tcp_packet(writer: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+fn write_tcp_packet<W: Write>(writer: &mut W, bytes: &[u8], flush: bool) -> std::io::Result<()> {
     let len = (bytes.len() as u32).to_be_bytes();
     writer.write_all(&len)?;
     writer.write_all(bytes)?;
-    writer.flush()
+    if flush {
+        writer.flush()?;
+    }
+    Ok(())
 }
 
-fn read_tcp_packet(reader: &mut TcpStream) -> std::io::Result<Option<Vec<u8>>> {
+fn read_tcp_packet<R: Read>(reader: &mut R) -> std::io::Result<Option<Vec<u8>>> {
     let mut len_buf = [0u8; 4];
     match reader.read_exact(&mut len_buf) {
         Ok(()) => {}
@@ -2086,6 +2195,74 @@ mod tests {
             }
         }
         assert!(got);
+        host.shutdown();
+        guest.shutdown();
+    }
+
+    #[test]
+    fn desktop_stream_store_reads_across_contiguous_chunks_and_tcp_bursts() {
+        let store = DesktopStreamStore::new("s-contig".into(), 262_144, 65_536);
+        store.on_chunk_received("s-contig", 0, vec![0x11u8; 65_536], false);
+        store.on_chunk_received("s-contig", 65_536, vec![0x22u8; 65_536], false);
+        let mut dst = vec![0u8; 16_384];
+        let n = store.read_at(60_000, &mut dst, &|_, _| {}).unwrap();
+        assert_eq!(n, 16_384);
+        assert!(dst[..5536].iter().all(|&b| b == 0x11));
+        assert!(dst[5536..].iter().all(|&b| b == 0x22));
+        store.close();
+
+        // Verify batched TCP writer drains and delivers multi-frame STREAM_DATA bursts cleanly.
+        let (tx_h, rx_h) = mpsc::channel();
+        let (tx_g, rx_g) = mpsc::channel();
+        let host = DesktopDirectTransport::start("host-b".into(), false, tx_h);
+        let guest = DesktopDirectTransport::start("guest-b".into(), false, tx_g);
+
+        let mut offer = host.build_tcp_offer().unwrap();
+        offer.endpoints = vec![format!("127.0.0.1:{}", host.tcp_port)];
+        guest.on_tcp_offer("host-b", offer, false);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline
+            && (!host.is_tcp_connected("guest-b") || !guest.is_tcp_connected("host-b"))
+        {
+            while rx_h.try_recv().is_ok() {}
+            while rx_g.try_recv().is_ok() {}
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(host.is_tcp_connected("guest-b"));
+
+        let total_frames = 12usize;
+        for idx in 0..total_frames {
+            let chunk = encode_cbor(&StreamChunkDataPayload {
+                stream_id: "s-burst".into(),
+                offset_bytes: (idx * 65_536) as i64,
+                data: vec![idx as u8; 65_536],
+                eof: idx + 1 == total_frames,
+            })
+            .unwrap();
+            let f = JamFrame {
+                v: 1,
+                seq: idx as i64 + 1,
+                frame_type: JamFrameType::STREAM_DATA,
+                sent_at: 100 + idx as i64,
+                payload: chunk,
+            };
+            assert!(host.send_frame("guest-b", &f));
+        }
+
+        let mut received = 0usize;
+        let rx_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < rx_deadline && received < total_frames {
+            if let Ok(DirectTransportMsg::Frame { cbor, .. }) =
+                rx_g.recv_timeout(Duration::from_millis(50))
+            {
+                let dec: JamFrame = decode_cbor(&cbor).unwrap();
+                if dec.frame_type == JamFrameType::STREAM_DATA {
+                    received += 1;
+                }
+            }
+        }
+        assert_eq!(received, total_frames);
         host.shutdown();
         guest.shutdown();
     }

@@ -59,7 +59,7 @@ class DirectStreamTransport(
         private const val TCP_CONNECT_TIMEOUT_MS = 1800
         private const val UDP_FRAG_BYTES = 1100
         private const val UDP_MAX_FRAG_COUNT = 2048
-        private const val UDP_PACING_BURST_FRAGS = 12
+        private const val UDP_PACING_BURST_FRAGS = 24
         private const val UDP_MAGIC_AUTH: Byte = 0x01
         private const val UDP_MAGIC_DATA: Byte = 0x02
         private const val UDP_MAGIC_FRAG: Byte = 0x03
@@ -252,13 +252,17 @@ class DirectStreamTransport(
                         "stun.cloudflare.com" to 3478,
                         "stun1.l.google.com" to 19302
                     )
-                    for ((host, port) in stunServers) {
-                        if (closed.get() || udpPublicEndpoint != null) break
-                        runCatching {
-                            val addr = InetSocketAddress(InetAddress.getByName(host), port)
-                            ds.send(DatagramPacket(req, req.size, addr))
+                    // Probe all STUN servers in parallel to resolve the public UDP reflexive address fast.
+                    coroutineScope {
+                        for ((host, port) in stunServers) {
+                            launch {
+                                if (closed.get() || udpPublicEndpoint != null) return@launch
+                                runCatching {
+                                    val addr = InetSocketAddress(InetAddress.getByName(host), port)
+                                    ds.send(DatagramPacket(req, req.size, addr))
+                                }
+                            }
                         }
-                        delay(350L)
                     }
                 }
             }
@@ -320,10 +324,10 @@ class DirectStreamTransport(
         pendingTcpOffers[peerId] = offer
         if (tcpPeers.containsKey(peerId)) return
 
-        // Guest connects immediately; Host waits 350ms so Guest initiates first, avoiding simultaneous connect races
-        // while still punching through if Guest can't connect inbound to Host (e.g. Windows Firewall).
+        // Guest connects immediately; Host waits briefly (100ms) so Guest initiates first, avoiding
+        // simultaneous connect races while still punching through if Guest can't connect inbound.
         scope.launch(Dispatchers.IO) {
-            if (isHostRole) delay(350L)
+            if (isHostRole) delay(100L)
             if (closed.get() || tcpPeers.containsKey(peerId)) return@launch
             connectTcpToOffer(peerId, offer)
         }
@@ -397,11 +401,16 @@ class DirectStreamTransport(
 
     private fun startTcpWriter(conn: TcpPeerConn) {
         conn.writerJob = scope.launch(Dispatchers.IO) {
-            for (cbor in conn.outbound) {
+            for (firstCbor in conn.outbound) {
                 if (closed.get() || tcpPeers[conn.peerId] !== conn) break
                 val ok = runCatching {
-                    val enc = conn.cipher.encryptFrame(cbor)
-                    writeTcpPacket(conn.out, enc)
+                    var next: ByteArray? = firstCbor
+                    while (next != null) {
+                        val enc = conn.cipher.encryptFrame(next)
+                        writeTcpPacket(conn.out, enc, flush = false)
+                        next = conn.outbound.tryReceive().getOrNull()
+                    }
+                    conn.out.flush()
                     true
                 }.getOrDefault(false)
                 if (!ok) {
@@ -445,8 +454,8 @@ class DirectStreamTransport(
                     val connected = runCatching {
                         sock.connect(addr, TCP_CONNECT_TIMEOUT_MS)
                         sock.tcpNoDelay = true
-                        sock.sendBufferSize = 256 * 1024
-                        sock.receiveBufferSize = 256 * 1024
+                        sock.sendBufferSize = 512 * 1024
+                        sock.receiveBufferSize = 512 * 1024
                         sock.soTimeout = 10_000
                         true
                     }.getOrDefault(false)
@@ -461,8 +470,8 @@ class DirectStreamTransport(
                     }
 
                     val cipher = JamCrypto.newStreamCipher(JamRole.GUEST, secret)
-                    val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 65_536))
-                    val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), 65_536))
+                    val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 262_144))
+                    val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), 262_144))
                     val authed = runCatching {
                         val authPayload = "$localUid|${offer.authTokenHex}".encodeToByteArray()
                         writeTcpPacket(dos, cipher.encryptFrame(authPayload))
@@ -499,11 +508,11 @@ class DirectStreamTransport(
         var peerIdForCleanup: String? = null
         try {
             sock.tcpNoDelay = true
-            sock.sendBufferSize = 256 * 1024
-            sock.receiveBufferSize = 256 * 1024
+            sock.sendBufferSize = 512 * 1024
+            sock.receiveBufferSize = 512 * 1024
             sock.soTimeout = 5_000
-            val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), 65_536))
-            val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 65_536))
+            val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), 262_144))
+            val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 262_144))
             val firstEnc = readTcpPacket(dis) ?: run { sock.close(); return }
             val cipher = JamCrypto.newStreamCipher(JamRole.HOST, tcpSecretBytes)
             val authStr = cipher.decryptFrame(firstEnc).plaintext.decodeToString()
@@ -758,10 +767,10 @@ class DirectStreamTransport(
         udpFragAssembler.clear()
     }
 
-    private fun writeTcpPacket(dos: DataOutputStream, bytes: ByteArray) {
+    private fun writeTcpPacket(dos: DataOutputStream, bytes: ByteArray, flush: Boolean = true) {
         dos.writeInt(bytes.size)
         dos.write(bytes)
-        dos.flush()
+        if (flush) dos.flush()
     }
 
     private fun readTcpPacket(dis: DataInputStream): ByteArray? {

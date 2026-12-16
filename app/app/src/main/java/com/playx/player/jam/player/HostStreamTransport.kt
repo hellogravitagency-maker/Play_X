@@ -2,6 +2,7 @@ package com.playx.player.jam.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -13,6 +14,7 @@ import com.playx.player.jam.domain.StreamChunkReqPayload
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -29,13 +31,13 @@ class HostStreamChunkStore(
 ) {
     companion object {
         const val DEFAULT_CHUNK_BYTES: Int = 65_536
-        const val FAST_STREAM_CHUNK_BYTES: Int = 131_072
+        const val FAST_STREAM_CHUNK_BYTES: Int = 262_144
         const val MAX_CHUNK_BYTES: Int = 262_144
         const val CHUNK_WAIT_TIMEOUT_MS: Long = 15_000L
-        const val PREFETCH_AHEAD_CHUNKS: Int = 12
-        const val MAX_CACHED_CHUNKS: Int = 512
+        const val PREFETCH_AHEAD_CHUNKS: Int = 24
+        const val MAX_CACHED_CHUNKS: Int = 1024
         const val PINNED_EDGE_CHUNKS: Long = 16L
-        const val CHUNK_RETRY_MS: Long = 650L
+        const val CHUNK_RETRY_MS: Long = 450L
     }
 
     private val lock = ReentrantLock()
@@ -47,6 +49,17 @@ class HostStreamChunkStore(
     private var eofEndOffset: Long = if (fileSizeBytes > 0L) fileSizeBytes else Long.MAX_VALUE
     private var eofSeen: Boolean = false
     private var closed: Boolean = false
+    private var onCloseListener: (() -> Unit)? = null
+
+    fun setOnCloseListener(listener: (() -> Unit)?) {
+        val alreadyClosed = lock.withLock {
+            onCloseListener = listener
+            closed
+        }
+        if (alreadyClosed) {
+            listener?.invoke()
+        }
+    }
 
     fun bufferedByteCount(): Long = lock.withLock { totalBufferedBytes }
 
@@ -84,7 +97,9 @@ class HostStreamChunkStore(
                 while (chunks.size > MAX_CACHED_CHUNKS) {
                     val evict = lru.removeFirstOrNull() ?: break
                     if (evict != chunkIdx && !isPinnedChunk(evict)) {
-                        chunks.remove(evict)
+                        chunks.remove(evict)?.let { removed ->
+                            totalBufferedBytes = (totalBufferedBytes - removed.size.toLong()).coerceAtLeast(0L)
+                        }
                     }
                 }
             }
@@ -99,12 +114,14 @@ class HostStreamChunkStore(
     }
 
     fun close() {
-        lock.withLock {
+        val listener = lock.withLock {
             closed = true
             chunks.clear()
             lru.clear()
             dataArrived.signalAll()
+            onCloseListener
         }
+        listener?.invoke()
     }
 
     /**
@@ -129,7 +146,7 @@ class HostStreamChunkStore(
         val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CHUNK_WAIT_TIMEOUT_MS)
 
         var pendingRequests: List<Long>
-        var chunkBytes: ByteArray? = null
+        var chunkSlices: ArrayList<ByteArray>? = null
 
         lock.withLock {
             while (true) {
@@ -169,7 +186,19 @@ class HostStreamChunkStore(
 
                 val available = chunks[chunkIdx]
                 if (available != null) {
-                    chunkBytes = available
+                    val slices = ArrayList<ByteArray>(2)
+                    slices.add(available)
+                    var covered = (available.size - inChunkOffset).coerceAtLeast(0)
+                    var nextIdx = chunkIdx + 1L
+                    var canContinue = available.size == safeChunkSize
+                    while (canContinue && covered < length) {
+                        val adj = chunks[nextIdx] ?: break
+                        slices.add(adj)
+                        covered += adj.size
+                        canContinue = adj.size == safeChunkSize
+                        nextIdx++
+                    }
+                    chunkSlices = slices
                     break
                 }
 
@@ -182,13 +211,22 @@ class HostStreamChunkStore(
             }
         }
 
-        val data = chunkBytes ?: return -1
-        if (inChunkOffset >= data.size) {
+        val slices = chunkSlices ?: return -1
+        val first = slices[0]
+        if (inChunkOffset >= first.size) {
             return -1
         }
-        val toCopy = min(length, data.size - inChunkOffset)
-        System.arraycopy(data, inChunkOffset, target, dstOffset, toCopy)
-        return toCopy
+        var totalCopied = min(length, first.size - inChunkOffset)
+        System.arraycopy(first, inChunkOffset, target, dstOffset, totalCopied)
+        for (i in 1 until slices.size) {
+            if (totalCopied >= length) break
+            val adj = slices[i]
+            val take = min(length - totalCopied, adj.size)
+            if (take <= 0) break
+            System.arraycopy(adj, 0, target, dstOffset + totalCopied, take)
+            totalCopied += take
+        }
+        return totalCopied
     }
 }
 
@@ -266,6 +304,114 @@ class HostStreamDataSourceFactory(
     override fun createDataSource(): DataSource = HostStreamDataSource(store, requestChunk)
 }
 
+private object HostFileReadCache {
+    private const val READ_AHEAD_BLOCK_BYTES: Int = 1024 * 1024 // 1 MiB sequential read-ahead block
+    private val lock = Any()
+    private var cachedKey: String? = null
+    private var cachedPfd: ParcelFileDescriptor? = null
+    private var cachedFis: FileInputStream? = null
+    private var cachedChannel: FileChannel? = null
+    private var cachedTotalSize: Long = -1L
+    private var cachedBlockOffset: Long = -1L
+    private var cachedBlockData: ByteArray? = null
+
+    fun clear() {
+        synchronized(lock) {
+            closeLocked()
+        }
+    }
+
+    private fun closeLocked() {
+        runCatching { cachedChannel?.close() }
+        runCatching { cachedFis?.close() }
+        runCatching { cachedPfd?.close() }
+        cachedKey = null
+        cachedPfd = null
+        cachedFis = null
+        cachedChannel = null
+        cachedTotalSize = -1L
+        cachedBlockOffset = -1L
+        cachedBlockData = null
+    }
+
+    private fun ensureOpenLocked(context: Context, uri: Uri, streamId: String): Pair<FileChannel, Long>? {
+        val key = "$streamId|$uri"
+        val existingCh = cachedChannel
+        if (cachedKey == key && existingCh != null && existingCh.isOpen) {
+            return existingCh to cachedTotalSize
+        }
+        closeLocked()
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+        val fis = FileInputStream(pfd.fileDescriptor)
+        val ch = fis.channel
+        val size = ch.size()
+        cachedKey = key
+        cachedPfd = pfd
+        cachedFis = fis
+        cachedChannel = ch
+        cachedTotalSize = size
+        return ch to size
+    }
+
+    fun readChunk(
+        context: Context,
+        uri: Uri,
+        streamId: String,
+        offsetBytes: Long,
+        safeLen: Int
+    ): StreamChunkDataPayload? {
+        synchronized(lock) {
+            for (attempt in 0..1) {
+                try {
+                    val (channel, totalSize) = ensureOpenLocked(context, uri, streamId) ?: return null
+                    if (offsetBytes >= totalSize) return null
+                    val expected = min(safeLen.toLong(), totalSize - offsetBytes).toInt()
+                    if (expected <= 0) return null
+
+                    // Serve directly from in-memory 1 MiB read-ahead block when already fetched.
+                    val blk = cachedBlockData
+                    val blkOff = cachedBlockOffset
+                    if (blk != null && blkOff >= 0L && offsetBytes >= blkOff &&
+                        (offsetBytes + expected.toLong()) <= (blkOff + blk.size.toLong())
+                    ) {
+                        val rel = (offsetBytes - blkOff).toInt()
+                        val out = blk.copyOfRange(rel, rel + expected)
+                        val eof = (offsetBytes + out.size.toLong()) >= totalSize
+                        return StreamChunkDataPayload(streamId, offsetBytes, out, eof)
+                    }
+
+                    // Otherwise read a full sequential read-ahead block starting at `offsetBytes`
+                    // so the next 3-4 sequential chunk requests complete in memory with zero Binder/FD IPC.
+                    val blockLen = min(
+                        maxOf(expected, READ_AHEAD_BLOCK_BYTES).toLong(),
+                        totalSize - offsetBytes
+                    ).toInt()
+                    channel.position(offsetBytes)
+                    val buf = ByteBuffer.allocate(blockLen)
+                    while (buf.hasRemaining()) {
+                        val n = channel.read(buf)
+                        if (n < 0) break
+                    }
+                    val actualRead = buf.position()
+                    if (actualRead <= 0) return null
+                    val filledBlock = if (actualRead == blockLen) buf.array() else buf.array().copyOf(actualRead)
+                    cachedBlockOffset = offsetBytes
+                    cachedBlockData = filledBlock
+
+                    val sliceLen = min(expected, filledBlock.size)
+                    val out = if (sliceLen == filledBlock.size) filledBlock else filledBlock.copyOfRange(0, sliceLen)
+                    val eof = (offsetBytes + out.size.toLong()) >= totalSize
+                    return StreamChunkDataPayload(streamId, offsetBytes, out, eof)
+                } catch (_: Throwable) {
+                    closeLocked()
+                    if (attempt == 1) return null
+                }
+            }
+            return null
+        }
+    }
+}
+
 /**
  * Reads a bounded slice of the host's selected local video URI for Mode B chunk serving.
  * Strictly rejects out-of-range offsets, non-positive lengths, or mismatched stream IDs.
@@ -282,29 +428,7 @@ fun readHostVideoChunk(
     if (offsetBytes < 0L || lengthBytes <= 0) return null
     val safeLen = lengthBytes.coerceIn(1, HostStreamChunkStore.MAX_CHUNK_BYTES)
     return runCatching {
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-            FileInputStream(pfd.fileDescriptor).channel.use { channel ->
-                val totalSize = channel.size()
-                if (offsetBytes >= totalSize) {
-                    return@use null
-                }
-                channel.position(offsetBytes)
-                val expected = min(safeLen.toLong(), totalSize - offsetBytes).toInt()
-                val buf = ByteBuffer.allocate(expected)
-                while (buf.hasRemaining()) {
-                    val n = channel.read(buf)
-                    if (n < 0) break
-                }
-                val out = if (buf.position() == expected) buf.array() else buf.array().copyOf(buf.position())
-                val eof = (offsetBytes + out.size.toLong()) >= totalSize
-                StreamChunkDataPayload(
-                    streamId = streamId,
-                    offsetBytes = offsetBytes,
-                    data = out,
-                    eof = eof
-                )
-            }
-        }
+        HostFileReadCache.readChunk(context, uri, streamId, offsetBytes, safeLen)
     }.getOrNull()
 }
 
@@ -357,6 +481,7 @@ class JamFileServer(
     }
 
     fun clear() {
+        HostFileReadCache.clear()
         queueLock.withLock {
             peerQueues.clear()
             peerOrder.clear()

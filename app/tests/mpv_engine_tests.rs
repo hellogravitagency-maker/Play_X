@@ -208,3 +208,35 @@ fn mpv_engine_exact_seek_and_live_audio_filters() {
     );
     engine.stop();
 }
+
+#[test]
+fn mpv_engine_exposes_loaded_metadata_and_buffer_state() {
+    let (_guard, y4m_path, _wav_path) = write_synthetic_reel();
+    let mut engine = MpvEngine::new_headless(true).expect("headless libmpv must initialize");
+    assert!(!engine.is_loaded());
+    assert!(!engine.is_buffering());
+
+    engine
+        .open(&OpenMediaRequest {
+            source: y4m_path.to_string_lossy().into_owned(),
+            start_pos: 0.0,
+            start_paused: true,
+            speed: 1.0,
+            volume_percent: 100.0,
+            muted: true,
+            hwdec: false,
+            ..Default::default()
+        })
+        .expect("open synthetic reel");
+    assert!(
+        engine.wait_until_loaded(Duration::from_secs(6)),
+        "synthetic reel did not finish loading"
+    );
+    let _ = engine.poll_events();
+    assert!(engine.is_loaded());
+    assert!(!engine.is_buffering());
+    let info = engine.loaded_media_info();
+    assert!(info.width > 0 && info.height > 0);
+    assert!(info.duration > 1.0);
+    engine.stop();
+}

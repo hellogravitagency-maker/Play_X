@@ -8,21 +8,79 @@ use crate::player::PlayerEngine;
 use crate::settings::{LoopMode, ThemeMode};
 use crate::ui_kit::{self as k, Icon};
 use eframe::egui::{
-    self, pos2, vec2, Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2,
+    self, pos2, vec2, Align, Color32, FontId, Id, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 fn grouped_card<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
-    k::clean_card_frame()
-        .show(ui, |ui| {
-            let inner_w = ui.available_width().max(120.0);
-            ui.set_width(inner_w);
-            ui.spacing_mut().item_spacing.y = 6.0;
-            add_contents(ui)
-        })
-        .inner
+    ui.vertical(|ui| {
+        let inner_w = ui.available_width().max(120.0);
+        ui.set_width(inner_w);
+        ui.spacing_mut().item_spacing.y = 7.0;
+        let out = add_contents(ui);
+        ui.add_space(6.0);
+        k::echo_hairline(ui, 0.0);
+        out
+    })
+    .inner
+}
+
+/// Borderless Echo inline option label (zero button box at rest; subtle Echo Indigo tint when selected).
+fn inline_opt(ui: &mut Ui, label: &str, width: f32, selected: bool) -> egui::Response {
+    let h = 28.0;
+    let w = width.max(36.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    let hover = k::spring_bool(
+        ui.ctx(),
+        resp.id.with("ihov"),
+        resp.hovered(),
+        0.14,
+        1.0,
+        false,
+    );
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, 99.0, k::accent_fill());
+    } else if hover > 0.04 {
+        p.rect_filled(rect, 99.0, k::card_hi().gamma_multiply(hover * 0.65));
+    }
+    let col = if selected {
+        k::accent()
+    } else if resp.hovered() {
+        k::text()
+    } else {
+        k::text2()
+    };
+    let font = if selected {
+        FontId::new(12.5, k::semibold())
+    } else {
+        FontId::proportional(12.5)
+    };
+    let g = p.layout_no_wrap(label.to_string(), font, col);
+    p.galley(rect.center() - g.size() * 0.5, g, col);
+    k::paint_focus_ring(ui, &resp, h * 0.5);
+    resp
+}
+
+/// Clean borderless inline action link (no button slab / card border).
+fn inline_action(ui: &mut Ui, label: &str, tint: Color32) -> egui::Response {
+    let w = ui.available_width().max(80.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, 8.0, k::card_hi().gamma_multiply(0.55));
+    }
+    let g = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), FontId::new(12.5, k::semibold()), tint);
+    ui.painter().galley(
+        pos2(rect.left() + 2.0, rect.center().y - g.size().y * 0.5),
+        g,
+        tint,
+    );
+    resp
 }
 
 fn col_width(ui: &Ui, cols: usize, gap: f32) -> f32 {
@@ -112,17 +170,57 @@ impl PlayerApp {
                     (Sheet::More, Icon::List, "Queue"),
                 ]
             };
-            if let Some(next) =
-                k::segmented_tabs_with_icons(ui, Id::new("inspector-tabs"), sheet, tabs, 34.0)
-            {
-                this.sheet = Some(next);
-            }
-            ui.add_space(8.0);
-            let div_r = Rect::from_min_size(ui.cursor().min, vec2(w, 1.0));
-            ui.painter()
-                .rect_filled(div_r, 0.0, k::border_subtle().gamma_multiply(0.45));
+            // Clean borderless underline inspector tabs (no pill-box tray)
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let cell_w = (w / tabs.len().max(1) as f32).max(44.0);
+                for (tab_sheet, tab_icon, tab_label) in tabs {
+                    let active = *tab_sheet == sheet;
+                    let (rect, resp) = ui.allocate_exact_size(vec2(cell_w, 38.0), Sense::click());
+                    let fg = if active {
+                        k::accent()
+                    } else if resp.hovered() {
+                        k::text()
+                    } else {
+                        k::text2()
+                    };
+                    let p = ui.painter();
+                    k::paint_icon(
+                        p,
+                        *tab_icon,
+                        Rect::from_center_size(
+                            pos2(rect.center().x, rect.top() + 10.0),
+                            vec2(13.0, 13.0),
+                        ),
+                        fg,
+                    );
+                    let font = if active {
+                        FontId::new(11.0, k::semibold())
+                    } else {
+                        FontId::proportional(11.0)
+                    };
+                    let g = p.layout_no_wrap((*tab_label).to_string(), font, fg);
+                    p.galley(
+                        pos2(rect.center().x - g.size().x * 0.5, rect.top() + 19.0),
+                        g,
+                        fg,
+                    );
+                    if active {
+                        let bar = Rect::from_min_size(
+                            pos2(rect.left() + cell_w * 0.2, rect.bottom() - 2.0),
+                            vec2(cell_w * 0.6, 2.0),
+                        );
+                        p.rect_filled(bar, 1.0, k::accent());
+                    }
+                    if resp.clicked() {
+                        this.sheet = Some(*tab_sheet);
+                    }
+                }
+            });
+            let div_r = Rect::from_min_size(ui.cursor().min, vec2(w, 0.75));
+            ui.painter().rect_filled(div_r, 0.0, k::border_subtle());
             ui.advance_cursor_after_rect(div_r);
-            ui.add_space(8.0);
+            ui.add_space(10.0);
 
             let scroll_h = if docked {
                 ui.available_height().max(96.0)
@@ -207,13 +305,13 @@ impl PlayerApp {
             let w3 = col_width(ui, 3, gap);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if k::chip_fixed(ui, "− 0.05", w3, false).clicked() {
+                if inline_opt(ui, "− 0.05", w3, false).clicked() {
                     self.set_speed(self.speed - m::SPEED_STEP, true);
                 }
-                if k::chip_fixed(ui, "1.0×", w3, (self.speed - 1.0).abs() < 1e-6).clicked() {
+                if inline_opt(ui, "1.0×", w3, (self.speed - 1.0).abs() < 1e-6).clicked() {
                     self.set_speed(1.0, true);
                 }
-                if k::chip_fixed(ui, "+ 0.05", w3, false).clicked() {
+                if inline_opt(ui, "+ 0.05", w3, false).clicked() {
                     self.set_speed(self.speed + m::SPEED_STEP, true);
                 }
             });
@@ -221,7 +319,7 @@ impl PlayerApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for &v in chunk {
-                        if k::chip_fixed(ui, &format!("{v}×"), w3, (self.speed - v).abs() < 1e-6)
+                        if inline_opt(ui, &format!("{v}×"), w3, (self.speed - v).abs() < 1e-6)
                             .clicked()
                         {
                             self.set_speed(v, true);
@@ -240,7 +338,7 @@ impl PlayerApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for &a in chunk {
-                        if k::chip_fixed(ui, a.label(), w3, self.aspect == a).clicked() {
+                        if inline_opt(ui, a.label(), w3, self.aspect == a).clicked() {
                             self.aspect = a;
                             self.pan = Vec2::ZERO;
                         }
@@ -264,7 +362,7 @@ impl PlayerApp {
                 self.zoom = m::clamp_zoom(zm as f32);
             }
             if (self.zoom - 1.0).abs() > 0.02
-                && k::chip_fixed(ui, "Reset zoom (100%)", ui.available_width(), false).clicked()
+                && inline_action(ui, "Reset zoom (100%)", k::accent()).clicked()
             {
                 self.zoom = 1.0;
                 self.pan = Vec2::ZERO;
@@ -278,15 +376,15 @@ impl PlayerApp {
                 } else {
                     format!("{}°", self.tune.rotate)
                 };
-                if k::chip_fixed(ui, "Mirror", w3, self.tune.mirror).clicked() {
+                if inline_opt(ui, "Mirror", w3, self.tune.mirror).clicked() {
                     self.tune.mirror = !self.tune.mirror;
                     commit = true;
                 }
-                if k::chip_fixed(ui, "Flip", w3, self.tune.flip).clicked() {
+                if inline_opt(ui, "Flip", w3, self.tune.flip).clicked() {
                     self.tune.flip = !self.tune.flip;
                     commit = true;
                 }
-                if k::chip_fixed(ui, &rot_lbl, w3, self.tune.rotate != 0).clicked() {
+                if inline_opt(ui, &rot_lbl, w3, self.tune.rotate != 0).clicked() {
                     self.tune.rotate = (self.tune.rotate + 90) % 360;
                     commit = true;
                 }
@@ -382,7 +480,7 @@ impl PlayerApp {
                 }
                 commit |= committed(&gm_r);
 
-                if k::chip_fixed(ui, "Reset picture", ui.available_width(), false).clicked() {
+                if inline_action(ui, "Reset picture", k::accent()).clicked() {
                     self.tune = VideoTune::default();
                     commit = true;
                 }
@@ -449,7 +547,7 @@ impl PlayerApp {
                     } else {
                         format!("{mins}m")
                     };
-                    if k::chip_fixed(ui, &label, w4, self.sleep_minutes == mins).clicked() {
+                    if inline_opt(ui, &label, w4, self.sleep_minutes == mins).clicked() {
                         self.sleep_minutes = mins;
                         self.sleep_finish_pending = false;
                         self.sleep_until = (mins > 0)
@@ -505,19 +603,8 @@ impl PlayerApp {
             let w2 = col_width(ui, 2, gap);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for (hw, name, ic) in [
-                    (false, "Software (SW)", Icon::Tune),
-                    (true, "Hardware (HW)", Icon::Sparkles),
-                ] {
-                    if k::chip_fixed_icon(
-                        ui,
-                        Some(ic),
-                        name,
-                        w2,
-                        self.s.hw_decode == hw,
-                        k::pill_fill(),
-                    )
-                    .clicked()
+                for (hw, name) in [(false, "Software (SW)"), (true, "Hardware (HW)")] {
+                    if inline_opt(ui, name, w2, self.s.hw_decode == hw).clicked()
                         && self.s.hw_decode != hw
                     {
                         self.s.hw_decode = hw;
@@ -565,7 +652,7 @@ impl PlayerApp {
                     Some(b) => format!("B: {}", k::fmt_time(b)),
                     None => "Set B".to_string(),
                 };
-                if k::chip_fixed(ui, &a_lbl, w3, self.ab.0.is_some()).clicked() {
+                if inline_opt(ui, &a_lbl, w3, self.ab.0.is_some()).clicked() {
                     self.ab.0 = Some(self.pos());
                     if let (Some(a), Some(b)) = self.ab {
                         if b <= a {
@@ -573,7 +660,7 @@ impl PlayerApp {
                         }
                     }
                 }
-                if k::chip_fixed(ui, &b_lbl, w3, self.ab.1.is_some()).clicked() {
+                if inline_opt(ui, &b_lbl, w3, self.ab.1.is_some()).clicked() {
                     let p = self.pos();
                     if self.ab.0.is_none() {
                         self.ab.0 = Some(p);
@@ -586,33 +673,32 @@ impl PlayerApp {
                         }
                     }
                 }
-                if k::chip_fixed(ui, "Clear", w3, false).clicked() {
+                if inline_opt(ui, "Clear", w3, false).clicked() {
                     self.ab = (None, None);
                 }
             });
             let w4 = col_width(ui, 4, gap);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if k::chip_fixed(ui, "−1f", w4, false)
+                if inline_opt(ui, "−1f", w4, false)
                     .on_hover_text("Previous frame (,)")
                     .clicked()
                 {
                     self.frame_step(ui.ctx(), false);
                 }
-                if k::chip_fixed(ui, "+1f", w4, false)
+                if inline_opt(ui, "+1f", w4, false)
                     .on_hover_text("Next frame (.)")
                     .clicked()
                 {
                     self.frame_step(ui.ctx(), true);
                 }
-                if k::chip_fixed(ui, "Snap", w4, false)
+                if inline_opt(ui, "Snap", w4, false)
                     .on_hover_text("Save frame (S)")
                     .clicked()
                 {
                     self.snapshot(ui.ctx());
                 }
-                if k::chip_fixed(ui, if self.mini { "Full" } else { "Mini" }, w4, self.mini)
-                    .clicked()
+                if inline_opt(ui, if self.mini { "Full" } else { "Mini" }, w4, self.mini).clicked()
                 {
                     self.toggle_mini(ui.ctx());
                 }
@@ -630,8 +716,7 @@ impl PlayerApp {
                     save = true;
                 }
             }
-            if k::chip_fixed(ui, "Restore default gestures", ui.available_width(), false).clicked()
-            {
+            if inline_action(ui, "Restore default gestures", k::accent()).clicked() {
                 self.s.gestures = m::DEFAULT_GESTURES;
                 save = true;
             }
@@ -721,9 +806,9 @@ impl PlayerApp {
                 restart = true;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                 for (name, gains) in m::EQ_PRESETS {
-                    if k::chip(ui, name, self.s.eq_preset == name).clicked() {
+                    if inline_opt(ui, name, 68.0, self.s.eq_preset == name).clicked() {
                         self.s.eq_preset = name.to_string();
                         self.s.eq_gains = gains;
                         self.s.eq_enabled = true;
@@ -915,17 +1000,17 @@ impl PlayerApp {
             let is_stereo = !self.s.mono_audio && !self.s.reverse_stereo;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if k::chip_fixed(ui, "Stereo", w3, is_stereo).clicked() {
+                if inline_opt(ui, "Stereo", w3, is_stereo).clicked() {
                     self.s.mono_audio = false;
                     self.s.reverse_stereo = false;
                     restart = true;
                 }
-                if k::chip_fixed(ui, "Mono", w3, self.s.mono_audio).clicked() {
+                if inline_opt(ui, "Mono", w3, self.s.mono_audio).clicked() {
                     self.s.mono_audio = true;
                     self.s.reverse_stereo = false;
                     restart = true;
                 }
-                if k::chip_fixed(
+                if inline_opt(
                     ui,
                     "Rev L/R",
                     w3,
@@ -941,9 +1026,9 @@ impl PlayerApp {
 
             subhead(ui, "Reverb environment");
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                 for (idx, name) in m::REVERB_PRESETS.iter().enumerate() {
-                    if k::chip(ui, name, self.s.reverb_preset as usize == idx).clicked() {
+                    if inline_opt(ui, name, 68.0, self.s.reverb_preset as usize == idx).clicked() {
                         self.s.reverb_preset = idx as u8;
                         restart = true;
                     }
@@ -957,34 +1042,35 @@ impl PlayerApp {
             let w4 = col_width(ui, 4, gap);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if k::chip_fixed(ui, "−50 ms", w4, false).clicked() {
+                if inline_opt(ui, "−50 ms", w4, false).clicked() {
                     self.audio_delay -= 0.05;
                     restart = true;
                 }
-                if k::chip_fixed(ui, "−10 ms", w4, false).clicked() {
+                if inline_opt(ui, "−10 ms", w4, false).clicked() {
                     self.audio_delay -= 0.01;
                     restart = true;
                 }
-                if k::chip_fixed(ui, "+10 ms", w4, false).clicked() {
+                if inline_opt(ui, "+10 ms", w4, false).clicked() {
                     self.audio_delay += 0.01;
                     restart = true;
                 }
-                if k::chip_fixed(ui, "+50 ms", w4, false).clicked() {
+                if inline_opt(ui, "+50 ms", w4, false).clicked() {
                     self.audio_delay += 0.05;
                     restart = true;
                 }
             });
             if self.audio_delay.abs() > 0.001
-                && k::chip_fixed(ui, "Reset audio sync (0 ms)", ui.available_width(), false)
-                    .clicked()
+                && inline_action(ui, "Reset audio sync (0 ms)", k::accent()).clicked()
             {
                 self.audio_delay = 0.0;
                 restart = true;
             }
 
             subhead(ui, "External audio track");
-            ui.horizontal_wrapped(|ui| {
-                if k::chip(ui, "Load audio file…", false).clicked() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let w2 = col_width(ui, 2, gap);
+                if inline_opt(ui, "Load audio file…", w2, false).clicked() {
                     if let Some(p) = rfd::FileDialog::new()
                         .add_filter("Audio", media::AUDIO_EXTS)
                         .pick_file()
@@ -993,7 +1079,9 @@ impl PlayerApp {
                         restart = true;
                     }
                 }
-                if self.external_audio.is_some() && k::chip(ui, "Use embedded", false).clicked() {
+                if self.external_audio.is_some()
+                    && inline_opt(ui, "Use embedded", w2, false).clicked()
+                {
                     self.external_audio = None;
                     restart = true;
                 }
@@ -1039,9 +1127,8 @@ impl PlayerApp {
             let w2 = col_width(ui, 2, gap);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if k::chip_fixed_icon(
+                if inline_opt(
                     ui,
-                    Some(Icon::Folder),
                     "Load file…",
                     if !self.subs.is_empty() {
                         w2
@@ -1049,7 +1136,6 @@ impl PlayerApp {
                         ui.available_width()
                     },
                     false,
-                    k::text(),
                 )
                 .clicked()
                 {
@@ -1060,10 +1146,7 @@ impl PlayerApp {
                         self.load_subtitle_file(&p);
                     }
                 }
-                if !self.subs.is_empty()
-                    && k::chip_fixed_icon(ui, Some(Icon::Trash), "Clear", w2, false, k::text())
-                        .clicked()
-                {
+                if !self.subs.is_empty() && inline_opt(ui, "Clear", w2, false).clicked() {
                     self.subs.clear();
                     self.sub_name.clear();
                 }
@@ -1071,27 +1154,15 @@ impl PlayerApp {
             if !self.subs.is_empty() {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
-                    if k::chip_fixed_icon(
-                        ui,
-                        Some(Icon::Back),
-                        "Prev line (Q)",
-                        w2,
-                        false,
-                        k::text(),
-                    )
-                    .clicked()
+                    if inline_opt(ui, "Prev line", w2, false)
+                        .on_hover_text("Q")
+                        .clicked()
                     {
                         self.subtitle_scroll(false);
                     }
-                    if k::chip_fixed_icon(
-                        ui,
-                        Some(Icon::Next),
-                        "Next line (W)",
-                        w2,
-                        false,
-                        k::text(),
-                    )
-                    .clicked()
+                    if inline_opt(ui, "Next line", w2, false)
+                        .on_hover_text("W")
+                        .clicked()
                     {
                         self.subtitle_scroll(true);
                     }
@@ -1171,17 +1242,17 @@ impl PlayerApp {
             let w3 = col_width(ui, 3, gap);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if k::chip_fixed(ui, "−0.1 s", w3, false)
+                if inline_opt(ui, "−0.1 s", w3, false)
                     .on_hover_text("Z")
                     .clicked()
                 {
                     self.nudge_sub_delay(-0.1);
                 }
-                if k::chip_fixed(ui, "Reset", w3, self.sub_delay.abs() < 0.01).clicked() {
+                if inline_opt(ui, "Reset", w3, self.sub_delay.abs() < 0.01).clicked() {
                     self.sub_delay = 0.0;
                     self.apply_live_subtitle_config();
                 }
-                if k::chip_fixed(ui, "+0.1 s", w3, false)
+                if inline_opt(ui, "+0.1 s", w3, false)
                     .on_hover_text("X")
                     .clicked()
                 {
@@ -1193,15 +1264,15 @@ impl PlayerApp {
             let mut sub_sync_changed = false;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if k::chip_fixed(ui, "−0.1%", w3, false).clicked() {
+                if inline_opt(ui, "−0.1%", w3, false).clicked() {
                     self.sub_speed = (self.sub_speed - 0.001).clamp(0.5, 2.0);
                     sub_sync_changed = true;
                 }
-                if k::chip_fixed(ui, "100%", w3, (self.sub_speed - 1.0).abs() < 1e-4).clicked() {
+                if inline_opt(ui, "100%", w3, (self.sub_speed - 1.0).abs() < 1e-4).clicked() {
                     self.sub_speed = 1.0;
                     sub_sync_changed = true;
                 }
-                if k::chip_fixed(ui, "+0.1%", w3, false).clicked() {
+                if inline_opt(ui, "+0.1%", w3, false).clicked() {
                     self.sub_speed = (self.sub_speed + 0.001).clamp(0.5, 2.0);
                     sub_sync_changed = true;
                 }
@@ -1215,10 +1286,10 @@ impl PlayerApp {
         grouped_card(ui, |ui| {
             let mut ai_save = false;
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                 for wm in crate::whisper_subtitles::WhisperModelSize::ALL {
                     let lbl = wm.picker_label();
-                    if k::chip(ui, &lbl, self.s.whisper_model == wm).clicked() {
+                    if inline_opt(ui, &lbl, 72.0, self.s.whisper_model == wm).clicked() {
                         self.s.whisper_model = wm;
                         ai_save = true;
                     }
@@ -1285,7 +1356,7 @@ impl PlayerApp {
                             self.s.whisper_model.size_label()
                         )
                     };
-                    if k::chip_fixed(ui, &btn_label, ui.available_width(), false).clicked() {
+                    if inline_action(ui, &btn_label, k::accent()).clicked() {
                         if let Some(c) = &self.current {
                             self.ai_sub_worker.start(
                                 c.source.clone(),
@@ -1464,7 +1535,7 @@ impl PlayerApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (v, name) in [(1u8, "Left"), (3, "Center"), (5, "Right")] {
-                    if k::chip_fixed(ui, name, w3, self.s.sub_alignment == v).clicked() {
+                    if inline_opt(ui, name, w3, self.s.sub_alignment == v).clicked() {
                         self.s.sub_alignment = v;
                         changed = true;
                     }
@@ -1526,16 +1597,7 @@ impl PlayerApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for l in [LoopMode::Off, LoopMode::One, LoopMode::All] {
-                    if k::chip_fixed_icon(
-                        ui,
-                        Some(Icon::Repeat),
-                        l.label(),
-                        w3,
-                        self.s.loop_mode == l,
-                        k::pill_fill(),
-                    )
-                    .clicked()
-                    {
+                    if inline_opt(ui, l.label(), w3, self.s.loop_mode == l).clicked() {
                         self.s.loop_mode = l;
                         save = true;
                     }
@@ -1557,7 +1619,7 @@ impl PlayerApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for mode in ThemeMode::ALL {
-                    if k::chip_fixed(ui, mode.label(), w3, self.s.theme_mode == mode).clicked() {
+                    if inline_opt(ui, mode.label(), w3, self.s.theme_mode == mode).clicked() {
                         self.s.theme_mode = mode;
                         save = true;
                     }
@@ -1603,13 +1665,10 @@ impl PlayerApp {
 
         k::section(ui, "BOOKMARKS");
         grouped_card(ui, |ui| {
-            if k::chip_fixed_icon(
+            if inline_action(
                 ui,
-                Some(Icon::Bookmark),
-                &format!("Mark {}", k::fmt_time(self.pos())),
-                ui.available_width(),
-                true,
-                k::pill_fill(),
+                &format!("+ Mark {}", k::fmt_time(self.pos())),
+                k::accent(),
             )
             .clicked()
             {
@@ -1706,9 +1765,8 @@ impl PlayerApp {
                 prop_row(ui, key, value);
             }
             if crate::link_downloader::looks_like_http_url(&c.source) {
-                ui.add_space(6.0);
-                if k::pill_button(ui, Some(Icon::Download), "Download Stream Video", true).clicked()
-                {
+                ui.add_space(4.0);
+                if inline_action(ui, "Download stream video", k::accent()).clicked() {
                     pending_stream_download = Some((c.source.clone(), c.title.clone()));
                 }
             }

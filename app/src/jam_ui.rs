@@ -43,7 +43,7 @@ pub(crate) fn paint_qr_card(ui: &mut Ui, content: &str, size_px: f32) {
 
 fn role_badge(ui: &mut Ui, label: &str, prominent: bool) {
     let (fill, text_col) = if prominent {
-        (k::pill_fill(), k::pill_text())
+        (k::accent_fill(), k::accent())
     } else {
         (k::card_hi(), k::text2())
     };
@@ -57,7 +57,6 @@ fn role_badge(ui: &mut Ui, label: &str, prominent: bool) {
                 RichText::new(label)
                     .size(10.5)
                     .family(k::semibold())
-                    .monospace()
                     .color(text_col),
             );
         });
@@ -65,8 +64,8 @@ fn role_badge(ui: &mut Ui, label: &str, prominent: bool) {
 
 fn host_highlight_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(k::card_hi())
-        .stroke(Stroke::NONE)
+        .fill(k::card())
+        .stroke(Stroke::new(0.5, k::border_subtle()))
         .corner_radius(16.0)
         .inner_margin(egui::Margin::same(14))
         .shadow(k::card_shadow())
@@ -75,9 +74,9 @@ fn host_highlight_frame() -> egui::Frame {
 fn flat_section_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(k::card())
-        .stroke(Stroke::NONE)
-        .corner_radius(14.0)
-        .inner_margin(egui::Margin::same(13))
+        .stroke(Stroke::new(0.5, k::border_subtle()))
+        .corner_radius(16.0)
+        .inner_margin(egui::Margin::same(14))
 }
 
 impl PlayerApp {

@@ -15,7 +15,7 @@ pub const UDP_FRAG_BYTES: usize = 1_100;
 pub const UDP_MAX_FRAG_COUNT: usize = 2_048;
 pub const UDP_PUNCH_BURST_COUNT: usize = 10;
 pub const UDP_PUNCH_INTERVAL_MS: u64 = 180;
-pub const UDP_HOST_STAGGER_MS: u64 = 350;
+pub const UDP_HOST_STAGGER_MS: u64 = 100;
 pub const UDP_FRAG_EXPIRE_MS: i64 = 4_000;
 
 pub const UDP_MAGIC_AUTH: u8 = 0x01;

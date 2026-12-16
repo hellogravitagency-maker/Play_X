@@ -41,14 +41,17 @@ import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Checkbox
@@ -103,11 +106,13 @@ import androidx.media3.ui.PlayerView
 import com.playx.player.download.AudioOutputFormat
 import com.playx.player.download.AudioQualityOption
 import com.playx.player.download.AudioQualityPreset
+import com.playx.player.download.DetectedAsset
 import com.playx.player.download.DownloadMode
 import com.playx.player.download.DownloadQuality
 import com.playx.player.download.DownloadRequestOptions
 import com.playx.player.download.LinkDownloadJob
 import com.playx.player.download.LinkDownloadStatus
+import com.playx.player.download.MediaAssetKind
 import com.playx.player.download.PlatformKind
 import com.playx.player.download.PlaylistLinkDetector
 import com.playx.player.download.UrlInspectionResult
@@ -241,6 +246,14 @@ fun UniversalLinkDownloaderPanel(
     var editableEntries by remember(inspectionResult) {
         mutableStateOf(inspectionResult?.entries ?: emptyList())
     }
+    var editableAssets by remember(inspectionResult) {
+        mutableStateOf(inspectionResult?.detectedAssets ?: emptyList())
+    }
+    var assetFilter by remember(inspectionResult?.sourceUrl) {
+        mutableStateOf<MediaAssetKind?>(null)
+    }
+    var browserMode by remember { mutableStateOf(false) }
+    var browserInitialUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
 
     fun checkClipboardForLink(autoApplyIfBlank: Boolean) {
         runCatching {
@@ -339,7 +352,7 @@ fun UniversalLinkDownloaderPanel(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "YouTube, Instagram, TikTok, Pinterest, X, Reddit, HLS & any link",
+                                text = "Videos, images, audio & files from any link or browser",
                                 style = GxType.Caption,
                                 color = GravitTextSecondaryAccessible,
                                 maxLines = 1,
@@ -388,6 +401,78 @@ fun UniversalLinkDownloaderPanel(
                     }
                 }
 
+                // Mode Switcher: Link / Paste vs In-App Browser
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(nestedCardFill)
+                        .border(GxTokens.Spacing.hairline, GravitBorderSubtle.copy(alpha = 0.25f), CircleShape)
+                        .padding(GxTokens.Spacing.s4),
+                    horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s4)
+                ) {
+                    listOf(
+                        Triple(false, "Link / Paste", Icons.Outlined.Link),
+                        Triple(true, "Browser", Icons.Outlined.Public)
+                    ).forEach { (isBr, lbl, icon) ->
+                        val isSel = browserMode == isBr
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
+                                .clip(CircleShape)
+                                .background(if (isSel) GravitPillFill else Color.Transparent)
+                                .semantics {
+                                    this.selected = isSel
+                                    role = Role.Button
+                                    contentDescription = lbl
+                                }
+                                .clickable { browserMode = isBr }
+                                .padding(horizontal = GxTokens.Spacing.s10),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isSel) GravitPillText else GravitTextSecondaryAccessible,
+                                modifier = Modifier.size(GxTokens.Size.iconSmall)
+                            )
+                            Spacer(Modifier.width(GxTokens.Spacing.s6))
+                            Text(
+                                text = lbl,
+                                style = GxType.Footnote.copy(fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium),
+                                color = if (isSel) GravitPillText else GravitTextSecondaryAccessible,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (browserMode) {
+                    DownloaderBrowserSection(
+                        initialUrl = browserInitialUrl.ifBlank { normalizedUrl.orEmpty() },
+                        httpUserAgent = httpUserAgent,
+                        nestedCardFill = nestedCardFill,
+                        onDownloadAsset = { asset ->
+                            onDownloadWithOptions(
+                                DownloadRequestOptions(
+                                    url = asset.url,
+                                    titleHint = asset.title,
+                                    mode = if (asset.kind == MediaAssetKind.AUDIO) DownloadMode.AUDIO_ONLY else DownloadMode.VIDEO,
+                                    quality = if (asset.kind == MediaAssetKind.AUDIO) DownloadQuality.AUDIO_ONLY else DownloadQuality.BEST,
+                                    assetKind = asset.kind,
+                                    httpHeaders = asset.httpHeaders,
+                                    thumbnailUrl = asset.thumbnailUrl
+                                )
+                            )
+                        },
+                        onStreamAsset = { u, t, headers ->
+                            onStreamWithOptions(u, t, null, headers, 0L)
+                        }
+                    )
+                } else {
                 // Clipboard auto-detect banner
                 AnimatedVisibility(
                     visible = clipboardCandidate != null,
@@ -563,18 +648,30 @@ fun UniversalLinkDownloaderPanel(
                             }
                         }
 
-                        AccessibleMiniPill(
-                            text = if (inspecting) "Detecting" else "Detect",
-                            icon = if (inspectionResult == null) Icons.Outlined.Search else Icons.Outlined.Refresh,
-                            primary = false,
-                            contentDescription = "Detect media streams and qualities",
-                            onClick = {
-                                if (!inspecting) {
-                                    lastAutoInspectedUrl = normalizedUrl
-                                    onInspectUrl(normalizedUrl)
+                        Row(horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)) {
+                            AccessibleMiniPill(
+                                text = "Browser",
+                                icon = Icons.Outlined.Public,
+                                primary = false,
+                                contentDescription = "Open link in built-in browser",
+                                onClick = {
+                                    browserInitialUrl = normalizedUrl
+                                    browserMode = true
                                 }
-                            }
-                        )
+                            )
+                            AccessibleMiniPill(
+                                text = if (inspecting) "Detecting" else "Detect",
+                                icon = if (inspectionResult == null) Icons.Outlined.Search else Icons.Outlined.Refresh,
+                                primary = false,
+                                contentDescription = "Detect media streams and qualities",
+                                onClick = {
+                                    if (!inspecting) {
+                                        lastAutoInspectedUrl = normalizedUrl
+                                        onInspectUrl(normalizedUrl)
+                                    }
+                                }
+                            )
+                        }
                     }
                 } else {
                     // Compact idle actions strip when no URL entered yet
@@ -625,7 +722,11 @@ fun UniversalLinkDownloaderPanel(
                         activeResult.httpHeaders + selectedVideoOption?.httpHeaders.orEmpty()
                     }
                     val canViewVideo = activeVideoUrl.startsWith("http") &&
-                        PlaylistLinkDetector.classifyUrl(activeVideoUrl) != PlatformKind.WEB_PAGE
+                        PlaylistLinkDetector.classifyUrl(activeVideoUrl) !in setOf(
+                            PlatformKind.WEB_PAGE,
+                            PlatformKind.DIRECT_IMAGE,
+                            PlatformKind.DIRECT_FILE
+                        )
 
                     // 16:9 Thumbnail & Inline Video Preview Stage
                     MediaPreviewStage(
@@ -850,11 +951,20 @@ fun UniversalLinkDownloaderPanel(
                     }
 
                     // Primary Download + View Video buttons
-                    val downloadCtaLabel = if (downloadMode == DownloadMode.VIDEO) {
-                        val qLbl = selectedVideoOption?.label ?: selectedPresetQuality.label
-                        "Download · $qLbl"
-                    } else {
-                        "Download Audio · ${selectedAudioPreset.shortLabel}"
+                    val isNonVideoAssetsOnly = activeResult.videoQualities.isEmpty() &&
+                        activeResult.audioQualities.isEmpty() &&
+                        editableAssets.isNotEmpty() &&
+                        editableAssets.none { it.kind == MediaAssetKind.VIDEO }
+                    val downloadCtaLabel = when {
+                        isNonVideoAssetsOnly && editableAssets.size == 1 ->
+                            "Download ${editableAssets[0].kind.label}"
+                        isNonVideoAssetsOnly ->
+                            "Download All (${editableAssets.size})"
+                        downloadMode == DownloadMode.VIDEO -> {
+                            val qLbl = selectedVideoOption?.label ?: selectedPresetQuality.label
+                            "Download · $qLbl"
+                        }
+                        else -> "Download Audio · ${selectedAudioPreset.shortLabel}"
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -866,6 +976,22 @@ fun UniversalLinkDownloaderPanel(
                             primary = true,
                             modifier = Modifier.weight(1f),
                             onClick = {
+                                if (isNonVideoAssetsOnly) {
+                                    editableAssets.forEach { asset ->
+                                        onDownloadWithOptions(
+                                            DownloadRequestOptions(
+                                                url = asset.url,
+                                                titleHint = asset.title,
+                                                mode = if (asset.kind == MediaAssetKind.AUDIO) DownloadMode.AUDIO_ONLY else DownloadMode.VIDEO,
+                                                quality = if (asset.kind == MediaAssetKind.AUDIO) DownloadQuality.AUDIO_ONLY else DownloadQuality.BEST,
+                                                assetKind = asset.kind,
+                                                httpHeaders = activeHeaders + asset.httpHeaders,
+                                                thumbnailUrl = asset.thumbnailUrl ?: activeResult.thumbnailUrl
+                                            )
+                                        )
+                                    }
+                                    return@GravitPillButton
+                                }
                                 val mappedQuality = if (downloadMode == DownloadMode.AUDIO_ONLY) {
                                     DownloadQuality.AUDIO_ONLY
                                 } else {
@@ -1045,6 +1171,45 @@ fun UniversalLinkDownloaderPanel(
                             }
                         }
                     }
+
+                    // Detected Page Media & Files (Videos, Images, Audio, Files)
+                    if (editableAssets.isNotEmpty()) {
+                        DetectedAssetsPanel(
+                            heading = "Detected Media & Files (${editableAssets.size})",
+                            assets = editableAssets,
+                            selectedFilter = assetFilter,
+                            onFilterChange = { assetFilter = it },
+                            onToggleSelect = { idx, chk ->
+                                editableAssets = editableAssets.mapIndexed { i, a ->
+                                    if (i == idx) a.copy(selected = chk) else a
+                                }
+                            },
+                            onSelectAll = { matching, chk ->
+                                val matchSet = matching.toSet()
+                                editableAssets = editableAssets.mapIndexed { i, a ->
+                                    if (i in matchSet) a.copy(selected = chk) else a
+                                }
+                            },
+                            onDownloadAsset = { asset ->
+                                onDownloadWithOptions(
+                                    DownloadRequestOptions(
+                                        url = asset.url,
+                                        titleHint = asset.title,
+                                        mode = if (asset.kind == MediaAssetKind.AUDIO) DownloadMode.AUDIO_ONLY else DownloadMode.VIDEO,
+                                        quality = if (asset.kind == MediaAssetKind.AUDIO) DownloadQuality.AUDIO_ONLY else DownloadQuality.BEST,
+                                        assetKind = asset.kind,
+                                        httpHeaders = activeHeaders + asset.httpHeaders,
+                                        thumbnailUrl = asset.thumbnailUrl ?: activeResult.thumbnailUrl
+                                    )
+                                )
+                            },
+                            onStreamAsset = { u, t, headers ->
+                                showInlinePreview = false
+                                onStreamWithOptions(u, t, null, activeHeaders + headers, 0L)
+                            },
+                            containerFill = nestedCardFill
+                        )
+                    }
                 } else if (normalizedUrl != null && !inspecting) {
                     // Fallback direct download/watch buttons before or if inspection produced no card
                     Row(
@@ -1078,6 +1243,7 @@ fun UniversalLinkDownloaderPanel(
                             }
                         )
                     }
+                }
                 }
             }
         }
@@ -1121,7 +1287,12 @@ fun UniversalLinkDownloaderPanel(
                                 horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s10)
                             ) {
                                 GravitIconTile(
-                                    icon = if (job.isAudio) Icons.Outlined.AudioFile else Icons.Outlined.Movie,
+                                    icon = when (job.assetKind) {
+                                        MediaAssetKind.AUDIO -> Icons.Outlined.AudioFile
+                                        MediaAssetKind.IMAGE -> Icons.Outlined.Image
+                                        MediaAssetKind.FILE -> Icons.Outlined.Description
+                                        MediaAssetKind.VIDEO -> Icons.Outlined.Movie
+                                    },
                                     tint = GravitTextPrimary,
                                     tileSize = GxTokens.Spacing.s36,
                                     cornerRadius = GxTokens.Radius.chip,
@@ -1146,8 +1317,13 @@ fun UniversalLinkDownloaderPanel(
                                 when (job.status) {
                                     LinkDownloadStatus.COMPLETED -> {
                                         job.savedUri?.let { uri ->
+                                            val ctaText = when (job.assetKind) {
+                                                MediaAssetKind.AUDIO -> "Play"
+                                                MediaAssetKind.VIDEO -> "View"
+                                                MediaAssetKind.IMAGE, MediaAssetKind.FILE -> "Open"
+                                            }
                                             GravitPillButton(
-                                                text = if (job.isAudio) "Play" else "View",
+                                                text = ctaText,
                                                 icon = Icons.Outlined.PlayArrow,
                                                 primary = true,
                                                 onClick = { onPlayDownloadedUri(uri, job.title) }
@@ -1675,7 +1851,7 @@ private fun QualityChoiceCard(
 }
 
 @Composable
-private fun AccessibleMiniPill(
+internal fun AccessibleMiniPill(
     text: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     primary: Boolean,

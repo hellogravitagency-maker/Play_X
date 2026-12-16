@@ -283,6 +283,14 @@ pub trait PlayerEngine {
     fn duration(&self) -> f64;
     fn is_paused(&self) -> bool;
     fn is_idle(&self) -> bool;
+    /// Whether playback is momentarily paused waiting for demuxer/stream cache.
+    fn is_buffering(&self) -> bool {
+        false
+    }
+    /// Forward demuxer/stream cache duration in seconds, if exposed by the backend.
+    fn buffered_secs(&self) -> f64 {
+        0.0
+    }
     fn video_dimensions(&self) -> (u32, u32);
     fn audio_tracks(&self) -> Vec<TrackDescriptor>;
     fn sub_tracks(&self) -> Vec<TrackDescriptor>;

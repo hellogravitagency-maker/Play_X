@@ -72,6 +72,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -168,7 +169,7 @@ class JamSessionCoordinator(
 ) {
     companion object {
         const val MAX_STREAM_GUESTS = 4
-        const val WARM_UP_READ_AHEAD_BYTES = 2L * 1024L * 1024L
+        const val WARM_UP_READ_AHEAD_BYTES = 4L * 1024L * 1024L
         const val MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
         const val AEAD_RELAY_STREAM_BLOCKED_MESSAGE =
             "Your connection to the host is relayed, so streaming isn't available. Play your own copy instead."
@@ -1221,43 +1222,65 @@ class JamSessionCoordinator(
     }
 
     private fun kickOffWarmUpStreamRequests(store: HostStreamChunkStore) {
-        val chunkSize = store.chunkSizeBytes.toLong()
+        val chunkSize = store.chunkSizeBytes.toLong().coerceAtLeast(1L)
         val warmEnd = WARM_UP_READ_AHEAD_BYTES.coerceAtMost(store.fileSizeBytes)
         val targetPeer = if (isHostRole && activeSourcePeerId.isNotBlank() && activeSourcePeerId != localUid) {
             activeSourcePeerId
         } else {
             hostUid
         }
+        val offsetsToWarm = ArrayList<Long>()
         var offset = 0L
         while (offset < warmEnd && offset < store.fileSizeBytes) {
-            val req = StreamChunkReqPayload(
-                streamId = store.streamId,
-                offsetBytes = offset,
-                lengthBytes = store.chunkSizeBytes
-            )
-            sendMediaFrame(
-                targetPeer,
-                JamFrame(
-                    seq = 0L,
-                    type = JamFrameType.STREAM_REQ,
-                    sentAt = elapsedClock.elapsedRealtimeMs(),
-                    payload = JamCborCodec.encodePayload(req)
-                )
-            )
+            offsetsToWarm.add(offset)
             offset += chunkSize
+        }
+        // Also pre-warm the final 2 chunks so MP4 (`moov`-at-end) and MKV (`Cues`) containers open
+        // without an extra EOF seek roundtrip.
+        if (store.fileSizeBytes > warmEnd) {
+            val totalChunks = (store.fileSizeBytes + chunkSize - 1L) / chunkSize
+            val tailStart = (totalChunks - 2L).coerceAtLeast(warmEnd / chunkSize)
+            for (idx in tailStart until totalChunks) {
+                val tailOffset = idx * chunkSize
+                if (tailOffset >= warmEnd && tailOffset < store.fileSizeBytes) {
+                    offsetsToWarm.add(tailOffset)
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            for (reqOffset in offsetsToWarm) {
+                if (guestStreamStore !== store) break
+                val req = StreamChunkReqPayload(
+                    streamId = store.streamId,
+                    offsetBytes = reqOffset,
+                    lengthBytes = store.chunkSizeBytes
+                )
+                sendMediaFrame(
+                    targetPeer,
+                    JamFrame(
+                        seq = 0L,
+                        type = JamFrameType.STREAM_REQ,
+                        sentAt = elapsedClock.elapsedRealtimeMs(),
+                        payload = JamCborCodec.encodePayload(req)
+                    )
+                )
+            }
         }
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun createModeBDataSourceFactory(): DataSource.Factory? {
         val store = guestStreamStore ?: return null
-        val upstream = HostStreamDataSourceFactory(store) { offsetBytes, lengthBytes ->
-            val targetPeer = if (isHostRole && activeSourcePeerId.isNotBlank() && activeSourcePeerId != localUid) {
-                activeSourcePeerId
-            } else {
-                hostUid
-            }
-            scope.launch(Dispatchers.IO) {
+        val reqCh = Channel<Pair<Long, Int>>(256)
+        store.setOnCloseListener { reqCh.close() }
+        scope.launch(Dispatchers.IO) {
+            for ((offsetBytes, lengthBytes) in reqCh) {
+                if (guestStreamStore !== store) break
+                val targetPeer = if (isHostRole && activeSourcePeerId.isNotBlank() && activeSourcePeerId != localUid) {
+                    activeSourcePeerId
+                } else {
+                    hostUid
+                }
                 sendMediaFrame(
                     targetPeer,
                     JamFrame(
@@ -1274,6 +1297,9 @@ class JamSessionCoordinator(
                     )
                 )
             }
+        }
+        val upstream = HostStreamDataSourceFactory(store) { offsetBytes, lengthBytes ->
+            reqCh.trySend(offsetBytes to lengthBytes)
         }
         return cacheManager.wrapWithEncryptedCache(upstream)
     }
@@ -3063,7 +3089,7 @@ class JamSessionCoordinator(
                 }
                 if (next == null) {
                     if (!fileServer.hasPendingRequests()) break
-                    delay(20L)
+                    delay(4L)
                     continue
                 }
                 val (pid, chunkReq) = next

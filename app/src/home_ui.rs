@@ -930,6 +930,9 @@ impl PlayerApp {
                             .id_salt("home-quick-actions-scroll")
                             .max_height(max_h)
                             .auto_shrink([false, true])
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new("Open or Create")
@@ -1143,6 +1146,7 @@ impl PlayerApp {
                         .id_salt("home-view-arrange-scroll")
                         .max_height(max_h)
                         .auto_shrink([false, true])
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -1164,35 +1168,37 @@ impl PlayerApp {
                                 });
                             });
 
-                            ui.add_space(10.0);
-                            ui.label(
-                                RichText::new("Filter")
-                                    .size(11.5)
-                                    .family(k::semibold())
-                                    .color(k::text3()),
-                            );
-                            ui.add_space(6.0);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                                for cat in LibraryCategory::ALL {
-                                    let active = self.home_category == cat;
-                                    if k::chip_icon(
-                                        ui,
-                                        Self::category_icon(cat),
-                                        cat.label(),
-                                        active,
-                                        k::text(),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.home_category = cat;
-                                        self.flat_limit = 240;
+                            if self.s.home_view != HomeViewTab::Explorer {
+                                ui.add_space(10.0);
+                                ui.label(
+                                    RichText::new("Filter")
+                                        .size(11.5)
+                                        .family(k::semibold())
+                                        .color(k::text3()),
+                                );
+                                ui.add_space(6.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                                    for cat in LibraryCategory::ALL {
+                                        let active = self.home_category == cat;
+                                        if k::chip_icon(
+                                            ui,
+                                            Self::category_icon(cat),
+                                            cat.label(),
+                                            active,
+                                            k::text(),
+                                        )
+                                        .clicked()
+                                        {
+                                            self.home_category = cat;
+                                            self.flat_limit = 240;
+                                        }
                                     }
-                                }
-                            });
+                                });
 
-                            ui.add_space(10.0);
-                            k::bento_divider(ui);
+                                ui.add_space(10.0);
+                                k::bento_divider(ui);
+                            }
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -1371,6 +1377,7 @@ impl PlayerApp {
                 egui::ScrollArea::vertical()
                     .id_salt("mx-home-scroll")
                     .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                     ui.set_width(content_w);
                     ui.add_space(14.0);
@@ -1394,13 +1401,10 @@ impl PlayerApp {
                     );
                 }
 
-                let capsule_slot = ui.painter().add(egui::Shape::Noop);
-                let mut capsule_rect: Option<Rect> = None;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = if content_w < 460.0 { 3.0 } else { 6.0 };
-                    let btn_sz = if content_w < 460.0 { 28.0 } else { 34.0 };
+                    ui.spacing_mut().item_spacing.x = if content_w < 460.0 { 4.0 } else { 8.0 };
+                    let btn_sz = if content_w < 460.0 { 28.0 } else { 32.0 };
                     let set_resp = k::icon_button(ui, Icon::Settings, btn_sz, false, "Settings");
-                    capsule_rect = Some(set_resp.rect);
                     if set_resp.clicked() {
                         self.switch_home_view(HomeViewTab::Settings);
                     }
@@ -1439,7 +1443,6 @@ impl PlayerApp {
                         self.rescan();
                     }
                     let plus_resp = k::icon_button(ui, Icon::Plus, btn_sz, self.show_actions_menu, "Open or Create");
-                    capsule_rect = capsule_rect.map(|r| r.union(plus_resp.rect));
                     actions_anchor = pos2(plus_resp.rect.right(), plus_resp.rect.bottom() + 6.0);
                     if plus_resp.clicked() {
                         self.show_actions_menu = !self.show_actions_menu;
@@ -1457,7 +1460,6 @@ impl PlayerApp {
                             self.show_search,
                             if self.show_search { "Close Search" } else { "Search" },
                         );
-                        capsule_rect = capsule_rect.map(|r| r.union(search_resp.rect));
                         if search_resp.clicked() {
                             self.show_search = !self.show_search;
                             if !self.show_search {
@@ -1466,11 +1468,6 @@ impl PlayerApp {
                         }
                     }
                 });
-                if let Some(cr) = capsule_rect {
-                    let pill = cr.expand2(vec2(6.0, 4.0));
-                    let r = pill.height() * 0.5;
-                    ui.painter().set(capsule_slot, egui::Shape::rect_filled(pill, r, k::card()));
-                }
             });
 
             if !has_rail && self.show_search {
@@ -1909,6 +1906,7 @@ impl PlayerApp {
                                     .id_salt("mx-continue-strip")
                                     .max_height(142.0)
                                     .auto_shrink([false, true])
+                                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = gap;
@@ -1968,28 +1966,70 @@ impl PlayerApp {
                                         .size(12.5)
                                         .color(k::text2()),
                                     );
-                                    if !direct_videos.is_empty() || !subfolders.is_empty() {
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if k::chip(ui, "Play folder", true).clicked() {
-                                                open_folder_first = Some(dir.clone());
-                                            }
-                                            if k::chip_icon(
-                                                ui,
-                                                Icon::Check,
-                                                if self.selection_mode { "Done" } else { "Select" },
-                                                self.selection_mode,
-                                                k::text(),
-                                            )
-                                            .clicked()
-                                            {
-                                                if self.selection_mode {
-                                                    self.clear_selection();
-                                                } else {
-                                                    self.selection_mode = true;
-                                                }
-                                            }
-                                        });
-                                    }
+                                     if !direct_videos.is_empty() || !subfolders.is_empty() {
+                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                             if k::chip(ui, "Play folder", true).clicked() {
+                                                 open_folder_first = Some(dir.clone());
+                                             }
+                                             let tune_resp = k::chip_icon(
+                                                 ui,
+                                                 Icon::Tune,
+                                                 "Filter & sort",
+                                                 self.show_sort_menu,
+                                                 k::text(),
+                                             );
+                                             tune_anchor = pos2(tune_resp.rect.right(), tune_resp.rect.bottom() + 6.0);
+                                             if tune_resp.clicked() {
+                                                 self.show_sort_menu = !self.show_sort_menu;
+                                                 if self.show_sort_menu {
+                                                     just_opened_sort = true;
+                                                     self.show_actions_menu = false;
+                                                     self.show_home_jam_sheet = false;
+                                                 }
+                                             }
+                                             let cur_vm = self.s.view_mode();
+                                             let view_ic = if cur_vm.is_card_layout() { Icon::Grid } else { Icon::List };
+                                             if k::chip_icon(ui, view_ic, cur_vm.label(), false, k::text()).clicked() {
+                                                 let next = if cur_vm.is_card_layout() { VideoViewMode::List } else { VideoViewMode::Grid };
+                                                 self.s.set_view_mode(next);
+                                                 self.s.save();
+                                             }
+                                             if k::chip_icon(
+                                                 ui,
+                                                 Icon::Check,
+                                                 if self.selection_mode { "Done" } else { "Select" },
+                                                 self.selection_mode,
+                                                 k::text(),
+                                             )
+                                             .clicked()
+                                             {
+                                                 if self.selection_mode {
+                                                     self.clear_selection();
+                                                 } else {
+                                                     self.selection_mode = true;
+                                                 }
+                                             }
+                                         });
+                                     } else {
+                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                             let tune_resp = k::chip_icon(
+                                                 ui,
+                                                 Icon::Tune,
+                                                 "Filter & sort",
+                                                 self.show_sort_menu,
+                                                 k::text(),
+                                             );
+                                             tune_anchor = pos2(tune_resp.rect.right(), tune_resp.rect.bottom() + 6.0);
+                                             if tune_resp.clicked() {
+                                                 self.show_sort_menu = !self.show_sort_menu;
+                                                 if self.show_sort_menu {
+                                                     just_opened_sort = true;
+                                                     self.show_actions_menu = false;
+                                                     self.show_home_jam_sheet = false;
+                                                 }
+                                             }
+                                         });
+                                     }
                                 });
                                 ui.add_space(8.0);
 
@@ -2063,6 +2103,7 @@ impl PlayerApp {
                                             .id_salt("mx-favorites-strip")
                                             .max_height(142.0)
                                             .auto_shrink([false, true])
+                                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                                             .show(ui, |ui| {
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 12.0;
@@ -2096,7 +2137,40 @@ impl PlayerApp {
                                     }
                                 }
 
-                                k::section(ui, &format!("STORAGE ({})", drives.len()));
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("STORAGE ({})", drives.len()))
+                                            .size(11.5)
+                                            .monospace()
+                                            .color(k::text3()),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let tune_resp = k::chip_icon(
+                                            ui,
+                                            Icon::Tune,
+                                            "Filter & sort",
+                                            self.show_sort_menu,
+                                            k::text(),
+                                        );
+                                        tune_anchor = pos2(tune_resp.rect.right(), tune_resp.rect.bottom() + 6.0);
+                                        if tune_resp.clicked() {
+                                            self.show_sort_menu = !self.show_sort_menu;
+                                            if self.show_sort_menu {
+                                                just_opened_sort = true;
+                                                self.show_actions_menu = false;
+                                                self.show_home_jam_sheet = false;
+                                            }
+                                        }
+                                        let cur_vm = self.s.view_mode();
+                                        let view_ic = if cur_vm.is_card_layout() { Icon::Grid } else { Icon::List };
+                                        if k::chip_icon(ui, view_ic, cur_vm.label(), false, k::text()).clicked() {
+                                            let next = if cur_vm.is_card_layout() { VideoViewMode::List } else { VideoViewMode::Grid };
+                                            self.s.set_view_mode(next);
+                                            self.s.save();
+                                        }
+                                    });
+                                });
+                                ui.add_space(6.0);
                                 if drives.is_empty() {
                                     k::bento_frame().show(ui, |ui| {
                                         let msg = if self.scan_rx.is_some() {
@@ -2107,43 +2181,85 @@ impl PlayerApp {
                                         ui.label(RichText::new(msg).color(k::text2()));
                                     });
                                 } else {
-                                    let gap = 12.0;
-                                    let cols = grid_cols(content_w, 240.0, gap, 4);
-                                    let card_w = ((content_w - gap * (cols - 1) as f32) / cols as f32).floor();
-                                    for chunk in drives.chunks(cols) {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = gap;
-                                            for d in chunk {
-                                                let share = if total_videos > 0 && d.video_count > 0 {
-                                                    (d.video_count as f32 / total_videos as f32).clamp(0.04, 1.0)
-                                                } else {
-                                                    0.0
-                                                };
-                                                let meta = format!(
-                                                    "{} folder{}  ·  {} video{}  ·  {}",
-                                                    d.folder_count,
-                                                    if d.folder_count == 1 { "" } else { "s" },
-                                                    d.video_count,
-                                                    if d.video_count == 1 { "" } else { "s" },
-                                                    k::fmt_size(d.total_size)
-                                                );
-                                                let clicked = ui
-                                                    .push_id(&d.root, |ui| {
-                                                        drive_card(ui, card_w, &d.short_tag, &d.label, &meta, share, d.has_new).clicked()
-                                                    })
-                                                    .inner;
-                                                if clicked {
-                                                    self.explorer_dir = Some(d.root.clone());
+                                    let mut display_drives = drives.clone();
+                                    let sort_mode = self.s.sort;
+                                    let sort_desc = self.s.sort_desc;
+                                    display_drives.sort_by(|a, b| {
+                                        let ord = match sort_mode {
+                                            SortMode::Name => media::natural_cmp(&a.label, &b.label),
+                                            SortMode::Date => b.has_new.cmp(&a.has_new).then_with(|| b.video_count.cmp(&a.video_count)),
+                                            SortMode::Size => b.total_size.cmp(&a.total_size),
+                                            SortMode::Length => b.video_count.cmp(&a.video_count).then_with(|| b.folder_count.cmp(&a.folder_count)),
+                                        }
+                                        .then_with(|| media::natural_cmp(&a.short_tag, &b.short_tag));
+                                        if sort_desc { ord.reverse() } else { ord }
+                                    });
+
+                                    if self.s.view_mode().is_card_layout() {
+                                        let gap = 12.0;
+                                        let cols = grid_cols(content_w, 240.0, gap, 4);
+                                        let card_w = ((content_w - gap * (cols - 1) as f32) / cols as f32).floor();
+                                        for chunk in display_drives.chunks(cols) {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = gap;
+                                                for d in chunk {
+                                                    let share = if total_videos > 0 && d.video_count > 0 {
+                                                        (d.video_count as f32 / total_videos as f32).clamp(0.04, 1.0)
+                                                    } else {
+                                                        0.0
+                                                    };
+                                                    let meta = format!(
+                                                        "{} folder{}  ·  {} video{}  ·  {}",
+                                                        d.folder_count,
+                                                        if d.folder_count == 1 { "" } else { "s" },
+                                                        d.video_count,
+                                                        if d.video_count == 1 { "" } else { "s" },
+                                                        k::fmt_size(d.total_size)
+                                                    );
+                                                    let clicked = ui
+                                                        .push_id(&d.root, |ui| {
+                                                            drive_card(ui, card_w, &d.short_tag, &d.label, &meta, share, d.has_new).clicked()
+                                                        })
+                                                        .inner;
+                                                    if clicked {
+                                                        self.explorer_dir = Some(d.root.clone());
+                                                    }
                                                 }
+                                            });
+                                            ui.add_space(10.0);
+                                        }
+                                    } else {
+                                        for d in &display_drives {
+                                            let share = if total_videos > 0 && d.video_count > 0 {
+                                                (d.video_count as f32 / total_videos as f32).clamp(0.04, 1.0)
+                                            } else {
+                                                0.0
+                                            };
+                                            let meta = format!(
+                                                "{} folder{}  ·  {} video{}  ·  {}",
+                                                d.folder_count,
+                                                if d.folder_count == 1 { "" } else { "s" },
+                                                d.video_count,
+                                                if d.video_count == 1 { "" } else { "s" },
+                                                k::fmt_size(d.total_size)
+                                            );
+                                            let clicked = ui
+                                                .push_id(&d.root, |ui| {
+                                                    drive_list_row(ui, &d.short_tag, &d.label, &meta, share, d.has_new).clicked()
+                                                })
+                                                .inner;
+                                            if clicked {
+                                                self.explorer_dir = Some(d.root.clone());
                                             }
-                                        });
-                                        ui.add_space(10.0);
+                                            ui.add_space(6.0);
+                                        }
+                                        ui.add_space(4.0);
                                     }
                                 }
 
                                 if self.search.is_empty() {
                                     ui.add_space(6.0);
-                                    k::section(ui, "OPEN MEDIA  ·  EXTERNAL & STREAMS");
+                                    k::section(ui, "OPEN & STREAM");
                                     if let Some(clip) = self.downloader_clip_candidate.clone() {
                                         let plat = crate::link_downloader::classify_url(&clip);
                                         k::bento_frame().show(ui, |ui| {
@@ -2181,25 +2297,25 @@ impl PlayerApp {
                                         ui.add_space(8.0);
                                     }
                                     let stream_sub = if self.s.recent_streams.is_empty() {
-                                        "Play MP4, HLS, or DASH URL".to_string()
+                                        "URL, HLS & live streams".to_string()
                                     } else {
                                         format!("{} recent stream(s)", self.s.recent_streams.len())
                                     };
                                     let dl_sub = if self.download_jobs.is_empty() {
-                                        "YouTube, IG, TikTok, Pinterest, X, Reddit".to_string()
+                                        "Links & multi-site queue".to_string()
                                     } else {
                                         format!("{} job(s) in queue", self.download_jobs.len())
                                     };
                                     let st_sub = if self.status_items.is_empty() {
-                                        "WhatsApp & local .Statuses media".to_string()
+                                        "WhatsApp & hidden media".to_string()
                                     } else {
                                         format!("{} status item(s) ready", self.status_items.len())
                                     };
-                                    if content_w >= 820.0 {
+                                    if content_w >= 640.0 {
                                         let half_w = ((content_w - 12.0) * 0.5).floor();
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 12.0;
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
+                                            ui.allocate_ui(vec2(half_w, 72.0), |ui| {
                                                 k::bento_frame().show(ui, |ui| {
                                                     ui.set_width((half_w - 32.0).max(140.0));
                                                     if k::settings_nav_row_colored(ui, Icon::Folder, k::accent(), "Open Local File", "Pick any video from PC or drive").clicked() {
@@ -2207,10 +2323,10 @@ impl PlayerApp {
                                                     }
                                                 });
                                             });
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
+                                            ui.allocate_ui(vec2(half_w, 72.0), |ui| {
                                                 k::bento_frame().show(ui, |ui| {
                                                     ui.set_width((half_w - 32.0).max(140.0));
-                                                    if k::settings_nav_row_colored(ui, Icon::Link, k::text(), "Network Stream", &stream_sub).clicked() {
+                                                    if k::settings_nav_row_colored(ui, Icon::Link, k::accent(), "Network Stream", &stream_sub).clicked() {
                                                         self.show_url = true;
                                                     }
                                                 });
@@ -2219,60 +2335,18 @@ impl PlayerApp {
                                         ui.add_space(8.0);
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 12.0;
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
+                                            ui.allocate_ui(vec2(half_w, 72.0), |ui| {
                                                 k::bento_frame().show(ui, |ui| {
                                                     ui.set_width((half_w - 32.0).max(140.0));
-                                                    if k::settings_nav_row_colored(ui, Icon::Download, k::text(), "Universal Link Downloader", &dl_sub).clicked() {
+                                                    if k::settings_nav_row_colored(ui, Icon::Download, k::accent(), "Universal Link Downloader", &dl_sub).clicked() {
                                                         self.switch_home_view(HomeViewTab::Downloader);
                                                     }
                                                 });
                                             });
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
+                                            ui.allocate_ui(vec2(half_w, 72.0), |ui| {
                                                 k::bento_frame().show(ui, |ui| {
                                                     ui.set_width((half_w - 32.0).max(140.0));
-                                                    if k::settings_nav_row_colored(ui, Icon::Camera, k::text(), "Status Saver", &st_sub).clicked() {
-                                                        self.switch_home_view(HomeViewTab::StatusSaver);
-                                                        self.refresh_hidden_and_statuses(ui.ctx());
-                                                    }
-                                                });
-                                            });
-                                        });
-                                    } else if content_w >= 640.0 {
-                                        let half_w = ((content_w - 12.0) * 0.5).floor();
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 12.0;
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
-                                                k::bento_frame().show(ui, |ui| {
-                                                    ui.set_width((half_w - 32.0).max(140.0));
-                                                    if k::settings_nav_row_colored(ui, Icon::Folder, k::accent(), "Open Local File", "Pick any video from PC or drive").clicked() {
-                                                        self.pick_open_file();
-                                                    }
-                                                });
-                                            });
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
-                                                k::bento_frame().show(ui, |ui| {
-                                                    ui.set_width((half_w - 32.0).max(140.0));
-                                                    if k::settings_nav_row_colored(ui, Icon::Link, k::text(), "Network Stream", &stream_sub).clicked() {
-                                                        self.show_url = true;
-                                                    }
-                                                });
-                                            });
-                                        });
-                                        ui.add_space(8.0);
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 12.0;
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
-                                                k::bento_frame().show(ui, |ui| {
-                                                    ui.set_width((half_w - 32.0).max(140.0));
-                                                    if k::settings_nav_row_colored(ui, Icon::Download, k::text(), "Universal Link Downloader", &dl_sub).clicked() {
-                                                        self.switch_home_view(HomeViewTab::Downloader);
-                                                    }
-                                                });
-                                            });
-                                            ui.allocate_ui(vec2(half_w, 82.0), |ui| {
-                                                k::bento_frame().show(ui, |ui| {
-                                                    ui.set_width((half_w - 32.0).max(140.0));
-                                                    if k::settings_nav_row_colored(ui, Icon::Camera, k::text(), "Status Saver", &st_sub).clicked() {
+                                                    if k::settings_nav_row_colored(ui, Icon::Camera, k::accent(), "Status Saver", &st_sub).clicked() {
                                                         self.switch_home_view(HomeViewTab::StatusSaver);
                                                         self.refresh_hidden_and_statuses(ui.ctx());
                                                     }
@@ -2281,24 +2355,57 @@ impl PlayerApp {
                                         });
                                     } else {
                                         k::bento_frame().show(ui, |ui| {
-                                            if k::settings_nav_row_colored(ui, Icon::Folder, k::text(), "Open Local File", "Pick any video from PC or drive").clicked() {
+                                            if k::settings_nav_row_colored(ui, Icon::Folder, k::accent(), "Open Local File", "Pick any video from PC or drive").clicked() {
                                                 self.pick_open_file();
                                             }
                                             k::bento_divider(ui);
-                                            if k::settings_nav_row_colored(ui, Icon::Link, k::text(), "Network Stream", &stream_sub).clicked() {
+                                            if k::settings_nav_row_colored(ui, Icon::Link, k::accent(), "Network Stream", &stream_sub).clicked() {
                                                 self.show_url = true;
                                             }
                                             k::bento_divider(ui);
-                                            if k::settings_nav_row_colored(ui, Icon::Download, k::text(), "Universal Link Downloader", &dl_sub).clicked() {
+                                            if k::settings_nav_row_colored(ui, Icon::Download, k::accent(), "Universal Link Downloader", &dl_sub).clicked() {
                                                 self.switch_home_view(HomeViewTab::Downloader);
                                             }
                                             k::bento_divider(ui);
-                                            if k::settings_nav_row_colored(ui, Icon::Camera, k::text(), "Status Saver", &st_sub).clicked() {
+                                            if k::settings_nav_row_colored(ui, Icon::Camera, k::accent(), "Status Saver", &st_sub).clicked() {
                                                 self.switch_home_view(HomeViewTab::StatusSaver);
                                                 self.refresh_hidden_and_statuses(ui.ctx());
                                             }
                                         });
                                     }
+
+                                    ui.add_space(12.0);
+                                    k::section(ui, "VAULT & NETWORK");
+                                    k::bento_frame().show(ui, |ui| {
+                                        let net_sub = if self.s.network_servers.is_empty() {
+                                            "SMB, WebDAV & DLNA servers".to_string()
+                                        } else {
+                                            format!("{} saved share(s)", self.s.network_servers.len())
+                                        };
+                                        if k::settings_nav_row_colored(ui, Icon::Link, k::accent(), "Network Shares", &net_sub).clicked() {
+                                            self.switch_home_view(HomeViewTab::NetworkShares);
+                                        }
+                                        k::bento_divider(ui);
+                                        let pv_sub = if self.private_vault_entries.is_empty() {
+                                            "Encrypted DPAPI local vault".to_string()
+                                        } else {
+                                            format!("{} encrypted item(s)", self.private_vault_entries.len())
+                                        };
+                                        if k::settings_nav_row_colored(ui, Icon::Lock, k::accent(), "Private Vault", &pv_sub).clicked() {
+                                            self.switch_home_view(HomeViewTab::PrivateVault);
+                                            self.request_unlock_private_vault(ui.ctx());
+                                        }
+                                        k::bento_divider(ui);
+                                        let rb_sub = if self.recycle_bin_entries.is_empty() {
+                                            "Empty · 30-day recovery".to_string()
+                                        } else {
+                                            format!("{} recoverable item(s)", self.recycle_bin_entries.len())
+                                        };
+                                        if k::settings_nav_row_colored(ui, Icon::Trash, k::accent(), "Recycle Bin", &rb_sub).clicked() {
+                                            self.refresh_recycle_bin();
+                                            self.switch_home_view(HomeViewTab::RecycleBin);
+                                        }
+                                    });
                                 }
 
                                 if !self.search.is_empty() {
@@ -3125,7 +3232,7 @@ impl PlayerApp {
         use crate::link_downloader::{
             classify_url, default_downloads_dir, extract_first_http_url, is_probable_playlist_url,
             looks_like_http_url, normalize_input_url, read_clipboard_text, DownloadMode,
-            DownloadQuality, DownloadStatus,
+            DownloadQuality, MediaAssetKind,
         };
 
         let out_dir = self
@@ -3133,6 +3240,65 @@ impl PlayerApp {
             .download_dir
             .clone()
             .unwrap_or_else(default_downloads_dir);
+
+        // Top Mode Switcher: Link / Paste URL vs In-App Browser
+        k::bento_frame().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                if k::chip_icon(
+                    ui,
+                    Icon::Link,
+                    "Link / Paste URL",
+                    !self.downloader_tab_browser,
+                    if !self.downloader_tab_browser {
+                        k::pill_text()
+                    } else {
+                        k::text()
+                    },
+                )
+                .clicked()
+                {
+                    self.downloader_tab_browser = false;
+                    self.browser_webview.hide();
+                }
+                let br_lbl = if self.browser_captured_assets.is_empty() {
+                    "In-App Browser".to_string()
+                } else {
+                    format!("In-App Browser ({})", self.browser_captured_assets.len())
+                };
+                if k::chip_icon(
+                    ui,
+                    Icon::Compass,
+                    &br_lbl,
+                    self.downloader_tab_browser,
+                    if self.downloader_tab_browser {
+                        k::pill_text()
+                    } else {
+                        k::text()
+                    },
+                )
+                .clicked()
+                {
+                    self.downloader_tab_browser = true;
+                    self.stop_downloader_preview();
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("Downloads videos, images, audio & files")
+                            .size(11.5)
+                            .color(k::text3()),
+                    );
+                });
+            });
+        });
+        ui.add_space(crate::gx_tokens::spacing::S10);
+
+        if self.downloader_tab_browser {
+            self.render_downloader_browser_view(ui);
+            self.render_download_queue_section(ui);
+            return;
+        }
+        self.browser_webview.hide();
 
         // Clipboard Auto-Detect Banner
         if let Some(clip) = self.downloader_clip_candidate.clone() {
@@ -3305,6 +3471,16 @@ impl PlayerApp {
                         let title = u.rsplit('/').next().unwrap_or("Stream").to_string();
                         self.open_media(u, title);
                     }
+                }
+                if k::chip_icon(ui, Icon::Compass, "Open in Browser", false, k::text()).clicked()
+                    && valid
+                {
+                    let u = normalize_input_url(&self.downloader_url_input)
+                        .unwrap_or_else(|| self.downloader_url_input.trim().to_string());
+                    self.browser_url_input = u.clone();
+                    self.browser_captured_assets.clear();
+                    self.browser_webview.navigate(&u);
+                    self.downloader_tab_browser = true;
                 }
                 if k::chip_icon(ui, Icon::Folder, "Output Folder", false, k::text()).clicked() {
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
@@ -3562,27 +3738,62 @@ impl PlayerApp {
                         });
                     }
                 }
+
+                // Detected Page Assets (Videos, Images, Audio, Files)
+                if !info.detected_assets.is_empty() {
+                    ui.add_space(10.0);
+                    k::bento_divider(ui);
+                    ui.add_space(8.0);
+                    let mut filter = self.downloader_asset_filter;
+                    let (asset_downloads, asset_play) = Self::render_detected_assets_panel(
+                        ui,
+                        "DETECTED PAGE MEDIA & FILES",
+                        &mut info.detected_assets,
+                        &mut filter,
+                        false,
+                    );
+                    self.downloader_asset_filter = filter;
+                    for a in asset_downloads {
+                        self.enqueue_detected_asset(&a, ui.ctx());
+                    }
+                    if let Some((u, t, headers)) = asset_play {
+                        play_request = Some((u, t, headers, None));
+                    }
+                }
             });
 
             if trigger_download_current {
-                let effective_q = if self.downloader_mode == DownloadMode::AudioOnly {
-                    DownloadQuality::AudioOnly
+                let is_non_video_only = info.video_qualities.is_empty()
+                    && info.audio_qualities.is_empty()
+                    && !info.detected_assets.is_empty()
+                    && !info
+                        .detected_assets
+                        .iter()
+                        .any(|a| a.kind == MediaAssetKind::Video);
+                if is_non_video_only {
+                    for asset in &info.detected_assets {
+                        self.enqueue_detected_asset(asset, ui.ctx());
+                    }
                 } else {
-                    self.downloader_quality
-                };
-                self.enqueue_link_download_with_options(
-                    &info.source_url,
-                    &info.title,
-                    self.downloader_mode,
-                    effective_q,
-                    active_video_opt,
-                    self.downloader_audio_preset,
-                    active_audio_opt,
-                    self.downloader_audio_format,
-                    self.downloader_video_format,
-                    active_headers,
-                    ui.ctx(),
-                );
+                    let effective_q = if self.downloader_mode == DownloadMode::AudioOnly {
+                        DownloadQuality::AudioOnly
+                    } else {
+                        self.downloader_quality
+                    };
+                    self.enqueue_link_download_with_options(
+                        &info.source_url,
+                        &info.title,
+                        self.downloader_mode,
+                        effective_q,
+                        active_video_opt,
+                        self.downloader_audio_preset,
+                        active_audio_opt,
+                        self.downloader_audio_format,
+                        self.downloader_video_format,
+                        active_headers,
+                        ui.ctx(),
+                    );
+                }
             }
             if let Some((pv_u, pv_aud)) = preview_toggle_url {
                 if self.downloader_preview_active {
@@ -3604,6 +3815,383 @@ impl PlayerApp {
             }
         }
 
+        self.render_download_queue_section(ui);
+    }
+
+    fn render_downloader_browser_view(&mut self, ui: &mut Ui) {
+        use crate::link_downloader::MediaAssetKind;
+
+        k::bento_frame().show(ui, |ui| {
+            // Navigation toolbar
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if ui
+                    .add_enabled(self.browser_webview.can_go_back, egui::Button::new("Back"))
+                    .clicked()
+                {
+                    self.browser_webview.go_back();
+                }
+                if ui
+                    .add_enabled(
+                        self.browser_webview.can_go_forward,
+                        egui::Button::new("Fwd"),
+                    )
+                    .clicked()
+                {
+                    self.browser_webview.go_forward();
+                }
+                if k::chip_icon(
+                    ui,
+                    if self.browser_webview.is_loading {
+                        Icon::Close
+                    } else {
+                        Icon::Refresh
+                    },
+                    if self.browser_webview.is_loading {
+                        "Stop"
+                    } else {
+                        "Reload"
+                    },
+                    false,
+                    k::text(),
+                )
+                .clicked()
+                {
+                    if self.browser_webview.is_loading {
+                        self.browser_webview.stop();
+                    } else {
+                        self.browser_webview.reload();
+                    }
+                }
+                let bar_w = (ui.available_width() - 165.0).max(160.0);
+                let resp = k::text_input_box(
+                    ui,
+                    &mut self.browser_url_input,
+                    "Enter website URL or search anything…",
+                    bar_w,
+                );
+                let enter_pressed =
+                    resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if enter_pressed || k::chip(ui, "Go", true).clicked() {
+                    let target = self.browser_url_input.clone();
+                    self.browser_captured_assets.clear();
+                    self.browser_webview.navigate(&target);
+                }
+                if k::chip_icon(ui, Icon::Search, "Scan Page", false, k::text()).clicked() {
+                    self.browser_webview.scan_page();
+                }
+            });
+
+            ui.add_space(6.0);
+            // Quick sites row
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                for (label, url) in [
+                    ("DuckDuckGo", "https://duckduckgo.com"),
+                    ("YouTube", "https://www.youtube.com"),
+                    ("Pinterest", "https://www.pinterest.com"),
+                    ("Instagram", "https://www.instagram.com"),
+                    ("Reddit", "https://www.reddit.com"),
+                    ("Wikimedia", "https://commons.wikimedia.org"),
+                ] {
+                    if k::chip(ui, label, false).clicked() {
+                        self.browser_url_input = url.to_string();
+                        self.browser_captured_assets.clear();
+                        self.browser_webview.navigate(url);
+                    }
+                }
+                if !self.browser_webview.current_title.is_empty() {
+                    ui.label(
+                        RichText::new(k::ellipsize(&self.browser_webview.current_title, 42))
+                            .size(11.0)
+                            .color(k::text3()),
+                    );
+                }
+            });
+            ui.add_space(8.0);
+
+            // WebView2 host surface
+            let modal_blocking = self.show_url
+                || self.show_update_dialog
+                || self.show_current_update
+                || self.show_home_jam_sheet
+                || self.show_actions_menu
+                || self.show_sort_menu
+                || self.show_new_folder;
+            let host_w = ui.available_width().max(260.0);
+            let host_h = 390.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(host_w, host_h), Sense::hover());
+            ui.painter().rect_stroke(
+                rect,
+                8.0,
+                egui::Stroke::new(1.0, k::border()),
+                egui::StrokeKind::Inside,
+            );
+            if let Some(err) = &self.browser_webview.init_error {
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    err,
+                    FontId::proportional(13.0),
+                    k::sys_red(),
+                );
+                self.browser_webview.hide();
+            } else if modal_blocking {
+                self.browser_webview.hide();
+            } else {
+                let ppp = ui.ctx().pixels_per_point();
+                let x = (rect.min.x * ppp).round() as i32;
+                let y = (rect.min.y * ppp).round() as i32;
+                let w = (rect.width() * ppp).round() as i32;
+                let h = (rect.height() * ppp).round() as i32;
+                self.browser_webview
+                    .set_visible_and_bounds(true, x, y, w, h);
+                if cfg!(not(windows)) || !self.browser_webview.is_loading {
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "WebView2 Browser Surface",
+                        FontId::proportional(12.5),
+                        k::text3(),
+                    );
+                }
+            }
+        });
+
+        ui.add_space(crate::gx_tokens::spacing::S10);
+        k::bento_frame().show(ui, |ui| {
+            let mut filter = self.browser_asset_filter;
+            let mut clear_clicked = false;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Browser Capture Sniffer (Videos · Images · Audio · Files)")
+                        .size(13.0)
+                        .family(k::semibold())
+                        .color(k::text()),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !self.browser_captured_assets.is_empty()
+                        && k::chip(ui, "Clear", false).clicked()
+                    {
+                        clear_clicked = true;
+                    }
+                    if k::chip_icon(ui, Icon::Refresh, "Rescan", false, k::text()).clicked() {
+                        self.browser_webview.scan_page();
+                    }
+                });
+            });
+            if clear_clicked {
+                self.browser_captured_assets.clear();
+            }
+            ui.add_space(6.0);
+            if self.browser_captured_assets.is_empty() {
+                ui.label(
+                    RichText::new("Browse any page above. Videos, images, audio, and files loaded in the browser appear here automatically for one-click or batch download.")
+                        .size(12.0)
+                        .color(k::text2()),
+                );
+            } else {
+                let (downloads, play_req) = Self::render_detected_assets_panel(
+                    ui,
+                    "CAPTURED IN BROWSER",
+                    &mut self.browser_captured_assets,
+                    &mut filter,
+                    true,
+                );
+                self.browser_asset_filter = filter;
+                for a in downloads {
+                    self.enqueue_detected_asset(&a, ui.ctx());
+                }
+                if let Some((u, t, headers)) = play_req {
+                    self.open_media_with_options(u, t, headers, None);
+                }
+            }
+            let _ = MediaAssetKind::Video;
+        });
+    }
+
+    fn render_detected_assets_panel(
+        ui: &mut Ui,
+        heading: &str,
+        assets: &mut [crate::link_downloader::DetectedAsset],
+        filter: &mut Option<crate::link_downloader::MediaAssetKind>,
+        scroll_box: bool,
+    ) -> (
+        Vec<crate::link_downloader::DetectedAsset>,
+        Option<(String, String, Vec<String>)>,
+    ) {
+        use crate::link_downloader::MediaAssetKind;
+
+        let mut to_download = Vec::new();
+        let mut to_play: Option<(String, String, Vec<String>)> = None;
+
+        let total = assets.len();
+        let vid_n = assets
+            .iter()
+            .filter(|a| a.kind == MediaAssetKind::Video)
+            .count();
+        let img_n = assets
+            .iter()
+            .filter(|a| a.kind == MediaAssetKind::Image)
+            .count();
+        let aud_n = assets
+            .iter()
+            .filter(|a| a.kind == MediaAssetKind::Audio)
+            .count();
+        let file_n = assets
+            .iter()
+            .filter(|a| a.kind == MediaAssetKind::File)
+            .count();
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+            ui.label(
+                RichText::new(heading)
+                    .size(11.5)
+                    .family(k::semibold())
+                    .color(k::text2()),
+            );
+            for (kind_opt, lbl) in [
+                (None, format!("All ({total})")),
+                (Some(MediaAssetKind::Video), format!("Videos ({vid_n})")),
+                (Some(MediaAssetKind::Image), format!("Images ({img_n})")),
+                (Some(MediaAssetKind::Audio), format!("Audio ({aud_n})")),
+                (Some(MediaAssetKind::File), format!("Files ({file_n})")),
+            ] {
+                if k::chip(ui, &lbl, *filter == kind_opt).clicked() {
+                    *filter = kind_opt;
+                }
+            }
+        });
+        ui.add_space(6.0);
+
+        let matching_indices: Vec<usize> = assets
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| filter.is_none_or(|f| a.kind == f))
+            .map(|(i, _)| i)
+            .collect();
+        let sel_count = matching_indices
+            .iter()
+            .filter(|&&i| assets[i].selected)
+            .count();
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            if k::chip(ui, "Select All", false).clicked() {
+                for &i in &matching_indices {
+                    assets[i].selected = true;
+                }
+            }
+            if k::chip(ui, "Select None", false).clicked() {
+                for &i in &matching_indices {
+                    assets[i].selected = false;
+                }
+            }
+            if sel_count > 0
+                && k::chip_icon(
+                    ui,
+                    Icon::Download,
+                    &format!("Download Selected ({sel_count})"),
+                    true,
+                    k::pill_text(),
+                )
+                .clicked()
+            {
+                for &i in &matching_indices {
+                    if assets[i].selected {
+                        to_download.push(assets[i].clone());
+                    }
+                }
+            }
+            if !matching_indices.is_empty()
+                && k::chip_icon(
+                    ui,
+                    Icon::Download,
+                    &format!("Download All ({})", matching_indices.len()),
+                    false,
+                    k::text(),
+                )
+                .clicked()
+            {
+                for &i in &matching_indices {
+                    to_download.push(assets[i].clone());
+                }
+            }
+        });
+        ui.add_space(6.0);
+
+        let mut draw_rows = |ui: &mut Ui| {
+            for &i in matching_indices.iter().take(120) {
+                let asset = &mut assets[i];
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut asset.selected, "");
+                    let icon = match asset.kind {
+                        MediaAssetKind::Video => Icon::Movie,
+                        MediaAssetKind::Image => Icon::Camera,
+                        MediaAssetKind::Audio => Icon::Headphones,
+                        MediaAssetKind::File => Icon::Details,
+                    };
+                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    k::paint_icon(ui.painter(), icon, r, k::text2());
+                    ui.vertical(|ui| {
+                        let dim = match (asset.width, asset.height) {
+                            (Some(w), Some(h)) if w > 0 && h > 0 => format!(" · {w}×{h}"),
+                            _ => String::new(),
+                        };
+                        ui.label(
+                            RichText::new(k::ellipsize(&asset.title, 54))
+                                .size(12.5)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}{} · {} · {}",
+                                asset.kind.label(),
+                                asset.ext.to_ascii_uppercase(),
+                                dim,
+                                asset.source,
+                                k::ellipsize(&asset.url, 48)
+                            ))
+                            .size(11.0)
+                            .color(k::text3()),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if k::chip_icon(ui, Icon::Download, "", false, k::text()).clicked() {
+                            to_download.push(asset.clone());
+                        }
+                        if matches!(asset.kind, MediaAssetKind::Video | MediaAssetKind::Audio)
+                            && k::chip_icon(ui, Icon::Play, "", false, k::text()).clicked()
+                        {
+                            to_play = Some((
+                                asset.url.clone(),
+                                asset.title.clone(),
+                                asset.http_headers.clone(),
+                            ));
+                        }
+                    });
+                });
+            }
+        };
+
+        if scroll_box {
+            egui::ScrollArea::vertical()
+                .id_salt("browser-captured-assets-scroll")
+                .max_height(260.0)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, draw_rows);
+        } else {
+            draw_rows(ui);
+        }
+
+        (to_download, to_play)
+    }
+
+    fn render_download_queue_section(&mut self, ui: &mut Ui) {
+        use crate::link_downloader::{DownloadStatus, MediaAssetKind};
+
         ui.add_space(crate::gx_tokens::spacing::S12);
         k::section(
             ui,
@@ -3614,22 +4202,24 @@ impl PlayerApp {
                 ui,
                 Icon::Download,
                 "No Downloads Yet",
-                "Paste any Instagram, Pinterest, YouTube, TikTok, X, Reddit, playlist, or direct video link above to preview and download.",
+                "Paste any link or open the In-App Browser above to download videos, images, audio, and files.",
             );
             return;
         }
 
         let mut remove_id: Option<String> = None;
         let mut play_path: Option<(String, String)> = None;
+        let mut open_path: Option<PathBuf> = None;
         let mut reveal_dir: Option<PathBuf> = None;
         for job in &self.download_jobs {
             k::bento_frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                    let job_icon = if job.is_audio {
-                        Icon::Headphones
-                    } else {
-                        Icon::Download
+                    let job_icon = match job.asset_kind {
+                        MediaAssetKind::Audio => Icon::Headphones,
+                        MediaAssetKind::Image => Icon::Camera,
+                        MediaAssetKind::File => Icon::Details,
+                        MediaAssetKind::Video => Icon::Download,
                     };
                     k::paint_icon(ui.painter(), job_icon, r, k::text2());
                     ui.vertical(|ui| {
@@ -3668,13 +4258,34 @@ impl PlayerApp {
                         match &job.status {
                             DownloadStatus::Completed => {
                                 if let Some(p) = &job.output_path {
-                                    if k::chip_icon(ui, Icon::Play, "Play", true, k::pill_text())
+                                    if matches!(
+                                        job.asset_kind,
+                                        MediaAssetKind::Video | MediaAssetKind::Audio
+                                    ) {
+                                        if k::chip_icon(
+                                            ui,
+                                            Icon::Play,
+                                            "Play",
+                                            true,
+                                            k::pill_text(),
+                                        )
                                         .clicked()
+                                        {
+                                            play_path = Some((
+                                                p.to_string_lossy().to_string(),
+                                                job.title.clone(),
+                                            ));
+                                        }
+                                    } else if k::chip_icon(
+                                        ui,
+                                        Icon::Eye,
+                                        "Open",
+                                        true,
+                                        k::pill_text(),
+                                    )
+                                    .clicked()
                                     {
-                                        play_path = Some((
-                                            p.to_string_lossy().to_string(),
-                                            job.title.clone(),
-                                        ));
+                                        open_path = Some(p.clone());
                                     }
                                     if let Some(parent) = p.parent() {
                                         if k::chip(ui, "Folder", false).clicked() {
@@ -3707,6 +4318,9 @@ impl PlayerApp {
         }
         if let Some((p, t)) = play_path {
             self.open_media(p, t);
+        }
+        if let Some(p) = open_path {
+            self.open_external_path(&p);
         }
         if let Some(dir) = reveal_dir {
             self.go_explorer_dir(Some(dir));
@@ -3839,8 +4453,44 @@ impl PlayerApp {
         play_request: &mut Option<(String, String, Vec<String>, Option<String>)>,
     ) {
         use crate::link_downloader::{
-            AudioOutputFormat, AudioQualityPreset, DownloadMode, DownloadQuality, VideoOutputFormat,
+            AudioOutputFormat, AudioQualityPreset, DownloadMode, DownloadQuality, MediaAssetKind,
+            PlatformKind, VideoOutputFormat,
         };
+
+        let is_non_video_asset_only = info.video_qualities.is_empty()
+            && info.audio_qualities.is_empty()
+            && !info.detected_assets.is_empty()
+            && !info
+                .detected_assets
+                .iter()
+                .any(|a| a.kind == MediaAssetKind::Video);
+
+        if is_non_video_asset_only {
+            let single_kind = if info.detected_assets.len() == 1 {
+                Some(info.detected_assets[0].kind)
+            } else {
+                None
+            };
+            let cta = match single_kind {
+                Some(MediaAssetKind::Image) => "Download Image".to_string(),
+                Some(MediaAssetKind::File) => "Download File".to_string(),
+                _ => format!("Download All ({})", info.detected_assets.len()),
+            };
+            ui.label(
+                RichText::new(match info.platform {
+                    PlatformKind::DirectImage => "Direct Image ready to save.",
+                    PlatformKind::DirectFile => "Direct File ready to save.",
+                    _ => "Images, audio, or files detected below. Select items or download all.",
+                })
+                .size(12.5)
+                .color(k::text2()),
+            );
+            ui.add_space(8.0);
+            if k::chip_icon(ui, Icon::Download, &cta, true, k::pill_text()).clicked() {
+                *trigger_download_current = true;
+            }
+            return;
+        }
 
         // Mode Tabs: Video vs Audio Only
         ui.horizontal(|ui| {
@@ -4766,15 +5416,19 @@ impl PlayerApp {
         let mut save = false;
         let dark = k::is_dark();
 
+        let full_r = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(full_r, 0.0, k::bg_grouped());
+
         let w = content_w.min(720.0);
         let pad_settings = ((content_w - w) * 0.5).max(0.0);
         egui::ScrollArea::vertical()
             .id_salt("home-settings-scroll")
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
                 ui.set_width(content_w);
                 ui.add_space(14.0);
-                // Top navigation bar matching Android SettingsScreen
+                // Top navigation bar
                 ui.horizontal(|ui| {
                     let back_lbl = if self.settings_page != SettingsPage::Overview {
                         "Settings"
@@ -4801,7 +5455,7 @@ impl PlayerApp {
                         }
                     });
                 });
-                ui.add_space(10.0);
+                ui.add_space(12.0);
 
                 ui.horizontal(|ui| {
                     if pad_settings > 0.5 {
@@ -4810,7 +5464,20 @@ impl PlayerApp {
                     ui.vertical(|ui| {
                         ui.set_width(w);
                         if self.settings_page == SettingsPage::Overview {
-                            k::two_tone_heading(ui, "Settings.", "Preferences & playback.", 26.0);
+                            ui.label(
+                                RichText::new("Settings")
+                                    .size(crate::gx_tokens::typography::LARGE_TITLE.size)
+                                    .family(k::semibold())
+                                    .color(k::text()),
+                            );
+                            ui.add_space(10.0);
+                            k::search_field(
+                                ui,
+                                ui.id().with("settings_search"),
+                                &mut self.settings_query,
+                                "Search settings",
+                                w,
+                            );
                         } else {
                             let heading = self.settings_page.title();
                             ui.label(
@@ -4820,7 +5487,7 @@ impl PlayerApp {
                                     .color(k::text()),
                             );
                         }
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
 
                         match self.settings_page {
                             SettingsPage::Overview => save |= self.settings_overview_ui(ui),
@@ -4844,6 +5511,14 @@ impl PlayerApp {
 
     fn settings_overview_ui(&mut self, ui: &mut Ui) -> bool {
         let save = false;
+        let query = self.settings_query.trim().to_ascii_lowercase();
+        let matches = |terms: &[&str]| -> bool {
+            query.is_empty()
+                || terms
+                    .iter()
+                    .any(|t| t.to_ascii_lowercase().contains(&query))
+        };
+
         let active_gestures = m::GESTURES
             .iter()
             .filter(|(bit, _, _)| self.s.gestures & bit != 0)
@@ -4859,313 +5534,689 @@ impl PlayerApp {
         let dec_label = if self.s.hw_decode { "HW" } else { "SW" };
         let drives_n = self.drive_summaries().len();
 
-        k::bento_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (badge_r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+        let profile_name = if self.s.jam_display_name.trim().is_empty() {
+            "Desktop".to_string()
+        } else {
+            self.s.jam_display_name.trim().to_string()
+        };
+        let initials: String = profile_name
+            .split_whitespace()
+            .filter_map(|p| p.chars().next())
+            .take(2)
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let initials = if initials.is_empty() {
+            "GX".to_string()
+        } else {
+            initials
+        };
+
+        let show_profile = matches(&[
+            &profile_name,
+            "profile",
+            "display name",
+            "theme",
+            "accent",
+            "edit",
+        ]);
+        let show_appearance = matches(&[
+            "appearance",
+            "theme",
+            "dark",
+            "white",
+            "view",
+            "accent",
+            "card",
+            "color",
+            self.s.theme_mode.label(),
+        ]);
+        let show_playback = matches(&["playback", "decoder", "seek", "speed", dec_label]);
+        let show_audio_subs =
+            matches(&["audio", "subtitles", "equalizer", stereo_label, "captions"]);
+        let show_gestures = matches(&["gestures", "touch", "swipe", "double click"]);
+        let show_storage = matches(&["library", "storage", "folders", "locations", "videos"]);
+        let show_together = matches(&["watch together", "jam", "relay", "lan", "p2p"]);
+        let show_assoc =
+            cfg!(windows) && matches(&["explorer", "open with", "default", "video icons"]);
+        let show_update = matches(&[
+            "software update",
+            "update",
+            "version",
+            update::CURRENT_VERSION,
+        ]);
+        let show_about = matches(&["about", "copyright", "privacy", "terms", "gx player"]);
+        let has_any_match = show_profile
+            || show_appearance
+            || show_playback
+            || show_audio_subs
+            || show_gestures
+            || show_storage
+            || show_together
+            || show_assoc
+            || show_update
+            || show_about;
+
+        // 1. Echo Profile Summary Card
+        if show_profile {
+            k::bento_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (av_r, av_resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+                    ui.painter().circle_filled(av_r.center(), 24.0, k::accent());
+                    ui.painter().text(
+                        av_r.center(),
+                        Align2::CENTER_CENTER,
+                        &initials,
+                        FontId::new(16.0, k::semibold()),
+                        k::pill_text(),
+                    );
+                    if av_resp.clicked() {
+                        self.settings_page = SettingsPage::Privacy;
+                    }
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&profile_name)
+                                .size(16.0)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Display name & badge color  ·  {} Theme  ·  {} videos",
+                                self.s.theme_mode.label(),
+                                self.items.len()
+                            ))
+                            .size(12.0)
+                            .color(k::text2()),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let edit_resp = ui.add(
+                            egui::Label::new(
+                                RichText::new("Edit")
+                                    .size(13.5)
+                                    .family(k::semibold())
+                                    .color(k::accent()),
+                            )
+                            .sense(Sense::click()),
+                        );
+                        if edit_resp.clicked() {
+                            self.settings_page = SettingsPage::Privacy;
+                        }
+                    });
+                });
+            });
+            ui.add_space(16.0);
+        }
+
+        // 2. Playback & Appearance
+        if show_appearance || show_playback || show_audio_subs || show_gestures {
+            ui.label(
+                RichText::new("PLAYBACK & APPEARANCE")
+                    .size(11.5)
+                    .monospace()
+                    .color(k::text3()),
+            );
+            ui.add_space(6.0);
+            k::bento_frame().show(ui, |ui| {
+                let mut prev = false;
+                if show_appearance {
+                    if k::settings_nav_row_colored(
+                        ui,
+                        Icon::Palette,
+                        k::accent(),
+                        "Appearance",
+                        &format!(
+                            "{}  ·  {} view  ·  {}  ·  {}",
+                            self.s.theme_mode.label(),
+                            self.s.view_mode().label(),
+                            crate::settings::accent_swatch_label(self.s.accent_color),
+                            crate::settings::card_swatch_label(self.s.card_color)
+                        ),
+                    )
+                    .clicked()
+                    {
+                        self.settings_page = SettingsPage::Appearance;
+                    }
+                    prev = true;
+                }
+                if show_playback {
+                    if prev {
+                        k::bento_divider(ui);
+                    }
+                    if k::settings_nav_row_colored(
+                        ui,
+                        Icon::Play,
+                        k::accent(),
+                        "Playback & Decoder",
+                        &format!(
+                            "{dec_label}  ·  {:.0}s seek  ·  {:.2}×",
+                            self.s.seek_step, self.s.fast_speed
+                        ),
+                    )
+                    .clicked()
+                    {
+                        self.settings_page = SettingsPage::Playback;
+                    }
+                    prev = true;
+                }
+                if show_audio_subs {
+                    if prev {
+                        k::bento_divider(ui);
+                    }
+                    if k::settings_nav_row_colored(
+                        ui,
+                        Icon::Eq,
+                        k::accent(),
+                        "Audio & Subtitles",
+                        &format!("{stereo_label}  ·  {sub_sp:.0} sp captions"),
+                    )
+                    .clicked()
+                    {
+                        self.settings_page = SettingsPage::AudioSubs;
+                    }
+                    prev = true;
+                }
+                if show_gestures {
+                    if prev {
+                        k::bento_divider(ui);
+                    }
+                    if k::settings_nav_row_colored(
+                        ui,
+                        Icon::Tune,
+                        k::accent(),
+                        "Gestures",
+                        &format!("{active_gestures} of {} enabled", m::GESTURES.len()),
+                    )
+                    .clicked()
+                    {
+                        self.settings_page = SettingsPage::Gestures;
+                    }
+                }
+            });
+            ui.add_space(16.0);
+        }
+
+        // 3. Library & Privacy
+        if show_storage || show_together {
+            ui.label(
+                RichText::new("LIBRARY & PRIVACY")
+                    .size(11.5)
+                    .monospace()
+                    .color(k::text3()),
+            );
+            ui.add_space(6.0);
+            k::bento_frame().show(ui, |ui| {
+                let mut prev = false;
+                if show_storage {
+                    if k::settings_nav_row_colored(
+                        ui,
+                        Icon::Folder,
+                        k::accent(),
+                        "Library & Storage",
+                        &format!("{} videos  ·  {} location(s)", self.items.len(), drives_n),
+                    )
+                    .clicked()
+                    {
+                        self.settings_page = SettingsPage::Storage;
+                    }
+                    prev = true;
+                }
+                if show_together {
+                    if prev {
+                        k::bento_divider(ui);
+                    }
+                    let wt_sub = match (
+                        self.s.jam_relay_only,
+                        self.s.jam_tight_sync,
+                        self.s.jam_pause_on_buffer,
+                    ) {
+                        (true, _, _) => "Relay only (IP hidden)".to_string(),
+                        (false, true, false) => {
+                            "Direct LAN/UDP · Tight sync · Free play".to_string()
+                        }
+                        (false, true, true) => "Direct LAN/UDP · Tight sync".to_string(),
+                        (false, false, false) => "Direct LAN/UDP · Free play".to_string(),
+                        (false, false, true) => "Direct LAN/UDP + Relay".to_string(),
+                    };
+                    if k::settings_nav_row_colored(
+                        ui,
+                        Icon::Shield,
+                        k::accent(),
+                        "Watch Together",
+                        &wt_sub,
+                    )
+                    .clicked()
+                    {
+                        self.settings_page = SettingsPage::Privacy;
+                    }
+                }
+            });
+            ui.add_space(16.0);
+        }
+
+        // 4. App & Updates
+        if show_assoc || show_update || show_about {
+            ui.label(
+                RichText::new("ABOUT & UPDATES")
+                    .size(11.5)
+                    .monospace()
+                    .color(k::text3()),
+            );
+            ui.add_space(6.0);
+            k::bento_frame().show(ui, |ui| {
+                let mut prev = false;
+                #[cfg(windows)]
+                if show_assoc {
+                    ui.horizontal(|ui| {
+                        let (tile_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                        k::paint_icon_tile(ui.painter(), tile_r, 9.0, Icon::VideoFile, k::accent());
+                        ui.add_space(6.0);
+                        let st = self.win_assoc_status.clone();
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Explorer Open With & Default").size(14.5).family(k::semibold()).color(k::text()));
+                            let summary = if st.total_formats == 0 {
+                                "Add GX Player to Explorer Open With & set default icons".to_string()
+                            } else if st.active_icon_formats == st.total_formats {
+                                format!("Default player & icons active for all {} video formats", st.total_formats)
+                            } else if st.registered && st.user_choice_locked > 0 {
+                                format!(
+                                    "In Open With · {} default · {} format(s) can be switched in Default Apps",
+                                    st.active_icon_formats, st.user_choice_locked
+                                )
+                            } else if st.registered {
+                                format!("In Open With · {} of {} video formats active", st.active_icon_formats, st.total_formats)
+                            } else {
+                                format!("Register Open With & video icons for {} formats", st.total_formats)
+                            };
+                            ui.label(RichText::new(summary).size(12.0).color(k::text2()));
+                            if let Some(note) = &self.win_assoc_note {
+                                ui.label(RichText::new(note).size(11.0).color(k::text3()));
+                            }
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let needs_default = st.user_choice_locked > 0 || !st.registered;
+                            if k::pill_button(ui, Some(Icon::Play), "Set as Default", needs_default).clicked() {
+                                match crate::win_assoc::apply_video_icons() {
+                                    Ok(new_st) => {
+                                        self.win_assoc_status = new_st;
+                                        match crate::win_assoc::open_default_apps_settings() {
+                                            Ok(()) => {
+                                                let msg = "Opened Windows Default Apps — click 'Set default' for GX Player.".to_string();
+                                                self.win_assoc_note = Some(msg.clone());
+                                                self.toast(msg);
+                                            }
+                                            Err(err) => {
+                                                self.win_assoc_note = Some(err.clone());
+                                                self.toast(err);
+                                            }
+                                        }
+                                    }
+                                    Err(err) => {
+                                        self.win_assoc_note = Some(err.clone());
+                                        self.toast(err);
+                                    }
+                                }
+                            }
+                            let apply_lbl = if st.registered { "Refresh" } else { "Apply Icons" };
+                            if k::chip(ui, apply_lbl, false).clicked() {
+                                match crate::win_assoc::apply_video_icons() {
+                                    Ok(new_st) => {
+                                        self.win_assoc_status = new_st.clone();
+                                        let msg = if new_st.user_choice_locked > 0 {
+                                            format!(
+                                                "Added to Open With ({} active). Click Set as Default for {} locked formats.",
+                                                new_st.active_icon_formats, new_st.user_choice_locked
+                                            )
+                                        } else {
+                                            format!("Applied Open With & GX Player icons to {} video formats.", new_st.total_formats)
+                                        };
+                                        self.win_assoc_note = Some(msg.clone());
+                                        self.toast(msg);
+                                    }
+                                    Err(err) => {
+                                        self.win_assoc_note = Some(err.clone());
+                                        self.toast(err);
+                                    }
+                                }
+                            }
+                            if st.registered && k::chip(ui, "Reset", false).clicked() {
+                                match crate::win_assoc::remove_video_icons() {
+                                    Ok(new_st) => {
+                                        self.win_assoc_status = new_st;
+                                        let msg = "Removed GX Player Open With & icon registrations.".to_string();
+                                        self.win_assoc_note = Some(msg.clone());
+                                        self.toast(msg);
+                                    }
+                                    Err(err) => {
+                                        self.win_assoc_note = Some(err.clone());
+                                        self.toast(err);
+                                    }
+                                }
+                            }
+                        });
+                    });
+                    prev = true;
+                }
+                if show_update {
+                    if prev {
+                        ui.add_space(6.0);
+                        k::bento_divider(ui);
+                    }
+                    ui.horizontal(|ui| {
+                        let (tile_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                        k::paint_icon_tile(ui.painter(), tile_r, 9.0, Icon::Download, k::accent());
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Software Update").size(14.5).family(k::semibold()).color(k::text()));
+                            let status = self
+                                .update_status
+                                .clone()
+                                .unwrap_or_else(|| format!("Current: v{}  ·  {}", update::CURRENT_VERSION, self.current_release.release_title));
+                            ui.label(RichText::new(status).size(12.0).color(k::text2()));
+                            if let Some(first_note) = self.current_release.release_notes.lines().next() {
+                                ui.label(RichText::new(k::ellipsize(first_note.trim(), 52)).size(11.0).color(k::text3()));
+                            }
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if let Some(info) = &self.update_available {
+                                let lbl = format!("Install v{}", info.version_name);
+                                if k::pill_button(ui, Some(Icon::Download), &lbl, true).clicked() {
+                                    self.show_update_dialog = true;
+                                }
+                                if k::chip(ui, "Current", false).clicked() {
+                                    self.show_current_update = true;
+                                }
+                            } else {
+                                let lbl = if self.update_checking { "Checking…" } else { "Check" };
+                                if k::pill_button(ui, Some(Icon::Refresh), lbl, !self.update_checking).clicked() && !self.update_checking {
+                                    self.check_for_updates(true);
+                                }
+                                if k::chip(ui, "Show Update", false).clicked() {
+                                    self.show_current_update = true;
+                                }
+                            }
+                        });
+                    });
+                    prev = true;
+                }
+                if show_about {
+                    if prev {
+                        ui.add_space(6.0);
+                        k::bento_divider(ui);
+                    }
+                    if k::settings_nav_row_colored(
+                        ui,
+                        Icon::Info,
+                        k::accent(),
+                        "About GX Player",
+                        &format!(
+                            "v{}  ·  Windows x64  ·  © 2026 Gravit",
+                            update::CURRENT_VERSION
+                        ),
+                    )
+                    .clicked()
+                    {
+                        self.settings_page = SettingsPage::About;
+                    }
+                }
+            });
+        }
+
+        if !has_any_match {
+            k::bento_frame().show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(16.0);
+                    let (ir, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                    k::paint_icon_tile(ui.painter(), ir, 12.0, Icon::Search, k::accent());
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("No matching settings")
+                            .size(15.0)
+                            .family(k::semibold())
+                            .color(k::text()),
+                    );
+                    ui.label(
+                        RichText::new("Try searching for playback, gestures, storage, or update.")
+                            .size(12.5)
+                            .color(k::text2()),
+                    );
+                    ui.add_space(8.0);
+                    if k::chip(ui, "Clear search", true).clicked() {
+                        self.settings_query.clear();
+                    }
+                    ui.add_space(16.0);
+                });
+            });
+        } else if query.is_empty() {
+            ui.add_space(18.0);
+            ui.vertical_centered(|ui| {
+                let (badge_r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
                 k::paint_brand_badge(ui.painter(), badge_r);
                 ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!(
+                        "GX Player · v{} · Windows x64",
+                        update::CURRENT_VERSION
+                    ))
+                    .size(12.0)
+                    .color(k::text2()),
+                );
+                ui.label(
+                    RichText::new("Echo Calm · Copyright © 2026 Gravit")
+                        .size(11.0)
+                        .color(k::text3()),
+                );
+            });
+        }
+        save
+    }
+
+    fn settings_appearance_page(&mut self, ui: &mut Ui) -> bool {
+        let mut save = false;
+        let dark = k::is_dark();
+
+        ui.label(
+            RichText::new("APP COLOR")
+                .size(11.5)
+                .monospace()
+                .color(k::text3()),
+        );
+        ui.add_space(6.0);
+        k::bento_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "GX Player v{}  ·  {} Theme",
-                            update::CURRENT_VERSION,
-                            self.s.theme_mode.label()
-                        ))
-                        .size(14.5)
-                        .family(k::semibold())
-                        .color(k::text()),
+                        RichText::new("Accent Color")
+                            .size(14.5)
+                            .family(k::semibold())
+                            .color(k::text()),
                     );
                     ui.label(
                         RichText::new(format!(
-                            "{} videos  ·  {} location(s)  ·  {dec_label} decode",
-                            self.items.len(),
-                            drives_n
+                            "Active: {}",
+                            crate::settings::accent_swatch_label(self.s.accent_color)
                         ))
                         .size(12.0)
                         .color(k::text2()),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if k::chip(ui, self.s.view_mode().label(), false).clicked() {
-                        self.settings_page = SettingsPage::Appearance;
-                    }
-                    if k::chip_icon(ui, Icon::Sparkles, "Show Update", false, k::text()).clicked() {
-                        if self.update_available.is_some() {
-                            self.show_update_dialog = true;
-                        } else {
-                            self.show_current_update = true;
-                        }
+                    if self.s.accent_color != 0 && k::chip(ui, "Reset", false).clicked() {
+                        self.s.accent_color = 0;
+                        k::set_accent_color(0);
+                        save = true;
                     }
                 });
             });
-        });
-        ui.add_space(12.0);
-
-        ui.label(
-            RichText::new("PREFERENCES")
-                .size(11.5)
-                .monospace()
-                .color(k::text3()),
-        );
-        ui.add_space(6.0);
-        k::bento_frame().show(ui, |ui| {
-            if k::settings_nav_row_colored(
-                ui,
-                Icon::Palette,
-                k::text(),
-                "Appearance",
-                &format!(
-                    "{}  ·  {} view",
-                    self.s.theme_mode.label(),
-                    self.s.view_mode().label()
-                ),
-            )
-            .clicked()
-            {
-                self.settings_page = SettingsPage::Appearance;
-            }
-            k::bento_divider(ui);
-            if k::settings_nav_row_colored(
-                ui,
-                Icon::Play,
-                k::text(),
-                "Playback & Decoder",
-                &format!(
-                    "{dec_label}  ·  {:.0}s seek  ·  {:.2}×",
-                    self.s.seek_step, self.s.fast_speed
-                ),
-            )
-            .clicked()
-            {
-                self.settings_page = SettingsPage::Playback;
-            }
-            k::bento_divider(ui);
-            if k::settings_nav_row_colored(
-                ui,
-                Icon::Eq,
-                k::text(),
-                "Audio & Subtitles",
-                &format!("{stereo_label}  ·  {sub_sp:.0} sp captions"),
-            )
-            .clicked()
-            {
-                self.settings_page = SettingsPage::AudioSubs;
-            }
-            k::bento_divider(ui);
-            if k::settings_nav_row_colored(
-                ui,
-                Icon::Tune,
-                k::text(),
-                "Gestures",
-                &format!("{active_gestures} of {} enabled", m::GESTURES.len()),
-            )
-            .clicked()
-            {
-                self.settings_page = SettingsPage::Gestures;
-            }
-        });
-
-        ui.add_space(14.0);
-        ui.label(
-            RichText::new("LIBRARY & PRIVACY")
-                .size(11.5)
-                .monospace()
-                .color(k::text3()),
-        );
-        ui.add_space(6.0);
-        k::bento_frame().show(ui, |ui| {
-            if k::settings_nav_row_colored(
-                ui,
-                Icon::Folder,
-                k::text(),
-                "Library & Storage",
-                &format!("{} videos  ·  {} location(s)", self.items.len(), drives_n),
-            )
-            .clicked()
-            {
-                self.settings_page = SettingsPage::Storage;
-            }
-            k::bento_divider(ui);
-            let wt_sub = match (
-                self.s.jam_relay_only,
-                self.s.jam_tight_sync,
-                self.s.jam_pause_on_buffer,
-            ) {
-                (true, _, _) => "Relay only (IP hidden)".to_string(),
-                (false, true, false) => "Direct LAN/UDP · Tight sync · Free play".to_string(),
-                (false, true, true) => "Direct LAN/UDP · Tight sync".to_string(),
-                (false, false, false) => "Direct LAN/UDP · Free play".to_string(),
-                (false, false, true) => "Direct LAN/UDP + Relay".to_string(),
-            };
-            if k::settings_nav_row_colored(ui, Icon::Shield, k::text(), "Watch Together", &wt_sub)
-                .clicked()
-            {
-                self.settings_page = SettingsPage::Privacy;
-            }
-        });
-
-        ui.add_space(14.0);
-        ui.label(
-            RichText::new("APP")
-                .size(11.5)
-                .monospace()
-                .color(k::text3()),
-        );
-        ui.add_space(6.0);
-        k::bento_frame().show(ui, |ui| {
-            #[cfg(windows)]
-            {
-                ui.horizontal(|ui| {
-                    let (tile_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                    k::paint_icon_tile(ui.painter(), tile_r, 9.0, Icon::VideoFile, k::text());
-                    ui.add_space(6.0);
-                    let st = self.win_assoc_status.clone();
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Explorer Open With & Default").size(14.5).family(k::semibold()).color(k::text()));
-                        let summary = if st.total_formats == 0 {
-                            "Add GX Player to Explorer Open With & set default icons".to_string()
-                        } else if st.active_icon_formats == st.total_formats {
-                            format!("Default player & icons active for all {} video formats", st.total_formats)
-                        } else if st.registered && st.user_choice_locked > 0 {
-                            format!(
-                                "In Open With · {} default · {} format(s) can be switched in Default Apps",
-                                st.active_icon_formats, st.user_choice_locked
-                            )
-                        } else if st.registered {
-                            format!("In Open With · {} of {} video formats active", st.active_icon_formats, st.total_formats)
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                for &(label, argb) in crate::settings::ACCENT_SWATCHES {
+                    let selected = self.s.accent_color == argb;
+                    let swatch_col = if argb == 0 {
+                        if dark {
+                            Color32::from_rgb(242, 242, 247)
                         } else {
-                            format!("Register Open With & video icons for {} formats", st.total_formats)
-                        };
-                        ui.label(RichText::new(summary).size(12.0).color(k::text2()));
-                        if let Some(note) = &self.win_assoc_note {
-                            ui.label(RichText::new(note).size(11.0).color(k::text3()));
-                        }
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let needs_default = st.user_choice_locked > 0 || !st.registered;
-                        if k::pill_button(ui, Some(Icon::Play), "Set as Default", needs_default).clicked() {
-                            match crate::win_assoc::apply_video_icons() {
-                                Ok(new_st) => {
-                                    self.win_assoc_status = new_st;
-                                    match crate::win_assoc::open_default_apps_settings() {
-                                        Ok(()) => {
-                                            let msg = "Opened Windows Default Apps — click 'Set default' for GX Player.".to_string();
-                                            self.win_assoc_note = Some(msg.clone());
-                                            self.toast(msg);
-                                        }
-                                        Err(err) => {
-                                            self.win_assoc_note = Some(err.clone());
-                                            self.toast(err);
-                                        }
-                                    }
-                                }
-                                Err(err) => {
-                                    self.win_assoc_note = Some(err.clone());
-                                    self.toast(err);
-                                }
-                            }
-                        }
-                        let apply_lbl = if st.registered { "Refresh" } else { "Apply Icons" };
-                        if k::chip(ui, apply_lbl, false).clicked() {
-                            match crate::win_assoc::apply_video_icons() {
-                                Ok(new_st) => {
-                                    self.win_assoc_status = new_st.clone();
-                                    let msg = if new_st.user_choice_locked > 0 {
-                                        format!(
-                                            "Added to Open With ({} active). Click Set as Default for {} locked formats.",
-                                            new_st.active_icon_formats, new_st.user_choice_locked
-                                        )
-                                    } else {
-                                        format!("Applied Open With & GX Player icons to {} video formats.", new_st.total_formats)
-                                    };
-                                    self.win_assoc_note = Some(msg.clone());
-                                    self.toast(msg);
-                                }
-                                Err(err) => {
-                                    self.win_assoc_note = Some(err.clone());
-                                    self.toast(err);
-                                }
-                            }
-                        }
-                        if st.registered && k::chip(ui, "Reset", false).clicked() {
-                            match crate::win_assoc::remove_video_icons() {
-                                Ok(new_st) => {
-                                    self.win_assoc_status = new_st;
-                                    let msg = "Removed GX Player Open With & icon registrations.".to_string();
-                                    self.win_assoc_note = Some(msg.clone());
-                                    self.toast(msg);
-                                }
-                                Err(err) => {
-                                    self.win_assoc_note = Some(err.clone());
-                                    self.toast(err);
-                                }
-                            }
-                        }
-                    });
-                });
-                ui.add_space(6.0);
-                k::bento_divider(ui);
-            }
-            ui.horizontal(|ui| {
-                let (tile_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                k::paint_icon_tile(ui.painter(), tile_r, 9.0, Icon::Download, k::text());
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Software Update").size(14.5).family(k::semibold()).color(k::text()));
-                    let status = self
-                        .update_status
-                        .clone()
-                        .unwrap_or_else(|| format!("Current: v{}  ·  {}", update::CURRENT_VERSION, self.current_release.release_title));
-                    ui.label(RichText::new(status).size(12.0).color(k::text2()));
-                    if let Some(first_note) = self.current_release.release_notes.lines().next() {
-                        ui.label(RichText::new(k::ellipsize(first_note.trim(), 52)).size(11.0).color(k::text3()));
-                    }
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if let Some(info) = &self.update_available {
-                        let lbl = format!("Install v{}", info.version_name);
-                        if k::pill_button(ui, Some(Icon::Download), &lbl, true).clicked() {
-                            self.show_update_dialog = true;
-                        }
-                        if k::chip(ui, "Current", false).clicked() {
-                            self.show_current_update = true;
+                            Color32::from_rgb(29, 29, 31)
                         }
                     } else {
-                        let lbl = if self.update_checking { "Checking…" } else { "Check" };
-                        if k::pill_button(ui, Some(Icon::Refresh), lbl, !self.update_checking).clicked() && !self.update_checking {
-                            self.check_for_updates(true);
-                        }
-                        if k::chip(ui, "Show Update", false).clicked() {
-                            self.show_current_update = true;
-                        }
+                        Color32::from_rgb(
+                            ((argb >> 16) & 0xFF) as u8,
+                            ((argb >> 8) & 0xFF) as u8,
+                            (argb & 0xFF) as u8,
+                        )
+                    };
+                    let (sw_rect, sw_resp) =
+                        ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+                    let hover = k::spring_bool(
+                        ui.ctx(),
+                        sw_resp.id.with("swhov"),
+                        sw_resp.hovered(),
+                        0.15,
+                        1.0,
+                        false,
+                    );
+                    let r = 14.0 + 1.5 * hover;
+                    ui.painter().circle_filled(sw_rect.center(), r, swatch_col);
+                    if selected {
+                        ui.painter().circle_stroke(
+                            sw_rect.center(),
+                            r + 3.0,
+                            Stroke::new(2.0, k::text()),
+                        );
+                        let chk_col = k::contrast_on(swatch_col);
+                        k::paint_icon(
+                            ui.painter(),
+                            Icon::Check,
+                            Rect::from_center_size(sw_rect.center(), vec2(14.0, 14.0)),
+                            chk_col,
+                        );
+                    } else {
+                        ui.painter().circle_stroke(
+                            sw_rect.center(),
+                            r,
+                            Stroke::new(0.8, k::border_subtle()),
+                        );
+                    }
+                    if sw_resp.on_hover_text(label).clicked() {
+                        self.s.accent_color = argb;
+                        k::set_accent_color(argb);
+                        save = true;
+                    }
+                }
+            });
+
+            ui.add_space(12.0);
+            k::bento_divider(ui);
+            ui.add_space(10.0);
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Card Color")
+                            .size(14.5)
+                            .family(k::semibold())
+                            .color(k::text()),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Active: {}",
+                            crate::settings::card_swatch_label(self.s.card_color)
+                        ))
+                        .size(12.0)
+                        .color(k::text2()),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.s.card_color != 0 && k::chip(ui, "Reset", false).clicked() {
+                        self.s.card_color = 0;
+                        k::set_card_color(0);
+                        save = true;
                     }
                 });
             });
-            ui.add_space(6.0);
-            k::bento_divider(ui);
-            if k::settings_nav_row_colored(
-                ui,
-                Icon::Info,
-                k::text(),
-                "About GX Player",
-                &format!(
-                    "v{}  ·  Windows x64  ·  © 2026 Gravit",
-                    update::CURRENT_VERSION
-                ),
-            )
-            .clicked()
-            {
-                self.settings_page = SettingsPage::About;
-            }
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                for &(label, argb) in crate::settings::CARD_SWATCHES {
+                    let selected = self.s.card_color == argb;
+                    let swatch_col = if argb == 0 {
+                        if dark {
+                            Color32::from_rgb(18, 19, 24)
+                        } else {
+                            Color32::from_rgb(245, 246, 250)
+                        }
+                    } else if argb == 0xFFFF_FFFF {
+                        k::mix(
+                            if dark {
+                                Color32::from_rgb(18, 19, 24)
+                            } else {
+                                Color32::from_rgb(245, 246, 250)
+                            },
+                            k::accent(),
+                            0.28,
+                        )
+                    } else {
+                        let raw = Color32::from_rgb(
+                            ((argb >> 16) & 0xFF) as u8,
+                            ((argb >> 8) & 0xFF) as u8,
+                            (argb & 0xFF) as u8,
+                        );
+                        if dark {
+                            raw
+                        } else {
+                            k::mix(
+                                Color32::from_rgb(245, 246, 250),
+                                k::mix(raw, Color32::WHITE, 0.52),
+                                0.36,
+                            )
+                        }
+                    };
+                    let (sw_rect, sw_resp) =
+                        ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+                    let hover = k::spring_bool(
+                        ui.ctx(),
+                        sw_resp.id.with("cardhov"),
+                        sw_resp.hovered(),
+                        0.15,
+                        1.0,
+                        false,
+                    );
+                    let r = 14.0 + 1.5 * hover;
+                    ui.painter().circle_filled(sw_rect.center(), r, swatch_col);
+                    if selected {
+                        ui.painter().circle_stroke(
+                            sw_rect.center(),
+                            r + 3.0,
+                            Stroke::new(2.0, k::text()),
+                        );
+                        let chk_col = k::contrast_on(swatch_col);
+                        k::paint_icon(
+                            ui.painter(),
+                            Icon::Check,
+                            Rect::from_center_size(sw_rect.center(), vec2(14.0, 14.0)),
+                            chk_col,
+                        );
+                    } else {
+                        ui.painter().circle_stroke(
+                            sw_rect.center(),
+                            r,
+                            Stroke::new(1.0, k::border()),
+                        );
+                    }
+                    if sw_resp.on_hover_text(label).clicked() {
+                        self.s.card_color = argb;
+                        k::set_card_color(argb);
+                        save = true;
+                    }
+                }
+            });
         });
-        save
-    }
 
-    fn settings_appearance_page(&mut self, ui: &mut Ui) -> bool {
-        let mut save = false;
+        ui.add_space(12.0);
         ui.label(
             RichText::new("THEME & LAYOUT")
                 .size(11.5)
@@ -6360,6 +7411,7 @@ impl PlayerApp {
                     egui::ScrollArea::vertical()
                         .id_salt("ota-notes")
                         .max_height(132.0)
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(&info.release_notes)
@@ -6721,8 +7773,8 @@ fn home_spotlight_banner(
     };
     egui::Frame::new()
         .fill(k::card())
-        .stroke(Stroke::NONE)
-        .corner_radius(16.0)
+        .stroke(Stroke::new(0.5, k::border_subtle()))
+        .corner_radius(20.0)
         .inner_margin(egui::Margin::symmetric(pad_x, pad_y))
         .shadow(k::card_shadow())
         .show(ui, |ui| {
@@ -6732,13 +7784,6 @@ fn home_spotlight_banner(
                     ui.allocate_exact_size(vec2(stage_w, stage_h), Sense::click());
                 k::paint_rounded_thumb(ui, th_rect, 12.0, thumb, if compact { 20.0 } else { 32.0 });
                 let p = ui.painter();
-                if thumb.is_some() && progress > 0.0 {
-                    let scrim = Rect::from_min_max(
-                        pos2(th_rect.left(), th_rect.bottom() - 28.0),
-                        th_rect.max,
-                    );
-                    k::paint_vertical_scrim(p, scrim, false, 140);
-                }
                 let hov = k::spring_bool(
                     ui.ctx(),
                     th_resp.id.with("sphov"),
@@ -6747,35 +7792,37 @@ fn home_spotlight_banner(
                     1.0,
                     false,
                 );
-                let play_r = if compact { 15.0 } else { 20.0 } + 2.0 * hov;
-                p.circle_filled(
-                    th_rect.center(),
-                    play_r,
-                    Color32::from_black_alpha((165.0 + 45.0 * hov) as u8),
-                );
-                k::paint_icon(
-                    p,
-                    Icon::Play,
-                    Rect::from_center_size(
-                        th_rect.center() + vec2(1.0, 0.0),
-                        vec2(
-                            if compact { 11.0 } else { 15.0 },
-                            if compact { 11.0 } else { 15.0 },
+                if hov > 0.04 {
+                    let play_r = if compact { 15.0 } else { 20.0 } + 2.0 * hov;
+                    p.circle_filled(
+                        th_rect.center(),
+                        play_r,
+                        Color32::from_black_alpha((165.0 * hov) as u8),
+                    );
+                    k::paint_icon(
+                        p,
+                        Icon::Play,
+                        Rect::from_center_size(
+                            th_rect.center() + vec2(1.0, 0.0),
+                            vec2(
+                                if compact { 11.0 } else { 15.0 },
+                                if compact { 11.0 } else { 15.0 },
+                            ),
                         ),
-                    ),
-                    Color32::WHITE,
-                );
+                        Color32::WHITE.gamma_multiply(hov),
+                    );
+                }
                 if progress > 0.0 {
                     let track = Rect::from_min_size(
                         pos2(th_rect.left() + 8.0, th_rect.bottom() - 8.0),
                         vec2((th_rect.width() - 16.0).max(20.0), 3.0),
                     );
-                    p.rect_filled(track, 1.5, Color32::from_black_alpha(145));
+                    p.rect_filled(track, 1.5, Color32::from_black_alpha(135));
                     let fill = Rect::from_min_size(
                         track.min,
                         vec2(track.width() * progress.clamp(0.05, 1.0), 3.0),
                     );
-                    p.rect_filled(fill, 1.5, Color32::WHITE);
+                    p.rect_filled(fill, 1.5, k::accent());
                 }
                 th_resp.clicked()
             };
@@ -7081,14 +8128,16 @@ pub(crate) fn media_row_fav(
     };
     let rect = Rect::from_center_size(slot.center(), slot.size() * press);
     let p = ui.painter();
-    let bg = k::mix(k::mix(k::card(), k::card_hi(), hover), k::card_max(), sel);
-    k::paint_surface_card(
-        p,
-        rect,
-        12.0,
-        bg,
-        k::mix(k::border_subtle(), k::border(), hover.max(sel)),
-    );
+    let row_bg = if sel > 0.02 {
+        k::mix(k::card_hi().gamma_multiply(hover), k::accent_fill(), sel)
+    } else if hover > 0.02 {
+        k::card_hi().gamma_multiply(hover)
+    } else {
+        Color32::TRANSPARENT
+    };
+    if row_bg.a() > 0 {
+        p.rect_filled(rect, 12.0, row_bg);
+    }
 
     let th = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(92.0, 52.0));
     k::paint_rounded_thumb(ui, th, 8.0, thumb, 16.0);
@@ -7112,13 +8161,20 @@ pub(crate) fn media_row_fav(
             pos2(th.left() + 4.0, th.bottom() - 5.0),
             vec2(th.width() - 8.0, 2.8),
         );
-        p.rect_filled(track, 1.4, Color32::from_black_alpha(150));
+        p.rect_filled(track, 1.4, Color32::from_black_alpha(135));
         let bar = Rect::from_min_size(track.min, vec2(track.width() * progress.min(1.0), 2.8));
-        p.rect_filled(bar, 1.4, Color32::WHITE);
+        p.rect_filled(bar, 1.4, k::accent());
     }
 
     let p = ui.painter();
     let tx = th.right() + 14.0;
+    p.line_segment(
+        [
+            pos2(tx, slot.bottom() - 0.5),
+            pos2(slot.right() - 8.0, slot.bottom() - 0.5),
+        ],
+        Stroke::new(0.75, k::border_subtle()),
+    );
     let avail = rect.right() - 62.0 - tx;
     let max_chars = (avail / 7.8).max(6.0) as usize;
     p.text(
@@ -7151,10 +8207,10 @@ pub(crate) fn media_row_fav(
     let fav_resp = ui.interact(fav_rect, resp.id.with("fav"), Sense::click());
     if is_fav {
         ui.painter()
-            .circle_filled(fav_rect.center(), 12.0, k::track_neutral());
+            .circle_filled(fav_rect.center(), 12.0, k::accent_fill());
     }
     let fav_col = if is_fav {
-        k::text()
+        k::accent()
     } else if fav_resp.hovered() || hover > 0.2 {
         k::text2()
     } else {
@@ -7274,30 +8330,25 @@ fn folder_list_row_selectable(
     };
     let rect = Rect::from_center_size(slot.center(), slot.size() * press);
     let p = ui.painter();
-    k::paint_surface_card(
-        p,
-        rect,
-        12.0,
-        if selected {
-            k::card_max()
-        } else {
-            k::mix(k::card(), k::card_hi(), hover)
-        },
-        if selected {
-            k::pill_fill()
-        } else {
-            k::mix(k::border_subtle(), k::border(), hover)
-        },
-    );
+    let row_bg = if selected {
+        k::accent_fill()
+    } else if hover > 0.02 {
+        k::card_hi().gamma_multiply(hover)
+    } else {
+        Color32::TRANSPARENT
+    };
+    if row_bg.a() > 0 {
+        p.rect_filled(rect, 12.0, row_bg);
+    }
 
     let icon_bg =
-        Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), vec2(38.0, 38.0));
+        Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(40.0, 40.0));
     k::paint_icon_tile(
         p,
         icon_bg,
-        9.0,
+        10.0,
         if selected { Icon::Check } else { Icon::Folder },
-        if selected { k::pill_fill() } else { k::text() },
+        k::accent(),
     );
     if selection_mode && !selected {
         p.circle_stroke(
@@ -7310,7 +8361,7 @@ fn folder_list_row_selectable(
         p.circle_filled(
             pos2(icon_bg.right() - 2.0, icon_bg.top() + 2.0),
             4.0,
-            k::pill_fill(),
+            k::accent(),
         );
     }
 
@@ -7344,6 +8395,13 @@ fn folder_list_row_selectable(
         Icon::Chevron,
         Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(10.0, 12.0)),
         k::mix(k::text3(), k::accent(), hover),
+    );
+    p.line_segment(
+        [
+            pos2(tx, slot.bottom() - 0.5),
+            pos2(slot.right() - 8.0, slot.bottom() - 0.5),
+        ],
+        Stroke::new(0.75, k::border_subtle()),
     );
     resp
 }
@@ -7409,7 +8467,7 @@ fn folder_grid_card_selectable(
         icon_bg,
         9.0,
         if selected { Icon::Check } else { Icon::Folder },
-        if selected { k::pill_fill() } else { k::text() },
+        k::accent(),
     );
     if selection_mode && !selected {
         p.circle_stroke(
@@ -7620,48 +8678,42 @@ fn continue_card(
     };
     let rect = Rect::from_center_size(slot.center(), slot.size() * press);
     let p = ui.painter();
-    k::paint_surface_card(
-        p,
-        rect,
-        crate::gx_tokens::radius::CARD,
-        k::mix(k::card(), k::card_hi(), hover),
-        k::mix(k::border_subtle(), k::border(), hover),
-    );
+    if hover > 0.02 {
+        p.rect_filled(rect, 14.0, k::card_hi().gamma_multiply(hover * 0.65));
+    }
 
     let th = Rect::from_min_size(
-        rect.min + vec2(6.0, 6.0),
-        vec2(rect.width() - 12.0, th_h - 6.0),
+        rect.min + vec2(2.0, 2.0),
+        vec2(rect.width() - 4.0, th_h - 4.0),
     );
-    k::paint_rounded_thumb(ui, th, 9.0, thumb, 18.0);
+    k::paint_rounded_thumb(ui, th, 12.0, thumb, 18.0);
     let p = ui.painter();
-    if thumb.is_some() && progress > 0.0 {
-        let scrim = Rect::from_min_max(pos2(th.left(), th.bottom() - 22.0), th.max);
-        k::paint_vertical_scrim(p, scrim, false, 130);
+    if hover > 0.04 {
+        let play_r = 14.5 + 1.5 * hover;
+        p.circle_filled(
+            th.center(),
+            play_r,
+            Color32::from_black_alpha((155.0 * hover) as u8),
+        );
+        k::paint_icon(
+            p,
+            Icon::Play,
+            Rect::from_center_size(th.center() + vec2(1.0, 0.0), vec2(11.0, 11.0)),
+            Color32::WHITE.gamma_multiply(hover),
+        );
     }
-    let play_r = 14.5 + 1.5 * hover;
-    p.circle_filled(
-        th.center(),
-        play_r,
-        Color32::from_black_alpha((145.0 + 45.0 * hover) as u8),
-    );
-    k::paint_icon(
-        p,
-        Icon::Play,
-        Rect::from_center_size(th.center() + vec2(1.0, 0.0), vec2(11.0, 11.0)),
-        Color32::WHITE,
-    );
 
     if progress > 0.0 {
         let bar_bg = Rect::from_min_size(
             pos2(th.left() + 6.0, th.bottom() - 6.0),
             vec2((th.width() - 12.0).max(20.0), 3.0),
         );
-        p.rect_filled(bar_bg, 1.5, Color32::from_black_alpha(150));
+        p.rect_filled(bar_bg, 1.5, Color32::from_black_alpha(135));
         let bar = Rect::from_min_size(
             bar_bg.min,
             vec2(bar_bg.width() * progress.clamp(0.05, 1.0), 3.0),
         );
-        p.rect_filled(bar, 1.5, Color32::WHITE);
+        p.rect_filled(bar, 1.5, k::accent());
     }
 
     let max_chars = ((width - 22.0) / 7.2).max(10.0) as usize;
@@ -7711,7 +8763,7 @@ fn home_pill_bar(
         vec2(cell_w, rect.height()),
     )
     .shrink(2.0);
-    p.rect_filled(pill, 18.0, k::card_max());
+    p.rect_filled(pill, 18.0, k::accent_fill());
     let mut picked = None;
     for (i, (tab, label)) in tabs.iter().enumerate() {
         let cell = Rect::from_min_size(
@@ -7736,7 +8788,7 @@ fn home_pill_bar(
             } else {
                 k::text2()
             },
-            k::text(),
+            k::accent(),
             sel,
         );
         let icon = match tab {
@@ -7836,10 +8888,10 @@ fn rail_nav_row(
         let bar_h = 16.0 * sel;
         let bar_rect =
             Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(3.0, bar_h));
-        p.rect_filled(bar_rect, 1.5, k::pill_fill().gamma_multiply(sel));
+        p.rect_filled(bar_rect, 1.5, k::accent().gamma_multiply(sel));
     }
 
-    let ic_col = k::mix(k::mix(k::text2(), k::text(), hover), k::text(), sel);
+    let ic_col = k::mix(k::mix(k::text2(), k::text(), hover), k::accent(), sel);
     k::paint_icon_themed(
         p,
         icon,
@@ -7847,7 +8899,7 @@ fn rail_nav_row(
         ic_col,
         dark,
     );
-    let tx_col = k::mix(k::mix(k::text2(), k::text(), hover), k::text(), sel);
+    let tx_col = k::mix(k::mix(k::text2(), k::text(), hover), k::accent(), sel);
     let font = if active {
         FontId::new(13.0, k::semibold())
     } else {
@@ -7932,19 +8984,19 @@ fn drive_card(
     );
 
     let badge = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(44.0, 38.0));
-    p.rect_filled(badge, 10.0, k::card_hi());
+    p.rect_filled(badge, 10.0, k::accent_fill());
     k::paint_icon(
         p,
         Icon::Drive,
         Rect::from_center_size(pos2(badge.center().x, badge.top() + 13.0), vec2(13.0, 13.0)),
-        k::text(),
+        k::accent(),
     );
     p.text(
         pos2(badge.center().x, badge.bottom() - 10.0),
         Align2::CENTER_CENTER,
         tag,
         FontId::new(10.5, k::semibold()),
-        k::text(),
+        k::accent(),
     );
     if is_new {
         k::paint_badge_pill(
@@ -7952,7 +9004,7 @@ fn drive_card(
             pos2(rect.right() - 12.0, rect.top() + 14.0),
             Align2::RIGHT_TOP,
             "NEW",
-            k::pill_fill(),
+            k::accent(),
             k::pill_text(),
             None,
         );
@@ -7997,6 +9049,98 @@ fn drive_card(
     } else {
         resp
     }
+}
+
+fn drive_list_row(
+    ui: &mut Ui,
+    tag: &str,
+    title: &str,
+    meta: &str,
+    share: f32,
+    is_new: bool,
+) -> egui::Response {
+    let w = ui.available_width();
+    let (slot, resp) = ui.allocate_exact_size(vec2(w, 60.0), Sense::click());
+    let hover = k::spring_bool(
+        ui.ctx(),
+        resp.id.with("hover"),
+        resp.hovered(),
+        0.14,
+        1.0,
+        false,
+    );
+    let press = if resp.is_pointer_button_down_on() {
+        0.99
+    } else {
+        1.0
+    };
+    let rect = Rect::from_center_size(slot.center(), slot.size() * press);
+    let p = ui.painter();
+    if hover > 0.02 {
+        p.rect_filled(rect, 12.0, k::card_hi().gamma_multiply(hover));
+    }
+
+    let badge = Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(42.0, 38.0));
+    p.rect_filled(badge, 10.0, k::accent_fill());
+    k::paint_icon(
+        p,
+        Icon::Drive,
+        Rect::from_center_size(pos2(badge.center().x, badge.top() + 13.0), vec2(12.0, 12.0)),
+        k::accent(),
+    );
+    p.text(
+        pos2(badge.center().x, badge.bottom() - 10.0),
+        Align2::CENTER_CENTER,
+        tag,
+        FontId::new(10.0, k::semibold()),
+        k::accent(),
+    );
+    if is_new {
+        p.circle_filled(
+            pos2(badge.right() - 2.0, badge.top() + 2.0),
+            4.0,
+            k::accent(),
+        );
+    }
+
+    let tx = rect.left() + 58.0;
+    let right_reserved = 112.0;
+    let max_chars = ((rect.width() - 58.0 - right_reserved) / 7.8).max(12.0) as usize;
+    p.text(
+        pos2(tx, rect.center().y - 9.0),
+        Align2::LEFT_CENTER,
+        k::ellipsize(title, max_chars),
+        FontId::new(14.5, k::semibold()),
+        k::text(),
+    );
+    p.text(
+        pos2(tx, rect.center().y + 10.0),
+        Align2::LEFT_CENTER,
+        k::ellipsize(meta, max_chars + 12),
+        FontId::proportional(12.0),
+        k::text2(),
+    );
+
+    let bar_w = 52.0;
+    let bar_track =
+        Rect::from_center_size(pos2(rect.right() - 54.0, rect.center().y), vec2(bar_w, 4.0));
+    p.rect_filled(bar_track, 2.0, k::track_neutral());
+    let bar_fill = Rect::from_min_size(bar_track.min, vec2(bar_track.width() * share, 4.0));
+    p.rect_filled(bar_fill, 2.0, k::pill_fill());
+    k::paint_icon(
+        p,
+        Icon::Chevron,
+        Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(10.0, 12.0)),
+        k::mix(k::text3(), k::text(), hover),
+    );
+    p.line_segment(
+        [
+            pos2(tx, slot.bottom() - 0.5),
+            pos2(slot.right() - 8.0, slot.bottom() - 0.5),
+        ],
+        Stroke::new(0.75, k::border_subtle()),
+    );
+    resp
 }
 
 fn attach_folder_context_menu(
@@ -9045,6 +10189,7 @@ mod tests {
                 http_headers: Vec::new(),
             }],
             extractor_badge: "YouTube Native".to_string(),
+            detected_assets: Vec::new(),
         });
 
         let has_text_substr = |shapes: &[egui::epaint::ClippedShape], needle: &str| {
@@ -9131,5 +10276,263 @@ mod tests {
             !has_text_substr(&out_status.shapes, "HIDDEN MEDIA ("),
             "StatusSaver page should be separate from Hidden Media"
         );
+    }
+
+    #[test]
+    fn downloader_renders_browser_sniffer_and_all_asset_categories() {
+        use crate::link_downloader::{
+            DetectedAsset, MediaAssetKind, PlatformKind, UrlInspectionResult,
+        };
+
+        let ctx = egui::Context::default();
+        super::k::setup_style(&ctx);
+        super::k::apply_theme(&ctx, true);
+        let mut app = crate::app::PlayerApp::new_for_test(&ctx);
+        app.set_home_tab_for_test(super::HomeViewTab::Downloader);
+        app.detected_playlist = Some(UrlInspectionResult {
+            source_url: "https://gallery.example.com/post".to_string(),
+            platform: PlatformKind::WebPage,
+            title: "Mixed Page Assets".to_string(),
+            is_playlist: false,
+            direct_media_url: Some("https://cdn.example.com/clip.mp4".to_string()),
+            entries: vec![],
+            note: None,
+            author: None,
+            duration_s: None,
+            thumbnail_url: None,
+            preview_audio_url: None,
+            http_headers: Vec::new(),
+            video_qualities: vec![],
+            audio_qualities: vec![],
+            extractor_badge: "Page · 1 video · 1 img · 1 audio · 1 files".to_string(),
+            detected_assets: vec![
+                DetectedAsset {
+                    id: "a1".into(),
+                    kind: MediaAssetKind::Video,
+                    title: "Hero Clip".into(),
+                    url: "https://cdn.example.com/clip.mp4".into(),
+                    ext: "mp4".into(),
+                    mime_type: None,
+                    size_bytes: None,
+                    width: Some(1920),
+                    height: Some(1080),
+                    thumbnail_url: None,
+                    source: "HTML Video".into(),
+                    http_headers: vec![],
+                    selected: true,
+                },
+                DetectedAsset {
+                    id: "a2".into(),
+                    kind: MediaAssetKind::Image,
+                    title: "Cover Wallpaper".into(),
+                    url: "https://cdn.example.com/wall.webp".into(),
+                    ext: "webp".into(),
+                    mime_type: None,
+                    size_bytes: None,
+                    width: Some(3840),
+                    height: Some(2160),
+                    thumbnail_url: None,
+                    source: "HTML <img>".into(),
+                    http_headers: vec![],
+                    selected: true,
+                },
+                DetectedAsset {
+                    id: "a3".into(),
+                    kind: MediaAssetKind::Audio,
+                    title: "Soundtrack".into(),
+                    url: "https://cdn.example.com/track.mp3".into(),
+                    ext: "mp3".into(),
+                    mime_type: None,
+                    size_bytes: None,
+                    width: None,
+                    height: None,
+                    thumbnail_url: None,
+                    source: "HTML <audio>".into(),
+                    http_headers: vec![],
+                    selected: true,
+                },
+                DetectedAsset {
+                    id: "a4".into(),
+                    kind: MediaAssetKind::File,
+                    title: "Archive Bundle".into(),
+                    url: "https://cdn.example.com/pack.zip".into(),
+                    ext: "zip".into(),
+                    mime_type: None,
+                    size_bytes: None,
+                    width: None,
+                    height: None,
+                    thumbnail_url: None,
+                    source: "HTML Link".into(),
+                    http_headers: vec![],
+                    selected: true,
+                },
+            ],
+        });
+
+        let has_text_substr = |shapes: &[egui::epaint::ClippedShape], needle: &str| {
+            shapes.iter().any(|c| match &c.shape {
+                egui::Shape::Text(t) => t.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+
+        let run_tall_frame = |app: &mut PlayerApp, time_s: f64| -> egui::FullOutput {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 1800.0))),
+                    time: Some(time_s),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Panel::left("home-rail")
+                        .exact_size(248.0)
+                        .resizable(false)
+                        .show(ui, |ui| app.home_rail_ui(ui));
+                    egui::CentralPanel::default().show(ui, |ui| app.home_ui(ui, true));
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+
+        let _ = run_tall_frame(&mut app, 0.05);
+        let out_link = run_tall_frame(&mut app, 0.1);
+        for expected in [
+            "Link / Paste URL",
+            "In-App Browser",
+            "DETECTED PAGE MEDIA & FILES",
+            "All (4)",
+            "Videos (1)",
+            "Images (1)",
+            "Audio (1)",
+            "Files (1)",
+            "Download Selected (4)",
+            "Download All (4)",
+            "Cover Wallpaper",
+            "Archive Bundle",
+        ] {
+            assert!(
+                has_text_substr(&out_link.shapes, expected),
+                "Expected all-assets UI text containing '{expected}'"
+            );
+        }
+
+        // Switch to In-App Browser tab and seed captured browser assets
+        app.downloader_tab_browser = true;
+        app.browser_captured_assets = vec![DetectedAsset {
+            id: "br1".into(),
+            kind: MediaAssetKind::Image,
+            title: "Browser Sniffed Photo".into(),
+            url: "https://images.example.com/sniffed.png".into(),
+            ext: "png".into(),
+            mime_type: Some("image/png".into()),
+            size_bytes: None,
+            width: Some(1200),
+            height: Some(800),
+            thumbnail_url: Some("https://images.example.com/sniffed.png".into()),
+            source: "DOM <img>".into(),
+            http_headers: vec![],
+            selected: true,
+        }];
+        let _ = run_tall_frame(&mut app, 0.15);
+        let out_browser = run_tall_frame(&mut app, 0.2);
+        for expected in [
+            "In-App Browser (1)",
+            "Scan Page",
+            "CAPTURED IN BROWSER",
+            "Browser Sniffed Photo",
+            "Download All (1)",
+        ] {
+            assert!(
+                has_text_substr(&out_browser.shapes, expected),
+                "Expected browser-mode UI text containing '{expected}'"
+            );
+        }
+    }
+
+    #[test]
+    fn drives_explorer_supports_folder_sort_and_view_modes() {
+        let has_text = |shapes: &[egui::epaint::ClippedShape], pat: &str| {
+            shapes
+                .iter()
+                .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().contains(pat)))
+        };
+        let ctx = egui::Context::default();
+        super::k::setup_style(&ctx);
+        super::k::apply_theme(&ctx, true);
+        let mut app = crate::app::PlayerApp::new_for_test(&ctx);
+        app.items.push(crate::app::MediaItem {
+            key: r"C:\Alpha\a.mp4".into(),
+            path: std::path::PathBuf::from(r"C:\Alpha\a.mp4"),
+            folder: std::path::PathBuf::from(r"C:\Alpha"),
+            name: "Alpha Clip".into(),
+            size: 500,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+            has_subs: false,
+            info: None,
+            thumb: None,
+            requested: false,
+        });
+        app.items.push(crate::app::MediaItem {
+            key: r"C:\Zeta\z.mp4".into(),
+            path: std::path::PathBuf::from(r"C:\Zeta\z.mp4"),
+            folder: std::path::PathBuf::from(r"C:\Zeta"),
+            name: "Zeta Clip".into(),
+            size: 50_000,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+            has_subs: false,
+            info: None,
+            thumb: None,
+            requested: false,
+        });
+        app.set_home_tab_for_test(super::HomeViewTab::Explorer);
+
+        // Drives root renders STORAGE header with Filter & sort and view toggle chip
+        let _ = run_frame_timed(&ctx, &mut app, 0.1, vec![]);
+        let out_root = run_frame_timed(&ctx, &mut app, 0.2, vec![]);
+        assert!(has_text(&out_root.shapes, "STORAGE ("));
+        assert!(has_text(&out_root.shapes, "Filter & sort"));
+
+        // Enter drive C:\ and verify subfolders sort by Name, descending Name, and Size
+        app.explorer_dir = Some(std::path::PathBuf::from(r"C:\"));
+        app.set_sort_mode(super::SortMode::Name);
+        app.s.sort_desc = false;
+        let (subs_asc, _) = app.explorer_children(std::path::Path::new(r"C:\"));
+        assert_eq!(
+            subs_asc.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            vec!["Alpha", "Zeta"]
+        );
+
+        app.toggle_sort_dir();
+        let (subs_desc, _) = app.explorer_children(std::path::Path::new(r"C:\"));
+        assert_eq!(
+            subs_desc
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Zeta", "Alpha"]
+        );
+
+        app.s.sort_desc = false;
+        app.set_sort_mode(super::SortMode::Size);
+        let (subs_size, _) = app.explorer_children(std::path::Path::new(r"C:\"));
+        assert_eq!(
+            subs_size
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Zeta", "Alpha"]
+        );
+
+        // Switch between List and Grid inside the drive cleanly
+        app.s.set_view_mode(super::VideoViewMode::Grid);
+        let out_grid = run_frame_timed(&ctx, &mut app, 0.3, vec![]);
+        assert!(has_text(&out_grid.shapes, "Grid"));
+        assert!(has_text(&out_grid.shapes, "Filter & sort"));
+
+        app.s.set_view_mode(super::VideoViewMode::List);
+        let out_list = run_frame_timed(&ctx, &mut app, 0.4, vec![]);
+        assert!(has_text(&out_list.shapes, "List"));
+        assert!(has_text(&out_list.shapes, "Filter & sort"));
     }
 }

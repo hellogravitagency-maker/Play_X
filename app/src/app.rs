@@ -286,6 +286,7 @@ pub(crate) struct FolderSummary {
     pub(crate) has_new: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct DriveSummary {
     pub(crate) root: PathBuf,
     pub(crate) label: String,
@@ -327,6 +328,7 @@ pub struct PlayerApp {
     pub(crate) drive_filter: Option<PathBuf>,
     pub(crate) home_category: LibraryCategory,
     pub(crate) settings_page: SettingsPage,
+    pub(crate) settings_query: String,
     pub(crate) show_sort_menu: bool,
     pub(crate) show_actions_menu: bool,
     pub(crate) show_search: bool,
@@ -503,6 +505,13 @@ pub struct PlayerApp {
     pub(crate) downloader_preview_audio: Option<AudioOut>,
     pub(crate) downloader_preview_audio_started: bool,
     pub(crate) pending_external_audio: Option<String>,
+    pub(crate) downloader_tab_browser: bool,
+    pub(crate) downloader_asset_filter: Option<crate::link_downloader::MediaAssetKind>,
+    pub(crate) browser_url_input: String,
+    pub(crate) browser_webview: crate::browser_webview::DesktopBrowser,
+    pub(crate) browser_captured_assets: Vec<crate::link_downloader::DetectedAsset>,
+    pub(crate) browser_asset_filter: Option<crate::link_downloader::MediaAssetKind>,
+    pub(crate) browser_cookies: std::collections::HashMap<String, String>,
     // Hidden Media & Status Savers (Phase 8-4)
     pub(crate) hidden_media_items: Vec<crate::hidden_status::HiddenMediaItem>,
     pub(crate) status_items: Vec<crate::hidden_status::StatusItem>,
@@ -628,6 +637,7 @@ impl PlayerApp {
             drive_filter: None,
             home_category: LibraryCategory::All,
             settings_page: SettingsPage::Overview,
+            settings_query: String::new(),
             show_sort_menu: false,
             show_actions_menu: false,
             show_search: false,
@@ -803,6 +813,13 @@ impl PlayerApp {
             hidden_status_scanning: false,
             hidden_status_rx: None,
             home_rail_force_open: false,
+            downloader_tab_browser: false,
+            downloader_asset_filter: None,
+            browser_url_input: "https://duckduckgo.com".to_string(),
+            browser_webview: crate::browser_webview::DesktopBrowser::new(),
+            browser_captured_assets: Vec::new(),
+            browser_asset_filter: None,
+            browser_cookies: std::collections::HashMap::new(),
         }
     }
 
@@ -853,9 +870,13 @@ impl PlayerApp {
             ThemeMode::Dark => true,
             ThemeMode::System => system_dark,
         };
+        k::set_accent_color(s.accent_color);
+        k::set_card_color(s.card_color);
         k::apply_theme(&cc.egui_ctx, init_dark);
         #[allow(unused_mut)]
         let mut win_media = crate::win_smtc::WinMediaBridge::new();
+        #[allow(unused_mut)]
+        let mut browser_webview = crate::browser_webview::DesktopBrowser::new();
         #[cfg(windows)]
         {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -863,6 +884,7 @@ impl PlayerApp {
                 if let RawWindowHandle::Win32(h) = handle.as_raw() {
                     crate::win_frame::install(h.hwnd.get(), init_dark);
                     win_media.attach_hwnd(h.hwnd.get());
+                    browser_webview.attach_parent(h.hwnd.get(), cc.egui_ctx.clone());
                 }
             }
         }
@@ -937,6 +959,7 @@ impl PlayerApp {
             drive_filter: None,
             home_category: LibraryCategory::All,
             settings_page: SettingsPage::Overview,
+            settings_query: String::new(),
             show_sort_menu: false,
             show_actions_menu: false,
             show_search: false,
@@ -1124,6 +1147,13 @@ impl PlayerApp {
             hidden_status_scanning: false,
             hidden_status_rx: None,
             home_rail_force_open: false,
+            downloader_tab_browser: false,
+            downloader_asset_filter: None,
+            browser_url_input: "https://duckduckgo.com".to_string(),
+            browser_webview,
+            browser_captured_assets: Vec::new(),
+            browser_asset_filter: None,
+            browser_cookies: std::collections::HashMap::new(),
         };
         app.win_media.sync_jump_list(&app.s.recent_files);
         app.rescan();
@@ -2110,6 +2140,19 @@ impl PlayerApp {
             mode,
             quality_summary: quality_summary.clone(),
             is_audio,
+            asset_kind: if is_audio {
+                crate::link_downloader::MediaAssetKind::Audio
+            } else {
+                match platform {
+                    crate::link_downloader::PlatformKind::DirectImage => {
+                        crate::link_downloader::MediaAssetKind::Image
+                    }
+                    crate::link_downloader::PlatformKind::DirectFile => {
+                        crate::link_downloader::MediaAssetKind::File
+                    }
+                    _ => crate::link_downloader::MediaAssetKind::Video,
+                }
+            },
         };
         self.download_jobs.insert(0, job);
         let out_dir = self
@@ -2133,6 +2176,7 @@ impl PlayerApp {
                     selected_audio,
                     audio_format,
                     video_format,
+                    asset_kind: None,
                     http_headers: &http_headers,
                     output_dir: &out_dir,
                     user_agent: &ua,
@@ -2150,7 +2194,248 @@ impl PlayerApp {
         ));
     }
 
+    pub(crate) fn enqueue_detected_asset(
+        &mut self,
+        asset: &crate::link_downloader::DetectedAsset,
+        ctx: &egui::Context,
+    ) {
+        use crate::link_downloader::{
+            classify_url, default_downloads_dir, execute_download, next_download_id,
+            normalize_input_url, DownloadEvent, DownloadJob, DownloadMode, DownloadQuality,
+            DownloadRequest, DownloadStatus, MediaAssetKind,
+        };
+        let Some(clean) = normalize_input_url(&asset.url) else {
+            self.toast("Invalid asset URL".into());
+            return;
+        };
+        if self.download_event_tx.is_none() {
+            let (tx, rx) = mpsc::channel();
+            self.download_event_tx = Some(tx);
+            self.download_event_rx = Some(rx);
+        }
+        let Some(tx) = self.download_event_tx.clone() else {
+            return;
+        };
+        let platform = classify_url(&clean);
+        let id = next_download_id();
+        let is_audio = asset.kind == MediaAssetKind::Audio;
+        let mode = if is_audio {
+            DownloadMode::AudioOnly
+        } else {
+            DownloadMode::Video
+        };
+        let mut headers = asset.http_headers.clone();
+        if let Some(host) = clean
+            .split("://")
+            .nth(1)
+            .and_then(|s| s.split('/').next())
+            .map(|h| h.to_ascii_lowercase())
+        {
+            if let Some(cookie) = self.browser_cookies.get(&host) {
+                if !headers
+                    .iter()
+                    .any(|h| h.to_ascii_lowercase().starts_with("cookie:"))
+                {
+                    headers.push(format!("Cookie: {cookie}"));
+                }
+            }
+        }
+        let summary = format!(
+            "{} · {}",
+            asset.kind.label(),
+            asset.ext.to_ascii_uppercase()
+        );
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let job = DownloadJob {
+            id: id.clone(),
+            url: clean.clone(),
+            title: asset.title.clone(),
+            platform,
+            quality: if is_audio {
+                DownloadQuality::AudioOnly
+            } else {
+                DownloadQuality::Best
+            },
+            status: DownloadStatus::Queued,
+            progress: 0.0,
+            speed_text: "Starting…".into(),
+            output_path: None,
+            cancel: cancel.clone(),
+            mode,
+            quality_summary: summary,
+            is_audio,
+            asset_kind: asset.kind,
+        };
+        self.download_jobs.insert(0, job);
+        let out_dir = self
+            .s
+            .download_dir
+            .clone()
+            .unwrap_or_else(default_downloads_dir);
+        let ua = self.s.http_user_agent.clone();
+        let tools = self.tools.clone();
+        let ctx_c = ctx.clone();
+        let title_owned = asset.title.clone();
+        let kind = asset.kind;
+        let audio_preset = self.downloader_audio_preset;
+        let audio_format = self.downloader_audio_format;
+        let video_format = self.downloader_video_format;
+        std::thread::spawn(move || {
+            let res = execute_download(DownloadRequest {
+                job_id: &id,
+                url: &clean,
+                title_hint: &title_owned,
+                mode,
+                quality: if is_audio {
+                    DownloadQuality::AudioOnly
+                } else {
+                    DownloadQuality::Best
+                },
+                selected_video: None,
+                audio_preset,
+                selected_audio: None,
+                audio_format,
+                video_format,
+                asset_kind: Some(kind),
+                http_headers: &headers,
+                output_dir: &out_dir,
+                user_agent: &ua,
+                tools: tools.as_ref(),
+                cancel: &cancel,
+                tx: &tx,
+            });
+            let _ = tx.send(DownloadEvent::Finished { id, result: res });
+            ctx_c.request_repaint();
+        });
+    }
+
+    fn merge_browser_asset(&mut self, incoming: crate::link_downloader::DetectedAsset) {
+        if let Some(existing) = self
+            .browser_captured_assets
+            .iter_mut()
+            .find(|a| a.url == incoming.url)
+        {
+            if existing.width.is_none() && incoming.width.is_some() {
+                existing.width = incoming.width;
+                existing.height = incoming.height;
+            }
+            if existing.title.len() < incoming.title.len() && !incoming.title.is_empty() {
+                existing.title = incoming.title;
+            }
+            if existing.mime_type.is_none() && incoming.mime_type.is_some() {
+                existing.mime_type = incoming.mime_type;
+            }
+            return;
+        }
+        if self.browser_captured_assets.len() < 600 {
+            self.browser_captured_assets.push(incoming);
+        }
+    }
+
+    pub(crate) fn open_external_path(&self, path: &Path) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &path.to_string_lossy()])
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+        }
+    }
+
     fn poll_link_downloader(&mut self, ctx: &egui::Context) {
+        self.browser_webview.finish_pending_init();
+        let browser_events = self.browser_webview.poll_events();
+        for bev in browser_events {
+            match bev {
+                crate::browser_webview::BrowserEvent::NavStarted(u) => {
+                    if !u.is_empty() && u != self.browser_url_input {
+                        self.browser_url_input = u.clone();
+                        self.browser_captured_assets.clear();
+                    }
+                }
+                crate::browser_webview::BrowserEvent::NavCompleted { url, .. } => {
+                    if !url.is_empty() {
+                        self.browser_url_input = url.clone();
+                        self.browser_webview.request_cookies(&url);
+                    }
+                }
+                crate::browser_webview::BrowserEvent::UrlChanged(u) => {
+                    if !u.is_empty() {
+                        self.browser_url_input = u;
+                    }
+                }
+                crate::browser_webview::BrowserEvent::AssetCaptured(a) => {
+                    self.merge_browser_asset(a);
+                }
+                crate::browser_webview::BrowserEvent::AssetsBatch(items) => {
+                    for a in items {
+                        self.merge_browser_asset(a);
+                    }
+                }
+                crate::browser_webview::BrowserEvent::DownloadRequested { url, filename } => {
+                    let kind = crate::link_downloader::classify_asset_kind_from_url(&url, None)
+                        .unwrap_or(crate::link_downloader::MediaAssetKind::File);
+                    let ext = crate::link_downloader::url_ext_lower(&url);
+                    let asset = crate::link_downloader::DetectedAsset {
+                        id: format!("dl_click_{}", self.download_jobs.len()),
+                        kind,
+                        title: if filename.is_empty() {
+                            url.rsplit('/')
+                                .next()
+                                .and_then(|s| s.split(['?', '#']).next())
+                                .unwrap_or("Browser Download")
+                                .to_string()
+                        } else {
+                            filename
+                        },
+                        url: url.clone(),
+                        ext: if ext.is_empty() { "bin".into() } else { ext },
+                        mime_type: None,
+                        size_bytes: None,
+                        width: None,
+                        height: None,
+                        thumbnail_url: None,
+                        source: "Browser Click".into(),
+                        http_headers: vec![format!(
+                            "Referer: {}",
+                            self.browser_webview.current_url
+                        )],
+                        selected: true,
+                    };
+                    self.enqueue_detected_asset(&asset, ctx);
+                    self.toast(format!("Downloading {}", asset.title));
+                }
+                crate::browser_webview::BrowserEvent::CookiesFetched { url, cookie_header } => {
+                    if let Some(host) = url
+                        .split("://")
+                        .nth(1)
+                        .and_then(|s| s.split('/').next())
+                        .map(|h| h.to_ascii_lowercase())
+                    {
+                        self.browser_cookies.insert(host, cookie_header);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.in_player
+            || self.s.home_view != HomeViewTab::Downloader
+            || !self.downloader_tab_browser
+            || self.show_url
+            || self.show_update_dialog
+            || self.show_current_update
+            || self.show_home_jam_sheet
+            || self.show_actions_menu
+            || self.show_sort_menu
+            || self.show_new_folder
+        {
+            self.browser_webview.hide();
+        }
         if let Some(rx) = &self.downloader_inspect_rx {
             if let Ok(res) = rx.try_recv() {
                 self.downloader_inspecting = false;
@@ -3283,13 +3568,22 @@ impl PlayerApp {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| self.s.http_user_agent.clone());
         if self.using_mpv() {
-            let info = cached
-                .or_else(|| mpv::probe_with_mpv(&source, Some(&ua)))
-                .or_else(|| {
-                    self.tools
-                        .as_ref()
-                        .and_then(|t| media::probe_with_ua(t, &source, Some(&ua)))
-                });
+            let is_http = source.starts_with("http://") || source.starts_with("https://");
+            let jam_needs_local_dur =
+                self.jam.snap.active && !is_http && self.jam.snap.can_change_video;
+            // Skip synchronous double-open probing for libmpv so playback starts in a single pass;
+            // full container/codec/chapter metadata populates asynchronously on `FileLoaded`.
+            let info = cached.or_else(|| {
+                if jam_needs_local_dur {
+                    mpv::probe_with_mpv(&source, Some(&ua)).or_else(|| {
+                        self.tools
+                            .as_ref()
+                            .and_then(|t| media::probe_with_ua(t, &source, Some(&ua)))
+                    })
+                } else {
+                    None
+                }
+            });
             self.open_source(source, title, info, false);
             return;
         }
@@ -4319,8 +4613,30 @@ impl PlayerApp {
                         sub_tracks,
                     } => {
                         self.waiting_since = None;
+                        let needs_rich_meta = self.current.as_ref().is_some_and(|c| {
+                            c.info.as_ref().is_none_or(|i| i.container.is_empty())
+                        });
+                        let loaded_info = if needs_rich_meta {
+                            self.mpv.as_ref().map(|m| m.loaded_media_info())
+                        } else {
+                            None
+                        };
                         if let Some(c) = &mut self.current {
                             let info = c.info.get_or_insert_with(Default::default);
+                            if let Some(full) = loaded_info {
+                                if info.container.is_empty() {
+                                    info.container = full.container;
+                                }
+                                if info.video_codec.is_empty() {
+                                    info.video_codec = full.video_codec;
+                                }
+                                if info.bit_rate == 0 {
+                                    info.bit_rate = full.bit_rate;
+                                }
+                                if info.chapters.is_empty() && !full.chapters.is_empty() {
+                                    info.chapters = full.chapters;
+                                }
+                            }
                             if duration > 0.0 {
                                 info.duration = duration;
                             }
@@ -4386,7 +4702,15 @@ impl PlayerApp {
             if let Some(mpv) = &self.mpv {
                 let p = mpv.position();
                 self.clock.base = p;
-                self.clock.since = if self.playing { Some(now) } else { None };
+                if mpv.is_buffering() && self.playing {
+                    self.waiting_since.get_or_insert(now);
+                    self.clock.hold();
+                } else {
+                    if mpv.is_loaded() && !mpv.is_buffering() && !mpv.is_idle() {
+                        self.waiting_since = None;
+                    }
+                    self.clock.since = if self.playing { Some(now) } else { None };
+                }
             }
             let cadence_ms = if self.playing { 66 } else { 360 };
             let want_amb = self.s.ambient_light
@@ -5765,6 +6089,7 @@ impl PlayerApp {
         }
         if self.s.home_view == HomeViewTab::Downloader && view != HomeViewTab::Downloader {
             self.stop_downloader_preview();
+            self.browser_webview.hide();
         }
         self.s.home_view = view;
         if view == HomeViewTab::Settings {
@@ -5935,7 +6260,11 @@ impl PlayerApp {
             .as_ref()
             .map(|c| c.source.clone())
             .unwrap_or_default();
-        egui::ScrollArea::vertical().id_salt("library").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("library")
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
             if self.folders_tab {
                 for f in &folders {
                     let meta = format!("{} video{}", f.count, if f.count == 1 { "" } else { "s" });
@@ -6514,6 +6843,11 @@ impl PlayerApp {
         self.player_jam_modal_ui(ctx);
         self.player_jam_chat_drawer_ui(ctx, cv, hud > 0.5, bot_top);
         if !self.locked {
+            let sheet_offset = if !dock_inspector && alpha > 0.01 {
+                (float_w + pad) * alpha
+            } else {
+                0.0
+            };
             let bri_dragging = self.gesture.mode == GMode::Brightness;
             let bri_active = bri_dragging
                 || self
@@ -6536,8 +6870,8 @@ impl PlayerApp {
                     cv,
                     hud,
                     reduce,
-                    is_right: false,
-                    right_inset: 20.0,
+                    is_right: true,
+                    right_inset: 20.0 + sheet_offset,
                     icon: Icon::Sun,
                     icon_phase: b,
                     value_text: format!("{:.0}%", b * 100.0),
@@ -6551,11 +6885,6 @@ impl PlayerApp {
             let vol_dragging = self.gesture.mode == GMode::Volume;
             let vol_active =
                 vol_dragging || self.volume_hud_at.is_some_and(|at| at.elapsed() < ms(1100));
-            let sheet_offset = if !dock_inspector && alpha > 0.01 {
-                (float_w + pad) * alpha
-            } else {
-                0.0
-            };
             let boosted = self.s.volume_pct > 100.0 && !self.muted;
             let value_text = if self.muted {
                 "Mute".to_string()
@@ -6574,8 +6903,8 @@ impl PlayerApp {
                     cv,
                     hud,
                     reduce,
-                    is_right: true,
-                    right_inset: 20.0 + sheet_offset,
+                    is_right: false,
+                    right_inset: 20.0,
                     icon: if self.muted { Icon::Mute } else { Icon::Volume },
                     icon_phase: if self.muted {
                         0.0
@@ -7789,7 +8118,7 @@ impl PlayerApp {
         }
         let active_bar = Rect::from_min_max(track.min, pos2(x_of(shown), track.max.y));
         if active_bar.width() > 0.5 {
-            p.rect_filled(active_bar, th / 2.0, Color32::WHITE);
+            p.rect_filled(active_bar, th / 2.0, k::accent());
         }
         if let Some(a) = self.ab.0 {
             let bx = self.ab.1.map_or(x_of(a) + 2.0, x_of);
@@ -7832,7 +8161,7 @@ impl PlayerApp {
         p.circle_filled(
             knob,
             10.5 + 8.0 * grow,
-            Color32::from_white_alpha((48.0 * (0.2 + 0.8 * grow)) as u8),
+            k::accent().gamma_multiply(0.24 + 0.24 * grow),
         );
         p.circle_filled(knob, 6.0 + 3.5 * grow, Color32::WHITE);
         if let Some(hp) = effective_hp {
@@ -8063,7 +8392,7 @@ fn paint_side_meter_hud(ctx: &egui::Context, spec: SideMeterSpec) {
             spec.cv.right() - spec.right_inset + slide,
         )
     } else {
-        (Align2::LEFT_CENTER, spec.cv.left() + 20.0 - slide)
+        (Align2::LEFT_CENTER, spec.cv.left() + 18.0 - slide)
     };
     egui::Area::new(Id::new(spec.id))
         .order(egui::Order::Tooltip)
@@ -8072,12 +8401,13 @@ fn paint_side_meter_hud(ctx: &egui::Context, spec: SideMeterSpec) {
         .fixed_pos(pos2(anchor_x, center_y))
         .show(ctx, |ui| {
             ui.multiply_opacity(vis);
-            k::cinema_glass_frame()
-                .corner_radius(27.0)
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(14, 14, 18, 208))
                 .stroke(Stroke::NONE)
+                .corner_radius(21.0)
                 .inner_margin(Margin::ZERO)
                 .show(ui, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(54.0, pill_h), Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(vec2(42.0, pill_h), Sense::hover());
                     let p = ui.painter();
                     let label_col = if spec.dimmed {
                         k::CINEMA_INK2
@@ -8088,15 +8418,15 @@ fn paint_side_meter_hud(ctx: &egui::Context, spec: SideMeterSpec) {
                         pos2(rect.center().x, rect.top() + 18.0),
                         Align2::CENTER_CENTER,
                         &spec.value_text,
-                        FontId::new(11.5, k::semibold()),
+                        FontId::new(11.0, k::semibold()),
                         label_col,
                     );
 
                     let track = Rect::from_min_max(
-                        pos2(rect.center().x - 4.0, rect.top() + 34.0),
-                        pos2(rect.center().x + 4.0, rect.bottom() - 38.0),
+                        pos2(rect.center().x - 2.5, rect.top() + 34.0),
+                        pos2(rect.center().x + 2.5, rect.bottom() - 36.0),
                     );
-                    p.rect_filled(track, 4.0, Color32::from_white_alpha(38));
+                    p.rect_filled(track, 2.5, Color32::from_white_alpha(44));
 
                     let bar_resp = if spec.dragging { 0.06 } else { 0.12 };
                     let shown = k::spring_f32(
@@ -8110,17 +8440,19 @@ fn paint_side_meter_hud(ctx: &egui::Context, spec: SideMeterSpec) {
                     .clamp(0.0, 1.0);
                     let fill_h = track.height() * shown;
                     if fill_h > 0.5 {
-                        let clamped_h = fill_h.max(6.0).min(track.height());
+                        let clamped_h = fill_h.max(5.0).min(track.height());
                         let fill_rect = Rect::from_min_max(
                             pos2(track.left(), track.bottom() - clamped_h),
                             track.max,
                         );
                         let base_fill = if spec.dimmed {
                             Color32::from_white_alpha(68)
+                        } else if !spec.is_right {
+                            Color32::from_rgb(252, 211, 77)
                         } else {
-                            k::CINEMA_INK
+                            k::accent()
                         };
-                        p.rect_filled(fill_rect, 4.0, base_fill);
+                        p.rect_filled(fill_rect, 2.5, base_fill);
                         if !spec.dimmed {
                             if let (Some(mark), Some(bc)) = (spec.threshold_mark, spec.boost_color)
                             {
@@ -8130,15 +8462,15 @@ fn paint_side_meter_hud(ctx: &egui::Context, spec: SideMeterSpec) {
                                         pos2(track.left() - 1.0, track.top() - 1.0),
                                         pos2(track.right() + 1.0, mark_y),
                                     );
-                                    p.with_clip_rect(boost_clip).rect_filled(fill_rect, 4.0, bc);
+                                    p.with_clip_rect(boost_clip).rect_filled(fill_rect, 2.5, bc);
                                 }
                             }
                         }
                     }
 
                     let icon_rect = Rect::from_center_size(
-                        pos2(rect.center().x, rect.bottom() - 20.0),
-                        vec2(20.0, 20.0),
+                        pos2(rect.center().x, rect.bottom() - 18.0),
+                        vec2(18.0, 18.0),
                     );
                     let icon_col = if spec.dimmed {
                         k::CINEMA_INK2
@@ -8342,6 +8674,8 @@ impl PlayerApp {
         };
         // Cinema Player always uses smoked dark obsidian surfaces so sidebars harmonize with the dark stage.
         let effective_dark = if self.in_player { true } else { dark };
+        k::set_accent_color(self.s.accent_color);
+        k::set_card_color(self.s.card_color);
         k::apply_theme(&ctx, effective_dark);
         k::sync_window_icon(&ctx, dark);
         crate::win_frame::set_dark_mode(effective_dark);

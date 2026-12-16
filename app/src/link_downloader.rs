@@ -53,6 +53,8 @@ pub enum PlatformKind {
     PlaylistFile,
     DirectVideo,
     DirectAudio,
+    DirectImage,
+    DirectFile,
     WebPage,
 }
 
@@ -78,9 +80,48 @@ impl PlatformKind {
             PlatformKind::PlaylistFile => "Playlist",
             PlatformKind::DirectVideo => "Direct Video",
             PlatformKind::DirectAudio => "Direct Audio",
+            PlatformKind::DirectImage => "Direct Image",
+            PlatformKind::DirectFile => "Direct File",
             PlatformKind::WebPage => "Web Link",
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum MediaAssetKind {
+    #[default]
+    Video,
+    Image,
+    Audio,
+    File,
+}
+
+impl MediaAssetKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            MediaAssetKind::Video => "Video",
+            MediaAssetKind::Image => "Image",
+            MediaAssetKind::Audio => "Audio",
+            MediaAssetKind::File => "File",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetectedAsset {
+    pub id: String,
+    pub kind: MediaAssetKind,
+    pub title: String,
+    pub url: String,
+    pub ext: String,
+    pub mime_type: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub thumbnail_url: Option<String>,
+    pub source: String,
+    pub http_headers: Vec<String>,
+    pub selected: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -406,6 +447,7 @@ pub struct UrlInspectionResult {
     pub video_qualities: Vec<VideoQualityOption>,
     pub audio_qualities: Vec<AudioQualityOption>,
     pub extractor_badge: String,
+    pub detected_assets: Vec<DetectedAsset>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -434,6 +476,7 @@ pub struct DownloadJob {
     pub mode: DownloadMode,
     pub quality_summary: String,
     pub is_audio: bool,
+    pub asset_kind: MediaAssetKind,
 }
 
 pub enum DownloadEvent {
@@ -565,6 +608,116 @@ pub fn fetch_thumbnail_bytes(url: &str, user_agent: &str, headers: &[String]) ->
     }
 }
 
+const IMAGE_EXTS: &[&str] = &[
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".svg", ".bmp", ".ico", ".heic", ".heif",
+    ".tiff", ".tif", ".jfif",
+];
+const VIDEO_EXTS: &[&str] = &[
+    ".mp4", ".mkv", ".webm", ".mov", ".ts", ".m4v", ".avi", ".flv", ".3gp", ".ogv", ".m3u8", ".mpd",
+];
+const AUDIO_EXTS: &[&str] = &[
+    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".flac", ".wav", ".weba",
+];
+const FILE_EXTS: &[&str] = &[
+    ".pdf", ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".apk", ".ipa", ".exe",
+    ".msi", ".dmg", ".deb", ".rpm", ".iso", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".odt", ".ods", ".csv", ".json", ".xml", ".txt", ".md", ".epub", ".mobi", ".srt", ".vtt",
+    ".ass", ".ssa", ".torrent", ".wasm", ".bin",
+];
+
+pub fn url_path_lower(raw: &str) -> String {
+    raw.trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+pub fn url_ext_lower(raw: &str) -> String {
+    let p = url_path_lower(raw);
+    let last_seg = p.rsplit('/').next().unwrap_or("");
+    if let Some((_, ext)) = last_seg.rsplit_once('.') {
+        let clean: String = ext
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if !clean.is_empty() && clean.len() <= 8 {
+            return clean;
+        }
+    }
+    String::new()
+}
+
+fn is_image_url_path(no_query_lower: &str) -> bool {
+    IMAGE_EXTS.iter().any(|e| no_query_lower.ends_with(e))
+}
+
+fn is_file_url_path(no_query_lower: &str) -> bool {
+    FILE_EXTS.iter().any(|e| no_query_lower.ends_with(e))
+}
+
+pub fn classify_asset_kind_from_url(
+    url: &str,
+    content_type: Option<&str>,
+) -> Option<MediaAssetKind> {
+    if let Some(ct) = content_type {
+        let ct_low = ct.to_ascii_lowercase();
+        if ct_low.starts_with("image/") {
+            return Some(MediaAssetKind::Image);
+        }
+        if ct_low.starts_with("video/") || ct_low.contains("mpegurl") || ct_low.contains("dash+xml")
+        {
+            return Some(MediaAssetKind::Video);
+        }
+        if ct_low.starts_with("audio/") {
+            return Some(MediaAssetKind::Audio);
+        }
+        if ct_low.starts_with("application/pdf")
+            || ct_low.contains("zip")
+            || ct_low.contains("octet-stream")
+            || ct_low.contains("msword")
+            || ct_low.contains("officedocument")
+            || ct_low.contains("vnd.android.package-archive")
+            || ct_low.starts_with("text/csv")
+        {
+            return Some(MediaAssetKind::File);
+        }
+    }
+    let no_query = url_path_lower(url);
+    if VIDEO_EXTS.iter().any(|e| no_query.ends_with(e)) {
+        return Some(MediaAssetKind::Video);
+    }
+    if is_image_url_path(&no_query) {
+        return Some(MediaAssetKind::Image);
+    }
+    if AUDIO_EXTS.iter().any(|e| no_query.ends_with(e)) {
+        return Some(MediaAssetKind::Audio);
+    }
+    if is_file_url_path(&no_query) {
+        return Some(MediaAssetKind::File);
+    }
+    // Check query param hints like `?format=jpg` or `?mime=image/png`
+    let low = url.to_ascii_lowercase();
+    if low.contains("format=jpg")
+        || low.contains("format=jpeg")
+        || low.contains("format=png")
+        || low.contains("format=webp")
+        || low.contains("format=gif")
+    {
+        return Some(MediaAssetKind::Image);
+    }
+    None
+}
+
+fn title_from_url(url: &str, fallback: &str) -> String {
+    url.rsplit('/')
+        .next()
+        .and_then(|s| s.split(['?', '#']).next())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
 pub fn classify_url(raw: &str) -> PlatformKind {
     let low = raw.trim().to_ascii_lowercase();
     let no_query = low.split(['?', '#']).next().unwrap_or(&low);
@@ -597,6 +750,12 @@ pub fn classify_url(raw: &str) -> PlatformKind {
         || no_query.ends_with(".wav")
     {
         return PlatformKind::DirectAudio;
+    }
+    if is_image_url_path(no_query) {
+        return PlatformKind::DirectImage;
+    }
+    if is_file_url_path(no_query) {
+        return PlatformKind::DirectFile;
     }
     if low.contains("instagram.com")
         || low.contains("instagr.am")
@@ -1336,6 +1495,393 @@ pub fn extract_html_video_candidates(base_url: &str, html: &str) -> (Option<Stri
     (title, candidates)
 }
 
+fn is_noise_image_url(url: &str) -> bool {
+    let low = url.to_ascii_lowercase();
+    low.starts_with("data:")
+        || low.contains("1x1.")
+        || low.contains("/1x1")
+        || low.contains("pixel.")
+        || low.contains("spacer.")
+        || low.contains("blank.gif")
+        || low.contains("doubleclick.net")
+        || low.contains("google-analytics.com")
+        || low.contains("facebook.com/tr")
+}
+
+fn pick_best_srcset_url(base_url: &str, srcset: &str) -> Option<String> {
+    let mut best: Option<(f64, String)> = None;
+    for part in srcset.split(',') {
+        let tokens: Vec<&str> = part.split_whitespace().collect();
+        let Some(raw_url) = tokens.first() else {
+            continue;
+        };
+        let resolved = resolve_relative_url(base_url, &html_unescape(raw_url));
+        if !looks_like_http_url(&resolved) {
+            continue;
+        }
+        let score = tokens
+            .get(1)
+            .and_then(|desc| {
+                let d = desc.to_ascii_lowercase();
+                if let Some(w) = d.strip_suffix('w') {
+                    w.parse::<f64>().ok()
+                } else if let Some(x) = d.strip_suffix('x') {
+                    x.parse::<f64>().ok().map(|v| v * 1000.0)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(1.0);
+        if best.as_ref().is_none_or(|(bs, _)| score >= *bs) {
+            best = Some((score, resolved));
+        }
+    }
+    best.map(|(_, u)| u)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HtmlExtractedAssets {
+    pub title: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub author: Option<String>,
+    pub assets: Vec<DetectedAsset>,
+}
+
+pub fn extract_html_all_assets(base_url: &str, html: &str) -> HtmlExtractedAssets {
+    let (title, video_candidates) = extract_html_video_candidates(base_url, html);
+    let (thumb, author) = extract_html_thumbnail_and_author(base_url, html);
+    let mut assets: Vec<DetectedAsset> = Vec::new();
+    let mut seen_urls = std::collections::HashSet::<String>::new();
+
+    let mut push_asset = |kind: MediaAssetKind,
+                          url: String,
+                          asset_title: Option<String>,
+                          width: Option<u32>,
+                          height: Option<u32>,
+                          source: &str,
+                          cap: usize|
+     -> bool {
+        if assets.len() >= cap || !looks_like_http_url(&url) {
+            return false;
+        }
+        if kind == MediaAssetKind::Image && is_noise_image_url(&url) {
+            return false;
+        }
+        if !seen_urls.insert(url.clone()) {
+            return false;
+        }
+        let ext = {
+            let e = url_ext_lower(&url);
+            if !e.is_empty() {
+                e
+            } else {
+                match kind {
+                    MediaAssetKind::Video => "mp4".into(),
+                    MediaAssetKind::Image => "jpg".into(),
+                    MediaAssetKind::Audio => "mp3".into(),
+                    MediaAssetKind::File => "bin".into(),
+                }
+            }
+        };
+        let fallback_name = title_from_url(&url, kind.label());
+        let final_title = asset_title
+            .map(|t| html_unescape(t.trim()))
+            .filter(|t| !t.is_empty())
+            .unwrap_or(fallback_name);
+        let idx = assets.len();
+        assets.push(DetectedAsset {
+            id: format!("asset_{idx}"),
+            kind,
+            title: final_title,
+            thumbnail_url: if kind == MediaAssetKind::Image {
+                Some(url.clone())
+            } else {
+                thumb.clone()
+            },
+            url,
+            ext,
+            mime_type: None,
+            size_bytes: None,
+            width,
+            height,
+            source: source.to_string(),
+            http_headers: Vec::new(),
+            selected: true,
+        });
+        true
+    };
+
+    // 1. Videos already extracted
+    for (i, v) in video_candidates.into_iter().enumerate() {
+        let lbl = title.as_ref().map(|t| {
+            if i == 0 {
+                t.clone()
+            } else {
+                format!("{t} (#{})", i + 1)
+            }
+        });
+        push_asset(MediaAssetKind::Video, v, lbl, None, None, "HTML Video", 300);
+    }
+
+    // 2. OpenGraph / Twitter / Link icon images
+    for meta_key in [
+        "og:image:secure_url",
+        "og:image:url",
+        "og:image",
+        "twitter:image:src",
+        "twitter:image",
+    ] {
+        if let Some(val) = extract_meta_content(html, meta_key) {
+            let clean = resolve_relative_url(base_url, &html_unescape(&val));
+            push_asset(
+                MediaAssetKind::Image,
+                clean,
+                title.clone(),
+                None,
+                None,
+                "OpenGraph",
+                300,
+            );
+        }
+    }
+
+    let low = html.to_ascii_lowercase();
+
+    // 3. <img ...> tags (src, data-src, data-lazy-src, data-original, srcset, data-srcset)
+    let mut pos = 0usize;
+    let mut img_tags = 0usize;
+    while let Some(rel) = low[pos..].find("<img") {
+        let abs = pos + rel;
+        let Some(end_rel) = html[abs..].find('>') else {
+            break;
+        };
+        let tag = &html[abs..abs + end_rel + 1];
+        let alt = extract_attr(tag, "alt").or_else(|| extract_attr(tag, "title"));
+        let w = extract_attr(tag, "width").and_then(|s| s.parse::<u32>().ok());
+        let h = extract_attr(tag, "height").and_then(|s| s.parse::<u32>().ok());
+        let is_tiny = w.is_some_and(|ww| ww <= 2) || h.is_some_and(|hh| hh <= 2);
+        if !is_tiny {
+            let mut chosen = extract_attr(tag, "data-srcset")
+                .or_else(|| extract_attr(tag, "srcset"))
+                .and_then(|ss| pick_best_srcset_url(base_url, &ss));
+            if chosen.is_none() {
+                for attr in [
+                    "data-original",
+                    "data-src",
+                    "data-lazy-src",
+                    "data-url",
+                    "data-image",
+                    "src",
+                ] {
+                    if let Some(raw) = extract_attr(tag, attr) {
+                        let resolved = resolve_relative_url(base_url, &html_unescape(&raw));
+                        if looks_like_http_url(&resolved) {
+                            chosen = Some(resolved);
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(img_url) = chosen {
+                push_asset(MediaAssetKind::Image, img_url, alt, w, h, "HTML <img>", 300);
+            }
+        }
+        pos = abs + end_rel + 1;
+        img_tags += 1;
+        if img_tags >= 300 {
+            break;
+        }
+    }
+
+    // 4. <picture><source srcset=...> and <video poster=...>
+    pos = 0;
+    let mut src_tags = 0usize;
+    while let Some(rel) = low[pos..].find("<source") {
+        let abs = pos + rel;
+        let Some(end_rel) = html[abs..].find('>') else {
+            break;
+        };
+        let tag = &html[abs..abs + end_rel + 1];
+        if let Some(ss) = extract_attr(tag, "srcset") {
+            if let Some(img_url) = pick_best_srcset_url(base_url, &ss) {
+                push_asset(
+                    MediaAssetKind::Image,
+                    img_url,
+                    None,
+                    None,
+                    None,
+                    "HTML <picture>",
+                    350,
+                );
+            }
+        }
+        if let Some(src) = extract_attr(tag, "src") {
+            let resolved = resolve_relative_url(base_url, &html_unescape(&src));
+            if let Some(kind) = classify_asset_kind_from_url(&resolved, None) {
+                push_asset(kind, resolved, None, None, None, "HTML <source>", 350);
+            }
+        }
+        pos = abs + end_rel + 1;
+        src_tags += 1;
+        if src_tags >= 200 {
+            break;
+        }
+    }
+
+    pos = 0;
+    while let Some(rel) = low[pos..].find("<video") {
+        let abs = pos + rel;
+        let Some(end_rel) = html[abs..].find('>') else {
+            break;
+        };
+        let tag = &html[abs..abs + end_rel + 1];
+        if let Some(poster) = extract_attr(tag, "poster") {
+            let resolved = resolve_relative_url(base_url, &html_unescape(&poster));
+            push_asset(
+                MediaAssetKind::Image,
+                resolved,
+                Some("Video Poster".into()),
+                None,
+                None,
+                "Video Poster",
+                360,
+            );
+        }
+        pos = abs + end_rel + 1;
+    }
+
+    // 5. <audio ...> tags
+    pos = 0;
+    while let Some(rel) = low[pos..].find("<audio") {
+        let abs = pos + rel;
+        let Some(end_rel) = html[abs..].find('>') else {
+            break;
+        };
+        let tag = &html[abs..abs + end_rel + 1];
+        if let Some(src) = extract_attr(tag, "src") {
+            let resolved = resolve_relative_url(base_url, &html_unescape(&src));
+            push_asset(
+                MediaAssetKind::Audio,
+                resolved,
+                None,
+                None,
+                None,
+                "HTML <audio>",
+                380,
+            );
+        }
+        pos = abs + end_rel + 1;
+    }
+
+    // 6. <a ... href="..."> links to videos, images, audio, or files (or <a download>)
+    pos = 0;
+    let mut a_tags = 0usize;
+    while let Some(rel) = low[pos..].find("<a ") {
+        let abs = pos + rel;
+        let Some(end_rel) = html[abs..].find('>') else {
+            break;
+        };
+        let tag = &html[abs..abs + end_rel + 1];
+        if let Some(href) = extract_attr(tag, "href") {
+            let resolved = resolve_relative_url(base_url, &html_unescape(&href));
+            if looks_like_http_url(&resolved) {
+                let has_download_attr = tag.to_ascii_lowercase().contains(" download");
+                let detected_kind =
+                    classify_asset_kind_from_url(&resolved, None).or(if has_download_attr {
+                        Some(MediaAssetKind::File)
+                    } else {
+                        None
+                    });
+                if let Some(kind) = detected_kind {
+                    let link_title = extract_attr(tag, "title")
+                        .or_else(|| extract_attr(tag, "download"))
+                        .filter(|s| !s.is_empty());
+                    push_asset(kind, resolved, link_title, None, None, "HTML Link", 420);
+                }
+            }
+        }
+        pos = abs + end_rel + 1;
+        a_tags += 1;
+        if a_tags >= 400 {
+            break;
+        }
+    }
+
+    // 7. CSS url(...) images
+    pos = 0;
+    let mut css_count = 0usize;
+    while let Some(rel) = low[pos..].find("url(") {
+        let abs = pos + rel + 4;
+        let Some(end_rel) = html[abs..].find(')') else {
+            break;
+        };
+        let raw_inner = html[abs..abs + end_rel]
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'');
+        let resolved = resolve_relative_url(base_url, &html_unescape(raw_inner));
+        if classify_asset_kind_from_url(&resolved, None) == Some(MediaAssetKind::Image)
+            && push_asset(
+                MediaAssetKind::Image,
+                resolved,
+                None,
+                None,
+                None,
+                "CSS",
+                460,
+            )
+        {
+            css_count += 1;
+            if css_count >= 40 {
+                break;
+            }
+        }
+        pos = abs + end_rel + 1;
+    }
+
+    // 8. Social JSON image URLs (Pinterest originals, Instagram display_url, etc.)
+    for key in [
+        "\"display_url\":\"",
+        "\"media_url_https\":\"",
+        "\"image_url\":\"",
+    ] {
+        let mut idx = 0usize;
+        while let Some(found) = html[idx..].find(key) {
+            let val_start = idx + found + key.len();
+            if let Some(end_rel) = html[val_start..].find('"') {
+                let raw = html_unescape(&html[val_start..val_start + end_rel]);
+                if looks_like_http_url(&raw) {
+                    push_asset(
+                        MediaAssetKind::Image,
+                        raw,
+                        None,
+                        None,
+                        None,
+                        "Page JSON",
+                        500,
+                    );
+                }
+                idx = val_start + end_rel + 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    let final_thumb = thumb.or_else(|| {
+        assets
+            .iter()
+            .find(|a| a.kind == MediaAssetKind::Image)
+            .map(|a| a.url.clone())
+    });
+
+    HtmlExtractedAssets {
+        title,
+        thumbnail_url: final_thumb,
+        author,
+        assets,
+    }
+}
+
 fn extract_html_thumbnail_and_author(
     base_url: &str,
     html: &str,
@@ -1610,30 +2156,58 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
             video_qualities: v_quals,
             audio_qualities: a_quals,
             extractor_badge: badge,
+            detected_assets: Vec::new(),
         });
     }
 
-    // 2. Direct video or audio file
+    // 2. Direct video, audio, image, or file
     if matches!(
         platform,
-        PlatformKind::DirectVideo | PlatformKind::DirectAudio
+        PlatformKind::DirectVideo
+            | PlatformKind::DirectAudio
+            | PlatformKind::DirectImage
+            | PlatformKind::DirectFile
     ) {
         let is_audio = platform == PlatformKind::DirectAudio;
-        let title = clean_url
-            .rsplit('/')
-            .next()
-            .and_then(|s| s.split('?').next())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(if is_audio { "Audio" } else { "Video" })
-            .to_string();
+        let is_image = platform == PlatformKind::DirectImage;
+        let is_file = platform == PlatformKind::DirectFile;
+        let title = title_from_url(
+            &clean_url,
+            if is_audio {
+                "Audio"
+            } else if is_image {
+                "Image"
+            } else if is_file {
+                "File"
+            } else {
+                "Video"
+            },
+        );
         let size = probe_content_length(&clean_url, user_agent);
-        let ext = clean_url
-            .split(['?', '#'])
-            .next()
-            .and_then(|s| s.rsplit('.').next())
-            .unwrap_or(if is_audio { "m4a" } else { "mp4" })
-            .to_ascii_lowercase();
-        let v_quals = if !is_audio {
+        let ext = {
+            let e = url_ext_lower(&clean_url);
+            if !e.is_empty() {
+                e
+            } else if is_audio {
+                "m4a".into()
+            } else if is_image {
+                "jpg".into()
+            } else if is_file {
+                "bin".into()
+            } else {
+                "mp4".into()
+            }
+        };
+        let asset_kind = if is_audio {
+            MediaAssetKind::Audio
+        } else if is_image {
+            MediaAssetKind::Image
+        } else if is_file {
+            MediaAssetKind::File
+        } else {
+            MediaAssetKind::Video
+        };
+        let v_quals = if platform == PlatformKind::DirectVideo {
             vec![VideoQualityOption {
                 id: "direct_best".into(),
                 label: "Original".into(),
@@ -1659,7 +2233,7 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
                 label: format!("Original {}", ext.to_ascii_uppercase()),
                 bitrate_kbps: None,
                 codec: Some(ext.to_ascii_uppercase()),
-                ext,
+                ext: ext.clone(),
                 file_size_bytes: size,
                 stream_url: Some(clean_url.clone()),
                 language: None,
@@ -1669,6 +2243,25 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
         } else {
             Vec::new()
         };
+        let asset = DetectedAsset {
+            id: "direct_0".into(),
+            kind: asset_kind,
+            title: title.clone(),
+            url: clean_url.clone(),
+            ext: ext.clone(),
+            mime_type: None,
+            size_bytes: size,
+            width: None,
+            height: None,
+            thumbnail_url: if is_image {
+                Some(clean_url.clone())
+            } else {
+                None
+            },
+            source: "Direct URL".into(),
+            http_headers: Vec::new(),
+            selected: true,
+        };
         return Ok(UrlInspectionResult {
             source_url: clean_url.clone(),
             platform,
@@ -1677,26 +2270,23 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
             direct_media_url: Some(clean_url.clone()),
             entries: vec![DetectedPlaylistEntry {
                 title,
-                url: clean_url,
+                url: clean_url.clone(),
                 duration_s: None,
                 quality_label: None,
                 selected: true,
-                thumbnail_url: None,
+                thumbnail_url: if is_image { Some(clean_url) } else { None },
                 author: None,
             }],
             note: None,
             author: None,
             duration_s: None,
-            thumbnail_url: None,
+            thumbnail_url: asset.thumbnail_url.clone(),
             preview_audio_url: None,
             http_headers: Vec::new(),
             video_qualities: v_quals,
             audio_qualities: a_quals,
-            extractor_badge: if is_audio {
-                "Direct Audio".into()
-            } else {
-                "Direct Video".into()
-            },
+            extractor_badge: format!("{} · {}", platform.label(), ext.to_ascii_uppercase()),
+            detected_assets: vec![asset],
         });
     }
 
@@ -1709,6 +2299,18 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
             {
                 return Ok(res);
             }
+        }
+    }
+
+    // 3b. For generic webpages, probe HTTP response early so direct files/images
+    // and static HTML galleries/videos/audio/files resolve without stalling on yt-dlp.
+    let mut prefetched_webpage: Option<UrlInspectionResult> = None;
+    if platform == PlatformKind::WebPage {
+        if let Ok(res) = inspect_http_page_or_file(&clean_url, platform) {
+            if res.platform != PlatformKind::WebPage || !res.video_qualities.is_empty() {
+                return Ok(res);
+            }
+            prefetched_webpage = Some(res);
         }
     }
 
@@ -1801,6 +2403,7 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
                                 video_qualities: Vec::new(),
                                 audio_qualities: Vec::new(),
                                 extractor_badge: "yt-dlp Playlist".into(),
+                                detected_assets: Vec::new(),
                             });
                         }
                     }
@@ -1822,6 +2425,76 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
                         });
                         let badge =
                             format!("yt-dlp · {} video · {} audio", v_quals.len(), a_quals.len());
+                        let mut detected_assets = Vec::new();
+                        let mut seen_asset_urls = std::collections::HashSet::new();
+                        if let Some(d_url) = &direct {
+                            if seen_asset_urls.insert(d_url.clone()) {
+                                let d_ext = guess_extension(d_url, "").to_string();
+                                detected_assets.push(DetectedAsset {
+                                    id: "ytdlp_video_0".into(),
+                                    kind: MediaAssetKind::Video,
+                                    title: title.clone(),
+                                    url: d_url.clone(),
+                                    ext: d_ext,
+                                    mime_type: None,
+                                    size_bytes: v_quals.first().and_then(|q| q.file_size_bytes),
+                                    width: v_quals.first().and_then(|q| q.width),
+                                    height: v_quals.first().and_then(|q| q.height),
+                                    thumbnail_url: thumbnail_url.clone(),
+                                    source: "yt-dlp Video".into(),
+                                    http_headers: headers.clone(),
+                                    selected: true,
+                                });
+                            }
+                        }
+                        if let Some(a0) = a_quals.first() {
+                            if let Some(a_url) = &a0.stream_url {
+                                if seen_asset_urls.insert(a_url.clone()) {
+                                    detected_assets.push(DetectedAsset {
+                                        id: "ytdlp_audio_0".into(),
+                                        kind: MediaAssetKind::Audio,
+                                        title: format!("{title} (Audio)"),
+                                        url: a_url.clone(),
+                                        ext: a0.ext.clone(),
+                                        mime_type: None,
+                                        size_bytes: a0.file_size_bytes,
+                                        width: None,
+                                        height: None,
+                                        thumbnail_url: thumbnail_url.clone(),
+                                        source: "yt-dlp Audio".into(),
+                                        http_headers: headers.clone(),
+                                        selected: true,
+                                    });
+                                }
+                            }
+                        }
+                        if let Some(thumb) = &thumbnail_url {
+                            if seen_asset_urls.insert(thumb.clone()) {
+                                let t_ext = guess_extension(thumb, "image/jpeg").to_string();
+                                detected_assets.push(DetectedAsset {
+                                    id: "ytdlp_thumb_0".into(),
+                                    kind: MediaAssetKind::Image,
+                                    title: format!("{title} (Thumbnail)"),
+                                    url: thumb.clone(),
+                                    ext: t_ext,
+                                    mime_type: None,
+                                    size_bytes: None,
+                                    width: None,
+                                    height: None,
+                                    thumbnail_url: Some(thumb.clone()),
+                                    source: "Thumbnail".into(),
+                                    http_headers: Vec::new(),
+                                    selected: true,
+                                });
+                            }
+                        }
+                        if let Some(pre) = prefetched_webpage.take() {
+                            for asset in pre.detected_assets {
+                                if seen_asset_urls.insert(asset.url.clone()) {
+                                    detected_assets.push(asset);
+                                }
+                            }
+                        }
                         return Ok(UrlInspectionResult {
                             source_url: clean_url.clone(),
                             platform,
@@ -1852,6 +2525,7 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
                             video_qualities: v_quals,
                             audio_qualities: a_quals,
                             extractor_badge: badge,
+                            detected_assets,
                         });
                     }
                 }
@@ -1890,74 +2564,153 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
     }
 
     // 5. Native Rust HTML / OpenGraph / Pinterest / Instagram / Facebook / Generic page extractor fallback
-    let fetch_url = clean_url.clone();
-    let resp = ureq::get(&fetch_url)
+    if let Some(pre) = prefetched_webpage {
+        return Ok(pre);
+    }
+    inspect_http_page_or_file(&clean_url, platform)
+}
+
+fn inspect_http_page_or_file(
+    clean_url: &str,
+    platform: PlatformKind,
+) -> Result<UrlInspectionResult, String> {
+    let resp = ureq::get(clean_url)
         .set("User-Agent", DEFAULT_DESKTOP_UA)
         .timeout(std::time::Duration::from_secs(15))
         .call()
         .map_err(|e| format!("Request failed: {e}"))?;
     let final_url = resp.get_url().to_string();
     let content_type = resp.content_type().to_ascii_lowercase();
-    if content_type.starts_with("video/") || content_type.contains("mpegurl") {
-        let title = final_url
-            .rsplit('/')
-            .next()
-            .and_then(|s| s.split('?').next())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Video Stream")
-            .to_string();
-        return Ok(UrlInspectionResult {
-            source_url: clean_url,
-            platform,
-            title: title.clone(),
-            is_playlist: false,
-            direct_media_url: Some(final_url.clone()),
-            entries: vec![DetectedPlaylistEntry {
-                title,
-                url: final_url.clone(),
-                duration_s: None,
-                quality_label: None,
-                selected: true,
-                thumbnail_url: None,
+    let content_disp = resp.header("Content-Disposition").map(str::to_string);
+    if !content_type.contains("text/html") && !content_type.contains("application/xhtml") {
+        if let Some(kind) =
+            classify_asset_kind_from_url(&final_url, Some(&content_type)).or_else(|| {
+                content_disp
+                    .as_deref()
+                    .is_some_and(|d| d.to_ascii_lowercase().contains("attachment"))
+                    .then_some(MediaAssetKind::File)
+            })
+        {
+            let title = content_disp
+                .as_deref()
+                .and_then(parse_content_disposition_filename)
+                .unwrap_or_else(|| title_from_url(&final_url, kind.label()));
+            let ext = guess_extension(&final_url, &content_type).to_string();
+            let size = resp
+                .header("Content-Length")
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|&s| s > 0);
+            let is_image = kind == MediaAssetKind::Image;
+            let is_video = kind == MediaAssetKind::Video;
+            let is_audio = kind == MediaAssetKind::Audio;
+            return Ok(UrlInspectionResult {
+                source_url: clean_url.to_string(),
+                platform: match kind {
+                    MediaAssetKind::Image => PlatformKind::DirectImage,
+                    MediaAssetKind::Audio => PlatformKind::DirectAudio,
+                    MediaAssetKind::File => PlatformKind::DirectFile,
+                    MediaAssetKind::Video => platform,
+                },
+                title: title.clone(),
+                is_playlist: false,
+                direct_media_url: Some(final_url.clone()),
+                entries: vec![DetectedPlaylistEntry {
+                    title: title.clone(),
+                    url: final_url.clone(),
+                    duration_s: None,
+                    quality_label: None,
+                    selected: true,
+                    thumbnail_url: if is_image {
+                        Some(final_url.clone())
+                    } else {
+                        None
+                    },
+                    author: None,
+                }],
+                note: None,
                 author: None,
-            }],
-            note: None,
-            author: None,
-            duration_s: None,
-            thumbnail_url: None,
-            preview_audio_url: None,
-            http_headers: Vec::new(),
-            video_qualities: vec![VideoQualityOption {
-                id: "native_direct".into(),
-                label: "Original".into(),
-                width: None,
-                height: None,
-                fps: None,
-                bitrate_kbps: None,
-                codec: None,
-                ext: "mp4".into(),
-                file_size_bytes: None,
-                stream_url: final_url,
-                audio_stream_url: None,
-                requires_muxing: false,
-                is_ytdlp_format_id: false,
+                duration_s: None,
+                thumbnail_url: if is_image {
+                    Some(final_url.clone())
+                } else {
+                    None
+                },
+                preview_audio_url: None,
                 http_headers: Vec::new(),
-            }],
-            audio_qualities: Vec::new(),
-            extractor_badge: "Direct Stream".into(),
-        });
+                video_qualities: if is_video {
+                    vec![VideoQualityOption {
+                        id: "native_direct".into(),
+                        label: "Original".into(),
+                        width: None,
+                        height: None,
+                        fps: None,
+                        bitrate_kbps: None,
+                        codec: None,
+                        ext: ext.clone(),
+                        file_size_bytes: size,
+                        stream_url: final_url.clone(),
+                        audio_stream_url: None,
+                        requires_muxing: false,
+                        is_ytdlp_format_id: false,
+                        http_headers: Vec::new(),
+                    }]
+                } else {
+                    Vec::new()
+                },
+                audio_qualities: if is_audio {
+                    vec![AudioQualityOption {
+                        id: "native_audio".into(),
+                        label: format!("Original {}", ext.to_ascii_uppercase()),
+                        bitrate_kbps: None,
+                        codec: Some(ext.to_ascii_uppercase()),
+                        ext: ext.clone(),
+                        file_size_bytes: size,
+                        stream_url: Some(final_url.clone()),
+                        language: None,
+                        is_ytdlp_format_id: false,
+                        http_headers: Vec::new(),
+                    }]
+                } else {
+                    Vec::new()
+                },
+                extractor_badge: format!("Direct {}", kind.label()),
+                detected_assets: vec![DetectedAsset {
+                    id: "direct_http_0".into(),
+                    kind,
+                    title,
+                    url: final_url.clone(),
+                    ext,
+                    mime_type: Some(content_type),
+                    size_bytes: size,
+                    width: None,
+                    height: None,
+                    thumbnail_url: if is_image { Some(final_url) } else { None },
+                    source: "HTTP Response".into(),
+                    http_headers: Vec::new(),
+                    selected: true,
+                }],
+            });
+        }
     }
     let body = resp
         .into_string()
         .map_err(|e| format!("Failed reading page: {e}"))?;
-    let (opt_title, candidates) = extract_html_video_candidates(&final_url, &body);
-    let (thumb, author) = extract_html_thumbnail_and_author(&final_url, &body);
-    let title = opt_title.unwrap_or_else(|| format!("{} Video", platform.label()));
-    let entries: Vec<DetectedPlaylistEntry> = candidates
+    let extracted = extract_html_all_assets(&final_url, &body);
+    let title = extracted
+        .title
+        .clone()
+        .unwrap_or_else(|| format!("{} Page", platform.label()));
+    let video_urls: Vec<String> = extracted
+        .assets
+        .iter()
+        .filter(|a| a.kind == MediaAssetKind::Video)
+        .map(|a| a.url.clone())
+        .collect();
+    let entries: Vec<DetectedPlaylistEntry> = video_urls
         .iter()
         .enumerate()
         .map(|(i, c)| DetectedPlaylistEntry {
-            title: if candidates.len() == 1 {
+            title: if video_urls.len() == 1 {
                 title.clone()
             } else {
                 format!("{title} (#{})", i + 1)
@@ -1966,16 +2719,16 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
             duration_s: None,
             quality_label: None,
             selected: true,
-            thumbnail_url: thumb.clone(),
-            author: author.clone(),
+            thumbnail_url: extracted.thumbnail_url.clone(),
+            author: extracted.author.clone(),
         })
         .collect();
-    let v_quals: Vec<VideoQualityOption> = candidates
+    let v_quals: Vec<VideoQualityOption> = video_urls
         .iter()
         .enumerate()
         .map(|(i, c)| VideoQualityOption {
             id: format!("web_{i}"),
-            label: if candidates.len() == 1 {
+            label: if video_urls.len() == 1 {
                 "Best".into()
             } else {
                 format!("Source #{}", i + 1)
@@ -1998,26 +2751,68 @@ pub fn inspect_url(url: &str, user_agent: &str) -> Result<UrlInspectionResult, S
             http_headers: Vec::new(),
         })
         .collect();
+    let a_quals: Vec<AudioQualityOption> = extracted
+        .assets
+        .iter()
+        .filter(|a| a.kind == MediaAssetKind::Audio)
+        .enumerate()
+        .map(|(i, a)| AudioQualityOption {
+            id: format!("web_a_{i}"),
+            label: a.title.clone(),
+            bitrate_kbps: None,
+            codec: Some(a.ext.to_ascii_uppercase()),
+            ext: a.ext.clone(),
+            file_size_bytes: a.size_bytes,
+            stream_url: Some(a.url.clone()),
+            language: None,
+            is_ytdlp_format_id: false,
+            http_headers: Vec::new(),
+        })
+        .collect();
+    let vid_count = video_urls.len();
+    let img_count = extracted
+        .assets
+        .iter()
+        .filter(|a| a.kind == MediaAssetKind::Image)
+        .count();
+    let aud_count = a_quals.len();
+    let file_count = extracted
+        .assets
+        .iter()
+        .filter(|a| a.kind == MediaAssetKind::File)
+        .count();
+    let badge = if extracted.assets.is_empty() {
+        "Web Page (Open in Browser tab for JS/Auth sites)".to_string()
+    } else {
+        format!(
+            "Page · {} video · {} img · {} audio · {} files",
+            vid_count, img_count, aud_count, file_count
+        )
+    };
     Ok(UrlInspectionResult {
-        source_url: clean_url,
+        source_url: clean_url.to_string(),
         platform,
         title,
         is_playlist: entries.len() > 1,
-        direct_media_url: candidates.into_iter().next(),
+        direct_media_url: video_urls
+            .into_iter()
+            .next()
+            .or_else(|| extracted.assets.first().map(|a| a.url.clone())),
         entries,
-        note: if find_yt_dlp().is_none() {
-            Some("Native extractor used (install yt-dlp for full multi-platform support)".into())
+        note: if extracted.assets.is_empty() {
+            Some("No static media found. Use Browser mode to load JS/dynamic content.".into())
         } else {
             None
         },
-        author,
+        author: extracted.author,
         duration_s: None,
-        thumbnail_url: thumb,
+        thumbnail_url: extracted.thumbnail_url,
         preview_audio_url: None,
         http_headers: Vec::new(),
         video_qualities: v_quals,
-        audio_qualities: Vec::new(),
-        extractor_badge: "Native Extractor".into(),
+        audio_qualities: a_quals,
+        extractor_badge: badge,
+        detected_assets: extracted.assets,
     })
 }
 
@@ -2262,6 +3057,7 @@ fn extract_youtube_native(clean_url: &str, user_agent: &str) -> Option<UrlInspec
                 ),
                 video_qualities: v_quals,
                 audio_qualities: a_quals,
+                detected_assets: Vec::new(),
             });
         }
     }
@@ -2301,6 +3097,7 @@ fn extract_youtube_native(clean_url: &str, user_agent: &str) -> Option<UrlInspec
         video_qualities: Vec::new(),
         audio_qualities: Vec::new(),
         extractor_badge: "YouTube Metadata".into(),
+        detected_assets: Vec::new(),
     })
 }
 
@@ -2334,7 +3131,7 @@ fn extract_reddit_native(clean_url: &str) -> Option<UrlInspectionResult> {
     let title = post
         .get("title")
         .and_then(|t| t.as_str())
-        .unwrap_or("Reddit Video")
+        .unwrap_or("Reddit Post")
         .to_string();
     let author = post
         .get("author")
@@ -2348,7 +3145,77 @@ fn extract_reddit_native(clean_url: &str) -> Option<UrlInspectionResult> {
         .and_then(|s| s.get("url"))
         .and_then(|u| u.as_str())
         .map(html_unescape);
-    let rv = post
+
+    let mut detected_assets = Vec::new();
+    let mut seen_urls = std::collections::HashSet::new();
+    // Collect gallery images from media_metadata
+    if let Some(meta) = post.get("media_metadata").and_then(|m| m.as_object()) {
+        for (idx, (_, item)) in meta.iter().enumerate() {
+            if let Some(u) = item
+                .get("s")
+                .and_then(|s| s.get("u").or_else(|| s.get("gif")))
+                .and_then(|s| s.as_str())
+                .map(html_unescape)
+                .filter(|u| looks_like_http_url(u))
+            {
+                if seen_urls.insert(u.clone()) {
+                    let ext = url_ext_lower(&u);
+                    detected_assets.push(DetectedAsset {
+                        id: format!("reddit_img_{idx}"),
+                        kind: MediaAssetKind::Image,
+                        title: format!("{title} (#{})", idx + 1),
+                        thumbnail_url: Some(u.clone()),
+                        url: u,
+                        ext: if ext.is_empty() { "jpg".into() } else { ext },
+                        mime_type: None,
+                        size_bytes: None,
+                        width: item
+                            .get("s")
+                            .and_then(|s| s.get("x"))
+                            .and_then(|x| x.as_u64())
+                            .map(|n| n as u32),
+                        height: item
+                            .get("s")
+                            .and_then(|s| s.get("y"))
+                            .and_then(|y| y.as_u64())
+                            .map(|n| n as u32),
+                        source: "Reddit Gallery".into(),
+                        http_headers: Vec::new(),
+                        selected: true,
+                    });
+                }
+            }
+        }
+    }
+    if let Some(dest) = post
+        .get("url_overridden_by_dest")
+        .and_then(|u| u.as_str())
+        .map(html_unescape)
+        .filter(|u| looks_like_http_url(u))
+    {
+        if classify_asset_kind_from_url(&dest, None) == Some(MediaAssetKind::Image)
+            && seen_urls.insert(dest.clone())
+        {
+            let ext = url_ext_lower(&dest);
+            detected_assets.push(DetectedAsset {
+                id: "reddit_dest_img".into(),
+                kind: MediaAssetKind::Image,
+                title: title.clone(),
+                thumbnail_url: Some(dest.clone()),
+                url: dest,
+                ext: if ext.is_empty() { "jpg".into() } else { ext },
+                mime_type: None,
+                size_bytes: None,
+                width: None,
+                height: None,
+                source: "Reddit Image".into(),
+                http_headers: Vec::new(),
+                selected: true,
+            });
+        }
+    }
+
+    let rv_opt = post
         .get("secure_media")
         .and_then(|m| m.get("reddit_video"))
         .or_else(|| post.get("media").and_then(|m| m.get("reddit_video")))
@@ -2357,84 +3224,115 @@ fn extract_reddit_native(clean_url: &str) -> Option<UrlInspectionResult> {
                 .and_then(|c| c.get(0))
                 .and_then(|p| p.get("secure_media"))
                 .and_then(|m| m.get("reddit_video"))
-        })?;
-    let fallback = rv
-        .get("fallback_url")
-        .and_then(|u| u.as_str())
-        .map(str::to_string)?;
-    let duration_s = rv.get("duration").and_then(|d| d.as_f64());
-    let h = rv.get("height").and_then(|x| x.as_u64()).map(|x| x as u32);
-    let w = rv.get("width").and_then(|x| x.as_u64()).map(|x| x as u32);
-    let base_dir = fallback.rsplit_once('/').map(|(b, _)| b)?;
-    let mut audio_url = None;
-    for cand in ["DASH_AUDIO_128.mp4", "DASH_AUDIO_64.mp4", "DASH_audio.mp4"] {
-        let test_u = format!("{base_dir}/{cand}");
-        if ureq::head(&test_u)
-            .set("User-Agent", DEFAULT_DESKTOP_UA)
-            .call()
-            .is_ok()
+        });
+
+    if let Some(rv) = rv_opt {
+        if let Some(fallback) = rv
+            .get("fallback_url")
+            .and_then(|u| u.as_str())
+            .map(str::to_string)
         {
-            audio_url = Some(test_u);
-            break;
+            let duration_s = rv.get("duration").and_then(|d| d.as_f64());
+            let h = rv.get("height").and_then(|x| x.as_u64()).map(|x| x as u32);
+            let w = rv.get("width").and_then(|x| x.as_u64()).map(|x| x as u32);
+            let mut audio_url = None;
+            if let Some((base_dir, _)) = fallback.rsplit_once('/') {
+                for cand in ["DASH_AUDIO_128.mp4", "DASH_AUDIO_64.mp4", "DASH_audio.mp4"] {
+                    let test_u = format!("{base_dir}/{cand}");
+                    if ureq::head(&test_u)
+                        .set("User-Agent", DEFAULT_DESKTOP_UA)
+                        .call()
+                        .is_ok()
+                    {
+                        audio_url = Some(test_u);
+                        break;
+                    }
+                }
+            }
+            let v_opt = VideoQualityOption {
+                id: "reddit_best".into(),
+                label: h.map(|hh| format!("{hh}p")).unwrap_or_else(|| "MP4".into()),
+                width: w,
+                height: h,
+                fps: None,
+                bitrate_kbps: None,
+                codec: Some("H.264".into()),
+                ext: "mp4".into(),
+                file_size_bytes: None,
+                stream_url: fallback.clone(),
+                requires_muxing: audio_url.is_some(),
+                audio_stream_url: audio_url.clone(),
+                is_ytdlp_format_id: false,
+                http_headers: Vec::new(),
+            };
+            let a_quals = if let Some(au) = &audio_url {
+                vec![AudioQualityOption {
+                    id: "reddit_a".into(),
+                    label: "Reddit Audio · 128 kbps".into(),
+                    bitrate_kbps: Some(128),
+                    codec: Some("AAC".into()),
+                    ext: "m4a".into(),
+                    file_size_bytes: None,
+                    stream_url: Some(au.clone()),
+                    language: None,
+                    is_ytdlp_format_id: false,
+                    http_headers: Vec::new(),
+                }]
+            } else {
+                Vec::new()
+            };
+            return Some(UrlInspectionResult {
+                source_url: clean_url.to_string(),
+                platform: PlatformKind::Reddit,
+                title: title.clone(),
+                is_playlist: false,
+                direct_media_url: Some(fallback.clone()),
+                entries: vec![DetectedPlaylistEntry {
+                    title,
+                    url: fallback,
+                    duration_s,
+                    quality_label: Some(v_opt.label.clone()),
+                    selected: true,
+                    thumbnail_url: thumb.clone(),
+                    author: author.clone(),
+                }],
+                note: None,
+                author,
+                duration_s,
+                thumbnail_url: thumb,
+                preview_audio_url: audio_url,
+                http_headers: Vec::new(),
+                video_qualities: vec![v_opt],
+                audio_qualities: a_quals,
+                extractor_badge: "Reddit Native".into(),
+                detected_assets,
+            });
         }
     }
-    let v_opt = VideoQualityOption {
-        id: "reddit_best".into(),
-        label: h.map(|hh| format!("{hh}p")).unwrap_or_else(|| "MP4".into()),
-        width: w,
-        height: h,
-        fps: None,
-        bitrate_kbps: None,
-        codec: Some("H.264".into()),
-        ext: "mp4".into(),
-        file_size_bytes: None,
-        stream_url: fallback.clone(),
-        requires_muxing: audio_url.is_some(),
-        audio_stream_url: audio_url.clone(),
-        is_ytdlp_format_id: false,
-        http_headers: Vec::new(),
-    };
-    let a_quals = if let Some(au) = &audio_url {
-        vec![AudioQualityOption {
-            id: "reddit_a".into(),
-            label: "Reddit Audio · 128 kbps".into(),
-            bitrate_kbps: Some(128),
-            codec: Some("AAC".into()),
-            ext: "m4a".into(),
-            file_size_bytes: None,
-            stream_url: Some(au.clone()),
-            language: None,
-            is_ytdlp_format_id: false,
+
+    if !detected_assets.is_empty() {
+        let first_url = detected_assets[0].url.clone();
+        let eff_thumb = thumb.or_else(|| Some(first_url.clone()));
+        return Some(UrlInspectionResult {
+            source_url: clean_url.to_string(),
+            platform: PlatformKind::Reddit,
+            title: title.clone(),
+            is_playlist: detected_assets.len() > 1,
+            direct_media_url: Some(first_url),
+            entries: Vec::new(),
+            note: None,
+            author,
+            duration_s: None,
+            thumbnail_url: eff_thumb,
+            preview_audio_url: None,
             http_headers: Vec::new(),
-        }]
-    } else {
-        Vec::new()
-    };
-    Some(UrlInspectionResult {
-        source_url: clean_url.to_string(),
-        platform: PlatformKind::Reddit,
-        title: title.clone(),
-        is_playlist: false,
-        direct_media_url: Some(fallback.clone()),
-        entries: vec![DetectedPlaylistEntry {
-            title,
-            url: fallback,
-            duration_s,
-            quality_label: Some(v_opt.label.clone()),
-            selected: true,
-            thumbnail_url: thumb.clone(),
-            author: author.clone(),
-        }],
-        note: None,
-        author,
-        duration_s,
-        thumbnail_url: thumb,
-        preview_audio_url: audio_url,
-        http_headers: Vec::new(),
-        video_qualities: vec![v_opt],
-        audio_qualities: a_quals,
-        extractor_badge: "Reddit Native".into(),
-    })
+            video_qualities: Vec::new(),
+            audio_qualities: Vec::new(),
+            extractor_badge: format!("Reddit · {} images", detected_assets.len()),
+            detected_assets,
+        });
+    }
+    None
 }
 
 fn extract_x_native(clean_url: &str) -> Option<UrlInspectionResult> {
@@ -2457,7 +3355,7 @@ fn extract_x_native(clean_url: &str) -> Option<UrlInspectionResult> {
     let text = v
         .get("text")
         .and_then(|t| t.as_str())
-        .unwrap_or("X Video")
+        .unwrap_or("X Post")
         .chars()
         .take(100)
         .collect::<String>();
@@ -2470,12 +3368,39 @@ fn extract_x_native(clean_url: &str) -> Option<UrlInspectionResult> {
     let mut thumb = None;
     let mut duration_s = None;
     let mut v_quals = Vec::new();
-    for m in media {
-        if thumb.is_none() {
-            thumb = m
-                .get("media_url_https")
-                .and_then(|u| u.as_str())
-                .map(str::to_string);
+    let mut detected_assets = Vec::new();
+    for (m_idx, m) in media.iter().enumerate() {
+        if let Some(m_url) = m.get("media_url_https").and_then(|u| u.as_str()) {
+            if thumb.is_none() {
+                thumb = Some(m_url.to_string());
+            }
+            if m.get("type").and_then(|t| t.as_str()) == Some("photo") {
+                let orig_url = if m_url.contains('?') {
+                    m_url.to_string()
+                } else {
+                    format!("{m_url}?name=orig")
+                };
+                let ext = url_ext_lower(m_url);
+                detected_assets.push(DetectedAsset {
+                    id: format!("x_img_{m_idx}"),
+                    kind: MediaAssetKind::Image,
+                    title: if media.len() == 1 {
+                        text.clone()
+                    } else {
+                        format!("{text} (#{})", m_idx + 1)
+                    },
+                    thumbnail_url: Some(m_url.to_string()),
+                    url: orig_url,
+                    ext: if ext.is_empty() { "jpg".into() } else { ext },
+                    mime_type: None,
+                    size_bytes: None,
+                    width: None,
+                    height: None,
+                    source: "X Photo".into(),
+                    http_headers: Vec::new(),
+                    selected: true,
+                });
+            }
         }
         let Some(vi) = m.get("video_info") else {
             continue;
@@ -2516,32 +3441,56 @@ fn extract_x_native(clean_url: &str) -> Option<UrlInspectionResult> {
         }
     }
     v_quals.sort_by_key(|q| std::cmp::Reverse(q.bitrate_kbps.unwrap_or(0)));
-    let primary = v_quals.first()?.stream_url.clone();
-    Some(UrlInspectionResult {
-        source_url: clean_url.to_string(),
-        platform: PlatformKind::XTwitter,
-        title: text.clone(),
-        is_playlist: false,
-        direct_media_url: Some(primary.clone()),
-        entries: vec![DetectedPlaylistEntry {
-            title: text,
-            url: primary,
+    if let Some(primary) = v_quals.first().map(|q| q.stream_url.clone()) {
+        return Some(UrlInspectionResult {
+            source_url: clean_url.to_string(),
+            platform: PlatformKind::XTwitter,
+            title: text.clone(),
+            is_playlist: false,
+            direct_media_url: Some(primary.clone()),
+            entries: vec![DetectedPlaylistEntry {
+                title: text,
+                url: primary,
+                duration_s,
+                quality_label: v_quals.first().map(|q| q.label.clone()),
+                selected: true,
+                thumbnail_url: thumb.clone(),
+                author: author.clone(),
+            }],
+            note: None,
+            author,
             duration_s,
-            quality_label: v_quals.first().map(|q| q.label.clone()),
-            selected: true,
-            thumbnail_url: thumb.clone(),
-            author: author.clone(),
-        }],
-        note: None,
-        author,
-        duration_s,
-        thumbnail_url: thumb,
-        preview_audio_url: None,
-        http_headers: Vec::new(),
-        extractor_badge: format!("X Native · {} qualities", v_quals.len()),
-        video_qualities: v_quals,
-        audio_qualities: Vec::new(),
-    })
+            thumbnail_url: thumb,
+            preview_audio_url: None,
+            http_headers: Vec::new(),
+            extractor_badge: format!("X Native · {} qualities", v_quals.len()),
+            video_qualities: v_quals,
+            audio_qualities: Vec::new(),
+            detected_assets,
+        });
+    }
+    if !detected_assets.is_empty() {
+        let first_url = detected_assets[0].url.clone();
+        return Some(UrlInspectionResult {
+            source_url: clean_url.to_string(),
+            platform: PlatformKind::XTwitter,
+            title: text,
+            is_playlist: detected_assets.len() > 1,
+            direct_media_url: Some(first_url),
+            entries: Vec::new(),
+            note: None,
+            author,
+            duration_s: None,
+            thumbnail_url: thumb,
+            preview_audio_url: None,
+            http_headers: Vec::new(),
+            extractor_badge: format!("X · {} images", detected_assets.len()),
+            video_qualities: Vec::new(),
+            audio_qualities: Vec::new(),
+            detected_assets,
+        });
+    }
+    None
 }
 
 fn extract_vimeo_native(clean_url: &str) -> Option<UrlInspectionResult> {
@@ -2641,6 +3590,7 @@ fn extract_vimeo_native(clean_url: &str) -> Option<UrlInspectionResult> {
         extractor_badge: format!("Vimeo Native · {} qualities", v_quals.len()),
         video_qualities: v_quals,
         audio_qualities: Vec::new(),
+        detected_assets: Vec::new(),
     })
 }
 
@@ -2733,6 +3683,7 @@ fn extract_dailymotion_native(clean_url: &str) -> Option<UrlInspectionResult> {
         extractor_badge: format!("Dailymotion · {} qualities", v_quals.len()),
         video_qualities: v_quals,
         audio_qualities: Vec::new(),
+        detected_assets: Vec::new(),
     })
 }
 
@@ -2809,6 +3760,7 @@ pub struct DownloadRequest<'a> {
     pub selected_audio: Option<AudioQualityOption>,
     pub audio_format: AudioOutputFormat,
     pub video_format: VideoOutputFormat,
+    pub asset_kind: Option<MediaAssetKind>,
     pub http_headers: &'a [String],
     pub output_dir: &'a Path,
     pub user_agent: &'a str,
@@ -2829,6 +3781,7 @@ pub fn execute_download(req: DownloadRequest<'_>) -> Result<PathBuf, String> {
         selected_audio,
         audio_format,
         video_format,
+        asset_kind,
         http_headers,
         output_dir,
         user_agent,
@@ -2840,7 +3793,15 @@ pub fn execute_download(req: DownloadRequest<'_>) -> Result<PathBuf, String> {
         .map_err(|e| format!("Could not create download folder: {e}"))?;
     let clean_url = normalize_input_url(url).unwrap_or_else(|| url.trim().to_string());
     let platform = classify_url(&clean_url);
-    let is_audio_mode = mode == DownloadMode::AudioOnly || quality == DownloadQuality::AudioOnly;
+    let is_direct_asset = matches!(
+        asset_kind,
+        Some(MediaAssetKind::Image | MediaAssetKind::File)
+    ) || matches!(
+        platform,
+        PlatformKind::DirectImage | PlatformKind::DirectFile
+    );
+    let is_audio_mode = !is_direct_asset
+        && (mode == DownloadMode::AudioOnly || quality == DownloadQuality::AudioOnly);
 
     let emit = |progress: f32, speed: &str, status: DownloadStatus, title: Option<String>| {
         let _ = tx.send(DownloadEvent::Progress {
@@ -2857,9 +3818,10 @@ pub fn execute_download(req: DownloadRequest<'_>) -> Result<PathBuf, String> {
         return Err("Cancelled".into());
     }
 
-    let has_native_selection = selected_video
-        .as_ref()
-        .is_some_and(|v| !v.is_ytdlp_format_id)
+    let has_native_selection = is_direct_asset
+        || selected_video
+            .as_ref()
+            .is_some_and(|v| !v.is_ytdlp_format_id)
         || selected_audio
             .as_ref()
             .is_some_and(|a| !a.is_ytdlp_format_id);
@@ -2867,13 +3829,15 @@ pub fn execute_download(req: DownloadRequest<'_>) -> Result<PathBuf, String> {
         && !is_probable_playlist_url(&clean_url)
         && extract_youtube_video_id(&clean_url).is_some();
 
-    // Strategy 1: yt-dlp for social/video platforms or playlists (skip when native URLs already selected or YouTube single video uses native InnerTube first)
+    // Strategy 1: yt-dlp for social/video platforms or playlists (skip when native URLs or direct assets already selected)
     if !has_native_selection && !is_youtube_single {
         if let Some(ytdlp) = find_yt_dlp() {
             if !matches!(
                 platform,
                 PlatformKind::DirectVideo
                     | PlatformKind::DirectAudio
+                    | PlatformKind::DirectImage
+                    | PlatformKind::DirectFile
                     | PlatformKind::HlsPlaylist
                     | PlatformKind::DashManifest
             ) {
@@ -3032,7 +3996,9 @@ pub fn execute_download(req: DownloadRequest<'_>) -> Result<PathBuf, String> {
         }
     }
 
-    let resolved_url = if is_audio_mode {
+    let resolved_url = if is_direct_asset {
+        clean_url.clone()
+    } else if is_audio_mode {
         if let Some(au) = &resolved_audio_url {
             au.clone()
         } else if matches!(
@@ -3320,11 +4286,11 @@ pub fn execute_download(req: DownloadRequest<'_>) -> Result<PathBuf, String> {
         }
     }
 
-    // Strategy 4: Direct HTTP streaming download
-    let out_file = unique_output_path(output_dir, title_hint, guess_extension(&resolved_url, ""));
-    let dl_res = download_http_to_file(
+    // Strategy 4: Direct HTTP streaming download (with automatic Content-Type / Content-Disposition extension detection)
+    let tmp_part = output_dir.join(format!(".gx_tmp_{job_id}.part"));
+    let dl_meta = download_http_to_file_with_meta(
         &resolved_url,
-        &out_file,
+        &tmp_part,
         effective_ua,
         &merged_headers,
         cancel,
@@ -3332,11 +4298,83 @@ pub fn execute_download(req: DownloadRequest<'_>) -> Result<PathBuf, String> {
         0.99,
         &emit,
     );
-    if let Err(e) = dl_res {
-        let _ = std::fs::remove_file(&out_file);
-        return Err(e);
+    let meta = match dl_meta {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_part);
+            return Err(e);
+        }
+    };
+    let disp_stem = meta
+        .disposition_filename
+        .as_deref()
+        .and_then(|n| Path::new(n).file_stem().and_then(|s| s.to_str()))
+        .map(str::to_string);
+    let effective_stem = if !title_hint.trim().is_empty() {
+        title_hint
+    } else if let Some(ds) = disp_stem.as_deref() {
+        ds
+    } else {
+        "gx_download"
+    };
+    let detected_ext = meta
+        .disposition_filename
+        .as_deref()
+        .map(url_ext_lower)
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| {
+            let ct_ext = guess_extension(&resolved_url, &meta.content_type);
+            if ct_ext == "mp4" && asset_kind == Some(MediaAssetKind::Image) {
+                "jpg".into()
+            } else if ct_ext == "mp4" && asset_kind == Some(MediaAssetKind::File) {
+                "bin".into()
+            } else {
+                ct_ext
+            }
+        });
+    let out_file = unique_output_path(output_dir, effective_stem, &detected_ext);
+    if let Err(e) = std::fs::rename(&tmp_part, &out_file) {
+        if let Err(copy_err) = std::fs::copy(&tmp_part, &out_file) {
+            let _ = std::fs::remove_file(&tmp_part);
+            return Err(format!("Failed saving downloaded file: {e}; {copy_err}"));
+        }
+        let _ = std::fs::remove_file(&tmp_part);
     }
     Ok(out_file)
+}
+
+struct DownloadedHttpMeta {
+    content_type: String,
+    disposition_filename: Option<String>,
+}
+
+fn parse_content_disposition_filename(header_val: &str) -> Option<String> {
+    for part in header_val.split(';') {
+        let trimmed = part.trim();
+        let low = trimmed.to_ascii_lowercase();
+        if low.starts_with("filename*=") {
+            let val = trimmed.split_once('=').map(|x| x.1).unwrap_or("").trim();
+            let clean = val
+                .strip_prefix("UTF-8''")
+                .or_else(|| val.strip_prefix("utf-8''"))
+                .unwrap_or(val)
+                .trim_matches('"');
+            if !clean.is_empty() {
+                return Some(clean.to_string());
+            }
+        } else if low.starts_with("filename=") {
+            let val = trimmed
+                .split_once('=')
+                .map(|x| x.1)
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"');
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn parse_content_range_total(header_val: &str) -> Option<u64> {
@@ -3363,6 +4401,33 @@ fn download_http_to_file<F>(
     progress_max: f32,
     emit: &F,
 ) -> Result<(), String>
+where
+    F: Fn(f32, &str, DownloadStatus, Option<String>),
+{
+    download_http_to_file_with_meta(
+        url,
+        out_file,
+        effective_ua,
+        headers,
+        cancel,
+        progress_min,
+        progress_max,
+        emit,
+    )
+    .map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn download_http_to_file_with_meta<F>(
+    url: &str,
+    out_file: &Path,
+    effective_ua: &str,
+    headers: &[String],
+    cancel: &Arc<AtomicBool>,
+    progress_min: f32,
+    progress_max: f32,
+    emit: &F,
+) -> Result<DownloadedHttpMeta, String>
 where
     F: Fn(f32, &str, DownloadStatus, Option<String>),
 {
@@ -3406,6 +4471,11 @@ where
         }
         Err(e) => return Err(format!("Download request failed: {e}")),
     };
+
+    let resp_content_type = resp.content_type().to_ascii_lowercase();
+    let resp_disposition_name = resp
+        .header("Content-Disposition")
+        .and_then(parse_content_disposition_filename);
 
     let range_total_bytes = if resp.status() == 206 {
         resp.header("Content-Range")
@@ -3508,7 +4578,10 @@ where
             }
         }
     }
-    Ok(())
+    Ok(DownloadedHttpMeta {
+        content_type: resp_content_type,
+        disposition_filename: resp_disposition_name,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3705,28 +4778,76 @@ fn run_ffmpeg_child(
     }
 }
 
-fn guess_extension(url: &str, content_type: &str) -> &'static str {
-    let low = url
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(url)
-        .to_ascii_lowercase();
-    if low.ends_with(".mkv") {
-        "mkv"
-    } else if low.ends_with(".webm") || content_type.contains("webm") {
-        "webm"
-    } else if low.ends_with(".mov") {
-        "mov"
-    } else if low.ends_with(".mp3") || content_type.contains("mpeg") {
-        "mp3"
-    } else if low.ends_with(".opus") || content_type.contains("opus") {
-        "opus"
-    } else if low.ends_with(".flac") || content_type.contains("flac") {
-        "flac"
-    } else if low.ends_with(".m4a") || content_type.contains("audio/") {
-        "m4a"
+fn guess_extension(url: &str, content_type: &str) -> String {
+    let ct = content_type.to_ascii_lowercase();
+    let ext_from_url = url_ext_lower(url);
+    if !ext_from_url.is_empty()
+        && ext_from_url != "php"
+        && ext_from_url != "html"
+        && ext_from_url != "htm"
+        && ext_from_url != "asp"
+        && ext_from_url != "aspx"
+    {
+        return ext_from_url;
+    }
+    // Check query param like ?format=jpg or ?ext=png
+    let q_low = url.to_ascii_lowercase();
+    for (needle, ext) in [
+        ("format=jpg", "jpg"),
+        ("format=jpeg", "jpg"),
+        ("format=png", "png"),
+        ("format=webp", "webp"),
+        ("format=gif", "gif"),
+        ("format=avif", "avif"),
+    ] {
+        if q_low.contains(needle) {
+            return ext.into();
+        }
+    }
+    if ct.contains("image/jpeg") || ct.contains("image/jpg") {
+        "jpg".into()
+    } else if ct.contains("image/png") {
+        "png".into()
+    } else if ct.contains("image/webp") {
+        "webp".into()
+    } else if ct.contains("image/gif") {
+        "gif".into()
+    } else if ct.contains("image/avif") {
+        "avif".into()
+    } else if ct.contains("image/svg") {
+        "svg".into()
+    } else if ct.contains("image/bmp") {
+        "bmp".into()
+    } else if ct.contains("image/x-icon") || ct.contains("image/vnd.microsoft.icon") {
+        "ico".into()
+    } else if ct.contains("application/pdf") {
+        "pdf".into()
+    } else if ct.contains("application/zip") || ct.contains("x-zip-compressed") {
+        "zip".into()
+    } else if ct.contains("vnd.android.package-archive") {
+        "apk".into()
+    } else if ct.contains("application/json") {
+        "json".into()
+    } else if ct.contains("text/csv") {
+        "csv".into()
+    } else if ct.contains("text/plain") {
+        "txt".into()
+    } else if ct.contains("matroska") {
+        "mkv".into()
+    } else if ct.contains("webm") {
+        "webm".into()
+    } else if ct.contains("quicktime") {
+        "mov".into()
+    } else if ct.contains("audio/mpeg") {
+        "mp3".into()
+    } else if ct.contains("opus") {
+        "opus".into()
+    } else if ct.contains("flac") {
+        "flac".into()
+    } else if ct.contains("audio/") {
+        "m4a".into()
     } else {
-        "mp4"
+        "mp4".into()
     }
 }
 
@@ -4028,6 +5149,7 @@ https://cdn.example.com/ch1.mp4
             ],
             audio_qualities: vec![],
             extractor_badge: "YouTube Native".into(),
+            detected_assets: vec![],
         };
         let resolved = pick_jam_stream_from_inspection(&info).expect("should resolve stream");
         assert_eq!(
@@ -4095,6 +5217,7 @@ https://cdn.example.com/ch1.mp4
             selected_audio,
             audio_format: AudioOutputFormat::M4a,
             video_format: VideoOutputFormat::Mp4,
+            asset_kind: None,
             http_headers: &res.http_headers,
             output_dir: &tmp,
             user_agent: DEFAULT_DESKTOP_UA,
@@ -4128,6 +5251,7 @@ https://cdn.example.com/ch1.mp4
             selected_audio: None,
             audio_format: AudioOutputFormat::M4a,
             video_format: VideoOutputFormat::Mp4,
+            asset_kind: None,
             http_headers: &res.http_headers,
             output_dir: &tmp,
             user_agent: DEFAULT_DESKTOP_UA,
@@ -4145,6 +5269,274 @@ https://cdn.example.com/ch1.mp4
         assert!(video_meta.len() > 500_000);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn classifies_images_and_files_and_extracts_all_html_assets() {
+        assert_eq!(
+            classify_url("https://cdn.example.com/photo.jpg?w=1200"),
+            PlatformKind::DirectImage
+        );
+        assert_eq!(
+            classify_url("https://docs.example.com/manual.pdf"),
+            PlatformKind::DirectFile
+        );
+        assert_eq!(
+            guess_extension("https://pbs.twimg.com/media/abc?format=png&name=orig", ""),
+            "png"
+        );
+        assert_eq!(
+            guess_extension("https://example.com/download?id=99", "application/pdf"),
+            "pdf"
+        );
+
+        let html = r#"
+        <html><head>
+          <title>Gallery &amp; Resources</title>
+          <meta property="og:image" content="https://cdn.example.com/hero.jpg"/>
+        </head><body>
+          <img src="/thumb_small.png" srcset="/img-400.webp 400w, https://cdn.example.com/img-1600.webp 1600w" alt="Main Photo"/>
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width="1" height="1"/>
+          <video poster="/poster.jpg" src="https://cdn.example.com/clip.mp4"></video>
+          <audio src="https://cdn.example.com/theme.mp3"></audio>
+          <a href="/files/brochure.pdf">Download Brochure</a>
+          <a href="/bundles/assets.zip" download>Pack</a>
+        </body></html>
+        "#;
+        let extracted = extract_html_all_assets("https://site.example.com/gallery/post", html);
+        assert_eq!(extracted.title.as_deref(), Some("Gallery & Resources"));
+        assert!(extracted.assets.iter().any(
+            |a| a.kind == MediaAssetKind::Video && a.url == "https://cdn.example.com/clip.mp4"
+        ));
+        assert!(extracted
+            .assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::Image
+                && a.url == "https://cdn.example.com/img-1600.webp"));
+        assert!(extracted
+            .assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::Image
+                && a.url == "https://site.example.com/poster.jpg"));
+        assert!(!extracted.assets.iter().any(|a| a.url.starts_with("data:")));
+        assert!(extracted.assets.iter().any(
+            |a| a.kind == MediaAssetKind::Audio && a.url == "https://cdn.example.com/theme.mp3"
+        ));
+        assert!(extracted
+            .assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::File
+                && a.url == "https://site.example.com/files/brochure.pdf"));
+        assert!(extracted
+            .assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::File
+                && a.url == "https://site.example.com/bundles/assets.zip"));
+    }
+
+    #[test]
+    fn loopback_http_inspects_and_downloads_video_image_audio_and_file() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local_addr");
+        let base = format!("http://{addr}");
+
+        let img_bytes: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        let webp_bytes: Vec<u8> = b"RIFF\x10\x00\x00\x00WEBPdata123456".to_vec();
+        let pdf_bytes: Vec<u8> = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n".to_vec();
+        let mp3_bytes: Vec<u8> = b"ID3\x03\x00\x00\x00\x00\x00\x00FAKE_MP3_PAYLOAD".to_vec();
+        let mp4_bytes: Vec<u8> =
+            b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isomFAKE_MP4".to_vec();
+
+        let img_c = img_bytes.clone();
+        let webp_c = webp_bytes.clone();
+        let pdf_c = pdf_bytes.clone();
+        let mp3_c = mp3_bytes.clone();
+        let mp4_c = mp4_bytes.clone();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = Arc::clone(&stop);
+        listener.set_nonblocking(true).ok();
+
+        let base_srv = base.clone();
+        let srv = thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !stop_srv.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut buf = [0u8; 4096];
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        let req_txt = String::from_utf8_lossy(&buf[..n]);
+                        let path = req_txt
+                            .lines()
+                            .next()
+                            .and_then(|l| l.split_whitespace().nth(1))
+                            .unwrap_or("/");
+                        let (status, ctype, extra_hdr, body): (
+                            &str,
+                            &str,
+                            &str,
+                            Vec<u8>,
+                        ) = match path {
+                            "/page" => (
+                                "200 OK",
+                                "text/html; charset=utf-8",
+                                "",
+                                format!(
+                                    r#"<!doctype html><html><head><title>Browser Pack</title></head><body>
+                                    <video src="{base_srv}/media/demo.mp4" poster="{base_srv}/img/hero.png"></video>
+                                    <img src="{base_srv}/img/banner" alt="Banner"/>
+                                    <audio src="{base_srv}/audio/sfx.mp3"></audio>
+                                    <a href="{base_srv}/docs/guide?dl=1" download>Manual</a>
+                                    </body></html>"#
+                                )
+                                .into_bytes(),
+                            ),
+                            "/img/hero.png" => ("200 OK", "image/png", "", img_c.clone()),
+                            "/img/banner" => ("200 OK", "image/webp", "", webp_c.clone()),
+                            "/docs/guide?dl=1" => (
+                                "200 OK",
+                                "application/pdf",
+                                "Content-Disposition: attachment; filename=\"UserManual.pdf\"\r\n",
+                                pdf_c.clone(),
+                            ),
+                            "/audio/sfx.mp3" => ("200 OK", "audio/mpeg", "", mp3_c.clone()),
+                            "/media/demo.mp4" => ("200 OK", "video/mp4", "", mp4_c.clone()),
+                            _ => ("404 Not Found", "text/plain", "", b"not found".to_vec()),
+                        };
+                        let hdr = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\n{extra_hdr}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(hdr.as_bytes());
+                        let _ = stream.write_all(&body);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // 1. Inspect mixed HTML page
+        let inspected = inspect_url(&format!("{base}/page"), DEFAULT_DESKTOP_UA)
+            .expect("inspect loopback HTML page");
+        assert_eq!(inspected.title, "Browser Pack");
+        assert!(inspected
+            .detected_assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::Video && a.url.ends_with("/media/demo.mp4")));
+        assert!(inspected
+            .detected_assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::Image && a.url.ends_with("/img/hero.png")));
+        assert!(inspected
+            .detected_assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::Audio && a.url.ends_with("/audio/sfx.mp3")));
+        assert!(inspected
+            .detected_assets
+            .iter()
+            .any(|a| a.kind == MediaAssetKind::File && a.url.contains("/docs/guide?dl=1")));
+
+        // 2. Download Image (extensionless URL -> Content-Type image/webp -> .webp),
+        //    PDF (Content-Disposition filename="UserManual.pdf" -> .pdf),
+        //    Direct PNG image, Direct MP3 audio, and Direct MP4 video
+        let out_dir = std::env::temp_dir().join(format!(
+            "gx_dl_loopback_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(1)
+        ));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, _rx) = mpsc::channel();
+
+        let cases = [
+            (
+                "j_img",
+                format!("{base}/img/hero.png"),
+                "Hero Photo",
+                Some(MediaAssetKind::Image),
+                "png",
+                img_bytes.as_slice(),
+            ),
+            (
+                "j_webp",
+                format!("{base}/img/banner"),
+                "Banner",
+                Some(MediaAssetKind::Image),
+                "webp",
+                webp_bytes.as_slice(),
+            ),
+            (
+                "j_pdf",
+                format!("{base}/docs/guide?dl=1"),
+                "download",
+                Some(MediaAssetKind::File),
+                "pdf",
+                pdf_bytes.as_slice(),
+            ),
+            (
+                "j_aud",
+                format!("{base}/audio/sfx.mp3"),
+                "SFX",
+                Some(MediaAssetKind::Audio),
+                "mp3",
+                mp3_bytes.as_slice(),
+            ),
+            (
+                "j_vid",
+                format!("{base}/media/demo.mp4"),
+                "Demo Clip",
+                Some(MediaAssetKind::Video),
+                "mp4",
+                mp4_bytes.as_slice(),
+            ),
+        ];
+
+        for (job_id, url, title_hint, kind, expected_ext, expected_bytes) in cases {
+            let path = execute_download(DownloadRequest {
+                job_id,
+                url: &url,
+                title_hint,
+                mode: DownloadMode::Video,
+                quality: DownloadQuality::Best,
+                selected_video: None,
+                audio_preset: AudioQualityPreset::Best,
+                selected_audio: None,
+                audio_format: AudioOutputFormat::Mp3,
+                video_format: VideoOutputFormat::Mp4,
+                asset_kind: kind,
+                http_headers: &[],
+                output_dir: &out_dir,
+                user_agent: DEFAULT_DESKTOP_UA,
+                tools: None,
+                cancel: &cancel,
+                tx: &tx,
+            })
+            .unwrap_or_else(|e| panic!("download failed for {url}: {e}"));
+
+            assert_eq!(
+                path.extension().and_then(|e| e.to_str()),
+                Some(expected_ext),
+                "unexpected extension for {url}: {path:?}"
+            );
+            assert_eq!(
+                std::fs::read(&path).expect("read downloaded file"),
+                expected_bytes,
+                "downloaded payload mismatch for {url}"
+            );
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = srv.join();
+        let _ = std::fs::remove_dir_all(&out_dir);
     }
 
     #[test]

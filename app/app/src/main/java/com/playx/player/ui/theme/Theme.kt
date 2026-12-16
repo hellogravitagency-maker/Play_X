@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.playx.player.model.AppThemeMode
 
 /**
@@ -71,80 +73,80 @@ data class GravitPalette(
 
 private val GravitLightPalette = GravitPalette(
     isDark = false,
-    pitch = GxTokens.Colors.Dark.background,
-    background = GxTokens.Colors.Light.background,
-    sidebar = GxTokens.Colors.Light.surface,
-    surface = GxTokens.Colors.Light.surface,
-    surfaceHover = GxTokens.Colors.Light.fillSubtle,
-    surfaceRaised = GxTokens.Colors.Light.elevatedSurface,
-    glass = GxTokens.Colors.Light.dockGlass,
+    pitch = Color(0xFF000000),
+    background = EchoPalette.LightBg,
+    sidebar = EchoPalette.LightBgGrouped,
+    surface = EchoPalette.LightSurface,
+    surfaceHover = EchoPalette.LightBgGrouped,
+    surfaceRaised = EchoPalette.LightSurfaceRaised,
+    glass = EchoMaterialKind.Chrome.lightTint,
     glassClear = GxTokens.Colors.VideoHud.glass,
-    glassOpaque = GxTokens.Colors.Light.dockSolidFallback,
-    scrim = GxTokens.Colors.Light.scrim,
+    glassOpaque = EchoPalette.LightSurfaceRaised,
+    scrim = EchoPalette.LightScrim,
     specularRim = GxTokens.Colors.VideoHud.border,
-    border = GxTokens.Colors.Light.separator,
-    borderSubtle = GxTokens.Colors.Light.separator,
-    textPrimary = GxTokens.Colors.Light.label,
-    textSecondary = GxTokens.Colors.Light.secondaryLabel,
-    textSecondaryAccessible = GxTokens.Colors.Light.accessibleSecondaryLabel,
-    textMuted = GxTokens.Colors.Light.tertiaryLabel,
-    pillFill = GxTokens.Colors.Light.label,
-    pillText = GxTokens.Colors.Light.surface,
-    trackNeutral = GxTokens.Colors.Light.fillTrack,
-    switchOffTrack = GxTokens.Colors.Light.separator,
-    switchKnobOn = GxTokens.Colors.Light.surface,
-    switchKnobOff = GxTokens.Colors.Light.surface,
-    systemBlue = GxTokens.Colors.Light.blue,
-    systemGreen = GxTokens.Colors.Light.green,
-    systemOrange = GxTokens.Colors.Light.orange,
-    systemRed = GxTokens.Colors.Light.red,
-    accentPrimary = GxTokens.Colors.Light.label,
-    accentCyan = GxTokens.Colors.Light.label,
-    accentAmber = GxTokens.Colors.Light.label,
-    accentEmerald = GxTokens.Colors.Light.label,
-    accentViolet = GxTokens.Colors.Light.label,
-    accentSky = GxTokens.Colors.Light.secondaryLabel,
-    accentCoral = GxTokens.Colors.Light.label,
-    accentWarm = GxTokens.Colors.Light.label
+    border = EchoPalette.LightSeparator,
+    borderSubtle = EchoPalette.LightSeparator,
+    textPrimary = EchoPalette.LightTextPrimary,
+    textSecondary = EchoPalette.LightTextSecondary,
+    textSecondaryAccessible = EchoPalette.LightTextSecondary,
+    textMuted = EchoPalette.LightTextTertiary,
+    pillFill = EchoPalette.MonoLight,
+    pillText = EchoPalette.OnMonoLight,
+    trackNeutral = EchoPalette.LightFill,
+    switchOffTrack = Color(0x38787880),
+    switchKnobOn = EchoPalette.OnMonoLight,
+    switchKnobOff = Color.White,
+    systemBlue = Color(0xFF007AFF),
+    systemGreen = EchoPalette.LightSuccess,
+    systemOrange = Color(0xFFD97706),
+    systemRed = EchoPalette.LightDanger,
+    accentPrimary = EchoPalette.MonoLight,
+    accentCyan = Color(0xFF06B6D4),
+    accentAmber = Color(0xFFD97706),
+    accentEmerald = EchoPalette.LightSuccess,
+    accentViolet = Color(0xFF0D9488),
+    accentSky = EchoPalette.LightTextSecondary,
+    accentCoral = Color(0xFFE11D48),
+    accentWarm = Color(0xFFD97706)
 )
 
 private val GravitDarkPalette = GravitPalette(
     isDark = true,
     pitch = Color(0xFF000000),
-    background = Color(0xFF000000),
-    sidebar = Color(0xFF070709),
-    surface = Color(0xFF0C0C0E),
-    surfaceHover = Color(0xFF121215),
-    surfaceRaised = Color(0xFF18181C),
-    glass = Color(0xDA0A0A0C),
-    glassClear = Color(0xD40A0A0D),
-    glassOpaque = Color(0xFF101013),
-    scrim = GxTokens.Colors.Dark.scrim,
+    background = EchoPalette.DarkBg,
+    sidebar = EchoPalette.DarkBgGrouped,
+    surface = EchoPalette.DarkSurface,
+    surfaceHover = EchoPalette.DarkSurfaceRaised,
+    surfaceRaised = EchoPalette.DarkSurfaceRaised,
+    glass = EchoMaterialKind.Chrome.darkTint,
+    glassClear = GxTokens.Colors.VideoHud.glass,
+    glassOpaque = EchoPalette.DarkSurface,
+    scrim = EchoPalette.DarkScrim,
     specularRim = GxTokens.Colors.VideoHud.border,
-    border = Color(0x8C18181B),
-    borderSubtle = Color(0x8C18181B),
-    textPrimary = GxTokens.Colors.Dark.label,
-    textSecondary = GxTokens.Colors.Dark.secondaryLabel,
-    textSecondaryAccessible = GxTokens.Colors.Dark.accessibleSecondaryLabel,
-    textMuted = GxTokens.Colors.Dark.tertiaryLabel,
-    pillFill = GxTokens.Colors.Dark.label,
-    pillText = GxTokens.Colors.Dark.background,
-    trackNeutral = Color(0xAF1E1E21),
-    switchOffTrack = Color(0xAF1E1E21),
-    switchKnobOn = GxTokens.Colors.Dark.background,
-    switchKnobOff = GxTokens.Colors.Dark.label,
-    systemBlue = GxTokens.Colors.Dark.blue,
-    systemGreen = GxTokens.Colors.Dark.green,
-    systemOrange = GxTokens.Colors.Dark.orange,
-    systemRed = GxTokens.Colors.Dark.red,
-    accentPrimary = GxTokens.Colors.Dark.label,
-    accentCyan = GxTokens.Colors.Dark.label,
-    accentAmber = GxTokens.Colors.Dark.label,
-    accentEmerald = GxTokens.Colors.Dark.label,
-    accentViolet = GxTokens.Colors.Dark.label,
-    accentSky = GxTokens.Colors.Dark.secondaryLabel,
-    accentCoral = GxTokens.Colors.Dark.label,
-    accentWarm = GxTokens.Colors.Dark.label
+    border = EchoPalette.DarkSeparator,
+    borderSubtle = EchoPalette.DarkSeparator,
+    textPrimary = EchoPalette.DarkTextPrimary,
+    textSecondary = EchoPalette.DarkTextSecondary,
+    textSecondaryAccessible = EchoPalette.DarkTextSecondary,
+    textMuted = EchoPalette.DarkTextTertiary,
+    pillFill = EchoPalette.MonoDark,
+    pillText = EchoPalette.OnMonoDark,
+    trackNeutral = EchoPalette.DarkFill,
+    switchOffTrack = Color(0x52787880),
+    switchKnobOn = EchoPalette.OnMonoDark,
+    switchKnobOff = Color(0xFFF5F5F7),
+    systemBlue = Color(0xFF0A84FF),
+    systemGreen = EchoPalette.DarkSuccess,
+    systemOrange = Color(0xFFFF9F0A),
+    systemRed = EchoPalette.DarkDanger,
+    accentPrimary = EchoPalette.MonoDark,
+    accentCyan = Color(0xFF64D2FF),
+    accentAmber = Color(0xFFFF9F0A),
+    accentEmerald = EchoPalette.DarkSuccess,
+    accentViolet = Color(0xFF2DD4BF),
+    accentSky = EchoPalette.DarkTextSecondary,
+    accentCoral = Color(0xFFFF453A),
+    accentWarm = Color(0xFFFF9F0A)
 )
 
 @Immutable
@@ -159,12 +161,12 @@ object GravitProfileColors {
         GravitColorSwatch("mono", "Monochrome", 0L),
         GravitColorSwatch("silver", "Silver", 0xFFA1A1A6L),
         GravitColorSwatch("blue", "Blue", 0xFF0A84FFL),
-        GravitColorSwatch("indigo", "Indigo", 0xFF5E5CE6L),
-        GravitColorSwatch("violet", "Violet", 0xFFBF5AF2L),
-        GravitColorSwatch("rose", "Rose", 0xFFFF375FL),
-        GravitColorSwatch("amber", "Amber", 0xFFFF9F0AL),
-        GravitColorSwatch("emerald", "Emerald", 0xFF30D158L),
-        GravitColorSwatch("cyan", "Cyan", 0xFF64D2FFL)
+        GravitColorSwatch("teal", "Teal", 0xFF14B8A6L),
+        GravitColorSwatch("emerald", "Emerald", 0xFF22C55EL),
+        GravitColorSwatch("amber", "Amber", 0xFFF59E0BL),
+        GravitColorSwatch("coral", "Coral", 0xFFFF6B4AL),
+        GravitColorSwatch("rose", "Rose", 0xFFE11D48L),
+        GravitColorSwatch("cyan", "Cyan", 0xFF06B6D4L)
     )
 
     fun swatchLabel(argb: Long): String =
@@ -186,10 +188,9 @@ object GravitProfileColors {
 }
 
 private fun applyAccentToPalette(base: GravitPalette, accentColorArgb: Long): GravitPalette {
-    if (accentColorArgb == 0L) return base
-    val rawAccent = Color(accentColorArgb)
-    val accent = if (!base.isDark && rawAccent == Color.White) GxTokens.Colors.Light.label else rawAccent
-    val onAccent = GravitProfileColors.contrastInk(accent)
+    val spec = echoAccentSpecForArgb(accentColorArgb)
+    val accent = if (base.isDark) spec.dark else spec.light
+    val onAccent = if (base.isDark) spec.onDark else spec.onLight
     return base.copy(
         pillFill = accent,
         pillText = onAccent,
@@ -319,49 +320,49 @@ object GravitRadius {
 
 object GxType {
     val LargeTitleBase = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = echoInterFamily(32f),
         fontSize = GxTokens.Type.largeTitleSize,
         lineHeight = GxTokens.Type.largeTitleLineHeight,
         fontWeight = GxTokens.Type.largeTitleWeight,
         letterSpacing = GxTokens.Type.largeTitleLetterSpacing
     )
     val TitleBase = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = echoInterFamily(22f),
         fontSize = GxTokens.Type.titleSize,
         lineHeight = GxTokens.Type.titleLineHeight,
         fontWeight = GxTokens.Type.titleWeight,
         letterSpacing = GxTokens.Type.titleLetterSpacing
     )
     val HeadlineBase = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = echoInterFamily(17f),
         fontSize = GxTokens.Type.headlineSize,
         lineHeight = GxTokens.Type.headlineLineHeight,
         fontWeight = GxTokens.Type.headlineWeight,
         letterSpacing = GxTokens.Type.headlineLetterSpacing
     )
     val BodyBase = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = echoInterFamily(17f),
         fontSize = GxTokens.Type.bodySize,
         lineHeight = GxTokens.Type.bodyLineHeight,
         fontWeight = GxTokens.Type.bodyWeight,
         letterSpacing = GxTokens.Type.bodyLetterSpacing
     )
     val SubheadBase = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = echoInterFamily(15f),
         fontSize = GxTokens.Type.subheadSize,
         lineHeight = GxTokens.Type.subheadLineHeight,
         fontWeight = GxTokens.Type.subheadWeight,
         letterSpacing = GxTokens.Type.subheadLetterSpacing
     )
     val FootnoteBase = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = echoInterFamily(14f),
         fontSize = GxTokens.Type.footnoteSize,
         lineHeight = GxTokens.Type.footnoteLineHeight,
         fontWeight = GxTokens.Type.footnoteWeight,
         letterSpacing = GxTokens.Type.footnoteLetterSpacing
     )
     val CaptionBase = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = echoInterFamily(14f),
         fontSize = GxTokens.Type.captionSize,
         lineHeight = GxTokens.Type.captionLineHeight,
         fontWeight = GxTokens.Type.captionWeight,
@@ -476,13 +477,22 @@ fun PlayXTheme(
         }
     }
     val typography = remember(palette, tvTypeScale) { buildGravitTypography(palette, tvTypeScale) }
+    val echoColors = remember(useDark, accentColorArgb) { echoColorsFor(useDark, accentColorArgb) }
+    val echoType = remember(tvTypeScale) { buildEchoType(tvTypeScale) }
+    val echoBackdrop = rememberEchoBackdrop()
 
     CompositionLocalProvider(
         LocalGravitColors provides palette,
         LocalReduceMotionOverride provides reduceMotionOverride,
         LocalReduceTransparencyOverride provides reduceTransparencyOverride,
         LocalIsTvMode provides isTv,
-        LocalTvTypeScale provides tvTypeScale
+        LocalTvTypeScale provides tvTypeScale,
+        LocalEchoColors provides echoColors,
+        LocalEchoType provides echoType,
+        LocalReducedMotion provides reduceMotionOverride,
+        LocalEchoReduceTransparency provides reduceTransparencyOverride,
+        LocalEchoBackdrop provides echoBackdrop,
+        LocalMinimumInteractiveComponentSize provides 48.dp
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
