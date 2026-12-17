@@ -11,7 +11,7 @@ on:
       version_name:
         description: 'Release Version Name (e.g. 1.0.5)'
         required: false
-        default: '1.0.15'
+        default: '1.0.16'
 
 permissions:
   contents: write

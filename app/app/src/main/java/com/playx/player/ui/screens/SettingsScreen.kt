@@ -142,7 +142,6 @@ import com.playx.player.ui.components.rememberReduceMotion
 import com.playx.player.ui.components.rememberReduceTransparency
 import com.playx.player.ui.components.rememberStatusBarScrollProgress
 import com.playx.player.ui.theme.Echo
-import com.playx.player.ui.theme.EchoDivider
 import com.playx.player.ui.theme.EchoEmptyState
 import com.playx.player.ui.theme.EchoSearchField
 import com.playx.player.ui.theme.EchoShapes
@@ -150,7 +149,6 @@ import com.playx.player.ui.theme.SquircleShape
 import com.playx.player.ui.theme.eyebrow
 import com.playx.player.ui.theme.GravitAccent
 import com.playx.player.ui.theme.GravitBorderSubtle
-import com.playx.player.ui.theme.GravitElevated
 import com.playx.player.ui.theme.GravitGlass
 import com.playx.player.ui.theme.GravitGlassOpaque
 import com.playx.player.ui.theme.GravitIsDark
@@ -158,7 +156,6 @@ import com.playx.player.ui.theme.GravitMonoStyle
 import com.playx.player.ui.theme.GravitPillFill
 import com.playx.player.ui.theme.GravitPillText
 import com.playx.player.ui.theme.GravitProfileColors
-import com.playx.player.ui.theme.GravitSpecularRim
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondaryAccessible
 import com.playx.player.ui.theme.GravitTitanium
@@ -218,8 +215,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val reduceMotion = rememberReduceMotion()
     val isDark = GravitIsDark
-    val backgroundColor = Echo.colors.bgGrouped
-    val surfaceColor = Echo.colors.surface
+    val backgroundColor = if (isDark) Color(0xFF0A0A0C) else Echo.colors.bgGrouped
+    val surfaceColor = if (isDark) Color.Black else Echo.colors.surface
 
     var activeRoute by remember { mutableStateOf<SettingsDetailRoute?>(null) }
     var settingsSearchQuery by remember { mutableStateOf("") }
@@ -277,8 +274,7 @@ fun SettingsScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 val isDarkTheme = GravitIsDark
                 val reduceTransparency = rememberReduceTransparency()
-                val navPillFill = if (reduceTransparency) GravitGlassOpaque else GravitGlass
-                val navPillBorder = if (isDarkTheme) GravitSpecularRim else Color.Black.copy(alpha = 0.08f)
+                val navPillFill = if (isDarkTheme) Color.Black else if (reduceTransparency) GravitGlassOpaque else GravitGlass
 
                 if (activeRoute != null) {
                     val currentRoute = activeRoute!!
@@ -490,8 +486,7 @@ fun SettingsScreen(
                                             modifier = Modifier
                                                 .size(GxTokens.Size.avatarTopBar)
                                                 .clip(CircleShape)
-                                                .background(navPillFill)
-                                                .border(GxTokens.Spacing.hairline, navPillBorder, CircleShape),
+                                                .background(navPillFill),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             GravitBrandBadge(size = GxTokens.Spacing.s24)
@@ -1094,16 +1089,19 @@ private fun SettingsSubpageContent(
                                 size = GxTokens.Spacing.s48,
                                 ringColor = ringCol
                             )
+                            val fieldFill = if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background
                             GravitTextField(
                                 value = jamNameInput,
                                 onValueChange = onJamNameChange,
                                 placeholder = "Display name",
+                                fillColor = fieldFill,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             GravitTextField(
                                 value = profileBioInput,
                                 onValueChange = onProfileBioChange,
                                 placeholder = "Short status note",
+                                fillColor = fieldFill,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -1406,6 +1404,7 @@ private fun SettingsSubpageContent(
                                 value = uaInput,
                                 onValueChange = onUaChange,
                                 placeholder = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
+                                fillColor = if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -1825,6 +1824,7 @@ private fun SettingsSubpageContent(
                                 value = customPathInput,
                                 onValueChange = { customPathInput = it },
                                 placeholder = "/storage/emulated/0/Movies",
+                                fillColor = if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
@@ -1927,12 +1927,7 @@ private fun SettingsSubpageContent(
                                             .weight(1f)
                                             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                                             .clip(CircleShape)
-                                            .background(if (active) GravitPillFill else GravitElevated)
-                                            .border(
-                                                GxTokens.Spacing.hairline,
-                                                if (active) GravitPillFill else GravitBorderSubtle.copy(alpha = 0.4f),
-                                                CircleShape
-                                            )
+                                            .background(if (active) GravitPillFill else if (GravitIsDark) Color(0xFF141418) else Echo.colors.fill)
                                             .gxDpadFocusable(CircleShape)
                                             .semantics {
                                                 role = Role.Tab
@@ -2017,8 +2012,7 @@ private fun SettingsSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(surfaceColor)
-                .border(Echo.spacing.hairline, Echo.colors.separator.copy(alpha = 0.45f), shape),
+                .background(surfaceColor),
             content = content
         )
     }
@@ -2026,7 +2020,11 @@ private fun SettingsSection(
 
 @Composable
 private fun SettingsInsetDivider() {
-    EchoDivider(leadingInset = 60.dp)
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 60.dp),
+        thickness = Echo.spacing.hairline,
+        color = if (GravitIsDark) Color(0xFF16161A) else Echo.colors.separator.copy(alpha = 0.35f)
+    )
 }
 
 @Composable
@@ -2446,7 +2444,7 @@ private fun SubtitleColorPickerRow(
                     modifier = Modifier
                         .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                         .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                        .background(if (selected) GravitPillFill else if (GravitIsDark) GravitElevated else GxTokens.Colors.Light.background)
+                        .background(if (selected) GravitPillFill else if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background)
                         .clickable { onSelect(argb) }
                         .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
                     verticalAlignment = Alignment.CenterVertically,

@@ -8795,7 +8795,7 @@ impl PlayerApp {
                 !self.s.home_rail_collapsed
             };
             let rail_w = if wide { 248.0 } else { 68.0 };
-            egui::Panel::left("home-rail")
+            let rail_resp = egui::Panel::left("home-rail")
                 .exact_size(rail_w)
                 .resizable(false)
                 .frame(
@@ -8809,7 +8809,21 @@ impl PlayerApp {
                             bottom: 20,
                         }),
                 )
-                .show(ui, |ui| self.home_rail_ui(ui));
+                .show(ui, |ui| self.home_rail_ui(ui))
+                .response;
+            let rail_rect = rail_resp.rect;
+            let div_col = if k::is_dark() {
+                Color32::from_rgb(34, 34, 40)
+            } else {
+                Color32::from_rgb(228, 228, 234)
+            };
+            ui.painter().line_segment(
+                [
+                    pos2(rail_rect.right() - 0.5, rail_rect.top()),
+                    pos2(rail_rect.right() - 0.5, rail_rect.bottom()),
+                ],
+                Stroke::new(1.0, div_col),
+            );
             let cr = self.window_title_bar(ui);
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(k::bg()))

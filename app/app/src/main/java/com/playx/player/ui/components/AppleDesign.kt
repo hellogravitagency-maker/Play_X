@@ -407,11 +407,14 @@ fun AppleGlassSurface(
  * Echo Calm backdrop (`#FFFFFF` light / `#000000` dark).
  */
 @Composable
-fun GravitMeshBackground(modifier: Modifier = Modifier) {
+fun GravitMeshBackground(
+    modifier: Modifier = Modifier,
+    color: Color = Echo.colors.bg
+) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Echo.colors.bg)
+            .background(color)
     )
 }
 
@@ -651,7 +654,14 @@ fun GravitSegmentedPill(
 
 @Composable
 fun GravitSkeletonRow(modifier: Modifier = Modifier) {
-    GravitBentoCard(modifier = modifier, cornerRadius = GxTokens.Radius.card) {
+    val cardBg = if (GravitIsDark) Color.Black else Echo.colors.bgGrouped
+    val wellBg = if (GravitIsDark) Color(0xFF141418) else Echo.colors.fill
+    GravitBentoCard(
+        modifier = modifier,
+        cornerRadius = Echo.radius.r16,
+        fillColor = cardBg,
+        borderColor = Color.Transparent
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -663,7 +673,7 @@ fun GravitSkeletonRow(modifier: Modifier = Modifier) {
                     .width(GxTokens.Size.thumbListWidth)
                     .height(GxTokens.Size.thumbListHeight)
                     .clip(RoundedCornerShape(GxTokens.Radius.thumbnail))
-                    .background(GravitElevated)
+                    .background(wellBg)
             )
             Spacer(Modifier.width(GxTokens.Spacing.s12))
             Column(
@@ -675,14 +685,14 @@ fun GravitSkeletonRow(modifier: Modifier = Modifier) {
                         .fillMaxWidth(0.7f)
                         .height(GxTokens.Spacing.s16)
                         .clip(CircleShape)
-                        .background(GravitElevated)
+                        .background(wellBg)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.45f)
                         .height(GxTokens.Spacing.s12)
                         .clip(CircleShape)
-                        .background(GravitElevated.copy(alpha = 0.65f))
+                        .background(wellBg.copy(alpha = 0.65f))
                 )
             }
         }
@@ -792,6 +802,7 @@ fun AppleVideoThumbnail(
     shape: Shape = RoundedCornerShape(GxTokens.Radius.thumbnail),
     showPlayIconOnEmpty: Boolean = true,
     showBorder: Boolean = false,
+    placeholderColor: Color = if (GravitIsDark) Color(0xFF121216) else GravitElevated,
     iconSize: Dp = GxTokens.Size.iconMedium,
     targetWidth: Int = 320,
     targetHeight: Int = 180
@@ -823,7 +834,7 @@ fun AppleVideoThumbnail(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(GravitElevated)
+            .background(placeholderColor)
             .then(
                 if (showBorder) {
                     Modifier.border(

@@ -42,11 +42,11 @@ const fn const_tok_c(c: [u8; 4]) -> Color32 {
     }
 }
 
-const DARK_SIDEBAR: Color32 = Color32::from_rgb(10, 10, 12);
-const DARK_SIDEBAR_HOVER: Color32 = Color32::from_rgb(24, 24, 28);
-const DARK_CARD: Color32 = Color32::from_rgb(18, 19, 24);
-const DARK_CARD_HI: Color32 = Color32::from_rgb(28, 30, 38);
-const DARK_SHEET: Color32 = Color32::from_rgb(18, 19, 24);
+const DARK_SIDEBAR: Color32 = Color32::from_rgb(12, 12, 15);
+const DARK_SIDEBAR_HOVER: Color32 = Color32::from_rgb(24, 24, 29);
+const DARK_CARD: Color32 = Color32::BLACK;
+const DARK_CARD_HI: Color32 = Color32::from_rgb(24, 25, 30);
+const DARK_SHEET: Color32 = Color32::from_rgb(16, 16, 20);
 const DARK_GLASS: Color32 = Color32::from_rgba_premultiplied(20, 21, 26, 216);
 const DARK_HUD_GLASS: Color32 = Color32::from_rgba_premultiplied(16, 16, 20, 212);
 const DARK_SEPARATOR: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 30);
@@ -140,7 +140,7 @@ pub fn cinema_glass_stroke() -> Stroke {
 
 pub fn bg() -> Color32 {
     if is_dark() {
-        Color32::BLACK
+        Color32::from_rgb(20, 20, 24)
     } else {
         Color32::WHITE
     }
@@ -148,7 +148,7 @@ pub fn bg() -> Color32 {
 
 pub fn bg_grouped() -> Color32 {
     if is_dark() {
-        Color32::BLACK
+        Color32::from_rgb(20, 20, 24)
     } else {
         Color32::from_rgb(236, 238, 244)
     }
@@ -879,7 +879,11 @@ pub fn sheet_frame() -> egui::Frame {
 pub fn bento_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(card())
-        .stroke(Stroke::new(0.5, border_subtle()))
+        .stroke(if is_dark() {
+            Stroke::NONE
+        } else {
+            Stroke::new(0.5, border_subtle())
+        })
         .corner_radius(16.0)
         .inner_margin(Margin::same(spacing::S16 as i8))
         .shadow(card_shadow())
@@ -889,7 +893,11 @@ pub fn bento_frame() -> egui::Frame {
 pub fn clean_card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(card())
-        .stroke(Stroke::new(0.5, border_subtle()))
+        .stroke(if is_dark() {
+            Stroke::NONE
+        } else {
+            Stroke::new(0.5, border_subtle())
+        })
         .corner_radius(16.0)
         .inner_margin(Margin::same(14))
 }
@@ -897,12 +905,17 @@ pub fn clean_card_frame() -> egui::Frame {
 pub fn echo_hairline(ui: &mut Ui, indent: f32) {
     let avail = ui.available_width().max(24.0);
     let (rect, _) = ui.allocate_exact_size(vec2(avail, 1.0), Sense::hover());
+    let divider_col = if is_dark() {
+        Color32::from_rgb(22, 22, 26)
+    } else {
+        border_subtle()
+    };
     ui.painter().line_segment(
         [
             pos2(rect.left() + indent, rect.center().y),
             pos2(rect.right(), rect.center().y),
         ],
-        Stroke::new(0.75, border_subtle()),
+        Stroke::new(0.75, divider_col),
     );
 }
 
@@ -3346,7 +3359,17 @@ pub fn search_field(ui: &mut Ui, id: egui::Id, query: &mut String, hint: &str, w
     let w = width.max(140.0);
     let mut cleared = false;
     let focused = ui.ctx().memory(|m| m.has_focus(id));
-    let fill_col = if focused { card_max() } else { card() };
+    let fill_col = if is_dark() {
+        if focused {
+            Color32::from_rgb(32, 33, 39)
+        } else {
+            Color32::from_rgb(28, 29, 34)
+        }
+    } else if focused {
+        card_max()
+    } else {
+        card()
+    };
     let _resp = egui::Frame::new()
         .fill(fill_col)
         .stroke(Stroke::NONE)
@@ -3401,8 +3424,13 @@ pub fn search_field(ui: &mut Ui, id: egui::Id, query: &mut String, hint: &str, w
 /// Clean rounded borderless text input box.
 pub fn text_input_box(ui: &mut Ui, text_buf: &mut String, hint: &str, width: f32) -> Response {
     let mut inner_resp: Option<Response> = None;
+    let input_fill = if is_dark() {
+        Color32::from_rgb(20, 20, 24)
+    } else {
+        bg()
+    };
     egui::Frame::new()
-        .fill(bg())
+        .fill(input_fill)
         .stroke(Stroke::NONE)
         .corner_radius(12.0)
         .inner_margin(Margin::symmetric(12, 8))

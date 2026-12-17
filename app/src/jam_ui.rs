@@ -65,7 +65,11 @@ fn role_badge(ui: &mut Ui, label: &str, prominent: bool) {
 fn host_highlight_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(k::card())
-        .stroke(Stroke::new(0.5, k::border_subtle()))
+        .stroke(if k::is_dark() {
+            Stroke::NONE
+        } else {
+            Stroke::new(0.5, k::border_subtle())
+        })
         .corner_radius(16.0)
         .inner_margin(egui::Margin::same(14))
         .shadow(k::card_shadow())
@@ -74,7 +78,11 @@ fn host_highlight_frame() -> egui::Frame {
 fn flat_section_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(k::card())
-        .stroke(Stroke::new(0.5, k::border_subtle()))
+        .stroke(if k::is_dark() {
+            Stroke::NONE
+        } else {
+            Stroke::new(0.5, k::border_subtle())
+        })
         .corner_radius(16.0)
         .inner_margin(egui::Margin::same(14))
 }

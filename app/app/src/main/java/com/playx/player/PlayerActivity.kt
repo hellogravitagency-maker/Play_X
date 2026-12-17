@@ -2073,6 +2073,10 @@ class PlayerActivity : ComponentActivity() {
                 putExtra(EXTRA_TITLE, title)
                 subtitleUri?.let { putExtra(EXTRA_SUB_URI, it.toString()) }
                 audioUri?.let { putExtra(EXTRA_AUDIO_URI, it.toString()) }
+                if (uri.scheme.equals("content", ignoreCase = true)) {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    clipData = android.content.ClipData.newRawUri("", uri)
+                }
                 if (httpHeaders.isNotEmpty()) {
                     putStringArrayListExtra(
                         EXTRA_HTTP_HEADERS,

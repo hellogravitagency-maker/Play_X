@@ -276,6 +276,38 @@ class Phase3ScreenshotsAndUiTest {
     }
 
     @Test
+    fun capture_explore_dark() {
+        renderLibraryHost(
+            initialOpenVideosTab = false,
+            initialViewMode = LibraryViewMode.LIST,
+            themeMode = AppThemeMode.DARK
+        )
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_explore_dark"))
+    }
+
+    @Test
+    fun capture_library_list_dark() {
+        renderLibraryHost(
+            initialOpenVideosTab = true,
+            initialViewMode = LibraryViewMode.LIST,
+            themeMode = AppThemeMode.DARK
+        )
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_library_list_dark"))
+    }
+
+    @Test
+    fun capture_library_grid_dark() {
+        renderLibraryHost(
+            initialOpenVideosTab = true,
+            initialViewMode = LibraryViewMode.GRID,
+            themeMode = AppThemeMode.DARK
+        )
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_library_grid_dark"))
+    }
+
+    @Test
     fun capture_together() {
         renderLibraryHost()
         composeRule.onNodeWithTag("tab_together").performClick()
@@ -305,6 +337,30 @@ class Phase3ScreenshotsAndUiTest {
         }
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage(snapshotPath("phase3_settings"))
+    }
+
+    @Test
+    fun capture_settings_dark() {
+        composeRule.setContent {
+            var settings by remember { mutableStateOf(PlayerSettings(themeMode = AppThemeMode.DARK)) }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                SettingsScreen(
+                    settings = settings,
+                    volumes = listOf(StorageVolumeSummary("/storage/emulated/0", "Internal", 2, 3, 13_300_000_000L, true)),
+                    totalVideos = 3,
+                    onBack = {},
+                    onRefreshLibrary = {},
+                    onClearRecentStreams = {},
+                    onToggleGestureFlag = { flag ->
+                        settings = settings.copy(gestureFlags = settings.gestureFlags xor flag)
+                    },
+                    onUpdateSettings = { reducer -> settings = reducer(settings) },
+                    jamFriendId = "GX-94A2-7K1P"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("phase3_settings_dark"))
     }
 
     @Test
@@ -2627,14 +2683,46 @@ class Phase3ScreenshotsAndUiTest {
         assertTouchTargetsAndButtonLabels(composeRule)
     }
 
+    @Test
+    fun open_file_fallback_trigger_opens_built_in_storage_explorer() {
+        composeRule.setContent {
+            var explorerFallbackTrigger by remember { mutableStateOf(0) }
+            PlayXTheme(themeMode = AppThemeMode.DARK) {
+                LibraryScreen(
+                    videos = sampleVideos,
+                    folders = sampleFolders,
+                    volumes = emptyList(),
+                    hasStoragePermission = true,
+                    sortOrder = SortOrder.DATE,
+                    isLoading = false,
+                    onRequestPermission = {},
+                    onRefresh = {},
+                    onChangeSort = {},
+                    onPlayVideo = {},
+                    onOpenSystemFile = { explorerFallbackTrigger++ },
+                    onOpenStreamUrl = {},
+                    onOpenTunerSettings = {},
+                    openStorageExplorerTrigger = explorerFallbackTrigger
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_explore").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_open_file_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("storage_explorer_page").assertIsDisplayed()
+    }
+
     private fun renderLibraryHost(
         initialOpenVideosTab: Boolean = false,
         initialViewMode: LibraryViewMode = LibraryViewMode.LIST,
-        showContinueWatching: Boolean = true
+        showContinueWatching: Boolean = true,
+        themeMode: AppThemeMode = AppThemeMode.WHITE
     ) {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
-            PlayXTheme(themeMode = AppThemeMode.WHITE) {
+            PlayXTheme(themeMode = themeMode) {
                 LibraryScreen(
                     videos = sampleVideos,
                     folders = sampleFolders,

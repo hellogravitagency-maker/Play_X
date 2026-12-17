@@ -54,12 +54,21 @@ mod imp {
     const SWP_FRAMECHANGED: u32 = 0x0020;
 
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_CAPTION_COLOR: u32 = 35;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
     const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFD;
-    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    const DWMWCP_ROUND: i32 = 2;
     const DWMSBT_NONE: i32 = 1;
+
+    #[repr(C)]
+    struct MARGINS {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
 
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
     static LAST_DARK_INIT: AtomicBool = AtomicBool::new(false);
@@ -107,6 +116,7 @@ mod imp {
             pvAttribute: *const c_void,
             cbAttribute: u32,
         ) -> i32;
+        fn DwmExtendFrameIntoClientArea(hwnd: HWND, pMarInset: *const MARGINS) -> i32;
     }
 
     unsafe extern "system" fn subclass_proc(
@@ -162,13 +172,15 @@ mod imp {
 
     fn apply_dwm_dark(hwnd: HWND, dark: bool) {
         let val: i32 = if dark { 1 } else { 0 };
+        let corners: i32 = DWMWCP_ROUND;
+        // COLORREF 0x00BBGGRR: crisp subtle graphite 1px border on Windows 11 dark windows.
         let border_color: u32 = if dark {
-            DWMWA_COLOR_NONE
+            0x0038_3434
         } else {
             DWMWA_COLOR_DEFAULT
         };
         let caption_color: u32 = if dark {
-            0x0000_0000
+            0x0014_1212
         } else {
             DWMWA_COLOR_DEFAULT
         };
@@ -177,6 +189,12 @@ mod imp {
                 hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
                 (&val as *const i32).cast::<c_void>(),
+                std::mem::size_of::<i32>() as u32,
+            );
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corners as *const i32).cast::<c_void>(),
                 std::mem::size_of::<i32>() as u32,
             );
             DwmSetWindowAttribute(
@@ -241,6 +259,13 @@ mod imp {
                 SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0);
                 apply_dwm_dark(hwnd, dark);
                 apply_dwm_backdrop(hwnd, true);
+                let shadow_margins = MARGINS {
+                    cx_left_width: 0,
+                    cx_right_width: 0,
+                    cy_top_height: 0,
+                    cy_bottom_height: 1,
+                };
+                DwmExtendFrameIntoClientArea(hwnd, &shadow_margins);
                 SetWindowPos(
                     hwnd,
                     0,

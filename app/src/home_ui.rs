@@ -64,23 +64,23 @@ impl PlayerApp {
                     }
                     self.s.save();
                 }
-                k::bento_divider(ui);
+                ui.add_space(6.0);
             });
 
-            let footer_h = 96.0;
+            let footer_h = 92.0;
             let scroll_h = (ui.available_height() - footer_h).max(120.0);
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), scroll_h),
                 Layout::top_down(Align::Center),
                 |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 6.0;
                     egui::ScrollArea::vertical()
                         .id_salt("home-rail-collapsed-scroll")
                         .auto_shrink([false, false])
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .show(ui, |ui| {
                             ui.vertical_centered(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
+                                ui.spacing_mut().item_spacing.y = 6.0;
                                 if rail_nav_row(
                                     ui,
                                     Icon::Home,
@@ -124,6 +124,7 @@ impl PlayerApp {
                                 {
                                     self.switch_home_view(HomeViewTab::WatchTogether);
                                 }
+                                ui.add_space(6.0);
                                 if rail_nav_row(
                                     ui,
                                     Icon::Link,
@@ -152,34 +153,6 @@ impl PlayerApp {
                                 }
                                 if rail_nav_row(
                                     ui,
-                                    Icon::Camera,
-                                    "Status Saver",
-                                    "",
-                                    self.s.home_view == HomeViewTab::StatusSaver,
-                                    true,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    self.switch_home_view(HomeViewTab::StatusSaver);
-                                    self.refresh_hidden_and_statuses(ui.ctx());
-                                }
-                                if rail_nav_row(
-                                    ui,
-                                    Icon::Eye,
-                                    "Hidden Media",
-                                    "",
-                                    self.s.home_view == HomeViewTab::HiddenStatus,
-                                    true,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    self.switch_home_view(HomeViewTab::HiddenStatus);
-                                    self.refresh_hidden_and_statuses(ui.ctx());
-                                }
-                                if rail_nav_row(
-                                    ui,
                                     Icon::Lock,
                                     "Private folder",
                                     "",
@@ -192,20 +165,6 @@ impl PlayerApp {
                                     self.switch_home_view(HomeViewTab::PrivateVault);
                                     self.request_unlock_private_vault(ui.ctx());
                                 }
-                                if rail_nav_row(
-                                    ui,
-                                    Icon::Trash,
-                                    "Recycle Bin",
-                                    "",
-                                    self.s.home_view == HomeViewTab::RecycleBin,
-                                    true,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    self.refresh_recycle_bin();
-                                    self.switch_home_view(HomeViewTab::RecycleBin);
-                                }
                             });
                         });
                 },
@@ -213,7 +172,6 @@ impl PlayerApp {
 
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                k::bento_divider(ui);
                 if rail_nav_row(
                     ui,
                     Icon::Settings,
@@ -253,88 +211,45 @@ impl PlayerApp {
         }
 
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (badge_rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let (badge_rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
             k::paint_brand_badge(ui.painter(), badge_rect);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.set_max_width(108.0);
-                ui.label(
-                    RichText::new("GX Player")
-                        .size(14.5)
-                        .family(k::semibold())
-                        .color(k::text()),
-                );
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!(
-                            "{} item{} · {} drive{}",
-                            k::fmt_count(total_n),
-                            if total_n == 1 { "" } else { "s" },
-                            drives.len(),
-                            if drives.len() == 1 { "" } else { "s" }
-                        ))
-                        .size(crate::gx_tokens::typography::CAPTION.size)
-                        .color(k::text3()),
-                    )
-                    .truncate(),
-                );
-            });
+            ui.label(
+                RichText::new("GX Player")
+                    .size(15.0)
+                    .family(k::semibold())
+                    .color(k::text()),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
                 if k::icon_button(ui, Icon::Sidebar, 30.0, false, "Hide sidebar").clicked() {
                     self.s.home_rail_collapsed = true;
                     self.home_rail_force_open = false;
                     self.s.save();
                 }
-                let dark = k::is_dark();
-                if k::icon_button(
-                    ui,
-                    if dark { Icon::Sun } else { Icon::Moon },
-                    30.0,
-                    false,
-                    if dark {
-                        "Switch to White Theme"
-                    } else {
-                        "Switch to Black Theme"
-                    },
-                )
-                .clicked()
-                {
-                    self.s.theme_mode = if dark {
-                        ThemeMode::White
-                    } else {
-                        ThemeMode::Dark
-                    };
-                    self.show_home_jam_sheet = false;
-                    self.s.save();
-                }
             });
         });
-        ui.add_space(7.0);
-        k::bento_divider(ui);
-        ui.add_space(2.0);
+        ui.add_space(10.0);
 
-        let footer_h = 112.0;
+        let footer_h = 114.0;
         let scroll_h = (ui.available_height() - footer_h).max(120.0);
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), scroll_h),
             Layout::top_down(Align::LEFT),
             |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 3.0;
                 egui::ScrollArea::vertical()
                     .id_salt("home-rail-scroll")
                     .auto_shrink([false, false])
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = 3.0;
                         k::section(ui, "WORKSPACE");
                         if rail_nav_row(
                             ui,
                             Icon::Home,
                             "Home",
                             "",
-                            self.s.home_view == HomeViewTab::Explorer,
+                            self.s.home_view == HomeViewTab::Explorer && self.explorer_dir.is_none(),
                             true,
                             false,
                         )
@@ -350,7 +265,7 @@ impl PlayerApp {
                             matches!(
                                 self.s.home_view,
                                 HomeViewTab::AllVideos | HomeViewTab::Folders
-                            ),
+                            ) && self.drive_filter.is_none(),
                             true,
                             false,
                         )
@@ -387,9 +302,6 @@ impl PlayerApp {
                             self.s.home_view,
                             HomeViewTab::Folders | HomeViewTab::AllVideos
                         );
-                        let at_pc = (self.s.home_view == HomeViewTab::Explorer
-                            && self.explorer_dir.is_none())
-                            || (library_drive_view && self.drive_filter.is_none());
                         let pc_label = if self.showcase {
                             "All Media"
                         } else {
@@ -400,7 +312,7 @@ impl PlayerApp {
                             Icon::Drive,
                             pc_label,
                             &k::fmt_count(total_n),
-                            at_pc,
+                            false,
                             false,
                             false,
                         )
@@ -529,44 +441,6 @@ impl PlayerApp {
                         {
                             self.switch_home_view(HomeViewTab::Downloader);
                         }
-                        let st_badge = if self.status_items.is_empty() {
-                            String::new()
-                        } else {
-                            self.status_items.len().to_string()
-                        };
-                        if rail_nav_row(
-                            ui,
-                            Icon::Camera,
-                            "Status Saver",
-                            &st_badge,
-                            self.s.home_view == HomeViewTab::StatusSaver,
-                            true,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            self.switch_home_view(HomeViewTab::StatusSaver);
-                            self.refresh_hidden_and_statuses(ui.ctx());
-                        }
-                        let hm_badge = if self.hidden_media_items.is_empty() {
-                            String::new()
-                        } else {
-                            self.hidden_media_items.len().to_string()
-                        };
-                        if rail_nav_row(
-                            ui,
-                            Icon::Eye,
-                            "Hidden Media",
-                            &hm_badge,
-                            self.s.home_view == HomeViewTab::HiddenStatus,
-                            true,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            self.switch_home_view(HomeViewTab::HiddenStatus);
-                            self.refresh_hidden_and_statuses(ui.ctx());
-                        }
                         let pv_badge = if self.private_vault_unlocked
                             && !self.private_vault_entries.is_empty()
                         {
@@ -588,30 +462,95 @@ impl PlayerApp {
                             self.switch_home_view(HomeViewTab::PrivateVault);
                             self.request_unlock_private_vault(ui.ctx());
                         }
-                        let bin_badge = if self.recycle_bin_entries.is_empty() {
-                            String::new()
-                        } else {
-                            self.recycle_bin_entries.len().to_string()
-                        };
+                        let utilities_id = egui::Id::new("home-rail-more-tools");
+                        let more_active = matches!(
+                            self.s.home_view,
+                            HomeViewTab::StatusSaver
+                                | HomeViewTab::HiddenStatus
+                                | HomeViewTab::RecycleBin
+                        );
+                        let mut more_open = ui
+                            .ctx()
+                            .data(|d| d.get_temp::<bool>(utilities_id).unwrap_or(false))
+                            || more_active;
                         if rail_nav_row(
                             ui,
-                            Icon::Trash,
-                            "Recycle Bin",
-                            &bin_badge,
-                            self.s.home_view == HomeViewTab::RecycleBin,
-                            true,
+                            Icon::Tune,
+                            if more_open { "Less tools" } else { "More tools" },
+                            if more_open { "−" } else { "+" },
+                            false,
+                            false,
                             false,
                         )
                         .clicked()
                         {
-                            self.refresh_recycle_bin();
-                            self.switch_home_view(HomeViewTab::RecycleBin);
+                            more_open = !more_open;
+                            ui.ctx().data_mut(|d| d.insert_temp(utilities_id, more_open));
+                        }
+                        if more_open {
+                            let st_badge = if self.status_items.is_empty() {
+                                String::new()
+                            } else {
+                                self.status_items.len().to_string()
+                            };
+                            if rail_nav_row(
+                                ui,
+                                Icon::Camera,
+                                "Status Saver",
+                                &st_badge,
+                                self.s.home_view == HomeViewTab::StatusSaver,
+                                true,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.switch_home_view(HomeViewTab::StatusSaver);
+                                self.refresh_hidden_and_statuses(ui.ctx());
+                            }
+                            let hm_badge = if self.hidden_media_items.is_empty() {
+                                String::new()
+                            } else {
+                                self.hidden_media_items.len().to_string()
+                            };
+                            if rail_nav_row(
+                                ui,
+                                Icon::Eye,
+                                "Hidden Media",
+                                &hm_badge,
+                                self.s.home_view == HomeViewTab::HiddenStatus,
+                                true,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.switch_home_view(HomeViewTab::HiddenStatus);
+                                self.refresh_hidden_and_statuses(ui.ctx());
+                            }
+                            let bin_badge = if self.recycle_bin_entries.is_empty() {
+                                String::new()
+                            } else {
+                                self.recycle_bin_entries.len().to_string()
+                            };
+                            if rail_nav_row(
+                                ui,
+                                Icon::Trash,
+                                "Recycle Bin",
+                                &bin_badge,
+                                self.s.home_view == HomeViewTab::RecycleBin,
+                                true,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.refresh_recycle_bin();
+                                self.switch_home_view(HomeViewTab::RecycleBin);
+                            }
                         }
                     });
             },
         );
 
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         if rail_nav_row(
             ui,
             Icon::Settings,
@@ -645,7 +584,7 @@ impl PlayerApp {
             },
             upd_label,
             &upd_tag,
-            has_upd || self.show_current_update,
+            self.show_current_update,
             false,
             false,
         )
@@ -698,7 +637,7 @@ impl PlayerApp {
                 self.rescan();
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(2.0);
     }
 
     fn new_folder_dialog_card(&mut self, ui: &mut Ui) {
@@ -5269,7 +5208,7 @@ impl PlayerApp {
         open: &mut Option<(String, String, bool)>,
         action_to_run: &mut Option<(String, VideoAction)>,
     ) {
-        let gap_y = 4.0;
+        let gap_y = 6.0;
         match view_mode {
             VideoViewMode::Grid => {
                 let gap = crate::gx_tokens::spacing::S12;
@@ -7773,7 +7712,11 @@ fn home_spotlight_banner(
     };
     egui::Frame::new()
         .fill(k::card())
-        .stroke(Stroke::new(0.5, k::border_subtle()))
+        .stroke(if k::is_dark() {
+            Stroke::NONE
+        } else {
+            Stroke::new(0.5, k::border_subtle())
+        })
         .corner_radius(20.0)
         .inner_margin(egui::Margin::symmetric(pad_x, pad_y))
         .shadow(k::card_shadow())
@@ -8129,15 +8072,11 @@ pub(crate) fn media_row_fav(
     let rect = Rect::from_center_size(slot.center(), slot.size() * press);
     let p = ui.painter();
     let row_bg = if sel > 0.02 {
-        k::mix(k::card_hi().gamma_multiply(hover), k::accent_fill(), sel)
-    } else if hover > 0.02 {
-        k::card_hi().gamma_multiply(hover)
+        k::mix(k::mix(k::card(), k::card_hi(), hover), k::accent_fill(), sel)
     } else {
-        Color32::TRANSPARENT
+        k::mix(k::card(), k::card_hi(), hover)
     };
-    if row_bg.a() > 0 {
-        p.rect_filled(rect, 12.0, row_bg);
-    }
+    p.rect_filled(rect, 12.0, row_bg);
 
     let th = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(92.0, 52.0));
     k::paint_rounded_thumb(ui, th, 8.0, thumb, 16.0);
@@ -8168,13 +8107,6 @@ pub(crate) fn media_row_fav(
 
     let p = ui.painter();
     let tx = th.right() + 14.0;
-    p.line_segment(
-        [
-            pos2(tx, slot.bottom() - 0.5),
-            pos2(slot.right() - 8.0, slot.bottom() - 0.5),
-        ],
-        Stroke::new(0.75, k::border_subtle()),
-    );
     let avail = rect.right() - 62.0 - tx;
     let max_chars = (avail / 7.8).max(6.0) as usize;
     p.text(
@@ -8332,14 +8264,10 @@ fn folder_list_row_selectable(
     let p = ui.painter();
     let row_bg = if selected {
         k::accent_fill()
-    } else if hover > 0.02 {
-        k::card_hi().gamma_multiply(hover)
     } else {
-        Color32::TRANSPARENT
+        k::mix(k::card(), k::card_hi(), hover)
     };
-    if row_bg.a() > 0 {
-        p.rect_filled(rect, 12.0, row_bg);
-    }
+    p.rect_filled(rect, 12.0, row_bg);
 
     let icon_bg =
         Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(40.0, 40.0));
@@ -8395,13 +8323,6 @@ fn folder_list_row_selectable(
         Icon::Chevron,
         Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(10.0, 12.0)),
         k::mix(k::text3(), k::accent(), hover),
-    );
-    p.line_segment(
-        [
-            pos2(tx, slot.bottom() - 0.5),
-            pos2(slot.right() - 8.0, slot.bottom() - 0.5),
-        ],
-        Stroke::new(0.75, k::border_subtle()),
     );
     resp
 }
@@ -8678,13 +8599,15 @@ fn continue_card(
     };
     let rect = Rect::from_center_size(slot.center(), slot.size() * press);
     let p = ui.painter();
-    if hover > 0.02 {
-        p.rect_filled(rect, 14.0, k::card_hi().gamma_multiply(hover * 0.65));
-    }
+    p.rect_filled(
+        rect,
+        14.0,
+        k::mix(k::card(), k::card_hi(), hover * 0.65),
+    );
 
     let th = Rect::from_min_size(
-        rect.min + vec2(2.0, 2.0),
-        vec2(rect.width() - 4.0, th_h - 4.0),
+        rect.min + vec2(4.0, 4.0),
+        vec2(rect.width() - 8.0, th_h - 6.0),
     );
     k::paint_rounded_thumb(ui, th, 12.0, thumb, 18.0);
     let p = ui.painter();
@@ -8848,9 +8771,9 @@ fn rail_nav_row(
     collapsed: bool,
 ) -> egui::Response {
     let w = ui.available_width();
-    let row_h = if collapsed { 40.0 } else { 30.0 };
+    let row_h = if collapsed { 38.0 } else { 32.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
-    k::paint_focus_ring(ui, &resp, crate::gx_tokens::radius::CHIP);
+    k::paint_focus_ring(ui, &resp, 9.0);
     let hover = k::spring_bool(
         ui.ctx(),
         resp.id.with("hover"),
@@ -8863,50 +8786,42 @@ fn rail_nav_row(
     let p = ui.painter();
     let dark = k::is_dark();
 
-    // Subtle translucent-style pill on hover & selection (matches Settings row contrast, zero opaque block or border).
+    // Clean pill highlight without harsh vertical edge bar.
     let hover_bg = k::sidebar_row_hover().gamma_multiply(hover);
     let active_bg = k::sidebar_row_active();
     let bg = k::mix(hover_bg, active_bg, sel);
     if bg.a() > 1 {
-        p.rect_filled(rect, crate::gx_tokens::radius::CHIP, bg);
+        p.rect_filled(rect, 9.0, bg);
     }
 
     if collapsed {
-        let ic_col = k::mix(k::mix(k::text2(), k::text(), hover), k::text(), sel);
+        let ic_col = k::mix(k::mix(k::text2(), k::text(), hover), k::accent(), sel);
         k::paint_icon_themed(
             p,
             icon,
-            Rect::from_center_size(rect.center(), vec2(20.0, 20.0)),
+            Rect::from_center_size(rect.center(), vec2(19.0, 19.0)),
             ic_col,
             dark,
         );
         return resp.on_hover_text(label);
     }
 
-    // Short centered vertical indicator bar along the left edge when active.
-    if sel > 0.02 {
-        let bar_h = 16.0 * sel;
-        let bar_rect =
-            Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(3.0, bar_h));
-        p.rect_filled(bar_rect, 1.5, k::accent().gamma_multiply(sel));
-    }
-
     let ic_col = k::mix(k::mix(k::text2(), k::text(), hover), k::accent(), sel);
     k::paint_icon_themed(
         p,
         icon,
-        Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), vec2(15.0, 15.0)),
+        Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(15.0, 15.0)),
         ic_col,
         dark,
     );
-    let tx_col = k::mix(k::mix(k::text2(), k::text(), hover), k::accent(), sel);
+    let tx_col = k::mix(k::mix(k::text2(), k::text(), hover), k::text(), sel);
     let font = if active {
         FontId::new(13.0, k::semibold())
     } else {
         FontId::proportional(13.0)
     };
     p.text(
-        pos2(rect.left() + 36.0, rect.center().y),
+        pos2(rect.left() + 34.0, rect.center().y),
         Align2::LEFT_CENTER,
         k::ellipsize(label, 18),
         font,
@@ -9076,9 +8991,7 @@ fn drive_list_row(
     };
     let rect = Rect::from_center_size(slot.center(), slot.size() * press);
     let p = ui.painter();
-    if hover > 0.02 {
-        p.rect_filled(rect, 12.0, k::card_hi().gamma_multiply(hover));
-    }
+    p.rect_filled(rect, 12.0, k::mix(k::card(), k::card_hi(), hover));
 
     let badge = Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(42.0, 38.0));
     p.rect_filled(badge, 10.0, k::accent_fill());
@@ -9132,13 +9045,6 @@ fn drive_list_row(
         Icon::Chevron,
         Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(10.0, 12.0)),
         k::mix(k::text3(), k::text(), hover),
-    );
-    p.line_segment(
-        [
-            pos2(tx, slot.bottom() - 0.5),
-            pos2(slot.right() - 8.0, slot.bottom() - 0.5),
-        ],
-        Stroke::new(0.75, k::border_subtle()),
     );
     resp
 }

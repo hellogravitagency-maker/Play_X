@@ -590,21 +590,55 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                var openExplorerFallbackTrigger by remember { mutableIntStateOf(0) }
                 val filePickerLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.OpenDocument()
-                ) { uri ->
-                    if (uri != null) {
-                        runCatching {
-                            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    if (result.resultCode == android.app.Activity.RESULT_OK) {
+                        val uri = com.playx.player.player.SystemFilePicker.extractUriFromActivityResult(result.data)
+                        if (uri != null) {
+                            runCatching {
+                                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val title = com.playx.player.player.SystemFilePicker.resolveDisplayTitle(this, uri)
+                            if (jamSession?.active == true && jamSession.canChangeVideo) {
+                                jamCoordinator?.changeVideo(uri, title)
+                                jamCoordinator?.enterPlayerInSession()
+                            }
+                            runCatching {
+                                startActivity(PlayerActivity.createIntent(this, uri, title))
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    err.localizedMessage ?: "Unable to open selected file",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
-                        val rawName = uri.lastPathSegment ?: "Local Video"
-                        val title = rawName.substringAfterLast('/').substringAfterLast(':').ifBlank { "Local Video" }
-                        if (jamSession?.active == true && jamSession.canChangeVideo) {
-                            jamCoordinator?.changeVideo(uri, title)
-                            jamCoordinator?.enterPlayerInSession()
-                        }
-                        startActivity(PlayerActivity.createIntent(this, uri, title))
                     }
+                }
+                fun openSystemFilePicker() {
+                    val intents = com.playx.player.player.SystemFilePicker.buildPickerIntents(arrayOf("*/*"))
+                    com.playx.player.player.SystemFilePicker.launchWithFallback(
+                        intents = intents,
+                        launchIntent = { intent -> filePickerLauncher.launch(intent) },
+                        onAllUnavailable = {
+                            if (hasPermission) {
+                                openExplorerFallbackTrigger++
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "System file picker is unavailable — opened Storage Explorer",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "No file picker app found on this device",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    )
                 }
 
                 LaunchedEffect(settings.customFolders) {
@@ -892,6 +926,7 @@ class MainActivity : FragmentActivity() {
                             hasStoragePermission = hasPermission,
                             hasAllFilesAccess = hasAllFilesAccess,
                             initialOpenVideosTab = BuildConfig.ENABLE_BENCHMARK_HOOKS && benchmarkOpenVideosTab,
+                            openStorageExplorerTrigger = openExplorerFallbackTrigger,
                             sortOrder = settings.sortOrder,
                             sortReversed = settings.sortReversed,
                             foldersFirst = settings.foldersFirst,
@@ -960,29 +995,45 @@ class MainActivity : FragmentActivity() {
                                             jamCoordinator?.enterPlayerInSession()
                                         }
                                         PerfTrace.beginTapToFirstFrame()
-                                        startActivity(
-                                            PlayerActivity.createIntent(
-                                                context = this@MainActivity,
-                                                uri = playUri,
-                                                title = title,
-                                                subtitleUri = subUri,
-                                                playlistUris = if (uris.size in 1..100) ArrayList(uris) else null,
-                                                playlistTitles = if (titles.size in 1..100) ArrayList(titles) else null,
-                                                startIndex = startIdx
+                                        runCatching {
+                                            startActivity(
+                                                PlayerActivity.createIntent(
+                                                    context = this@MainActivity,
+                                                    uri = playUri,
+                                                    title = title,
+                                                    subtitleUri = subUri,
+                                                    playlistUris = if (uris.size in 1..100) ArrayList(uris) else null,
+                                                    playlistTitles = if (titles.size in 1..100) ArrayList(titles) else null,
+                                                    startIndex = startIdx
+                                                )
                                             )
-                                        )
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                err.localizedMessage ?: "Unable to open ${item.name}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                     ExplorerFileKind.AUDIO -> {
                                         val audioUri = Uri.fromFile(targetFile)
                                         val title = item.name.substringBeforeLast('.').ifBlank { item.name }
                                         PerfTrace.beginTapToFirstFrame()
-                                        startActivity(
-                                            PlayerActivity.createIntent(
-                                                context = this@MainActivity,
-                                                uri = audioUri,
-                                                title = title
+                                        runCatching {
+                                            startActivity(
+                                                PlayerActivity.createIntent(
+                                                    context = this@MainActivity,
+                                                    uri = audioUri,
+                                                    title = title
+                                                )
                                             )
-                                        )
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                err.localizedMessage ?: "Unable to open ${item.name}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                     else -> {
                                         runCatching {
@@ -1163,7 +1214,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
                             },
-                            onOpenSystemFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                            onOpenSystemFile = { openSystemFilePicker() },
                             onOpenStreamUrl = { url ->
                                 val normalized = PlaylistLinkDetector.normalizeStreamUrl(url) ?: url.trim()
                                 val uri = runCatching { Uri.parse(normalized) }.getOrNull()

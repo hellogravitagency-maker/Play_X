@@ -1,31 +1,31 @@
 {
-  "versionCode": 16,
-  "versionName": "1.0.15",
-  "releaseTitle": "GX Player v1.0.15",
-  "releaseNotes": "• Buffer-Free Playback & Instant Start: Eliminated double-open synchronous probes in libmpv, tuned 128 MiB forward / 64 MiB back read-ahead caches with instant startup, added async GL PBO ambient capture, cached LegacyEngine seeks, upgraded Android Media3 buffering, and added background 512 KiB SMB read-ahead blocks\n• High-Speed GX Jam Mode B Share: Upgraded chunk streaming to 256 KiB with 24–48 chunk pipelined prefetch and head + tail (moov/Cues) warmup, added 1–2 MiB host disk read-ahead workers off the signaling loop, batched Direct TCP flushes, and parallelized STUN & UDP writers\n• Echo UI & Browser Sniffer Updates: Refined Material Echo visual styling, library/player polish, and downloader web browser inspection",
-  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player.apk",
-  "apkSize": 37527303,
-  "sha256": "ff32708e70033fb5571bbffd75535a3ed4861bc08f95e43905526751050c7a6e",
+  "versionCode": 17,
+  "versionName": "1.0.16",
+  "releaseTitle": "GX Player v1.0.16",
+  "releaseNotes": "• Reliable File Picker & Playback Launch: Added progressive Open File fallbacks (ACTION_OPEN_DOCUMENT -> wildcard -> ACTION_GET_CONTENT -> Storage Explorer) on Android with real display-name resolution and safe content URI permission forwarding\n• Pure Black Echo Dark Mode (Android & Desktop): Refined dark canvas and pure-black card hierarchy, cleaner borderless cards, subtle inset dividers, and polished thumbnail scrims across Home, Library, Explore, Watch Together, and Settings\n• Desktop Navigation & Windows 11 Frame: Grouped utility views under More tools in the left rail and enabled Windows 11 DWM rounded corners, graphite frame border, and drop shadow",
+  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player.apk",
+  "apkSize": 37537404,
+  "sha256": "1bd0261ef5f98afde9081f259e504d4e16be238510b2f3da606526d65c423fc9",
   "apkAbis": {
     "arm64-v8a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player-arm64-v8a.apk",
-      "apkSize": 17377277,
-      "sha256": "8548838d67e6ef06ffbed23f3ee93b606c0826599e2ecc0519350eaa96eaeb18"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player-arm64-v8a.apk",
+      "apkSize": 17387378,
+      "sha256": "9e40adaa9fa411d5837aaac598895eb79f12d498794ce5f169faf538103d1942"
     },
     "armeabi-v7a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player-armeabi-v7a.apk",
-      "apkSize": 15435431,
-      "sha256": "2240b6a9416126bda92d8a581d48d78ff510ed47d9f477a801ce9f6f83968c6a"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player-armeabi-v7a.apk",
+      "apkSize": 15445532,
+      "sha256": "c3657a7065360a193b3d6081747d0892e273fba65885382b84dbf4e402b0f60e"
     },
     "x86_64": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player-x86_64.apk",
-      "apkSize": 17475690,
-      "sha256": "6c4dd6974b8c897933513b9fd78fa0dbe7b8ccafb9d31ce07426571cf3e97de9"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player-x86_64.apk",
+      "apkSize": 17485791,
+      "sha256": "bbcf84d055e93f12c3301391e22d596075aaead4c459bd6e259043e218d09ee6"
     }
   },
-  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.15/GX-Player.exe",
-  "windowsExeSize": 36862197,
-  "windowsSha256": "a8b31090137f7f899abbde53c8ed5f745c3ea826356dfd831bac11dcbb607369",
+  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player.exe",
+  "windowsExeSize": 36850567,
+  "windowsSha256": "3902f4dfa15575aaa955dc6cc788e8a76e3f0f63d99c4ba17dba79dbd9bd6270",
   "mandatory": false,
-  "publishedAt": "2026-12-16T17:07:16Z"
+  "publishedAt": "2026-12-17T14:16:39Z"
 }
