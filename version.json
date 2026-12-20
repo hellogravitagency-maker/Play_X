@@ -24,8 +24,8 @@
     }
   },
   "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player.exe",
-  "windowsExeSize": 36850567,
-  "windowsSha256": "3902f4dfa15575aaa955dc6cc788e8a76e3f0f63d99c4ba17dba79dbd9bd6270",
+  "windowsExeSize": 25615360,
+  "windowsSha256": "47cc4dd01442a7fa96c3b5d05cd58dab92bc57d5bd44cbfded87366f1c46a55d",
   "mandatory": false,
   "publishedAt": "2026-12-17T14:16:39Z"
 }

@@ -99,7 +99,7 @@ jobs:
           cp app/app/build/outputs/mapping/release/mapping.txt artifacts/mapping.txt || true
           cp version.json artifacts/version.json
           if [ -n "$GX_MANIFEST_SIGNING_KEY" ]; then
-            cargo run --manifest-path tools/sign-manifest/Cargo.toml -- --input artifacts/version.json --output artifacts/version.json.sig
+            cargo run --manifest-path tools/sign-manifest/Cargo.toml -- artifacts/version.json artifacts/version.json.sig
           elif [ "$HAS_RELEASE_KEYSTORE" = "true" ] && ( [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/* ]] ); then
             echo "::error::GX_MANIFEST_SIGNING_KEY secret is required to sign version.json for releases."
             exit 1
@@ -188,6 +188,25 @@ jobs:
           $h2 = (Get-FileHash artifacts-windows/libmpv-2.dll -Algorithm SHA256).Hash.ToLower()
           $h3 = (Get-FileHash artifacts-windows/GX-Player-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
           @("$h1  GX-Player.exe", "$h2  libmpv-2.dll", "$h3  GX-Player-windows-x64.zip") | Set-Content artifacts-windows/checksums-windows.txt
+          # Keep the release manifest's Windows metadata in sync with the CI-built GX-Player.exe.
+          $exeSize = (Get-Item artifacts-windows/GX-Player.exe).Length
+          $manifestText = [System.IO.File]::ReadAllText((Resolve-Path "version.json"), [System.Text.Encoding]::UTF8)
+          $oldSize = if ($manifestText -match '"windowsExeSize"\s*:\s*(\d+)') { $Matches[1] } else { '' }
+          $oldSha = if ($manifestText -match '"windowsSha256"\s*:\s*"([^"]*)"') { $Matches[1] } else { '' }
+          if ($oldSize -ne "$exeSize" -or $oldSha.ToLower() -ne $h1) {
+            Write-Host "::warning::version.json Windows metadata ($oldSize / $oldSha) differs from CI-built GX-Player.exe ($exeSize / $h1). Patching release artifact; remember to update and re-sign version.json on main."
+          }
+          $manifestText = [regex]::Replace($manifestText, '("windowsExeSize"\s*:\s*)\d+', "`${1}$exeSize")
+          $manifestText = [regex]::Replace($manifestText, '("windowsSha256"\s*:\s*")[^"]*(")', "`${1}$h1`${2}")
+          $manifestText = $manifestText -replace "`r`n", "`n"
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "artifacts-windows") "version.json"), $manifestText, [System.Text.UTF8Encoding]::new($false))
+          if ($env:GX_MANIFEST_SIGNING_KEY) {
+            cargo run --manifest-path tools/sign-manifest/Cargo.toml -- artifacts-windows/version.json artifacts-windows/version.json.sig
+          } elseif ("${{ github.event_name }}" -eq "workflow_dispatch" -or "${{ github.ref }}" -like "refs/tags/*") {
+            Write-Host "::warning::GX_MANIFEST_SIGNING_KEY secret missing; Windows release artifact version.json.sig was not generated."
+          }
+        env:
+          GX_MANIFEST_SIGNING_KEY: ${{ secrets.GX_MANIFEST_SIGNING_KEY }}
 
       - name: Upload Windows Release Assets
         uses: softprops/action-gh-release@v2
@@ -201,5 +220,7 @@ jobs:
             artifacts-windows/libmpv-2.dll
             artifacts-windows/GX-Player-windows-x64.zip
             artifacts-windows/checksums-windows.txt
+            artifacts-windows/version.json
+            artifacts-windows/version.json.sig
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

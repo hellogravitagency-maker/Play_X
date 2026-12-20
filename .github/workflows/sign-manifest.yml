@@ -1,0 +1,78 @@
+name: Sign Windows OTA Manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_release:
+        description: 'Also upload version.json and version.json.sig to matching v<versionName> GitHub Release'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    name: Sign version.json with Ed25519
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Sign and verify version.json
+        env:
+          GX_MANIFEST_SIGNING_KEY: ${{ secrets.GX_MANIFEST_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GX_MANIFEST_SIGNING_KEY" ]; then
+            echo "::error::GX_MANIFEST_SIGNING_KEY secret is not set."
+            exit 1
+          fi
+          # Ensure LF line endings before signing so raw/CDN bytes always match.
+          if grep -q $'\r' version.json; then
+            echo "::error::version.json contains CRLF line endings; convert to LF first."
+            exit 1
+          fi
+          OUT=$(cargo run --manifest-path tools/sign-manifest/Cargo.toml -- version.json version.json.sig)
+          echo "$OUT"
+          EXPECTED_PUBKEY=$(grep -A1 'MANIFEST_VERIFYING_KEY_HEX' app/src/update.rs | grep -oE '[0-9a-f]{64}' | head -n 1)
+          if [ -z "$EXPECTED_PUBKEY" ] || ! echo "$OUT" | grep -q "$EXPECTED_PUBKEY"; then
+            echo "::error::Signing key public key does not match MANIFEST_VERIFYING_KEY_HEX in app/src/update.rs!"
+            exit 1
+          fi
+
+      - name: Commit and push version.json.sig
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.json.sig
+          if git diff --cached --quiet; then
+            echo "version.json.sig is already up to date."
+          else
+            VER=$(python3 -c 'import json; print(json.load(open("version.json"))["versionName"])')
+            git commit -m "chore(ota): sign version.json for v${VER} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Upload manifest and signature to GitHub Release
+        if: ${{ inputs.upload_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER=$(python3 -c 'import json; print(json.load(open("version.json"))["versionName"])')
+          TAG="v${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" version.json version.json.sig --clobber
+            echo "Uploaded version.json and version.json.sig to release $TAG"
+          else
+            echo "::warning::Release $TAG not found; skipped release asset upload."
+          fi

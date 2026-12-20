@@ -1,0 +1,3 @@
+# Ensure signed OTA manifests always keep identical LF bytes across Windows and Linux/CDNs.
+version.json text eol=lf
+version.json.sig text eol=lf

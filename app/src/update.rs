@@ -267,12 +267,18 @@ pub fn verify_and_parse_signed_manifest(
     parse_version_json(body, current_version)
 }
 
-/// Verifies a hex-encoded SHA-256 digest against the expected value (case-insensitive).
-pub fn verify_sha256_digest(actual_hex: &str, expected_sha256: &str) -> Result<(), String> {
+/// Validates a 64-character hex-encoded SHA-256 digest and returns it lowercased.
+pub fn validate_sha256_hex(expected_sha256: &str) -> Result<String, String> {
     let expected = expected_sha256.trim().to_ascii_lowercase();
     if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Missing or malformed SHA-256 digest for Windows update".into());
     }
+    Ok(expected)
+}
+
+/// Verifies a hex-encoded SHA-256 digest against the expected value (case-insensitive).
+pub fn verify_sha256_digest(actual_hex: &str, expected_sha256: &str) -> Result<(), String> {
+    let expected = validate_sha256_hex(expected_sha256)?;
     if actual_hex.trim().to_ascii_lowercase() != expected {
         return Err("Downloaded update failed SHA-256 integrity verification".into());
     }
@@ -434,16 +440,11 @@ pub fn check_for_updates(current_version: &str) -> Result<Option<WindowsUpdateIn
         ("Pragma", "no-cache"),
     ];
 
+    // Check raw.githubusercontent.com first because jsDelivr caches @main aggressively
+    // and can temporarily serve stale or mismatched manifest/signature pairs.
     let mirrors = [
         (
-            format!(
-                "https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@main/version.json?t={ts}"
-            ),
-            format!(
-                "https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@main/version.json.sig?t={ts}"
-            ),
-        ),
-        (
+            "raw.githubusercontent.com",
             format!(
                 "https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/main/version.json?t={ts}"
             ),
@@ -451,13 +452,22 @@ pub fn check_for_updates(current_version: &str) -> Result<Option<WindowsUpdateIn
                 "https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/main/version.json.sig?t={ts}"
             ),
         ),
+        (
+            "cdn.jsdelivr.net",
+            format!(
+                "https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@main/version.json?t={ts}"
+            ),
+            format!(
+                "https://cdn.jsdelivr.net/gh/{GITHUB_OWNER}/{GITHUB_REPO}@main/version.json.sig?t={ts}"
+            ),
+        ),
     ];
 
     let mut last_err = String::from("Unable to verify signed update manifest");
-    for (manifest_url, sig_url) in mirrors {
+    for (host, manifest_url, sig_url) in mirrors {
         match fetch_and_verify_mirror(&manifest_url, &sig_url, current_version, &no_cache) {
             Ok(outcome) => return Ok(outcome),
-            Err(err) => last_err = err,
+            Err(err) => last_err = format!("{host}: {err}"),
         }
     }
     Err(last_err)
@@ -479,7 +489,11 @@ pub fn download_exe_update(
     if !is_own_release_asset(download_url) {
         return Err("Blocked untrusted OTA download URL".into());
     }
+    let expected_sha256 = validate_sha256_hex(expected_sha256)?;
     let resp = open_trusted_get(download_url, true, &[("Accept", "*/*")])?;
+    if resp.status() != 200 {
+        return Err(format!("Download HTTP {}", resp.status()));
+    }
     let total = resp
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())
@@ -518,7 +532,7 @@ pub fn download_exe_update(
     }
 
     let actual = format!("{:x}", hasher.finalize());
-    if let Err(err) = verify_sha256_digest(&actual, expected_sha256) {
+    if let Err(err) = verify_sha256_digest(&actual, &expected_sha256) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err);
     }
@@ -549,34 +563,99 @@ pub fn open_release_in_browser(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn escape_cmd_value(s: &str) -> String {
+    s.replace('%', "%%")
+}
+
+/// Builds the Windows self-update batch script that waits for `pid` to exit,
+/// stages a copy beside `current_exe`, atomically replaces it with retries,
+/// relaunches from `current_exe`'s directory, and logs any failure.
+pub fn build_apply_update_script(
+    staged_exe: &Path,
+    current_exe: &Path,
+    pid: u32,
+    log_path: &Path,
+) -> String {
+    let dst_dir = current_exe
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_string_lossy();
+    let staged_copy = PathBuf::from(format!("{}.ota_new", current_exe.display()));
+    let src = escape_cmd_value(&staged_exe.to_string_lossy());
+    let dst = escape_cmd_value(&current_exe.to_string_lossy());
+    let tmp = escape_cmd_value(&staged_copy.to_string_lossy());
+    let dir = escape_cmd_value(&dst_dir);
+    let log = escape_cmd_value(&log_path.to_string_lossy());
+    format!(
+        "@echo off\r\n\
+         setlocal\r\n\
+         set \"SRC={src}\"\r\n\
+         set \"DST={dst}\"\r\n\
+         set \"TMP={tmp}\"\r\n\
+         set \"DIR={dir}\"\r\n\
+         set \"LOG={log}\"\r\n\
+         if not exist \"%SRC%\" (\r\n\
+           >>\"%LOG%\" echo Staged update missing: %SRC%\r\n\
+           exit /b 2\r\n\
+         )\r\n\
+         set /a WAITS=0\r\n\
+         :wait_loop\r\n\
+         set \"STILL_RUNNING=\"\r\n\
+         for /f \"tokens=2 delims=,\" %%P in ('tasklist /FI \"PID eq {pid}\" /NH /FO CSV 2^>NUL') do (\r\n\
+           if \"%%~P\"==\"{pid}\" set \"STILL_RUNNING=1\"\r\n\
+         )\r\n\
+         if defined STILL_RUNNING (\r\n\
+           set /a WAITS+=1\r\n\
+           if %WAITS% GEQ 60 (\r\n\
+             >>\"%LOG%\" echo Timed out waiting for PID {pid} to exit\r\n\
+             exit /b 3\r\n\
+           )\r\n\
+           ping -n 2 127.0.0.1 >NUL\r\n\
+           goto wait_loop\r\n\
+         )\r\n\
+         set /a TRIES=0\r\n\
+         :replace_loop\r\n\
+         copy /Y \"%SRC%\" \"%TMP%\" >NUL 2>>\"%LOG%\"\r\n\
+         if errorlevel 1 goto retry_replace\r\n\
+         move /Y \"%TMP%\" \"%DST%\" >NUL 2>>\"%LOG%\"\r\n\
+         if not errorlevel 1 goto replace_ok\r\n\
+         :retry_replace\r\n\
+         del /Q \"%TMP%\" >NUL 2>&1\r\n\
+         set /a TRIES+=1\r\n\
+         if %TRIES% GEQ 30 (\r\n\
+           >>\"%LOG%\" echo Failed to replace %DST% from %SRC%\r\n\
+           exit /b 1\r\n\
+         )\r\n\
+         ping -n 2 127.0.0.1 >NUL\r\n\
+         goto replace_loop\r\n\
+         :replace_ok\r\n\
+         start \"\" /D \"%DIR%\" \"%DST%\"\r\n\
+         del /Q \"%SRC%\" >NUL 2>&1\r\n\
+         exit /b 0\r\n"
+    )
+}
+
 /// Schedules replacing the running `GX-Player.exe` on exit and relaunching the updated binary.
 pub fn apply_windows_update_and_relaunch(staged_exe: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if !staged_exe.is_file() {
+            return Err("Staged update executable not found".into());
+        }
         let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let pid = std::process::id();
-        let script = updates_dir().join("apply_update.cmd");
-        let body = format!(
-            "@echo off\r\n\
-             setlocal\r\n\
-             :wait_loop\r\n\
-             tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL\r\n\
-             if not errorlevel 1 (\r\n\
-               timeout /t 1 /nobreak >NUL\r\n\
-               goto wait_loop\r\n\
-             )\r\n\
-             copy /Y \"{src}\" \"{dst}\" >NUL\r\n\
-             if errorlevel 1 exit /b 1\r\n\
-             start \"\" \"{dst}\"\r\n\
-             del /Q \"{src}\" >NUL 2>&1\r\n",
-            src = staged_exe.display(),
-            dst = current_exe.display(),
-        );
+        let dir = updates_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let script = dir.join("apply_update.cmd");
+        let log_path = dir.join("apply_update.log");
+        let body = build_apply_update_script(staged_exe, &current_exe, pid, &log_path);
         std::fs::write(&script, body).map_err(|e| e.to_string())?;
+        // /d skips AutoRun, /s preserves inner quotes around paths containing spaces.
+        let cmd_arg = format!("/d /s /c \"\"{}\"\"", script.to_string_lossy());
         std::process::Command::new("cmd")
-            .args(["/c", &script.to_string_lossy()])
+            .raw_arg(cmd_arg)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -672,26 +751,33 @@ mod tests {
         let sig = include_bytes!("../../version.json.sig");
         verify_manifest_signature(manifest, sig).expect("checked-in version.json.sig must verify");
 
-        let info = verify_and_parse_signed_manifest(manifest, sig, "1.0.8")
+        let info = verify_and_parse_signed_manifest(manifest, sig, "0.0.0")
             .expect("verified manifest must parse")
-            .expect("1.0.9 must be newer than 1.0.8");
-        assert_eq!(info.version_name, "1.0.9");
+            .expect("checked-in release must be newer than 0.0.0");
+        assert!(!info.version_name.is_empty());
         assert!(info.has_direct_exe);
     }
 
     #[test]
     fn tampered_version_json_is_rejected() {
-        let mut tampered = include_bytes!("../../version.json").to_vec();
-        let needle = b"\"1.0.9\"";
+        let manifest = include_bytes!("../../version.json");
+        let parsed = parse_release_info_any(std::str::from_utf8(manifest).unwrap()).unwrap();
+        let needle = format!("\"{}\"", parsed.version_name);
+        let mut tampered = manifest.to_vec();
         let pos = tampered
             .windows(needle.len())
-            .position(|w| w == needle)
+            .position(|w| w == needle.as_bytes())
             .expect("version literal present");
-        tampered[pos + 5] = b'0';
+        let last_digit = pos + needle.len() - 2;
+        tampered[last_digit] = if tampered[last_digit] == b'0' {
+            b'1'
+        } else {
+            b'0'
+        };
         let sig = include_bytes!("../../version.json.sig");
 
         assert!(verify_manifest_signature(&tampered, sig).is_err());
-        assert!(verify_and_parse_signed_manifest(&tampered, sig, "1.0.7").is_err());
+        assert!(verify_and_parse_signed_manifest(&tampered, sig, "0.0.0").is_err());
     }
 
     #[test]
@@ -718,5 +804,99 @@ mod tests {
         assert!(verify_exe_sha256_bytes(payload, &digest).is_ok());
         assert!(verify_exe_sha256_bytes(payload, "").is_err());
         assert!(verify_exe_sha256_bytes(b"tampered-binary", &digest).is_err());
+    }
+
+    #[test]
+    fn download_exe_update_fails_fast_on_missing_sha256() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let url = format!(
+            "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/v1.0.16/GX-Player.exe"
+        );
+        let err = download_exe_update(&url, "", &tx).unwrap_err();
+        assert!(err.contains("SHA-256"), "unexpected error: {err}");
+        let err2 = download_exe_update(&url, "not-a-hash", &tx).unwrap_err();
+        assert!(err2.contains("SHA-256"), "unexpected error: {err2}");
+    }
+
+    #[test]
+    fn apply_update_script_avoids_timeout_and_matches_exact_pid() {
+        let script = build_apply_update_script(
+            Path::new(r"C:\Users\Test User\AppData\Roaming\PlayX\updates\GX-Player.update.exe"),
+            Path::new(r"C:\Program Files\GX Player\GX-Player.exe"),
+            4242,
+            Path::new(r"C:\Users\Test User\AppData\Roaming\PlayX\updates\apply_update.log"),
+        );
+        assert!(
+            !script.contains("timeout /t"),
+            "timeout /t fails under CREATE_NO_WINDOW"
+        );
+        assert!(script.contains("ping -n 2 127.0.0.1 >NUL"));
+        assert!(script.contains("tasklist /FI \"PID eq 4242\" /NH /FO CSV"));
+        assert!(script.contains("if \"%%~P\"==\"4242\""));
+        assert!(script.contains(".ota_new"));
+        assert!(script.contains("move /Y"));
+        assert!(script.contains("start \"\" /D \"%DIR%\" \"%DST%\""));
+        assert!(script.contains("%LOG%"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn apply_update_script_replaces_and_relaunches_in_temp_dir() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gx_ota test_{unique}"));
+        let stage_dir = root.join("stage dir");
+        let app_dir = root.join("app dir");
+        std::fs::create_dir_all(&stage_dir).unwrap();
+        std::fs::create_dir_all(&app_dir).unwrap();
+
+        let marker = root.join("relaunched.txt");
+        let staged = stage_dir.join("dummy.update.cmd");
+        let target = app_dir.join("dummy.cmd");
+        let log_path = stage_dir.join("apply_update.log");
+        let script_path = stage_dir.join("apply_update.cmd");
+
+        std::fs::write(&target, "@echo off\r\necho old\r\n").unwrap();
+        std::fs::write(
+            &staged,
+            format!("@echo off\r\necho updated>\"{}\"\r\n", marker.display()),
+        )
+        .unwrap();
+
+        // Use a guaranteed non-existent PID (0xFFFF_FFF0) so tasklist wait finishes immediately.
+        let body = build_apply_update_script(&staged, &target, 4_294_967_280, &log_path);
+        std::fs::write(&script_path, body).unwrap();
+
+        let cmd_arg = format!("/d /s /c \"\"{}\"\"", script_path.to_string_lossy());
+        let status = std::process::Command::new("cmd")
+            .raw_arg(cmd_arg)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .expect("spawn apply_update.cmd");
+        assert!(status.success(), "apply_update.cmd exited with {status}");
+
+        let updated = std::fs::read_to_string(&target).unwrap();
+        assert!(updated.contains("updated"), "target was not replaced: {updated}");
+        assert!(!staged.exists(), "staged update file should be removed");
+        assert!(
+            !PathBuf::from(format!("{}.ota_new", target.display())).exists(),
+            "temp copy should be moved away"
+        );
+
+        // Give the detached `start "" /D ...` relaunch a moment to write the marker.
+        let mut saw_marker = false;
+        for _ in 0..40 {
+            if marker.exists() {
+                saw_marker = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(saw_marker, "updated dummy target was not relaunched");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
