@@ -1119,6 +1119,7 @@ fn configure_mpv_streaming_defaults(mpv: &Mpv) {
 }
 
 fn create_mpv_instance(vo: &str, ao: &str) -> Result<Mpv, String> {
+    crate::mpv_loader::ensure_loaded()?;
     let mpv = Mpv::with_initializer(|init| {
         init.set_option("vo", vo)?;
         init.set_option("ao", ao)?;

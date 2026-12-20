@@ -42,21 +42,21 @@ const fn const_tok_c(c: [u8; 4]) -> Color32 {
     }
 }
 
-const DARK_SIDEBAR: Color32 = Color32::from_rgb(12, 12, 15);
-const DARK_SIDEBAR_HOVER: Color32 = Color32::from_rgb(24, 24, 29);
-const DARK_CARD: Color32 = Color32::BLACK;
-const DARK_CARD_HI: Color32 = Color32::from_rgb(24, 25, 30);
-const DARK_SHEET: Color32 = Color32::from_rgb(16, 16, 20);
-const DARK_GLASS: Color32 = Color32::from_rgba_premultiplied(20, 21, 26, 216);
-const DARK_HUD_GLASS: Color32 = Color32::from_rgba_premultiplied(16, 16, 20, 212);
-const DARK_SEPARATOR: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 30);
-const DARK_TRACK: Color32 = Color32::from_rgba_premultiplied(120, 120, 128, 56);
+const DARK_SIDEBAR: Color32 = Color32::BLACK;
+const DARK_SIDEBAR_HOVER: Color32 = Color32::from_rgb(20, 20, 25);
+const DARK_CARD: Color32 = Color32::from_rgb(17, 17, 20);
+const DARK_CARD_HI: Color32 = Color32::from_rgb(28, 28, 34);
+const DARK_SHEET: Color32 = Color32::from_rgb(17, 17, 20);
+const DARK_GLASS: Color32 = Color32::from_rgba_premultiplied(18, 18, 22, 232);
+const DARK_HUD_GLASS: Color32 = Color32::from_rgba_premultiplied(14, 14, 18, 222);
+const DARK_SEPARATOR: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+const DARK_TRACK: Color32 = Color32::from_rgba_premultiplied(28, 28, 28, 28);
 
 const LIGHT_CARD_BASE: Color32 = Color32::from_rgb(245, 246, 250);
 
 const MONO_LIGHT: Color32 = Color32::from_rgb(29, 29, 31);
-const MONO_DARK: Color32 = Color32::from_rgb(242, 242, 247);
-const ON_MONO_DARK: Color32 = Color32::from_rgb(20, 20, 22);
+const MONO_DARK: Color32 = Color32::from_rgb(245, 245, 247);
+const ON_MONO_DARK: Color32 = Color32::from_rgb(10, 10, 12);
 
 pub fn set_accent_color(argb: u32) {
     ACCENT_COLOR.store(argb, Ordering::Relaxed);
@@ -140,7 +140,7 @@ pub fn cinema_glass_stroke() -> Stroke {
 
 pub fn bg() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(20, 20, 24)
+        Color32::BLACK
     } else {
         Color32::WHITE
     }
@@ -148,7 +148,7 @@ pub fn bg() -> Color32 {
 
 pub fn bg_grouped() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(20, 20, 24)
+        Color32::BLACK
     } else {
         Color32::from_rgb(236, 238, 244)
     }
@@ -253,14 +253,18 @@ pub fn text() -> Color32 {
 
 pub fn text2() -> Color32 {
     if is_dark() {
-        Color32::from_rgb(161, 161, 166)
+        Color32::from_rgb(160, 160, 168)
     } else {
         Color32::from_rgb(110, 110, 115)
     }
 }
 
 pub fn text3() -> Color32 {
-    Color32::from_rgb(142, 142, 147)
+    if is_dark() {
+        Color32::from_rgb(132, 132, 141)
+    } else {
+        Color32::from_rgb(142, 142, 147)
+    }
 }
 
 pub fn pill_fill() -> Color32 {
@@ -849,7 +853,7 @@ pub fn paint_badge_pill(
             p.rect_stroke(
                 rect,
                 rect.height() * 0.5,
-                Stroke::new(0.7_f32, bc),
+                Stroke::new(1.0_f32, bc.gamma_multiply(0.7)),
                 StrokeKind::Inside,
             );
         }
@@ -880,9 +884,9 @@ pub fn bento_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(card())
         .stroke(if is_dark() {
-            Stroke::NONE
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20))
         } else {
-            Stroke::new(0.5, border_subtle())
+            Stroke::new(1.0, border_subtle().gamma_multiply(0.5))
         })
         .corner_radius(16.0)
         .inner_margin(Margin::same(spacing::S16 as i8))
@@ -894,9 +898,9 @@ pub fn clean_card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(card())
         .stroke(if is_dark() {
-            Stroke::NONE
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20))
         } else {
-            Stroke::new(0.5, border_subtle())
+            Stroke::new(1.0, border_subtle().gamma_multiply(0.5))
         })
         .corner_radius(16.0)
         .inner_margin(Margin::same(14))
@@ -906,7 +910,7 @@ pub fn echo_hairline(ui: &mut Ui, indent: f32) {
     let avail = ui.available_width().max(24.0);
     let (rect, _) = ui.allocate_exact_size(vec2(avail, 1.0), Sense::hover());
     let divider_col = if is_dark() {
-        Color32::from_rgb(22, 22, 26)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 20)
     } else {
         border_subtle()
     };
@@ -915,7 +919,7 @@ pub fn echo_hairline(ui: &mut Ui, indent: f32) {
             pos2(rect.left() + indent, rect.center().y),
             pos2(rect.right(), rect.center().y),
         ],
-        Stroke::new(0.75, divider_col),
+        Stroke::new(1.0, divider_col.gamma_multiply(0.75)),
     );
 }
 
@@ -2580,7 +2584,7 @@ pub fn chip_colored(
         ui.painter().rect_stroke(
             r,
             r.height() / 2.0,
-            Stroke::new(0.75, border_subtle()),
+            Stroke::new(1.0, border_subtle().gamma_multiply(0.75)),
             StrokeKind::Inside,
         );
     }
@@ -2972,7 +2976,7 @@ pub fn pill_button_colored(
         p.rect_stroke(
             r,
             r.height() / 2.0,
-            Stroke::new(0.9, border_subtle()),
+            Stroke::new(1.0, border_subtle().gamma_multiply(0.9)),
             StrokeKind::Inside,
         );
         bg_col
@@ -3425,13 +3429,18 @@ pub fn search_field(ui: &mut Ui, id: egui::Id, query: &mut String, hint: &str, w
 pub fn text_input_box(ui: &mut Ui, text_buf: &mut String, hint: &str, width: f32) -> Response {
     let mut inner_resp: Option<Response> = None;
     let input_fill = if is_dark() {
-        Color32::from_rgb(20, 20, 24)
+        Color32::from_rgb(26, 26, 32)
     } else {
         bg()
     };
+    let input_stroke = if is_dark() {
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24))
+    } else {
+        Stroke::new(1.0, border_subtle().gamma_multiply(0.5))
+    };
     egui::Frame::new()
         .fill(input_fill)
-        .stroke(Stroke::NONE)
+        .stroke(input_stroke)
         .corner_radius(12.0)
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {

@@ -2848,7 +2848,7 @@ impl PlayerApp {
                         Err(err) => {
                             if self.update_status.is_some() {
                                 self.update_status = Some("Unable to check updates".into());
-                                self.toast("Unable to check updates right now".into());
+                                self.toast(format!("Update check failed: {err}"));
                             }
                             self.update_error = Some(err);
                         }
@@ -8813,7 +8813,7 @@ impl PlayerApp {
                 .response;
             let rail_rect = rail_resp.rect;
             let div_col = if k::is_dark() {
-                Color32::from_rgb(34, 34, 40)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 18)
             } else {
                 Color32::from_rgb(228, 228, 234)
             };

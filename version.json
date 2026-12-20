@@ -1,31 +1,31 @@
 {
-  "versionCode": 17,
-  "versionName": "1.0.16",
-  "releaseTitle": "GX Player v1.0.16",
-  "releaseNotes": "• Reliable File Picker & Playback Launch: Added progressive Open File fallbacks (ACTION_OPEN_DOCUMENT -> wildcard -> ACTION_GET_CONTENT -> Storage Explorer) on Android with real display-name resolution and safe content URI permission forwarding\n• Pure Black Echo Dark Mode (Android & Desktop): Refined dark canvas and pure-black card hierarchy, cleaner borderless cards, subtle inset dividers, and polished thumbnail scrims across Home, Library, Explore, Watch Together, and Settings\n• Desktop Navigation & Windows 11 Frame: Grouped utility views under More tools in the left rail and enabled Windows 11 DWM rounded corners, graphite frame border, and drop shadow",
-  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player.apk",
-  "apkSize": 37537404,
-  "sha256": "1bd0261ef5f98afde9081f259e504d4e16be238510b2f3da606526d65c423fc9",
+  "versionCode": 18,
+  "versionName": "1.0.17",
+  "releaseTitle": "GX Player v1.0.17",
+  "releaseNotes": "• Windows Border Rendering Fix: Fixed sub-pixel border glitches and bright corner/edge artifacts across Home cards, folder icon wells, pills, dock, and setup wizard at fractional Windows display scaling (125%+)\n• Windows Setup Wizard & Standalone Launch: Added integrated Setup & Uninstall wizard with delay-loaded libmpv-2.dll support so standalone GX-Player.exe launches cleanly without missing-DLL errors\n• Full-Page In-App Browser & Echo Obsidian Polish (Android & Windows): Redesigned Downloader web browser with full-page omnibox chrome, quick bookmarks, and media capture drawer alongside refined OLED-black Echo surfaces across Library and Settings",
+  "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.17/GX-Player.apk",
+  "apkSize": 37551028,
+  "sha256": "b022d6cd0e1b92feb3588b85a41f252fa4a645cc6e4ca25df7a5a394064f2f65",
   "apkAbis": {
     "arm64-v8a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player-arm64-v8a.apk",
-      "apkSize": 17387378,
-      "sha256": "9e40adaa9fa411d5837aaac598895eb79f12d498794ce5f169faf538103d1942"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.17/GX-Player-arm64-v8a.apk",
+      "apkSize": 17400998,
+      "sha256": "9f0e3e3766d1ce2d4044f531e5b2b50c29c5430c3e7c4914c8e62a031de1d69f"
     },
     "armeabi-v7a": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player-armeabi-v7a.apk",
-      "apkSize": 15445532,
-      "sha256": "c3657a7065360a193b3d6081747d0892e273fba65885382b84dbf4e402b0f60e"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.17/GX-Player-armeabi-v7a.apk",
+      "apkSize": 15459156,
+      "sha256": "1bebc37125d085289894c85a300d528c2548733d40d546863b69d1219990d68b"
     },
     "x86_64": {
-      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player-x86_64.apk",
-      "apkSize": 17485791,
-      "sha256": "bbcf84d055e93f12c3301391e22d596075aaead4c459bd6e259043e218d09ee6"
+      "downloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.17/GX-Player-x86_64.apk",
+      "apkSize": 17499415,
+      "sha256": "a9a0e3ca569790810f151618f8af69be23652b4d2cede1218337014ecc9f4775"
     }
   },
-  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.16/GX-Player.exe",
-  "windowsExeSize": 25615360,
-  "windowsSha256": "47cc4dd01442a7fa96c3b5d05cd58dab92bc57d5bd44cbfded87366f1c46a55d",
+  "windowsDownloadUrl": "https://github.com/hellogravitagency-maker/Play_X/releases/download/v1.0.17/GX-Player.exe",
+  "windowsExeSize": 37311087,
+  "windowsSha256": "e1d448c21a45c1b44a14ce67fa21ba941f729f174532f5be71a967af39ecff49",
   "mandatory": false,
-  "publishedAt": "2026-12-17T14:16:39Z"
+  "publishedAt": "2026-12-20T17:23:50Z"
 }

@@ -32,6 +32,7 @@ fn configure_libmpv() {
     println!("cargo:rerun-if-env-changed=MPV_DEV_DIR");
     println!("cargo:rerun-if-env-changed=LIBMPV_DIR");
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let mut candidates = Vec::new();
     for var in ["MPV_DEV_DIR", "LIBMPV_DIR"] {
         if let Ok(p) = env::var(var) {
@@ -43,12 +44,12 @@ fn configure_libmpv() {
     candidates.push(manifest_dir.join("third_party").join("mpv").join("lib"));
     candidates.push(manifest_dir.join("third_party").join("mpv"));
 
+    let mut mpv_dir: Option<PathBuf> = None;
     for dir in candidates {
         let has_lib = dir.join("libmpv.dll.a").is_file()
             || dir.join("mpv.lib").is_file()
             || dir.join("libmpv-2.dll").is_file();
         if has_lib {
-            println!("cargo:rustc-link-search=native={}", dir.display());
             let dll = dir.join("libmpv-2.dll");
             if dll.is_file() {
                 if let Ok(out_dir) = env::var("OUT_DIR").map(PathBuf::from) {
@@ -73,8 +74,315 @@ fn configure_libmpv() {
                     }
                 }
             }
+            mpv_dir = Some(dir);
             break;
         }
+    }
+
+    if target_os == "windows" {
+        if let Some(shim_dir) = build_windows_mpv_delay_shim() {
+            println!("cargo:rustc-link-search=native={}", shim_dir.display());
+            return;
+        }
+        println!(
+            "cargo:warning=Falling back to eager libmpv-2.dll import (delay shim compiler missing)"
+        );
+    }
+
+    if let Some(dir) = mpv_dir {
+        println!("cargo:rustc-link-search=native={}", dir.display());
+    }
+}
+
+fn build_windows_mpv_delay_shim() -> Option<PathBuf> {
+    let out_dir = PathBuf::from(env::var("OUT_DIR").ok()?);
+    let shim_dir = out_dir.join("mpv_delay");
+    let _ = fs::create_dir_all(&shim_dir);
+    let c_path = shim_dir.join("mpv_delay.c");
+
+    // Forwarding stubs keep libmpv-2.dll out of the PE import table so standalone GX-Player.exe
+    // always starts cleanly even without libmpv-2.dll beside it, then resolves functions on demand.
+    let c_src = r#"
+#include <stddef.h>
+#include <stdint.h>
+
+extern void *gx_mpv_resolve(const char *name);
+
+typedef struct {
+    int type;
+    void *data;
+} gx_mpv_render_param;
+
+typedef struct {
+    int event_id;
+    int error;
+    uint64_t reply_userdata;
+    void *data;
+} gx_mpv_event;
+
+static gx_mpv_event gx_empty_event = { 0, 0, 0, NULL };
+static const int GX_MPV_ERR_LOADING = -13;
+
+#define RESOLVE_FN(fn_ty, name) ((fn_ty)gx_mpv_resolve(#name))
+
+unsigned long mpv_client_api_version(void) {
+    typedef unsigned long (*fn_t)(void);
+    fn_t f = RESOLVE_FN(fn_t, mpv_client_api_version);
+    return f ? f() : 0UL;
+}
+
+const char *mpv_error_string(int error) {
+    typedef const char *(*fn_t)(int);
+    fn_t f = RESOLVE_FN(fn_t, mpv_error_string);
+    return f ? f(error) : "libmpv-2.dll is not loaded";
+}
+
+void mpv_free(void *data) {
+    typedef void (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_free);
+    if (f) f(data);
+}
+
+const char *mpv_client_name(void *ctx) {
+    typedef const char *(*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_client_name);
+    return f ? f(ctx) : "";
+}
+
+void *mpv_create(void) {
+    typedef void *(*fn_t)(void);
+    fn_t f = RESOLVE_FN(fn_t, mpv_create);
+    return f ? f() : NULL;
+}
+
+int mpv_initialize(void *ctx) {
+    typedef int (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_initialize);
+    return f ? f(ctx) : GX_MPV_ERR_LOADING;
+}
+
+void mpv_destroy(void *ctx) {
+    typedef void (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_destroy);
+    if (f) f(ctx);
+}
+
+void mpv_terminate_destroy(void *ctx) {
+    typedef void (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_terminate_destroy);
+    if (f) f(ctx);
+}
+
+void *mpv_create_client(void *ctx, const char *name) {
+    typedef void *(*fn_t)(void *, const char *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_create_client);
+    return f ? f(ctx, name) : NULL;
+}
+
+int mpv_load_config_file(void *ctx, const char *filename) {
+    typedef int (*fn_t)(void *, const char *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_load_config_file);
+    return f ? f(ctx, filename) : GX_MPV_ERR_LOADING;
+}
+
+int64_t mpv_get_time_ns(void *ctx) {
+    typedef int64_t (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_get_time_ns);
+    return f ? f(ctx) : 0;
+}
+
+int64_t mpv_get_time_us(void *ctx) {
+    typedef int64_t (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_get_time_us);
+    return f ? f(ctx) : 0;
+}
+
+int mpv_set_option(void *ctx, const char *name, int format, void *data) {
+    typedef int (*fn_t)(void *, const char *, int, void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_set_option);
+    return f ? f(ctx, name, format, data) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_command(void *ctx, const char **args) {
+    typedef int (*fn_t)(void *, const char **);
+    fn_t f = RESOLVE_FN(fn_t, mpv_command);
+    return f ? f(ctx, args) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_set_property(void *ctx, const char *name, int format, void *data) {
+    typedef int (*fn_t)(void *, const char *, int, void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_set_property);
+    return f ? f(ctx, name, format, data) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_get_property(void *ctx, const char *name, int format, void *data) {
+    typedef int (*fn_t)(void *, const char *, int, void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_get_property);
+    return f ? f(ctx, name, format, data) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_observe_property(void *ctx, uint64_t reply_userdata, const char *name, int format) {
+    typedef int (*fn_t)(void *, uint64_t, const char *, int);
+    fn_t f = RESOLVE_FN(fn_t, mpv_observe_property);
+    return f ? f(ctx, reply_userdata, name, format) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_unobserve_property(void *ctx, uint64_t registered_reply_userdata) {
+    typedef int (*fn_t)(void *, uint64_t);
+    fn_t f = RESOLVE_FN(fn_t, mpv_unobserve_property);
+    return f ? f(ctx, registered_reply_userdata) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_request_event(void *ctx, int event, int enable) {
+    typedef int (*fn_t)(void *, int, int);
+    fn_t f = RESOLVE_FN(fn_t, mpv_request_event);
+    return f ? f(ctx, event, enable) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_request_log_messages(void *ctx, const char *min_level) {
+    typedef int (*fn_t)(void *, const char *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_request_log_messages);
+    return f ? f(ctx, min_level) : GX_MPV_ERR_LOADING;
+}
+
+void *mpv_wait_event(void *ctx, double timeout) {
+    typedef void *(*fn_t)(void *, double);
+    fn_t f = RESOLVE_FN(fn_t, mpv_wait_event);
+    return f ? f(ctx, timeout) : (void *)&gx_empty_event;
+}
+
+void mpv_set_wakeup_callback(void *ctx, void (*cb)(void *), void *d) {
+    typedef void (*fn_t)(void *, void (*)(void *), void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_set_wakeup_callback);
+    if (f) f(ctx, cb, d);
+}
+
+int mpv_render_context_create(void **res, void *mpv, gx_mpv_render_param *params) {
+    typedef int (*fn_t)(void **, void *, gx_mpv_render_param *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_create);
+    return f ? f(res, mpv, params) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_render_context_set_parameter(void *ctx, gx_mpv_render_param param) {
+    typedef int (*fn_t)(void *, gx_mpv_render_param);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_set_parameter);
+    return f ? f(ctx, param) : GX_MPV_ERR_LOADING;
+}
+
+int mpv_render_context_get_info(void *ctx, gx_mpv_render_param param) {
+    typedef int (*fn_t)(void *, gx_mpv_render_param);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_get_info);
+    return f ? f(ctx, param) : GX_MPV_ERR_LOADING;
+}
+
+void mpv_render_context_set_update_callback(void *ctx, void (*cb)(void *), void *cb_ctx) {
+    typedef void (*fn_t)(void *, void (*)(void *), void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_set_update_callback);
+    if (f) f(ctx, cb, cb_ctx);
+}
+
+uint64_t mpv_render_context_update(void *ctx) {
+    typedef uint64_t (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_update);
+    return f ? f(ctx) : 0;
+}
+
+int mpv_render_context_render(void *ctx, gx_mpv_render_param *params) {
+    typedef int (*fn_t)(void *, gx_mpv_render_param *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_render);
+    return f ? f(ctx, params) : GX_MPV_ERR_LOADING;
+}
+
+void mpv_render_context_report_swap(void *ctx) {
+    typedef void (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_report_swap);
+    if (f) f(ctx);
+}
+
+void mpv_render_context_free(void *ctx) {
+    typedef void (*fn_t)(void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_render_context_free);
+    if (f) f(ctx);
+}
+
+int mpv_stream_cb_add_ro(void *ctx, const char *protocol, void *user_data, void *open_fn) {
+    typedef int (*fn_t)(void *, const char *, void *, void *);
+    fn_t f = RESOLVE_FN(fn_t, mpv_stream_cb_add_ro);
+    return f ? f(ctx, protocol, user_data, open_fn) : GX_MPV_ERR_LOADING;
+}
+"#;
+    if fs::read_to_string(&c_path).ok().as_deref() != Some(c_src) {
+        fs::write(&c_path, c_src).ok()?;
+    }
+
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_env == "gnu" {
+        let obj_path = shim_dir.join("mpv_delay.o");
+        let lib_path = shim_dir.join("libmpv.a");
+        let mut compiled = false;
+        for cc in ["gcc", "x86_64-w64-mingw32-gcc", "clang"] {
+            if let Ok(out) = Command::new(cc)
+                .args(["-O2", "-c"])
+                .arg(&c_path)
+                .arg("-o")
+                .arg(&obj_path)
+                .output()
+            {
+                if out.status.success() && obj_path.is_file() {
+                    compiled = true;
+                    break;
+                }
+            }
+        }
+        if !compiled {
+            return None;
+        }
+        let _ = fs::remove_file(&lib_path);
+        for ar in ["ar", "x86_64-w64-mingw32-ar", "llvm-ar"] {
+            if let Ok(out) = Command::new(ar)
+                .args(["rcs"])
+                .arg(&lib_path)
+                .arg(&obj_path)
+                .output()
+            {
+                if out.status.success() && lib_path.is_file() {
+                    return Some(shim_dir);
+                }
+            }
+        }
+        None
+    } else {
+        let obj_path = shim_dir.join("mpv_delay.obj");
+        let lib_path = shim_dir.join("mpv.lib");
+        let mut compiled = false;
+        for cc in ["cl", "clang-cl"] {
+            let mut cmd = Command::new(cc);
+            cmd.args(["/nologo", "/O2", "/c"])
+                .arg(format!("/Fo{}", obj_path.display()))
+                .arg(&c_path);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() && obj_path.is_file() {
+                    compiled = true;
+                    break;
+                }
+            }
+        }
+        if !compiled {
+            return None;
+        }
+        let _ = fs::remove_file(&lib_path);
+        for ar in ["lib", "llvm-lib"] {
+            let mut cmd = Command::new(ar);
+            cmd.args(["/nologo"])
+                .arg(format!("/OUT:{}", lib_path.display()))
+                .arg(&obj_path);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() && lib_path.is_file() {
+                    return Some(shim_dir);
+                }
+            }
+        }
+        None
     }
 }
 

@@ -68,7 +68,7 @@ fn host_highlight_frame() -> egui::Frame {
         .stroke(if k::is_dark() {
             Stroke::NONE
         } else {
-            Stroke::new(0.5, k::border_subtle())
+            Stroke::new(1.0, k::border_subtle().gamma_multiply(0.5))
         })
         .corner_radius(16.0)
         .inner_margin(egui::Margin::same(14))
@@ -81,7 +81,7 @@ fn flat_section_frame() -> egui::Frame {
         .stroke(if k::is_dark() {
             Stroke::NONE
         } else {
-            Stroke::new(0.5, k::border_subtle())
+            Stroke::new(1.0, k::border_subtle().gamma_multiply(0.5))
         })
         .corner_radius(16.0)
         .inner_margin(egui::Margin::same(14))

@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 
-use playx::{app, settings, win_assoc};
+use playx::{app, installer, installer_ui, mpv_loader, settings, win_assoc};
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -19,6 +19,9 @@ fn main() -> eframe::Result<()> {
     let mut register_icons = false;
     let mut unregister_icons = false;
     let mut set_default = false;
+    let mut wizard_mode: Option<installer::WizardMode> = None;
+    let mut install_dir_override: Option<PathBuf> = None;
+    let mut installer_step: Option<installer_ui::WizardStep> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--screenshot" {
@@ -42,6 +45,16 @@ fn main() -> eframe::Result<()> {
             unregister_icons = true;
         } else if a == "--set-default" {
             set_default = true;
+        } else if a == "--install" || a == "--setup" {
+            wizard_mode = Some(installer::WizardMode::Install);
+        } else if a == "--uninstall" {
+            wizard_mode = Some(installer::WizardMode::Uninstall);
+        } else if a == "--install-dir" || a == "--uninstall-dir" {
+            install_dir_override = args.next().map(PathBuf::from);
+        } else if a == "--installer-step" {
+            if let Some(s) = args.next() {
+                installer_step = installer_ui::WizardStep::from_cli(&s);
+            }
         } else if a == "--sheet" {
             initial_sheet = args.next();
         } else if a == "--theme" {
@@ -86,6 +99,69 @@ fn main() -> eframe::Result<()> {
             std::process::exit(1);
         }
         return Ok(());
+    }
+
+    if wizard_mode.is_none() && open.is_none() && screenshot.is_none() && shoot_out.is_none() {
+        if let Ok(exe) = std::env::current_exe() {
+            wizard_mode = installer::mode_from_exe_name(&exe);
+        }
+    }
+
+    // Never crash with a Windows "libmpv-2.dll was not found" popup when launched standalone
+    // (e.g. a single GX-Player.exe sent via Telegram/browser). If libmpv-2.dll is missing
+    // everywhere, open the Setup Wizard so it can install GX Player and fetch the engine cleanly.
+    if wizard_mode.is_none() && !legacy_engine && screenshot.is_none() && shoot_out.is_none() {
+        if mpv_loader::ensure_loaded().is_err() {
+            wizard_mode = Some(installer::WizardMode::Install);
+        }
+    }
+
+    if let Some(mode) = wizard_mode {
+        let title = match mode {
+            installer::WizardMode::Install => "GX Player Setup",
+            installer::WizardMode::Uninstall => "Uninstall GX Player",
+        };
+        let mut viewport = egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_inner_size([installer_ui::WIZARD_WIDTH, installer_ui::WIZARD_HEIGHT])
+            .with_min_inner_size([installer_ui::WIZARD_WIDTH, installer_ui::WIZARD_HEIGHT]);
+        let icon_bytes: &[u8] = if matches!(initial_theme, Some(settings::ThemeMode::White)) {
+            include_bytes!("../assets/playx_icon_white.png")
+        } else {
+            include_bytes!("../assets/playx_icon.png")
+        };
+        if let Ok(icon) = eframe::icon_data::from_png_bytes(icon_bytes) {
+            viewport = viewport.with_icon(std::sync::Arc::new(icon));
+        }
+        if screenshot.is_some() {
+            viewport = viewport.with_active(false);
+            #[cfg(windows)]
+            {
+                viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+            }
+        }
+        let options = eframe::NativeOptions {
+            viewport,
+            centered: true,
+            renderer: eframe::Renderer::Glow,
+            ..Default::default()
+        };
+        return eframe::run_native(
+            title,
+            options,
+            Box::new(move |cc| {
+                Ok(Box::new(installer_ui::InstallerApp::new(
+                    cc,
+                    mode,
+                    install_dir_override,
+                    initial_theme,
+                    installer_step,
+                    screenshot,
+                )))
+            }),
+        );
     }
 
     let win_size = if shoot_out.is_some() {

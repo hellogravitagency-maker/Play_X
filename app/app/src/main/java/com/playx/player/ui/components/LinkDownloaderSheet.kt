@@ -218,6 +218,7 @@ fun UniversalLinkDownloaderPanel(
     onCancelJob: (String) -> Unit,
     onRemoveJob: (String) -> Unit,
     onExpandSheet: (() -> Unit)? = null,
+    onOpenFullPageBrowser: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -310,7 +311,7 @@ fun UniversalLinkDownloaderPanel(
     }
 
     val cardFill = if (inlineMode) LocalGravitColors.current.surface else gravitSheetCardFill()
-    val nestedCardFill = if (inlineMode) GravitElevated else LocalGravitColors.current.surface
+    val nestedCardFill = if (inlineMode) GravitElevated else if (GravitIsDark) androidx.compose.ui.graphics.Color(0xFF1C1C22) else LocalGravitColors.current.surface
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -427,7 +428,13 @@ fun UniversalLinkDownloaderPanel(
                                     role = Role.Button
                                     contentDescription = lbl
                                 }
-                                .clickable { browserMode = isBr }
+                                .clickable {
+                                    if (isBr && onOpenFullPageBrowser != null) {
+                                        onOpenFullPageBrowser(browserInitialUrl.ifBlank { normalizedUrl.orEmpty() })
+                                    } else {
+                                        browserMode = isBr
+                                    }
+                                }
                                 .padding(horizontal = GxTokens.Spacing.s10),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
@@ -470,7 +477,8 @@ fun UniversalLinkDownloaderPanel(
                         },
                         onStreamAsset = { u, t, headers ->
                             onStreamWithOptions(u, t, null, headers, 0L)
-                        }
+                        },
+                        onExpandFullPage = onOpenFullPageBrowser
                     )
                 } else {
                 // Clipboard auto-detect banner
@@ -1410,7 +1418,7 @@ private fun MediaPreviewStage(
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(GxTokens.Radius.card))
-            .background(Color(0xFF0A0A0D))
+            .background(Color.Black)
             .border(GxTokens.Spacing.hairline, GravitBorderSubtle.copy(alpha = 0.25f), RoundedCornerShape(GxTokens.Radius.card))
     ) {
         if (isPlayingInline && canPlay) {

@@ -55,9 +55,9 @@ enum class EchoMaterialKind(
     val lightTint: Color,
     val darkTint: Color
 ) {
-    Chrome(28.dp, Color(0xBDFFFFFF), Color(0xBD1C1C1E)),
-    Bar(20.dp, Color(0xCCFFFFFF), Color(0xB3000000)),
-    Thick(40.dp, Color(0xE6FFFFFF), Color(0xD91C1C1E)),
+    Chrome(28.dp, Color(0xBDFFFFFF), Color(0xD9121216)),
+    Bar(20.dp, Color(0xCCFFFFFF), Color(0xC8000000)),
+    Thick(40.dp, Color(0xE6FFFFFF), Color(0xEB111114)),
     OnArt(16.dp, Color(0x38FFFFFF), Color(0x2EFFFFFF))
 }
 
@@ -70,6 +70,7 @@ val LocalEchoBackdrop = staticCompositionLocalOf<EchoBackdropState?> { null }
 class EchoBackdropState internal constructor(internal val layer: GraphicsLayer) {
     internal var hostOrigin by mutableStateOf(Offset.Zero)
     internal var consumers by mutableIntStateOf(0)
+    internal var hasSource by mutableStateOf(false)
     var blurAllowed by mutableStateOf(true)
         internal set
 }
@@ -87,6 +88,7 @@ fun Modifier.echoBackdropSource(state: EchoBackdropState?): Modifier {
     return this
         .onGloballyPositioned { state.hostOrigin = it.positionInWindow() }
         .drawWithContent {
+            if (!state.hasSource) state.hasSource = true
             if (state.consumers > 0 && state.blurAllowed && size.width >= 1f && size.height >= 1f) {
                 val scope = this
                 state.layer.record(this, layoutDirection, IntSize(size.width.toInt(), size.height.toInt())) {
@@ -124,7 +126,7 @@ fun Modifier.echoMaterial(
     val colors = Echo.colors
     val reduce = LocalEchoReduceTransparency.current
     val capable = rememberEchoBlurCapable()
-    val blurOk = capable && !reduce && backdrop != null && backdrop.blurAllowed
+    val blurOk = capable && !reduce && backdrop != null && backdrop.hasSource && backdrop.blurAllowed
 
     val density = LocalDensity.current
     val radiusPx = with(density) { kind.blur.toPx() }
@@ -142,12 +144,12 @@ fun Modifier.echoMaterial(
 
     val tint = if (colors.isDark) kind.darkTint else kind.lightTint
     val fallback = when (kind) {
-        EchoMaterialKind.Chrome -> colors.surfaceRaised
+        EchoMaterialKind.Chrome -> if (colors.isDark) Color(0xFF141418) else colors.surfaceRaised
         EchoMaterialKind.Bar -> colors.bg
         EchoMaterialKind.Thick -> colors.surface
         EchoMaterialKind.OnArt -> Color.Black.copy(alpha = 0.44f)
     }
-    val edgeColor = if (colors.isDark) Color.White.copy(alpha = 0.10f) else colors.separator
+    val edgeColor = if (colors.isDark) Color.White.copy(alpha = 0.12f) else colors.separator
     val hairlinePx = with(density) { 0.5.dp.toPx() }
 
     return this

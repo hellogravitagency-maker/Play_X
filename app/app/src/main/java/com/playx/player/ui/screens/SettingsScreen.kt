@@ -215,8 +215,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val reduceMotion = rememberReduceMotion()
     val isDark = GravitIsDark
-    val backgroundColor = if (isDark) Color(0xFF0A0A0C) else Echo.colors.bgGrouped
-    val surfaceColor = if (isDark) Color.Black else Echo.colors.surface
+    val backgroundColor = Echo.colors.bgGrouped
+    val surfaceColor = Echo.colors.surface
 
     var activeRoute by remember { mutableStateOf<SettingsDetailRoute?>(null) }
     var settingsSearchQuery by remember { mutableStateOf("") }
@@ -274,7 +274,7 @@ fun SettingsScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 val isDarkTheme = GravitIsDark
                 val reduceTransparency = rememberReduceTransparency()
-                val navPillFill = if (isDarkTheme) Color.Black else if (reduceTransparency) GravitGlassOpaque else GravitGlass
+                val navPillFill = if (isDarkTheme) Echo.colors.surfaceRaised else if (reduceTransparency) GravitGlassOpaque else GravitGlass
 
                 if (activeRoute != null) {
                     val currentRoute = activeRoute!!
@@ -1089,7 +1089,7 @@ private fun SettingsSubpageContent(
                                 size = GxTokens.Spacing.s48,
                                 ringColor = ringCol
                             )
-                            val fieldFill = if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background
+                            val fieldFill = if (GravitIsDark) Echo.colors.fill else GxTokens.Colors.Light.background
                             GravitTextField(
                                 value = jamNameInput,
                                 onValueChange = onJamNameChange,
@@ -1404,7 +1404,7 @@ private fun SettingsSubpageContent(
                                 value = uaInput,
                                 onValueChange = onUaChange,
                                 placeholder = "GXPlayer/${BuildConfig.VERSION_NAME} (Android)",
-                                fillColor = if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background,
+                                fillColor = if (GravitIsDark) Echo.colors.fill else GxTokens.Colors.Light.background,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -1824,7 +1824,7 @@ private fun SettingsSubpageContent(
                                 value = customPathInput,
                                 onValueChange = { customPathInput = it },
                                 placeholder = "/storage/emulated/0/Movies",
-                                fillColor = if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background,
+                                fillColor = if (GravitIsDark) Echo.colors.fill else GxTokens.Colors.Light.background,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
@@ -1927,7 +1927,7 @@ private fun SettingsSubpageContent(
                                             .weight(1f)
                                             .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                                             .clip(CircleShape)
-                                            .background(if (active) GravitPillFill else if (GravitIsDark) Color(0xFF141418) else Echo.colors.fill)
+                                            .background(if (active) GravitPillFill else if (GravitIsDark) Echo.colors.surfaceRaised else Echo.colors.fill)
                                             .gxDpadFocusable(CircleShape)
                                             .semantics {
                                                 role = Role.Tab
@@ -2012,7 +2012,10 @@ private fun SettingsSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(surfaceColor),
+                .background(surfaceColor)
+                .then(
+                    if (GravitIsDark) Modifier.border(Echo.spacing.hairline, Color(0x14FFFFFF), shape) else Modifier
+                ),
             content = content
         )
     }
@@ -2023,7 +2026,7 @@ private fun SettingsInsetDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(start = 60.dp),
         thickness = Echo.spacing.hairline,
-        color = if (GravitIsDark) Color(0xFF16161A) else Echo.colors.separator.copy(alpha = 0.35f)
+        color = if (GravitIsDark) Color(0x14FFFFFF) else Echo.colors.separator.copy(alpha = 0.35f)
     )
 }
 
@@ -2444,7 +2447,7 @@ private fun SubtitleColorPickerRow(
                     modifier = Modifier
                         .defaultMinSize(minHeight = GxTokens.Size.touchTargetAndroid)
                         .clip(RoundedCornerShape(GxTokens.Radius.chip))
-                        .background(if (selected) GravitPillFill else if (GravitIsDark) Color(0xFF141418) else GxTokens.Colors.Light.background)
+                        .background(if (selected) GravitPillFill else if (GravitIsDark) Echo.colors.surfaceRaised else GxTokens.Colors.Light.background)
                         .clickable { onSelect(argb) }
                         .padding(horizontal = GxTokens.Spacing.s12, vertical = GxTokens.Spacing.s8),
                     verticalAlignment = Alignment.CenterVertically,

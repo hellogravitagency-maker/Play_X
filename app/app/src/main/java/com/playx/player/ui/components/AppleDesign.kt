@@ -654,13 +654,13 @@ fun GravitSegmentedPill(
 
 @Composable
 fun GravitSkeletonRow(modifier: Modifier = Modifier) {
-    val cardBg = if (GravitIsDark) Color.Black else Echo.colors.bgGrouped
-    val wellBg = if (GravitIsDark) Color(0xFF141418) else Echo.colors.fill
+    val cardBg = Echo.colors.surface
+    val wellBg = if (GravitIsDark) Color(0xFF1C1C22) else Echo.colors.fill
     GravitBentoCard(
         modifier = modifier,
         cornerRadius = Echo.radius.r16,
         fillColor = cardBg,
-        borderColor = Color.Transparent
+        borderColor = if (GravitIsDark) Color(0x14FFFFFF) else Color.Transparent
     ) {
         Row(
             modifier = Modifier
@@ -1186,13 +1186,7 @@ fun GravitStatusBarBlurContainer(
     val backdropLayer = rememberGraphicsLayer()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val scrimHeight = statusBarTop + GxTokens.Spacing.s16
-    val washColor = if (reduceTransparency) {
-        Echo.colors.bg
-    } else if (isDark) {
-        Echo.colors.surface
-    } else {
-        Echo.colors.bg
-    }
+    val washColor = Echo.colors.bg
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(

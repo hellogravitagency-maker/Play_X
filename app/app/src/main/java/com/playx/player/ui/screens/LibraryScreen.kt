@@ -224,13 +224,16 @@ import com.playx.player.data.HiddenMediaItem
 import com.playx.player.data.PrivateVaultEntry
 import com.playx.player.data.RecycleBinEntry
 import com.playx.player.data.StatusMediaItem
+import com.playx.player.download.DownloadMode
 import com.playx.player.download.DownloadQuality
 import com.playx.player.download.DownloadRequestOptions
 import com.playx.player.download.LinkDownloadJob
 import com.playx.player.download.LinkDownloadStatus
+import com.playx.player.download.MediaAssetKind
 import com.playx.player.download.PlatformKind
 import com.playx.player.download.PlaylistLinkDetector
 import com.playx.player.download.UrlInspectionResult
+import com.playx.player.ui.components.DownloaderFullPageBrowser
 import com.playx.player.ui.components.UniversalLinkDownloaderPanel
 import com.playx.player.ui.components.StatusSaverPageContent
 import com.playx.player.subtitles.TranscriptHit
@@ -515,6 +518,8 @@ fun LibraryScreen(
     var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSelectionPropertiesSheet by remember { mutableStateOf(false) }
     var downloaderInitialUrl by remember { mutableStateOf("") }
+    var downloaderBrowserOpen by remember { mutableStateOf(false) }
+    var downloaderBrowserUrl by remember { mutableStateOf("") }
     var explorerVolumeRoot by remember { mutableStateOf("/storage/emulated/0") }
     var explorerVolumeLabel by remember { mutableStateOf("Internal Storage") }
     var explorerCurrentPath by remember { mutableStateOf("/storage/emulated/0") }
@@ -533,6 +538,7 @@ fun LibraryScreen(
         val u = sharedLinkUrl?.trim()
         if (!u.isNullOrBlank()) {
             downloaderInitialUrl = u
+            downloaderBrowserOpen = false
             activeStandaloneTab = LibraryRootTab.DOWNLOADER
             onInspectDownloadLink(u)
             onConsumeSharedLinkUrl()
@@ -594,6 +600,7 @@ fun LibraryScreen(
             }
             when (tab) {
                 LibraryRootTab.STATUS_SAVER -> onRefreshStatuses()
+                LibraryRootTab.DOWNLOADER -> downloaderBrowserOpen = false
                 LibraryRootTab.NETWORK_SHARES -> {
                     networkSharesRoute = NetworkSharesRoute.List
                     networkBrowseStack.clear()
@@ -646,6 +653,7 @@ fun LibraryScreen(
             }
             else -> {
                 lockPrivateVaultIfLeaving()
+                downloaderBrowserOpen = false
                 activeStandaloneTab = null
             }
         }
@@ -972,6 +980,9 @@ fun LibraryScreen(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
+                if (activeStandaloneTab == LibraryRootTab.DOWNLOADER && downloaderBrowserOpen) {
+                    return@Scaffold
+                }
                 val isFilterActive = selectedCategory != LibraryCategory.ALL || selectedVolumeRoot != null
                 AnimatedContent(
                     targetState = selectionMode || selectedFolderPaths.isNotEmpty(),
@@ -1161,7 +1172,8 @@ fun LibraryScreen(
             }
         ) { innerPadding ->
             val rawStatusBlur = rememberStatusBarScrollProgress(activeListState)
-            val statusBlurProgress = if (activeStandaloneTab == LibraryRootTab.STORAGE_EXPLORER) 0f else rawStatusBlur
+            val isDownloaderFullBrowser = activeStandaloneTab == LibraryRootTab.DOWNLOADER && downloaderBrowserOpen
+            val statusBlurProgress = if (activeStandaloneTab == LibraryRootTab.STORAGE_EXPLORER || isDownloaderFullBrowser) 0f else rawStatusBlur
             GravitStatusBarBlurContainer(
                 scrollProgress = statusBlurProgress,
                 modifier = Modifier.fillMaxSize()
@@ -1188,7 +1200,30 @@ fun LibraryScreen(
                         }
                         else -> null
                     }
-                    if (standaloneTab == LibraryRootTab.STORAGE_EXPLORER) {
+                    if (standaloneTab == LibraryRootTab.DOWNLOADER && downloaderBrowserOpen) {
+                        DownloaderFullPageBrowser(
+                            initialUrl = downloaderBrowserUrl.ifBlank { downloaderInitialUrl },
+                            httpUserAgent = httpUserAgent,
+                            onClose = { downloaderBrowserOpen = false },
+                            onDownloadAsset = { asset ->
+                                onEnqueueLinkDownloadWithOptions(
+                                    DownloadRequestOptions(
+                                        url = asset.url,
+                                        titleHint = asset.title,
+                                        mode = if (asset.kind == MediaAssetKind.AUDIO) DownloadMode.AUDIO_ONLY else DownloadMode.VIDEO,
+                                        quality = if (asset.kind == MediaAssetKind.AUDIO) DownloadQuality.AUDIO_ONLY else DownloadQuality.BEST,
+                                        assetKind = asset.kind,
+                                        httpHeaders = asset.httpHeaders,
+                                        thumbnailUrl = asset.thumbnailUrl
+                                    )
+                                )
+                            },
+                            onStreamAsset = { u, t, headers ->
+                                onOpenStreamWithOptions(u, t, null, headers, 0L)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (standaloneTab == LibraryRootTab.STORAGE_EXPLORER) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1327,6 +1362,10 @@ fun LibraryScreen(
                                                 onCancelJob = onCancelDownloadJob,
                                                 onRemoveJob = onRemoveDownloadJob,
                                                 onExpandSheet = null,
+                                                onOpenFullPageBrowser = { startUrl ->
+                                                    downloaderBrowserUrl = startUrl
+                                                    downloaderBrowserOpen = true
+                                                },
                                                 modifier = Modifier.testTag("downloader_page_panel")
                                             )
                                         }
@@ -2447,6 +2486,7 @@ private fun LazyListScope.exploreTabItems(
                                 .height(GxTokens.Spacing.s36)
                                 .clip(CircleShape)
                                 .background(streamPillsContainerBg)
+                                .border(Echo.spacing.hairline, exploreCardBorder(), CircleShape)
                                 .padding(horizontal = GxTokens.Spacing.s12),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
@@ -2570,22 +2610,23 @@ private data class ExploreQuickTool(
 
 @Composable
 private fun libraryCanvasBg(): Color =
-    if (GravitIsDark) Color(0xFF0A0A0C) else Echo.colors.bg
+    if (GravitIsDark) Color.Black else Echo.colors.bg
 
 @Composable
 private fun exploreCardFill(): Color =
-    if (GravitIsDark) Color.Black else Echo.colors.bgGrouped
+    if (GravitIsDark) Echo.colors.surface else Echo.colors.bgGrouped
 
 @Composable
-private fun exploreCardBorder(): Color = Color.Transparent
+private fun exploreCardBorder(): Color =
+    if (GravitIsDark) Color(0x14FFFFFF) else Color.Transparent
 
 @Composable
 private fun libraryInnerFill(): Color =
-    if (GravitIsDark) Color(0xFF141418) else Color(0xFFE5E5EA)
+    if (GravitIsDark) Color(0xFF1C1C22) else Color(0xFFE5E5EA)
 
 @Composable
 private fun libraryCardDividerColor(): Color =
-    if (GravitIsDark) Color(0xFF16161A) else Echo.colors.separator.copy(alpha = 0.35f)
+    if (GravitIsDark) Color(0x14FFFFFF) else Echo.colors.separator.copy(alpha = 0.35f)
 
 private fun formatStreamPillLabel(streamUrl: String): String {
     val tail = streamUrl.substringAfterLast('/').substringBefore('?').trim()
@@ -3310,7 +3351,12 @@ private fun NavCircleIconButton(
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(if (active) echo.accentFill else echo.fill),
+                .background(if (active) echo.accentFill else echo.fill)
+                .border(
+                    Echo.spacing.hairline,
+                    if (echo.isDark) Color(0x14FFFFFF) else Color.Transparent,
+                    CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -3687,6 +3733,11 @@ private fun LazyListScope.videosTabItems(
                                     .height(GxTokens.Spacing.s32)
                                     .clip(CircleShape)
                                     .background(chipBg)
+                                    .border(
+                                        Echo.spacing.hairline,
+                                        if (active) Color.Transparent else exploreCardBorder(),
+                                        CircleShape
+                                    )
                                     .padding(horizontal = GxTokens.Spacing.s12),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
@@ -3729,7 +3780,12 @@ private fun LazyListScope.videosTabItems(
                     modifier = Modifier
                         .size(GxTokens.Spacing.s36)
                         .clip(CircleShape)
-                        .background(if (filterActive) GravitPillFill else exploreCardFill()),
+                        .background(if (filterActive) GravitPillFill else exploreCardFill())
+                        .border(
+                            Echo.spacing.hairline,
+                            if (filterActive) Color.Transparent else exploreCardBorder(),
+                            CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -3888,6 +3944,11 @@ private fun LazyListScope.foldersTabItems(
                                 .height(GxTokens.Spacing.s36)
                                 .clip(CircleShape)
                                 .background(if (selectionMode) GravitPillFill else exploreCardFill())
+                                .border(
+                                    Echo.spacing.hairline,
+                                    if (selectionMode) Color.Transparent else exploreCardBorder(),
+                                    CircleShape
+                                )
                                 .padding(horizontal = GxTokens.Spacing.s12),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -3914,7 +3975,12 @@ private fun LazyListScope.foldersTabItems(
                             modifier = Modifier
                                 .size(GxTokens.Spacing.s36)
                                 .clip(CircleShape)
-                                .background(if (filterActive) GravitPillFill else exploreCardFill()),
+                                .background(if (filterActive) GravitPillFill else exploreCardFill())
+                                .border(
+                                    Echo.spacing.hairline,
+                                    if (filterActive) Color.Transparent else exploreCardBorder(),
+                                    CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -3969,34 +4035,26 @@ private fun LazyListScope.foldersTabItems(
                 )
             }
         } else {
+            item(key = "folders_list_top_spacer") {
+                Spacer(Modifier.height(GxTokens.Spacing.s4))
+            }
             itemsIndexed(
                 items = filteredFolders,
                 key = { _, folder -> "folder_${folder.path}" },
                 contentType = { _, _ -> "dir_row" }
             ) { idx, folder ->
                 val isFolderSelected = folder.path in selectedFolderPaths
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = screenMargin,
-                            end = screenMargin,
-                            bottom = if (idx < filteredFolders.lastIndex) GxTokens.Spacing.s8 else 0.dp
-                        )
-                        .clip(EchoShapes.card)
-                        .background(exploreCardFill())
-                ) {
-                    GravitDirectoryRow(
-                        title = folder.name,
-                        subtitle = "${folder.videos.size} ${if (folder.videos.size == 1) "video" else "videos"} · ${formatSize(folder.totalSizeBytes)}",
-                        hasNew = folder.hasNew,
-                        selected = isFolderSelected,
-                        selectionMode = selectionMode,
-                        screenMargin = GxTokens.Spacing.s14,
-                        onLongPress = { onLongPressFolder(folder) },
-                        onClick = { onSelectFolder(folder) }
-                    )
-                }
+                GravitDirectoryRow(
+                    title = folder.name,
+                    subtitle = "${folder.videos.size} ${if (folder.videos.size == 1) "video" else "videos"} · ${formatSize(folder.totalSizeBytes)}",
+                    hasNew = folder.hasNew,
+                    selected = isFolderSelected,
+                    selectionMode = selectionMode,
+                    showDivider = idx < filteredFolders.lastIndex,
+                    screenMargin = screenMargin,
+                    onLongPress = { onLongPressFolder(folder) },
+                    onClick = { onSelectFolder(folder) }
+                )
             }
         }
         return
@@ -5216,82 +5274,123 @@ private fun GravitDirectoryRow(
     hasNew: Boolean,
     selected: Boolean = false,
     selectionMode: Boolean = false,
+    showDivider: Boolean = true,
     screenMargin: Dp,
     onLongPress: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val echo = Echo.colors
-    Row(
+    val iconShape = SquircleShape(12.dp)
+    val iconWellSize = 46.dp
+    val iconGap = 14.dp
+    val wellBg = when {
+        selected -> echo.accent
+        echo.isDark -> Color(0xFF151519)
+        else -> echo.fill
+    }
+    val wellBorder = when {
+        selected -> Color.Transparent
+        echo.isDark -> Color(0x16FFFFFF)
+        else -> Color.Transparent
+    }
+    val iconTint = if (selected) echo.onAccent else echo.accent
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = Echo.spacing.rowMinHeight)
             .then(
                 if (selected) Modifier.background(echo.accentFill) else Modifier
             )
             .gravitPressScale(pressedScale = 0.985f, onLongPress = onLongPress, onClick = onClick)
-            .padding(horizontal = screenMargin, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(Echo.spacing.iconWellSize)
-                .clip(EchoShapes.art)
-                .background(echo.accentFill),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 68.dp)
+                .padding(horizontal = screenMargin, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (selected) Icons.Default.Check else Icons.Rounded.Folder,
-                contentDescription = null,
-                tint = echo.accent,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = Echo.type.callout.copy(fontWeight = FontWeight.Medium),
-                    color = if (selected) echo.accent else echo.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (hasNew) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(echo.accent)
-                    )
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = Echo.type.footnote.tabularFigures(),
-                color = echo.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (selectionMode && !selected) {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .border(1.5.dp, echo.textSecondary, CircleShape)
-            )
-        } else {
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = echo.textTertiary,
-                modifier = Modifier.size(18.dp)
-            )
+                    .size(iconWellSize)
+                    .clip(iconShape)
+                    .background(wellBg)
+                    .border(Echo.spacing.hairline, wellBorder, iconShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (selected) Icons.Default.Check else Icons.Rounded.Folder,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(iconGap))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = Echo.type.body.copy(fontWeight = FontWeight.Medium),
+                        color = if (selected) echo.accent else echo.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (hasNew) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(echo.accent)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    style = Echo.type.footnote.tabularFigures(),
+                    color = echo.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            if (selectionMode) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) echo.accent else Color.Transparent)
+                        .border(
+                            width = 1.5.dp,
+                            color = if (selected) echo.accent else echo.textTertiary,
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = echo.onAccent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            } else {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = echo.textTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        if (showDivider) {
+            EchoDivider(leadingInset = screenMargin + iconWellSize + iconGap)
         }
     }
 }
@@ -5832,9 +5931,19 @@ private fun GxFloatingBottomNav(
 
     val echo = Echo.colors
     val dockShape = EchoShapes.pill
-    val activePillFill = echo.accentFill
+    val isMonoAccent = echo.accent == Color(0xFFF5F5F7) || echo.accent == Color(0xFF1D1D1F)
+    val activePillFill = when {
+        echo.isDark && isMonoAccent -> Color(0x26FFFFFF)
+        echo.isDark -> echo.accent.copy(alpha = 0.20f)
+        else -> echo.accentFill
+    }
+    val activePillBorder = when {
+        echo.isDark && isMonoAccent -> Color(0x1EFFFFFF)
+        echo.isDark -> echo.accent.copy(alpha = 0.34f)
+        else -> Color.Transparent
+    }
     val activeContentTint = echo.accent
-    val inactiveTint = echo.textSecondary
+    val inactiveTint = if (isDark) Color(0xFF8C8C96) else echo.textSecondary
     val dockHeight = GxTokens.Size.floatingDockHeight - GxTokens.Spacing.s4
 
     Row(
@@ -5909,6 +6018,13 @@ private fun GxFloatingBottomNav(
                             }
                             .clip(dockShape)
                             .background(activePillFill)
+                            .then(
+                                if (activePillBorder != Color.Transparent) {
+                                    Modifier.border(Echo.spacing.hairline, activePillBorder, dockShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
 
@@ -5996,9 +6112,17 @@ private fun GxFloatingBottomNav(
             }
         }
 
-        val actionFill = if (quickAction.highlighted) echo.accent else echo.surfaceRaised
+        val actionFill = when {
+            quickAction.highlighted -> echo.accent
+            echo.isDark -> Color(0xFF141418)
+            else -> echo.surfaceRaised
+        }
         val actionInk = if (quickAction.highlighted) echo.onAccent else echo.textPrimary
-        val actionBorder = if (quickAction.highlighted) echo.accent else echo.separator.copy(alpha = 0.45f)
+        val actionBorder = when {
+            quickAction.highlighted -> echo.accent
+            echo.isDark -> Color(0x20FFFFFF)
+            else -> echo.separator.copy(alpha = 0.45f)
+        }
         Box(
             modifier = Modifier
                 .size(dockHeight)

@@ -1246,9 +1246,19 @@ impl PlayerApp {
             .pivot(Align2::CENTER_BOTTOM)
             .fixed_pos(dock_pos)
             .show(ctx, |ui| {
+                let dock_fill = if k::is_dark() {
+                    Color32::from_rgb(20, 20, 24)
+                } else {
+                    k::glass()
+                };
+                let dock_stroke = if k::is_dark() {
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 32))
+                } else {
+                    Stroke::new(1.0, k::border_subtle().gamma_multiply(0.5))
+                };
                 egui::Frame::new()
-                    .fill(k::glass())
-                    .stroke(Stroke::NONE)
+                    .fill(dock_fill)
+                    .stroke(dock_stroke)
                     .corner_radius(crate::gx_tokens::radius::DOCK)
                     .inner_margin(egui::Margin::same(4))
                     .shadow(k::soft_shadow())
@@ -1284,6 +1294,14 @@ impl PlayerApp {
             if self.s.home_view == HomeViewTab::WatchTogether {
                 self.home_watch_together_workspace(ui, content_w, has_rail);
                 self.home_floating_bottom_nav(ui.ctx(), has_rail, avail, content_w);
+                self.home_jam_modal_ui(ui.ctx());
+                return;
+            }
+            if self.s.home_view == HomeViewTab::Downloader && self.downloader_tab_browser {
+                ui.scope_builder(UiBuilder::new().max_rect(avail), |ui| {
+                    ui.set_width(avail.width());
+                    self.render_downloader_browser_view(ui);
+                });
                 self.home_jam_modal_ui(ui.ctx());
                 return;
             }
@@ -2455,7 +2473,7 @@ impl PlayerApp {
                                         ui.add_space(10.0);
                                     }
                                 } else {
-                                    for f in slice {
+                                    for (idx, f) in slice.iter().enumerate() {
                                         let meta = format!("{} video{}  ·  {}", f.count, if f.count == 1 { "" } else { "s" }, k::fmt_size(f.total_size));
                                         let sub_path = if self.showcase {
                                             "Studio Library".to_string()
@@ -2490,7 +2508,9 @@ impl PlayerApp {
                                                 self.folder_filter = Some(f.path.clone());
                                             }
                                         }
-                                        ui.add_space(6.0);
+                                        if idx + 1 < slice.len() {
+                                            k::echo_hairline(ui, 64.0);
+                                        }
                                     }
                                 }
                                 if total_f > self.flat_limit {
@@ -3760,193 +3780,399 @@ impl PlayerApp {
     fn render_downloader_browser_view(&mut self, ui: &mut Ui) {
         use crate::link_downloader::MediaAssetKind;
 
-        k::bento_frame().show(ui, |ui| {
-            // Navigation toolbar
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if ui
-                    .add_enabled(self.browser_webview.can_go_back, egui::Button::new("Back"))
-                    .clicked()
-                {
-                    self.browser_webview.go_back();
-                }
-                if ui
-                    .add_enabled(
-                        self.browser_webview.can_go_forward,
-                        egui::Button::new("Fwd"),
+        let ctx = ui.ctx().clone();
+        let bm_id = egui::Id::new("gx-dl-browser-bookmarks");
+        let drawer_id = egui::Id::new("gx-dl-browser-media-drawer");
+        let mut show_bookmarks = ctx
+            .data(|d| d.get_temp::<bool>(bm_id))
+            .unwrap_or_else(|| self.browser_url_input.trim().is_empty());
+        let mut show_media_drawer = ctx
+            .data(|d| d.get_temp::<bool>(drawer_id))
+            .unwrap_or(!self.browser_captured_assets.is_empty());
+        if !self.browser_captured_assets.is_empty() && !ctx.data(|d| d.get_temp::<bool>(drawer_id.with("manual")).unwrap_or(false)) {
+            show_media_drawer = true;
+        }
+
+        let bar_bg = if k::is_dark() { Color32::BLACK } else { k::bg() };
+        let field_bg = if k::is_dark() {
+            Color32::from_rgb(20, 20, 24)
+        } else {
+            k::track_neutral()
+        };
+        let hairline_col = if k::is_dark() {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+        } else {
+            k::border_subtle()
+        };
+        let media_btn_lbl = if self.browser_captured_assets.is_empty() {
+            "In-App Browser".to_string()
+        } else {
+            format!("In-App Browser ({})", self.browser_captured_assets.len())
+        };
+
+        let total_rect = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(total_rect, 0.0, bar_bg);
+
+        // Compact Top Omnibox Chrome Bar
+        egui::Frame::new()
+            .fill(bar_bg)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if k::icon_button(ui, Icon::Back, 34.0, false, "Back to Link / Paste URL")
+                        .clicked()
+                    {
+                        self.downloader_tab_browser = false;
+                        self.browser_webview.hide();
+                    }
+                    if ui
+                        .add_enabled_ui(self.browser_webview.can_go_back, |ui| {
+                            k::icon_button(ui, Icon::Back, 32.0, false, "Browser Back")
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.browser_webview.go_back();
+                    }
+                    if ui
+                        .add_enabled_ui(self.browser_webview.can_go_forward, |ui| {
+                            k::icon_button(ui, Icon::Chevron, 32.0, false, "Browser Forward")
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.browser_webview.go_forward();
+                    }
+                    if k::icon_button(
+                        ui,
+                        if self.browser_webview.is_loading {
+                            Icon::Close
+                        } else {
+                            Icon::Refresh
+                        },
+                        32.0,
+                        false,
+                        if self.browser_webview.is_loading {
+                            "Stop"
+                        } else {
+                            "Reload"
+                        },
                     )
                     .clicked()
-                {
-                    self.browser_webview.go_forward();
-                }
-                if k::chip_icon(
-                    ui,
-                    if self.browser_webview.is_loading {
-                        Icon::Close
-                    } else {
-                        Icon::Refresh
-                    },
-                    if self.browser_webview.is_loading {
-                        "Stop"
-                    } else {
-                        "Reload"
-                    },
-                    false,
-                    k::text(),
-                )
-                .clicked()
-                {
-                    if self.browser_webview.is_loading {
-                        self.browser_webview.stop();
-                    } else {
-                        self.browser_webview.reload();
+                    {
+                        if self.browser_webview.is_loading {
+                            self.browser_webview.stop();
+                        } else {
+                            self.browser_webview.reload();
+                        }
                     }
-                }
-                let bar_w = (ui.available_width() - 165.0).max(160.0);
-                let resp = k::text_input_box(
-                    ui,
-                    &mut self.browser_url_input,
-                    "Enter website URL or search anything…",
-                    bar_w,
-                );
-                let enter_pressed =
-                    resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if enter_pressed || k::chip(ui, "Go", true).clicked() {
-                    let target = self.browser_url_input.clone();
-                    self.browser_captured_assets.clear();
-                    self.browser_webview.navigate(&target);
-                }
-                if k::chip_icon(ui, Icon::Search, "Scan Page", false, k::text()).clicked() {
-                    self.browser_webview.scan_page();
-                }
-            });
 
-            ui.add_space(6.0);
-            // Quick sites row
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-                for (label, url) in [
-                    ("DuckDuckGo", "https://duckduckgo.com"),
-                    ("YouTube", "https://www.youtube.com"),
-                    ("Pinterest", "https://www.pinterest.com"),
-                    ("Instagram", "https://www.instagram.com"),
-                    ("Reddit", "https://www.reddit.com"),
-                    ("Wikimedia", "https://commons.wikimedia.org"),
-                ] {
-                    if k::chip(ui, label, false).clicked() {
-                        self.browser_url_input = url.to_string();
+                    // Pill Omnibox Address Bar
+                    let reserved_right = 330.0;
+                    let bar_w = (ui.available_width() - reserved_right).max(160.0);
+                    let mut enter_pressed = false;
+                    egui::Frame::new()
+                        .fill(field_bg)
+                        .stroke(Stroke::new(1.0, hairline_col))
+                        .corner_radius(19.0)
+                        .inner_margin(egui::Margin::symmetric(12, 7))
+                        .show(ui, |ui| {
+                            ui.set_width((bar_w - 24.0).max(120.0));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 7.0;
+                                let is_https = self
+                                    .browser_url_input
+                                    .trim()
+                                    .to_ascii_lowercase()
+                                    .starts_with("https://");
+                                let (ic_r, _) =
+                                    ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                                k::paint_icon(
+                                    ui.painter(),
+                                    if is_https { Icon::Lock } else { Icon::Compass },
+                                    ic_r,
+                                    k::text2(),
+                                );
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut self.browser_url_input)
+                                        .frame(egui::Frame::NONE)
+                                        .hint_text(
+                                            RichText::new("Search or enter website URL…")
+                                                .color(k::text3()),
+                                        )
+                                        .desired_width(ui.available_width()),
+                                );
+                                enter_pressed = r.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            });
+                        });
+                    if enter_pressed {
+                        let target = self.browser_url_input.clone();
                         self.browser_captured_assets.clear();
-                        self.browser_webview.navigate(url);
+                        show_bookmarks = false;
+                        ctx.data_mut(|d| {
+                            d.insert_temp(bm_id, false);
+                            d.insert_temp(drawer_id.with("manual"), false);
+                        });
+                        self.browser_webview.navigate(&target);
                     }
-                }
-                if !self.browser_webview.current_title.is_empty() {
-                    ui.label(
-                        RichText::new(k::ellipsize(&self.browser_webview.current_title, 42))
-                            .size(11.0)
-                            .color(k::text3()),
-                    );
-                }
-            });
-            ui.add_space(8.0);
 
-            // WebView2 host surface
-            let modal_blocking = self.show_url
-                || self.show_update_dialog
-                || self.show_current_update
-                || self.show_home_jam_sheet
-                || self.show_actions_menu
-                || self.show_sort_menu
-                || self.show_new_folder;
-            let host_w = ui.available_width().max(260.0);
-            let host_h = 390.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(host_w, host_h), Sense::hover());
-            ui.painter().rect_stroke(
-                rect,
-                8.0,
-                egui::Stroke::new(1.0, k::border()),
-                egui::StrokeKind::Inside,
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if k::icon_button(
+                            ui,
+                            Icon::Bookmark,
+                            32.0,
+                            show_bookmarks,
+                            "Toggle quick bookmarks",
+                        )
+                        .clicked()
+                        {
+                            show_bookmarks = !show_bookmarks;
+                            ctx.data_mut(|d| d.insert_temp(bm_id, show_bookmarks));
+                        }
+                        if k::chip_icon(
+                            ui,
+                            Icon::Download,
+                            &media_btn_lbl,
+                            show_media_drawer || !self.browser_captured_assets.is_empty(),
+                            if show_media_drawer || !self.browser_captured_assets.is_empty() {
+                                k::pill_text()
+                            } else {
+                                k::text()
+                            },
+                        )
+                        .clicked()
+                        {
+                            show_media_drawer = !show_media_drawer;
+                            ctx.data_mut(|d| {
+                                d.insert_temp(drawer_id, show_media_drawer);
+                                d.insert_temp(drawer_id.with("manual"), true);
+                            });
+                        }
+                        if k::chip_icon(ui, Icon::Search, "Scan Page", false, k::text()).clicked() {
+                            self.browser_webview.scan_page();
+                        }
+                    });
+                });
+            });
+
+        // Subtle loading indicator / hairline separator under top omnibox
+        let (sep_r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 2.0), Sense::hover());
+        if self.browser_webview.is_loading {
+            ui.painter().rect_filled(sep_r, 0.0, k::accent().gamma_multiply(0.35));
+            let pulse = ((ui.input(|i| i.time) as f32 * 1.4).sin() * 0.5 + 0.5).clamp(0.15, 0.9);
+            let prog = Rect::from_min_size(sep_r.min, vec2(sep_r.width() * pulse, 2.0));
+            ui.painter().rect_filled(prog, 0.0, k::accent());
+            ui.ctx().request_repaint();
+        } else {
+            ui.painter().line_segment(
+                [sep_r.left_center(), sep_r.right_center()],
+                Stroke::new(1.0, hairline_col.gamma_multiply(0.75)),
             );
-            if let Some(err) = &self.browser_webview.init_error {
+        }
+
+        // Collapsible Quick Bookmarks Strip
+        if show_bookmarks {
+            egui::Frame::new()
+                .fill(if k::is_dark() {
+                    Color32::from_rgb(10, 10, 13)
+                } else {
+                    k::bg_grouped()
+                })
+                .inner_margin(egui::Margin::symmetric(12, 7))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                        for (label, url) in [
+                            ("DuckDuckGo", "https://duckduckgo.com"),
+                            ("YouTube", "https://www.youtube.com"),
+                            ("Pinterest", "https://www.pinterest.com"),
+                            ("Instagram", "https://www.instagram.com"),
+                            ("Reddit", "https://www.reddit.com"),
+                            ("Wikimedia", "https://commons.wikimedia.org"),
+                        ] {
+                            let active_site = self
+                                .browser_url_input
+                                .trim()
+                                .to_ascii_lowercase()
+                                .starts_with(url);
+                            if k::chip(ui, label, active_site).clicked() {
+                                self.browser_url_input = url.to_string();
+                                self.browser_captured_assets.clear();
+                                show_bookmarks = false;
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(bm_id, false);
+                                    d.insert_temp(drawer_id.with("manual"), false);
+                                });
+                                self.browser_webview.navigate(url);
+                            }
+                        }
+                        if !self.browser_webview.current_title.is_empty() {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(k::ellipsize(
+                                        &self.browser_webview.current_title,
+                                        48,
+                                    ))
+                                    .size(11.0)
+                                    .color(k::text3()),
+                                );
+                            });
+                        }
+                    });
+                });
+            let (bsep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().line_segment(
+                [bsep.left_center(), bsep.right_center()],
+                Stroke::new(1.0, hairline_col.gamma_multiply(0.75)),
+            );
+        }
+
+        // Compute dynamic heights so WebView2 fills ALL remaining space edge-to-edge
+        let drawer_h = if show_media_drawer {
+            (ui.available_height() * 0.34).clamp(180.0, 310.0)
+        } else {
+            0.0
+        };
+        let host_w = ui.available_width().max(260.0);
+        let host_h = (ui.available_height() - drawer_h).max(200.0);
+
+        // Modal blocker check so native WebView2 HWND never covers egui dialogs
+        let modal_blocking = self.show_url
+            || self.show_update_dialog
+            || self.show_current_update
+            || self.show_home_jam_sheet
+            || self.show_actions_menu
+            || self.show_sort_menu
+            || self.show_new_folder;
+
+        let (rect, _) = ui.allocate_exact_size(vec2(host_w, host_h), Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+        if let Some(err) = &self.browser_webview.init_error {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                err,
+                FontId::proportional(13.0),
+                k::sys_red(),
+            );
+            self.browser_webview.hide();
+        } else if modal_blocking {
+            self.browser_webview.hide();
+        } else {
+            let ppp = ui.ctx().pixels_per_point();
+            let x = (rect.min.x * ppp).round() as i32;
+            let y = (rect.min.y * ppp).round() as i32;
+            let w = (rect.width() * ppp).round() as i32;
+            let h = (rect.height() * ppp).round() as i32;
+            self.browser_webview
+                .set_visible_and_bounds(true, x, y, w, h);
+            if cfg!(not(windows)) || !self.browser_webview.is_loading {
                 ui.painter().text(
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    err,
-                    FontId::proportional(13.0),
-                    k::sys_red(),
+                    "WebView2 Browser Surface",
+                    FontId::proportional(12.5),
+                    k::text3(),
                 );
-                self.browser_webview.hide();
-            } else if modal_blocking {
-                self.browser_webview.hide();
-            } else {
-                let ppp = ui.ctx().pixels_per_point();
-                let x = (rect.min.x * ppp).round() as i32;
-                let y = (rect.min.y * ppp).round() as i32;
-                let w = (rect.width() * ppp).round() as i32;
-                let h = (rect.height() * ppp).round() as i32;
-                self.browser_webview
-                    .set_visible_and_bounds(true, x, y, w, h);
-                if cfg!(not(windows)) || !self.browser_webview.is_loading {
-                    ui.painter().text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        "WebView2 Browser Surface",
-                        FontId::proportional(12.5),
-                        k::text3(),
-                    );
-                }
             }
-        });
+        }
 
-        ui.add_space(crate::gx_tokens::spacing::S10);
-        k::bento_frame().show(ui, |ui| {
-            let mut filter = self.browser_asset_filter;
-            let mut clear_clicked = false;
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Browser Capture Sniffer (Videos · Images · Audio · Files)")
-                        .size(13.0)
-                        .family(k::semibold())
-                        .color(k::text()),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if !self.browser_captured_assets.is_empty()
-                        && k::chip(ui, "Clear", false).clicked()
-                    {
-                        clear_clicked = true;
-                    }
-                    if k::chip_icon(ui, Icon::Refresh, "Rescan", false, k::text()).clicked() {
-                        self.browser_webview.scan_page();
-                    }
-                });
-            });
-            if clear_clicked {
-                self.browser_captured_assets.clear();
-            }
-            ui.add_space(6.0);
-            if self.browser_captured_assets.is_empty() {
-                ui.label(
-                    RichText::new("Browse any page above. Videos, images, audio, and files loaded in the browser appear here automatically for one-click or batch download.")
-                        .size(12.0)
-                        .color(k::text2()),
-                );
+        // Collapsible Bottom Captured Media Drawer (obsidian #111114 surface)
+        if show_media_drawer {
+            let (dsep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().line_segment(
+                [dsep.left_center(), dsep.right_center()],
+                Stroke::new(1.0, hairline_col.gamma_multiply(0.75)),
+            );
+            let drawer_bg = if k::is_dark() {
+                Color32::from_rgb(17, 17, 20)
             } else {
-                let (downloads, play_req) = Self::render_detected_assets_panel(
-                    ui,
-                    "CAPTURED IN BROWSER",
-                    &mut self.browser_captured_assets,
-                    &mut filter,
-                    true,
-                );
-                self.browser_asset_filter = filter;
-                for a in downloads {
-                    self.enqueue_detected_asset(&a, ui.ctx());
-                }
-                if let Some((u, t, headers)) = play_req {
-                    self.open_media_with_options(u, t, headers, None);
-                }
-            }
-            let _ = MediaAssetKind::Video;
-        });
+                k::card()
+            };
+            egui::Frame::new()
+                .fill(drawer_bg)
+                .inner_margin(egui::Margin::symmetric(16, 10))
+                .show(ui, |ui| {
+                    ui.set_min_height((drawer_h - 21.0).max(120.0));
+                    ui.set_max_height((drawer_h - 21.0).max(120.0));
+                    let mut filter = self.browser_asset_filter;
+                    let mut clear_clicked = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Browser Capture Sniffer")
+                                .size(13.0)
+                                .family(k::semibold())
+                                .color(k::text()),
+                        );
+                        if !self.browser_captured_assets.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "· {} detected",
+                                    self.browser_captured_assets.len()
+                                ))
+                                .size(12.0)
+                                .color(k::text2()),
+                            );
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if k::icon_button(ui, Icon::Close, 28.0, false, "Hide capture drawer")
+                                .clicked()
+                            {
+                                show_media_drawer = false;
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(drawer_id, false);
+                                    d.insert_temp(drawer_id.with("manual"), true);
+                                });
+                            }
+                            if !self.browser_captured_assets.is_empty()
+                                && k::chip(ui, "Clear", false).clicked()
+                            {
+                                clear_clicked = true;
+                            }
+                            if k::chip_icon(ui, Icon::Refresh, "Rescan", false, k::text()).clicked()
+                            {
+                                self.browser_webview.scan_page();
+                            }
+                        });
+                    });
+                    if clear_clicked {
+                        self.browser_captured_assets.clear();
+                    }
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("gx-dl-browser-drawer-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if self.browser_captured_assets.is_empty() {
+                                ui.label(
+                                    RichText::new("Browse any page above — videos, images, audio, and files appear here automatically for one-click or batch download.")
+                                        .size(12.0)
+                                        .color(k::text2()),
+                                );
+                            } else {
+                                let (downloads, play_req) = Self::render_detected_assets_panel(
+                                    ui,
+                                    "CAPTURED IN BROWSER",
+                                    &mut self.browser_captured_assets,
+                                    &mut filter,
+                                    true,
+                                );
+                                self.browser_asset_filter = filter;
+                                for a in downloads {
+                                    self.enqueue_detected_asset(&a, ui.ctx());
+                                }
+                                if let Some((u, t, headers)) = play_req {
+                                    self.open_media_with_options(u, t, headers, None);
+                                }
+                            }
+                            let _ = MediaAssetKind::Video;
+                        });
+                });
+        }
     }
 
     fn render_detected_assets_panel(
@@ -5515,6 +5741,16 @@ impl PlayerApp {
         let show_gestures = matches(&["gestures", "touch", "swipe", "double click"]);
         let show_storage = matches(&["library", "storage", "folders", "locations", "videos"]);
         let show_together = matches(&["watch together", "jam", "relay", "lan", "p2p"]);
+        let show_installer = cfg!(windows)
+            && matches(&[
+                "install",
+                "setup",
+                "wizard",
+                "uninstall",
+                "shortcut",
+                "repair",
+                "desktop",
+            ]);
         let show_assoc =
             cfg!(windows) && matches(&["explorer", "open with", "default", "video icons"]);
         let show_update = matches(&[
@@ -5531,6 +5767,7 @@ impl PlayerApp {
             || show_gestures
             || show_storage
             || show_together
+            || show_installer
             || show_assoc
             || show_update
             || show_about;
@@ -5735,7 +5972,7 @@ impl PlayerApp {
         }
 
         // 4. App & Updates
-        if show_assoc || show_update || show_about {
+        if show_installer || show_assoc || show_update || show_about {
             ui.label(
                 RichText::new("ABOUT & UPDATES")
                     .size(11.5)
@@ -5746,7 +5983,94 @@ impl PlayerApp {
             k::bento_frame().show(ui, |ui| {
                 let mut prev = false;
                 #[cfg(windows)]
+                if show_installer {
+                    ui.horizontal(|ui| {
+                        let (tile_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                        k::paint_icon_tile(ui.painter(), tile_r, 9.0, Icon::Download, k::accent());
+                        ui.add_space(6.0);
+                        let exe_opt = std::env::current_exe().ok();
+                        let cache_id = egui::Id::new("gx-installer-status-cache");
+                        let now = std::time::Instant::now();
+                        let cached: Option<(std::time::Instant, bool, Option<String>, Option<String>)> =
+                            ui.ctx().data(|d| d.get_temp(cache_id));
+                        let (installed_here, manifest_ver, manifest_dir) = match cached {
+                            Some((ts, ih, mv, md)) if now.duration_since(ts).as_secs_f32() < 2.0 => {
+                                (ih, mv, md)
+                            }
+                            _ => {
+                                let ih = exe_opt
+                                    .as_deref()
+                                    .is_some_and(crate::installer::is_running_from_installed_dir);
+                                let m = crate::installer::current_install_manifest();
+                                let mv = m.as_ref().map(|x| x.version.clone());
+                                let md = m.as_ref().map(|x| x.install_dir.clone());
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(cache_id, (now, ih, mv.clone(), md.clone()));
+                                });
+                                (ih, mv, md)
+                            }
+                        };
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("GX Player Setup & Installer")
+                                    .size(14.5)
+                                    .family(k::semibold())
+                                    .color(k::text()),
+                            );
+                            let summary = if installed_here {
+                                "Installed on this PC · Repair shortcuts or uninstall GX Player"
+                                    .to_string()
+                            } else if let (Some(ver), Some(dir)) = (&manifest_ver, &manifest_dir) {
+                                format!("Installed v{ver} · {dir}")
+                            } else {
+                                "Portable mode · Install to Programs, shortcuts & Explorer icons"
+                                    .to_string()
+                            };
+                            ui.label(RichText::new(summary).size(12.0).color(k::text2()));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let primary_lbl = if installed_here {
+                                "Repair"
+                            } else {
+                                "Install GX Player"
+                            };
+                            if k::pill_button(ui, Some(Icon::Download), primary_lbl, !installed_here)
+                                .clicked()
+                            {
+                                ui.ctx().data_mut(|d| d.remove::<(std::time::Instant, bool, Option<String>, Option<String>)>(cache_id));
+                                if let Some(exe) = exe_opt.as_deref() {
+                                    if let Err(err) = crate::installer::launch_exe(exe, &["--install"]) {
+                                        self.toast(err);
+                                    } else {
+                                        self.toast("Opened GX Player Setup Wizard.".to_string());
+                                    }
+                                }
+                            }
+                            if (installed_here || manifest_dir.is_some())
+                                && k::chip(ui, "Uninstall", false).clicked()
+                            {
+                                ui.ctx().data_mut(|d| d.remove::<(std::time::Instant, bool, Option<String>, Option<String>)>(cache_id));
+                                if let Some(exe) = exe_opt.as_deref() {
+                                    if let Err(err) =
+                                        crate::installer::launch_exe(exe, &["--uninstall"])
+                                    {
+                                        self.toast(err);
+                                    } else {
+                                        self.toast("Opened GX Player Uninstaller.".to_string());
+                                    }
+                                }
+                            }
+                        });
+                    });
+                    prev = true;
+                }
+                #[cfg(windows)]
                 if show_assoc {
+                    if prev {
+                        ui.add_space(6.0);
+                        k::bento_divider(ui);
+                    }
                     ui.horizontal(|ui| {
                         let (tile_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
                         k::paint_icon_tile(ui.painter(), tile_r, 9.0, Icon::VideoFile, k::accent());
@@ -5854,7 +6178,15 @@ impl PlayerApp {
                                 .clone()
                                 .unwrap_or_else(|| format!("Current: v{}  ·  {}", update::CURRENT_VERSION, self.current_release.release_title));
                             ui.label(RichText::new(status).size(12.0).color(k::text2()));
-                            if let Some(first_note) = self.current_release.release_notes.lines().next() {
+                            if let Some(err) = &self.update_error {
+                                if self.update_available.is_none() {
+                                    ui.label(
+                                        RichText::new(k::ellipsize(err.trim(), 72))
+                                            .size(11.0)
+                                            .color(k::text3()),
+                                    );
+                                }
+                            } else if let Some(first_note) = self.current_release.release_notes.lines().next() {
                                 ui.label(RichText::new(k::ellipsize(first_note.trim(), 52)).size(11.0).color(k::text3()));
                             }
                         });
@@ -6037,7 +6369,7 @@ impl PlayerApp {
                         ui.painter().circle_stroke(
                             sw_rect.center(),
                             r,
-                            Stroke::new(0.8, k::border_subtle()),
+                            Stroke::new(1.0, k::border_subtle().gamma_multiply(0.8)),
                         );
                     }
                     if sw_resp.on_hover_text(label).clicked() {
@@ -7390,6 +7722,10 @@ impl PlayerApp {
                         });
                     });
                 } else if showing_current {
+                    if let Some(err) = &self.update_error {
+                        ui.label(RichText::new(err).size(12.0).color(k::text()));
+                        ui.add_space(6.0);
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                         let chk_lbl = if self.update_checking {
@@ -7715,7 +8051,7 @@ fn home_spotlight_banner(
         .stroke(if k::is_dark() {
             Stroke::NONE
         } else {
-            Stroke::new(0.5, k::border_subtle())
+            Stroke::new(1.0, k::border_subtle().gamma_multiply(0.5))
         })
         .corner_radius(20.0)
         .inner_margin(egui::Margin::symmetric(pad_x, pad_y))
@@ -7997,7 +8333,7 @@ fn render_subfolders_block(
             ui.add_space(10.0);
         }
     } else {
-        for sf in subfolders {
+        for (idx, sf) in subfolders.iter().enumerate() {
             let meta = format!(
                 "{} video{}  ·  {}",
                 sf.video_count,
@@ -8035,7 +8371,9 @@ fn render_subfolders_block(
             if resp.clicked() {
                 *next_sub = Some(sf.path.clone());
             }
-            ui.add_space(6.0);
+            if idx + 1 < subfolders.len() {
+                k::echo_hairline(ui, 64.0);
+            }
         }
     }
     ui.add_space(8.0);
@@ -8246,7 +8584,7 @@ fn folder_list_row_selectable(
     selection_mode: bool,
 ) -> egui::Response {
     let w = ui.available_width();
-    let (slot, resp) = ui.allocate_exact_size(vec2(w, 60.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 68.0), Sense::click());
     let hover = k::spring_bool(
         ui.ctx(),
         resp.id.with("hover"),
@@ -8255,75 +8593,102 @@ fn folder_list_row_selectable(
         1.0,
         false,
     );
-    let press = if resp.is_pointer_button_down_on() {
-        0.99
-    } else {
-        1.0
-    };
-    let rect = Rect::from_center_size(slot.center(), slot.size() * press);
     let p = ui.painter();
     let row_bg = if selected {
         k::accent_fill()
+    } else if hover > 0.01 {
+        if k::is_dark() {
+            Color32::from_rgba_unmultiplied(255, 255, 255, (16.0 * hover).round() as u8)
+        } else {
+            Color32::from_rgba_unmultiplied(0, 0, 0, (10.0 * hover).round() as u8)
+        }
     } else {
-        k::mix(k::card(), k::card_hi(), hover)
+        Color32::TRANSPARENT
     };
-    p.rect_filled(rect, 12.0, row_bg);
+    if row_bg.a() > 0 {
+        p.rect_filled(rect, 10.0, row_bg);
+    }
 
     let icon_bg =
-        Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(40.0, 40.0));
-    k::paint_icon_tile(
+        Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(44.0, 44.0));
+    let well_bg = if selected {
+        k::accent()
+    } else if k::is_dark() {
+        Color32::from_rgb(21, 21, 25)
+    } else {
+        k::track_neutral()
+    };
+    p.rect_filled(icon_bg, 12.0, well_bg);
+    if !selected && k::is_dark() {
+        p.rect_stroke(
+            icon_bg,
+            12.0,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    k::paint_icon(
         p,
-        icon_bg,
-        10.0,
         if selected { Icon::Check } else { Icon::Folder },
-        k::accent(),
+        Rect::from_center_size(icon_bg.center(), vec2(21.0, 21.0)),
+        if selected { k::pill_text() } else { k::accent() },
     );
-    if selection_mode && !selected {
-        p.circle_stroke(
-            pos2(rect.right() - 16.0, rect.center().y),
-            7.5,
-            Stroke::new(1.4, k::border()),
-        );
-    }
-    if is_new {
-        p.circle_filled(
-            pos2(icon_bg.right() - 2.0, icon_bg.top() + 2.0),
-            4.0,
-            k::accent(),
-        );
-    }
 
-    let tx = rect.left() + 60.0;
+    let tx = rect.left() + 64.0;
     let right_reserved = 190.0;
-    let max_chars = ((rect.width() - tx + rect.left() - right_reserved) / 7.8).max(12.0) as usize;
-    p.text(
-        pos2(tx, rect.center().y - 9.0),
-        Align2::LEFT_CENTER,
-        k::ellipsize(name, max_chars),
-        FontId::new(14.5, k::semibold()),
-        k::text(),
+    let max_chars = ((rect.width() - tx + rect.left() - right_reserved) / 8.0).max(12.0) as usize;
+    let title_str = k::ellipsize(name, max_chars);
+    let title_galley = p.layout_no_wrap(
+        title_str,
+        FontId::new(15.5, k::semibold()),
+        if selected { k::accent() } else { k::text() },
     );
+    let title_y = rect.center().y - 10.0;
+    let title_w = title_galley.size().x;
+    p.galley(
+        pos2(tx, title_y - title_galley.size().y * 0.5),
+        title_galley,
+        if selected { k::accent() } else { k::text() },
+    );
+    if is_new {
+        p.circle_filled(pos2(tx + title_w + 8.0, title_y), 3.2, k::accent());
+    }
     let path_chars = ((rect.width() - tx + rect.left() - right_reserved) / 6.6).max(16.0) as usize;
     p.text(
-        pos2(tx, rect.center().y + 10.0),
+        pos2(tx, rect.center().y + 11.0),
         Align2::LEFT_CENTER,
         k::ellipsize(path_hint, path_chars),
-        FontId::proportional(11.5),
-        k::text3(),
-    );
-    p.text(
-        pos2(rect.right() - 32.0, rect.center().y),
-        Align2::RIGHT_CENTER,
-        meta,
         FontId::proportional(12.0),
         k::text2(),
     );
-    k::paint_icon(
-        p,
-        Icon::Chevron,
-        Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(10.0, 12.0)),
-        k::mix(k::text3(), k::accent(), hover),
+    p.text(
+        pos2(rect.right() - 36.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        meta,
+        FontId::proportional(12.5),
+        k::text2(),
     );
+    if selection_mode {
+        let chk_center = pos2(rect.right() - 16.0, rect.center().y);
+        if selected {
+            p.circle_filled(chk_center, 9.5, k::accent());
+            k::paint_icon(
+                p,
+                Icon::Check,
+                Rect::from_center_size(chk_center, vec2(11.0, 11.0)),
+                k::pill_text(),
+            );
+        } else {
+            p.circle_stroke(chk_center, 9.5, Stroke::new(1.5, k::text3()));
+        }
+    } else {
+        k::paint_icon(
+            p,
+            Icon::Chevron,
+            Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(10.0, 12.0)),
+            k::mix(k::text3(), k::accent(), hover),
+        );
+    }
     resp
 }
 
@@ -8686,7 +9051,24 @@ fn home_pill_bar(
         vec2(cell_w, rect.height()),
     )
     .shrink(2.0);
-    p.rect_filled(pill, 18.0, k::accent_fill());
+    let is_mono_dark = k::is_dark()
+        && matches!(k::accent_color_argb(), 0 | 0xFFA1_A1A6 | 0xFF3A_3A3C);
+    let pill_bg = if is_mono_dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 38)
+    } else if k::is_dark() {
+        k::accent().gamma_multiply(0.20)
+    } else {
+        k::accent_fill()
+    };
+    p.rect_filled(pill, 18.0, pill_bg);
+    if k::is_dark() {
+        let rim = if is_mono_dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 30)
+        } else {
+            k::accent().gamma_multiply(0.35)
+        };
+        p.rect_stroke(pill, 18.0, Stroke::new(1.0, rim), egui::StrokeKind::Inside);
+    }
     let mut picked = None;
     for (i, (tab, label)) in tabs.iter().enumerate() {
         let cell = Rect::from_min_size(

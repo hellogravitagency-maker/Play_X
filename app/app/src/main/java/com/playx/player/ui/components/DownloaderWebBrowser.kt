@@ -13,6 +13,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,29 +34,44 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -61,20 +82,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.playx.player.download.DetectedAsset
 import com.playx.player.download.MediaAssetKind
 import com.playx.player.download.PlaylistLinkDetector
+import com.playx.player.ui.theme.Echo
+import com.playx.player.ui.theme.EchoShapes
 import com.playx.player.ui.theme.GravitBorderSubtle
 import com.playx.player.ui.theme.GravitTextPrimary
 import com.playx.player.ui.theme.GravitTextSecondaryAccessible
@@ -293,6 +322,731 @@ internal fun parseBrowserAssetsJson(
     return out
 }
 
+private val BROWSER_QUICK_BOOKMARKS = listOf(
+    "DuckDuckGo" to "https://duckduckgo.com",
+    "YouTube" to "https://m.youtube.com",
+    "Pinterest" to "https://www.pinterest.com",
+    "Instagram" to "https://www.instagram.com",
+    "Reddit" to "https://www.reddit.com",
+    "Wikimedia" to "https://commons.wikimedia.org"
+)
+
+private fun configureBrowserWebView(
+    webView: WebView,
+    initialUrl: String,
+    httpUserAgent: String,
+    disallowParentTouchIntercept: Boolean,
+    getCurrentUrl: () -> String,
+    onLoadingChanged: (Boolean) -> Unit,
+    onProgressChanged: (Int) -> Unit,
+    onTitleChanged: (String) -> Unit,
+    onUrlChanged: (url: String, resetAssets: Boolean) -> Unit,
+    onHistoryChanged: (canBack: Boolean, canFwd: Boolean) -> Unit,
+    onAssetsCaptured: (List<DetectedAsset>) -> Unit,
+    onDownloadAsset: (DetectedAsset) -> Unit
+) {
+    webView.apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        setBackgroundColor(android.graphics.Color.BLACK)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.loadsImagesAutomatically = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        if (httpUserAgent.isNotBlank() && !httpUserAgent.startsWith("GXPlayer")) {
+            settings.userAgentString = httpUserAgent
+        }
+        val cachedUserAgent = settings.userAgentString.orEmpty()
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+        if (disallowParentTouchIntercept) {
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                }
+                false
+            }
+        }
+
+        addJavascriptInterface(
+            object {
+                @JavascriptInterface
+                fun onAssetsJson(json: String, pageUrl: String) {
+                    val cookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
+                    val parsed = parseBrowserAssetsJson(json, pageUrl, cookie, cachedUserAgent)
+                    if (parsed.isNotEmpty()) {
+                        post { onAssetsCaptured(parsed) }
+                    }
+                }
+            },
+            "GxSniffer"
+        )
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                onProgressChanged(newProgress)
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!title.isNullOrBlank()) onTitleChanged(title)
+            }
+        }
+
+        webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                onLoadingChanged(true)
+                if (!url.isNullOrBlank()) {
+                    onUrlChanged(url, url != getCurrentUrl())
+                }
+                onHistoryChanged(view?.canGoBack() == true, view?.canGoForward() == true)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                onLoadingChanged(false)
+                onHistoryChanged(view?.canGoBack() == true, view?.canGoForward() == true)
+                if (!url.isNullOrBlank()) {
+                    onUrlChanged(url, false)
+                }
+                view?.evaluateJavascript(BROWSER_DOM_SNIFFER_JS, null)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val u = request?.url?.toString().orEmpty()
+                return !(u.startsWith("http://") || u.startsWith("https://"))
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString() ?: return null
+                if (!PlaylistLinkDetector.looksLikeHttpUrl(reqUrl)) return null
+                val kind = PlaylistLinkDetector.classifyAssetKind(reqUrl)
+                if (kind != null) {
+                    val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+                    val ref = request.requestHeaders?.get("Referer") ?: getCurrentUrl()
+                    val ua = request.requestHeaders?.get("User-Agent") ?: httpUserAgent
+                    val headers = buildMap {
+                        if (PlaylistLinkDetector.looksLikeHttpUrl(ref)) put("Referer", ref)
+                        if (!cookie.isNullOrBlank()) put("Cookie", cookie)
+                        if (ua.isNotBlank()) put("User-Agent", ua)
+                    }
+                    val ext = PlaylistLinkDetector.urlExtLower(reqUrl).ifBlank {
+                        when (kind) {
+                            MediaAssetKind.VIDEO -> "mp4"
+                            MediaAssetKind.IMAGE -> "jpg"
+                            MediaAssetKind.AUDIO -> "mp3"
+                            MediaAssetKind.FILE -> "bin"
+                        }
+                    }
+                    val title = reqUrl.substringAfterLast('/').substringBefore('?').substringBefore('#')
+                        .ifBlank { kind.label }
+                    val captured = DetectedAsset(
+                        id = "net_${reqUrl.hashCode()}",
+                        kind = kind,
+                        title = title,
+                        url = reqUrl,
+                        ext = ext,
+                        thumbnailUrl = if (kind == MediaAssetKind.IMAGE) reqUrl else null,
+                        source = "Network",
+                        httpHeaders = headers
+                    )
+                    view?.post { onAssetsCaptured(listOf(captured)) }
+                }
+                return null
+            }
+        }
+
+        setDownloadListener(
+            DownloadListener { dlUrl, userAgent, contentDisposition, mimetype, _ ->
+                if (PlaylistLinkDetector.looksLikeHttpUrl(dlUrl)) {
+                    val kind = PlaylistLinkDetector.classifyAssetKind(dlUrl, mimetype)
+                        ?: MediaAssetKind.FILE
+                    val cookie = runCatching { CookieManager.getInstance().getCookie(dlUrl) }.getOrNull()
+                    val headers = buildMap {
+                        if (PlaylistLinkDetector.looksLikeHttpUrl(getCurrentUrl())) put("Referer", getCurrentUrl())
+                        if (!cookie.isNullOrBlank()) put("Cookie", cookie)
+                        if (!userAgent.isNullOrBlank()) put("User-Agent", userAgent)
+                    }
+                    val nameHint = contentDisposition
+                        ?.substringAfter("filename=", "")
+                        ?.trim('"', ' ', ';')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: dlUrl.substringAfterLast('/').substringBefore('?').ifBlank { kind.label }
+                    onDownloadAsset(
+                        DetectedAsset(
+                            id = "dl_${dlUrl.hashCode()}",
+                            kind = kind,
+                            title = nameHint,
+                            url = dlUrl,
+                            ext = PlaylistLinkDetector.urlExtLower(dlUrl).ifBlank { "bin" },
+                            mimeType = mimetype,
+                            source = "Browser Click",
+                            httpHeaders = headers
+                        )
+                    )
+                }
+            }
+        )
+
+        loadUrl(initialUrl)
+    }
+}
+
+private fun mergeCapturedAssets(target: MutableList<DetectedAsset>, incoming: List<DetectedAsset>) {
+    for (item in incoming) {
+        val existingIdx = target.indexOfFirst { it.url == item.url }
+        if (existingIdx >= 0) {
+            val cur = target[existingIdx]
+            if ((cur.width == null && item.width != null) ||
+                (cur.title.length < item.title.length && item.title.isNotBlank())
+            ) {
+                target[existingIdx] = cur.copy(
+                    width = cur.width ?: item.width,
+                    height = cur.height ?: item.height,
+                    title = if (item.title.length > cur.title.length) item.title else cur.title
+                )
+            }
+        } else if (target.size < 500) {
+            target.add(item)
+        }
+    }
+}
+
+private fun displayHostForUrl(url: String): String =
+    runCatching {
+        android.net.Uri.parse(url).host?.removePrefix("www.")?.ifBlank { url } ?: url
+    }.getOrDefault(url)
+
+@Composable
+private fun BrowserToolbarIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    badgeCount: Int = 0,
+    onClick: () -> Unit
+) {
+    val echo = Echo.colors
+    val tint = when {
+        !enabled -> echo.textTertiary.copy(alpha = 0.45f)
+        highlighted -> echo.accent
+        else -> echo.textPrimary
+    }
+    Box(
+        modifier = Modifier
+            .size(GxTokens.Size.touchTargetAndroid)
+            .clip(CircleShape)
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier
+                .size(22.dp)
+                .alpha(if (enabled) 1f else 0.5f)
+        )
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 4.dp)
+                    .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                    .clip(CircleShape)
+                    .background(echo.accent)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (badgeCount > 99) "99+" else "$badgeCount",
+                    style = Echo.type.caption2.copy(fontWeight = FontWeight.Bold),
+                    color = echo.onAccent,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full-page in-app browser with edge-to-edge WebView, compact omnibox, quick bookmarks drawer,
+ * bottom navigation toolbar, and live captured media bottom sheet.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun DownloaderFullPageBrowser(
+    initialUrl: String,
+    httpUserAgent: String,
+    onClose: () -> Unit,
+    onDownloadAsset: (DetectedAsset) -> Unit,
+    onStreamAsset: (url: String, title: String, headers: Map<String, String>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val echo = Echo.colors
+    val focusManager = LocalFocusManager.current
+
+    val startUrl = remember(initialUrl) {
+        normalizeBrowserInput(initialUrl.ifBlank { "https://duckduckgo.com" })
+    }
+    var urlBarText by remember(startUrl) { mutableStateOf(startUrl) }
+    var currentUrl by remember(startUrl) { mutableStateOf(startUrl) }
+    var pageTitle by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    var urlFocused by remember { mutableStateOf(false) }
+    var showBookmarksBar by remember { mutableStateOf(initialUrl.isBlank()) }
+    var showMediaSheet by remember { mutableStateOf(false) }
+
+    val capturedAssets = remember { mutableStateListOf<DetectedAsset>() }
+    var assetFilter by remember { mutableStateOf<MediaAssetKind?>(null) }
+
+    fun navigateTo(raw: String) {
+        val target = normalizeBrowserInput(raw)
+        urlBarText = target
+        currentUrl = target
+        capturedAssets.clear()
+        showBookmarksBar = false
+        focusManager.clearFocus()
+        webViewRef?.loadUrl(target)
+    }
+
+    BackHandler {
+        when {
+            showMediaSheet -> showMediaSheet = false
+            urlFocused -> {
+                urlBarText = currentUrl
+                focusManager.clearFocus()
+            }
+            canGoBack -> webViewRef?.goBack()
+            else -> onClose()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { webViewRef?.destroy() }
+            webViewRef = null
+        }
+    }
+
+    val isSecure = currentUrl.startsWith("https://", ignoreCase = true)
+    val barBg = if (echo.isDark) Color.Black else echo.bg
+    val fieldBg = if (echo.isDark) Color(0xFF141418) else echo.fill
+    val hairline = if (echo.isDark) Color(0x16FFFFFF) else echo.separator
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(barBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .testTag("downloader_browser_fullpage")
+    ) {
+        // Compact Top Omnibox Chrome
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            BrowserToolbarIconButton(
+                icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Exit browser",
+                onClick = onClose
+            )
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(CircleShape)
+                    .background(fieldBg)
+                    .border(
+                        width = if (urlFocused) 1.dp else Echo.spacing.hairline,
+                        color = if (urlFocused) echo.accent.copy(alpha = 0.6f) else hairline,
+                        shape = CircleShape
+                    )
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isSecure) Icons.Outlined.Lock else Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = if (urlFocused) echo.accent else echo.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (urlBarText.isEmpty()) {
+                        Text(
+                            text = "Search or enter URL",
+                            style = Echo.type.subhead,
+                            color = echo.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = if (urlFocused) urlBarText else displayHostForUrl(currentUrl),
+                        onValueChange = { urlBarText = it },
+                        singleLine = true,
+                        textStyle = Echo.type.subhead.copy(
+                            color = echo.textPrimary,
+                            fontWeight = if (urlFocused) FontWeight.Normal else FontWeight.Medium
+                        ),
+                        cursorBrush = SolidColor(echo.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { navigateTo(urlBarText) }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("browser_url_field")
+                            .onFocusChanged { state ->
+                                if (state.isFocused && !urlFocused) {
+                                    urlBarText = currentUrl
+                                }
+                                urlFocused = state.isFocused
+                            }
+                    )
+                }
+                if (urlFocused && urlBarText.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(echo.textTertiary.copy(alpha = 0.25f))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Clear address",
+                                onClick = { urlBarText = "" }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear",
+                            tint = echo.textPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            BrowserToolbarIconButton(
+                icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
+                contentDescription = if (isLoading) "Stop loading" else "Reload page",
+                onClick = {
+                    val wv = webViewRef
+                    if (wv != null) {
+                        if (isLoading) wv.stopLoading() else wv.reload()
+                    }
+                }
+            )
+        }
+
+        // Loading progress bar directly under top bar
+        if (isLoading) {
+            LinearProgressIndicator(
+                progress = { (loadProgress / 100f).coerceIn(0.05f, 1f) },
+                color = echo.accent,
+                trackColor = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            )
+        } else {
+            HorizontalDivider(thickness = Echo.spacing.hairline, color = hairline)
+        }
+
+        // Collapsible quick bookmarks strip (visible on start or toggled via bottom bar)
+        AnimatedVisibility(
+            visible = showBookmarksBar || urlFocused,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (echo.isDark) Color(0xFF0A0A0D) else echo.bgGrouped)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BROWSER_QUICK_BOOKMARKS.forEach { (label, siteUrl) ->
+                    val isActiveSite = currentUrl.startsWith(siteUrl, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(CircleShape)
+                            .background(if (isActiveSite) echo.accent else fieldBg)
+                            .border(
+                                Echo.spacing.hairline,
+                                if (isActiveSite) Color.Transparent else hairline,
+                                CircleShape
+                            )
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open $label",
+                                onClick = { navigateTo(siteUrl) }
+                            )
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = Echo.type.footnote.copy(
+                                fontWeight = if (isActiveSite) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (isActiveSite) echo.onAccent else echo.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Edge-to-edge full-height WebView canvas
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(Color.Black)
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).also { wv ->
+                        webViewRef = wv
+                        configureBrowserWebView(
+                            webView = wv,
+                            initialUrl = currentUrl,
+                            httpUserAgent = httpUserAgent,
+                            disallowParentTouchIntercept = false,
+                            getCurrentUrl = { currentUrl },
+                            onLoadingChanged = { isLoading = it },
+                            onProgressChanged = { loadProgress = it },
+                            onTitleChanged = { pageTitle = it },
+                            onUrlChanged = { url, resetAssets ->
+                                if (resetAssets) capturedAssets.clear()
+                                currentUrl = url
+                                if (!urlFocused) urlBarText = url
+                            },
+                            onHistoryChanged = { back, fwd ->
+                                canGoBack = back
+                                canGoForward = fwd
+                            },
+                            onAssetsCaptured = { mergeCapturedAssets(capturedAssets, it) },
+                            onDownloadAsset = onDownloadAsset
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Unobtrusive floating media capture pill
+            androidx.compose.animation.AnimatedVisibility(
+                visible = capturedAssets.isNotEmpty() && !showMediaSheet,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .background(if (echo.isDark) Color(0xEE18181D) else echo.surfaceRaised)
+                        .border(Echo.spacing.hairline, if (echo.isDark) Color(0x28FFFFFF) else echo.separator, CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "View captured media",
+                            onClick = { showMediaSheet = true }
+                        )
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        tint = echo.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "${capturedAssets.size} ${if (capturedAssets.size == 1) "item" else "items"} detected",
+                        style = Echo.type.footnote.copy(fontWeight = FontWeight.SemiBold),
+                        color = echo.textPrimary
+                    )
+                }
+            }
+        }
+
+        // Sleek Bottom Browser Navigation Toolbar
+        HorizontalDivider(thickness = Echo.spacing.hairline, color = hairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .background(barBg)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            BrowserToolbarIconButton(
+                icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Browser back",
+                enabled = canGoBack,
+                onClick = { webViewRef?.goBack() }
+            )
+            BrowserToolbarIconButton(
+                icon = Icons.AutoMirrored.Outlined.ArrowForward,
+                contentDescription = "Browser forward",
+                enabled = canGoForward,
+                onClick = { webViewRef?.goForward() }
+            )
+            BrowserToolbarIconButton(
+                icon = Icons.Outlined.Search,
+                contentDescription = "Scan page for videos, images, and files",
+                onClick = {
+                    webViewRef?.evaluateJavascript(BROWSER_DOM_SNIFFER_JS, null)
+                    if (capturedAssets.isNotEmpty()) showMediaSheet = true
+                }
+            )
+            BrowserToolbarIconButton(
+                icon = Icons.Outlined.Download,
+                contentDescription = "Open captured media (${capturedAssets.size})",
+                highlighted = capturedAssets.isNotEmpty(),
+                badgeCount = capturedAssets.size,
+                onClick = { showMediaSheet = true }
+            )
+            BrowserToolbarIconButton(
+                icon = Icons.Outlined.BookmarkBorder,
+                contentDescription = "Toggle quick bookmarks",
+                highlighted = showBookmarksBar,
+                onClick = { showBookmarksBar = !showBookmarksBar }
+            )
+        }
+    }
+
+    if (showMediaSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMediaSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = if (echo.isDark) Color(0xFF111114) else echo.surface,
+            contentColor = echo.textPrimary,
+            shape = EchoShapes.sheetTop
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (pageTitle.isNotBlank()) {
+                    Text(
+                        text = pageTitle,
+                        style = Echo.type.footnote,
+                        color = echo.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (capturedAssets.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            tint = echo.textTertiary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = "No media detected on this page yet.",
+                            style = Echo.type.subhead.copy(fontWeight = FontWeight.Medium),
+                            color = echo.textPrimary
+                        )
+                        Text(
+                            text = "Play a video, scroll images, or tap Scan Page to detect downloadable files.",
+                            style = Echo.type.footnote,
+                            color = echo.textSecondary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        AccessibleMiniPill(
+                            text = "Scan Page",
+                            icon = Icons.Outlined.Search,
+                            primary = true,
+                            contentDescription = "Scan browser page for all videos, images, and files",
+                            onClick = { webViewRef?.evaluateJavascript(BROWSER_DOM_SNIFFER_JS, null) }
+                        )
+                    }
+                } else {
+                    DetectedAssetsPanel(
+                        heading = "Captured in Browser",
+                        assets = capturedAssets,
+                        selectedFilter = assetFilter,
+                        onFilterChange = { assetFilter = it },
+                        onToggleSelect = { idx, checked ->
+                            if (idx in capturedAssets.indices) {
+                                capturedAssets[idx] = capturedAssets[idx].copy(selected = checked)
+                            }
+                        },
+                        onSelectAll = { matchingIndices, checked ->
+                            matchingIndices.forEach { idx ->
+                                if (idx in capturedAssets.indices) {
+                                    capturedAssets[idx] = capturedAssets[idx].copy(selected = checked)
+                                }
+                            }
+                        },
+                        onDownloadAsset = { asset ->
+                            onDownloadAsset(asset)
+                        },
+                        onStreamAsset = { u, t, headers ->
+                            showMediaSheet = false
+                            onStreamAsset(u, t, headers)
+                        },
+                        containerFill = if (echo.isDark) Color(0xFF19191E) else echo.bgGrouped
+                    )
+                }
+            }
+        }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -302,9 +1056,9 @@ fun DownloaderBrowserSection(
     nestedCardFill: androidx.compose.ui.graphics.Color,
     onDownloadAsset: (DetectedAsset) -> Unit,
     onStreamAsset: (url: String, title: String, headers: Map<String, String>) -> Unit,
+    onExpandFullPage: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var urlBarText by remember(initialUrl) {
         mutableStateOf(initialUrl.ifBlank { "https://duckduckgo.com" })
     }
@@ -320,26 +1074,6 @@ fun DownloaderBrowserSection(
 
     val capturedAssets = remember { mutableStateListOf<DetectedAsset>() }
     var assetFilter by remember { mutableStateOf<MediaAssetKind?>(null) }
-
-    fun mergeAssets(incoming: List<DetectedAsset>) {
-        for (item in incoming) {
-            val existingIdx = capturedAssets.indexOfFirst { it.url == item.url }
-            if (existingIdx >= 0) {
-                val cur = capturedAssets[existingIdx]
-                if ((cur.width == null && item.width != null) ||
-                    (cur.title.length < item.title.length && item.title.isNotBlank())
-                ) {
-                    capturedAssets[existingIdx] = cur.copy(
-                        width = cur.width ?: item.width,
-                        height = cur.height ?: item.height,
-                        title = if (item.title.length > cur.title.length) item.title else cur.title
-                    )
-                }
-            } else if (capturedAssets.size < 500) {
-                capturedAssets.add(item)
-            }
-        }
-    }
 
     fun navigateTo(raw: String) {
         val target = normalizeBrowserInput(raw)
@@ -425,6 +1159,15 @@ fun DownloaderBrowserSection(
                 contentDescription = "Scan browser page for all videos, images, and files",
                 onClick = { webViewRef?.evaluateJavascript(BROWSER_DOM_SNIFFER_JS, null) }
             )
+            if (onExpandFullPage != null) {
+                AccessibleMiniPill(
+                    text = "Full Page",
+                    icon = Icons.Outlined.OpenInFull,
+                    primary = false,
+                    contentDescription = "Open full-page browser",
+                    onClick = { onExpandFullPage(currentUrl) }
+                )
+            }
         }
 
         // Quick bookmarks
@@ -434,14 +1177,7 @@ fun DownloaderBrowserSection(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(GxTokens.Spacing.s6)
         ) {
-            listOf(
-                "DuckDuckGo" to "https://duckduckgo.com",
-                "YouTube" to "https://m.youtube.com",
-                "Pinterest" to "https://www.pinterest.com",
-                "Instagram" to "https://www.instagram.com",
-                "Reddit" to "https://www.reddit.com",
-                "Wikimedia" to "https://commons.wikimedia.org"
-            ).forEach { (label, siteUrl) ->
+            BROWSER_QUICK_BOOKMARKS.forEach { (label, siteUrl) ->
                 AccessibleMiniPill(
                     text = label,
                     primary = false,
@@ -470,171 +1206,29 @@ fun DownloaderBrowserSection(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.loadsImagesAutomatically = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        if (httpUserAgent.isNotBlank() && !httpUserAgent.startsWith("GXPlayer")) {
-                            settings.userAgentString = httpUserAgent
-                        }
-                        val cachedUserAgent = settings.userAgentString.orEmpty()
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-
-                        // Allow scrolling WebView smoothly inside parent LazyColumn
-                        setOnTouchListener { v, event ->
-                            when (event.actionMasked) {
-                                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                                }
-                                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                    v.parent?.requestDisallowInterceptTouchEvent(false)
-                                }
-                            }
-                            false
-                        }
-
-                        addJavascriptInterface(
-                            object {
-                                @JavascriptInterface
-                                fun onAssetsJson(json: String, pageUrl: String) {
-                                    val cookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
-                                    val parsed = parseBrowserAssetsJson(json, pageUrl, cookie, cachedUserAgent)
-                                    if (parsed.isNotEmpty()) {
-                                        post { mergeAssets(parsed) }
-                                    }
-                                }
+                    WebView(ctx).also { wv ->
+                        webViewRef = wv
+                        configureBrowserWebView(
+                            webView = wv,
+                            initialUrl = currentUrl,
+                            httpUserAgent = httpUserAgent,
+                            disallowParentTouchIntercept = true,
+                            getCurrentUrl = { currentUrl },
+                            onLoadingChanged = { isLoading = it },
+                            onProgressChanged = { loadProgress = it },
+                            onTitleChanged = { pageTitle = it },
+                            onUrlChanged = { url, resetAssets ->
+                                if (resetAssets) capturedAssets.clear()
+                                currentUrl = url
+                                urlBarText = url
                             },
-                            "GxSniffer"
+                            onHistoryChanged = { back, fwd ->
+                                canGoBack = back
+                                canGoForward = fwd
+                            },
+                            onAssetsCaptured = { mergeCapturedAssets(capturedAssets, it) },
+                            onDownloadAsset = onDownloadAsset
                         )
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                loadProgress = newProgress
-                            }
-
-                            override fun onReceivedTitle(view: WebView?, title: String?) {
-                                if (!title.isNullOrBlank()) pageTitle = title
-                            }
-                        }
-
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                isLoading = true
-                                if (!url.isNullOrBlank()) {
-                                    if (url != currentUrl) {
-                                        capturedAssets.clear()
-                                    }
-                                    currentUrl = url
-                                    urlBarText = url
-                                }
-                                canGoBack = view?.canGoBack() == true
-                                canGoForward = view?.canGoForward() == true
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                isLoading = false
-                                canGoBack = view?.canGoBack() == true
-                                canGoForward = view?.canGoForward() == true
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    urlBarText = url
-                                }
-                                view?.evaluateJavascript(BROWSER_DOM_SNIFFER_JS, null)
-                            }
-
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val u = request?.url?.toString().orEmpty()
-                                return !(u.startsWith("http://") || u.startsWith("https://"))
-                            }
-
-                            override fun shouldInterceptRequest(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): WebResourceResponse? {
-                                val reqUrl = request?.url?.toString() ?: return null
-                                if (!PlaylistLinkDetector.looksLikeHttpUrl(reqUrl)) return null
-                                val kind = PlaylistLinkDetector.classifyAssetKind(reqUrl)
-                                if (kind != null) {
-                                    val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
-                                    val ref = request.requestHeaders?.get("Referer") ?: currentUrl
-                                    val ua = request.requestHeaders?.get("User-Agent") ?: httpUserAgent
-                                    val headers = buildMap {
-                                        if (PlaylistLinkDetector.looksLikeHttpUrl(ref)) put("Referer", ref)
-                                        if (!cookie.isNullOrBlank()) put("Cookie", cookie)
-                                        if (ua.isNotBlank()) put("User-Agent", ua)
-                                    }
-                                    val ext = PlaylistLinkDetector.urlExtLower(reqUrl).ifBlank {
-                                        when (kind) {
-                                            MediaAssetKind.VIDEO -> "mp4"
-                                            MediaAssetKind.IMAGE -> "jpg"
-                                            MediaAssetKind.AUDIO -> "mp3"
-                                            MediaAssetKind.FILE -> "bin"
-                                        }
-                                    }
-                                    val title = reqUrl.substringAfterLast('/').substringBefore('?').substringBefore('#')
-                                        .ifBlank { kind.label }
-                                    val captured = DetectedAsset(
-                                        id = "net_${reqUrl.hashCode()}",
-                                        kind = kind,
-                                        title = title,
-                                        url = reqUrl,
-                                        ext = ext,
-                                        thumbnailUrl = if (kind == MediaAssetKind.IMAGE) reqUrl else null,
-                                        source = "Network",
-                                        httpHeaders = headers
-                                    )
-                                    view?.post { mergeAssets(listOf(captured)) }
-                                }
-                                return null
-                            }
-                        }
-
-                        setDownloadListener(
-                            DownloadListener { dlUrl, userAgent, contentDisposition, mimetype, _ ->
-                                if (PlaylistLinkDetector.looksLikeHttpUrl(dlUrl)) {
-                                    val kind = PlaylistLinkDetector.classifyAssetKind(dlUrl, mimetype)
-                                        ?: MediaAssetKind.FILE
-                                    val cookie = runCatching { CookieManager.getInstance().getCookie(dlUrl) }.getOrNull()
-                                    val headers = buildMap {
-                                        if (PlaylistLinkDetector.looksLikeHttpUrl(currentUrl)) put("Referer", currentUrl)
-                                        if (!cookie.isNullOrBlank()) put("Cookie", cookie)
-                                        if (!userAgent.isNullOrBlank()) put("User-Agent", userAgent)
-                                    }
-                                    val nameHint = contentDisposition
-                                        ?.substringAfter("filename=", "")
-                                        ?.trim('"', ' ', ';')
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: dlUrl.substringAfterLast('/').substringBefore('?').ifBlank { kind.label }
-                                    onDownloadAsset(
-                                        DetectedAsset(
-                                            id = "dl_${dlUrl.hashCode()}",
-                                            kind = kind,
-                                            title = nameHint,
-                                            url = dlUrl,
-                                            ext = PlaylistLinkDetector.urlExtLower(dlUrl).ifBlank { "bin" },
-                                            mimeType = mimetype,
-                                            source = "Browser Click",
-                                            httpHeaders = headers
-                                        )
-                                    )
-                                }
-                            }
-                        )
-
-                        webViewRef = this
-                        loadUrl(currentUrl)
                     }
                 },
                 modifier = Modifier.fillMaxSize()

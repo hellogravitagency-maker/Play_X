@@ -317,7 +317,12 @@ mod win {
         }
     }
 
-    fn write_registration(exe: &Path, claim_classes_default: bool) -> Result<(), String> {
+    fn write_registration(
+        exe: &Path,
+        claim_classes_default: bool,
+        register_file_types: bool,
+        include_context_menu: bool,
+    ) -> Result<(), String> {
         let app_icon = icon_location(exe, ICON_ID_APP);
         let cmd = open_command(exe);
         let exe_str = exe.to_string_lossy();
@@ -349,12 +354,23 @@ mod win {
 
         // 3. SystemFileAssociations\video -> adds "Play with GX Player" + OpenWithList for all videos.
         let sfa_video = r"Software\Classes\SystemFileAssociations\video";
-        reg_ensure_key(&format!(r"{sfa_video}\OpenWithList\GX-Player.exe"))?;
         let sfa_verb = format!(r"{sfa_video}\shell\PlayWithGXPlayer");
-        reg_set_sz(&sfa_verb, None, "Play with GX Player")?;
-        reg_set_sz(&sfa_verb, Some("MUIVerb"), "Play with GX Player")?;
-        reg_set_sz(&sfa_verb, Some("Icon"), &app_icon)?;
-        reg_set_sz(&format!(r"{sfa_verb}\command"), None, &cmd)?;
+        if include_context_menu {
+            reg_ensure_key(&format!(r"{sfa_video}\OpenWithList\GX-Player.exe"))?;
+            reg_set_sz(&sfa_verb, None, "Play with GX Player")?;
+            reg_set_sz(&sfa_verb, Some("MUIVerb"), "Play with GX Player")?;
+            reg_set_sz(&sfa_verb, Some("Icon"), &app_icon)?;
+            reg_set_sz(&format!(r"{sfa_verb}\command"), None, &cmd)?;
+        } else {
+            reg_delete_tree(&sfa_verb);
+            if !register_file_types {
+                reg_delete_tree(&format!(r"{sfa_video}\OpenWithList\GX-Player.exe"));
+            }
+        }
+
+        if !register_file_types {
+            return Ok(());
+        }
 
         // 4. RegisteredApplications + Clients\Media + Capabilities for Windows Settings -> Default Apps.
         let media_client_key = r"Software\Clients\Media\GX Player";
@@ -516,15 +532,40 @@ mod win {
         if status.registered && status.exe_matches && rev_ok {
             return;
         }
-        if write_registration(&exe, false).is_ok() {
+        if write_registration(&exe, false, true, true).is_ok() {
             notify_shell();
         }
+    }
+
+    pub fn register_for_exe(
+        exe: &Path,
+        claim_classes_default: bool,
+        register_file_types: bool,
+        include_context_menu: bool,
+    ) -> Result<(), String> {
+        write_registration(exe, claim_classes_default, register_file_types, include_context_menu)?;
+        notify_shell();
+        Ok(())
+    }
+
+    pub fn is_registered_for_exe(exe: &Path) -> bool {
+        let expected = icon_location(exe, ICON_ID_APP);
+        if reg_get_sz(r"Software\GXPlayer\Capabilities", Some("ApplicationIcon")).as_deref()
+            == Some(expected.as_str())
+        {
+            return true;
+        }
+        reg_get_sz(
+            r"Software\Microsoft\Windows\CurrentVersion\App Paths\GX-Player.exe",
+            None,
+        )
+        .is_some_and(|p| p.eq_ignore_ascii_case(&exe.to_string_lossy()))
     }
 
     pub fn apply_video_icons() -> Result<AssocStatus, String> {
         let exe = std::env::current_exe()
             .map_err(|e| format!("Could not resolve executable path: {e}"))?;
-        write_registration(&exe, true)?;
+        write_registration(&exe, true, true, true)?;
         notify_shell();
         Ok(query_status())
     }
@@ -586,6 +627,17 @@ mod win {
         }
     }
     pub fn sync_on_startup() {}
+    pub fn register_for_exe(
+        _exe: &Path,
+        _claim_classes_default: bool,
+        _register_file_types: bool,
+        _include_context_menu: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn is_registered_for_exe(_exe: &Path) -> bool {
+        false
+    }
     pub fn apply_video_icons() -> Result<AssocStatus, String> {
         Ok(query_status())
     }
@@ -598,8 +650,8 @@ mod win {
 }
 
 pub use win::{
-    apply_video_icons, open_default_apps_settings, query_status, remove_video_icons,
-    sync_on_startup,
+    apply_video_icons, is_registered_for_exe, open_default_apps_settings, query_status,
+    register_for_exe, remove_video_icons, sync_on_startup,
 };
 
 #[cfg(test)]

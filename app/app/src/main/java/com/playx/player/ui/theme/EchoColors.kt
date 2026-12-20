@@ -76,27 +76,27 @@ internal object EchoPalette {
     val LightSuccess = Color(0xFF1F8A4C)
     val LightScrim = Color(0x66000000)
 
-    // Dark (True OLED Black)
+    // Dark (Pure OLED Black with cohesive obsidian surfaces & crisp silver neutrals)
     val DarkBg = Color(0xFF000000)
     val DarkBgGrouped = Color(0xFF000000)
-    val DarkSurface = Color(0xFF1C1C1E)
-    val DarkSurfaceRaised = Color(0xFF2C2C2E)
-    val DarkFill = Color(0x33787880)
+    val DarkSurface = Color(0xFF111114)
+    val DarkSurfaceRaised = Color(0xFF1C1C21)
+    val DarkFill = Color(0x1CFFFFFF)
     val DarkFillPressed = Color(0x14FFFFFF)
-    val DarkSeparator = Color(0x1FFFFFFF)
+    val DarkSeparator = Color(0x1AFFFFFF)
     val DarkTextPrimary = Color(0xFFF5F5F7)
-    val DarkTextSecondary = Color(0xFFA1A1A6)
-    val DarkTextTertiary = Color(0xFF8E8E93)
-    val DarkLove = Color(0xFFFF5A7A)
-    val DarkDanger = Color(0xFFFF6B6B)
-    val DarkSuccess = Color(0xFF34C759)
-    val DarkScrim = Color(0xA6000000)
+    val DarkTextSecondary = Color(0xFFA0A0A8)
+    val DarkTextTertiary = Color(0xFF84848D)
+    val DarkLove = Color(0xFFFF5C7C)
+    val DarkDanger = Color(0xFFFF5E57)
+    val DarkSuccess = Color(0xFF30D158)
+    val DarkScrim = Color(0xB8000000)
 
     // Neutral Monochrome default accent (WCAG >= 4.5:1 verified, zero purple)
     val MonoLight = Color(0xFF1D1D1F)
-    val MonoDark = Color(0xFFF2F2F7)
+    val MonoDark = Color(0xFFF5F5F7)
     val OnMonoLight = Color(0xFFFFFFFF)
-    val OnMonoDark = Color(0xFF141416)
+    val OnMonoDark = Color(0xFF0A0A0C)
 }
 
 @Immutable
@@ -208,7 +208,7 @@ fun echoColorsFor(isDark: Boolean, accentColorArgb: Long = 0L): EchoColors {
             textTertiary = P.DarkTextTertiary,
             accent = a,
             onAccent = spec.onDark,
-            accentFill = lerp(P.DarkBg, a, if (isMono) 0.14f else 0.20f),
+            accentFill = if (isMono) Color(0x1CFFFFFF) else a.copy(alpha = 0.18f),
             love = P.DarkLove,
             danger = P.DarkDanger,
             success = P.DarkSuccess,
